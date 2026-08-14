@@ -1,0 +1,53 @@
+{% extends "core/base.html" %}
+{% block title %}Bill PDF formats{% endblock %}
+{% block topbar_title %}Bill PDF formats{% endblock %}
+{% block content %}
+<h1>Bill PDF formats</h1>
+<p style="color:var(--muted);max-width:760px">Each format is a printable A4 layout: your own header and footer boxes
+  (text and photos) around a fixed body. Pick one on the sales voucher; bills left on “default format” follow whichever
+  format is marked default here.</p>
+
+<table class="grid" style="max-width:900px">
+  <thead>
+    <tr><th>Format</th><th>Header</th><th>Footer</th><th>Margin</th><th class="num">Boxes</th>
+      <th class="num">Bills</th><th>Updated</th><th></th></tr>
+  </thead>
+  <tbody>
+    {% for f in formats %}
+    <tr>
+      <td><a href="{% url 'bill-format-design' f.pk %}"><b>{{ f.name }}</b></a>
+        {% if f.is_default %}<span class="pill billed">default</span>{% endif %}</td>
+      <td>{{ f.header_height_mm }} mm</td>
+      <td>{{ f.footer_height_mm }} mm</td>
+      <td>{{ f.page_margin_mm }} mm</td>
+      <td class="num">{{ f.elements|length }}</td>
+      <td class="num">{{ f.bills.count }}</td>
+      <td>{{ f.updated_at|date:"d/m/y H:i" }}</td>
+      <td style="white-space:nowrap">
+        <a class="btn small" href="{% url 'bill-format-design' f.pk %}">Design</a>
+        <form method="post" action="{% url 'bill-format-action' f.pk 'duplicate' %}" style="display:inline">{% csrf_token %}
+          <button class="btn small secondary" type="submit">Copy</button></form>
+        {% if not f.is_default %}
+        <form method="post" action="{% url 'bill-format-action' f.pk 'default' %}" style="display:inline">{% csrf_token %}
+          <button class="btn small secondary" type="submit">Make default</button></form>
+        <form method="post" action="{% url 'bill-format-action' f.pk 'delete' %}" style="display:inline"
+              onsubmit="return confirm('Delete {{ f.name|escapejs }}? Bills using it print with the default format.')">{% csrf_token %}
+          <button class="btn small danger" type="submit">Delete</button></form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<h2>New format</h2>
+<form method="post" class="panel" style="max-width:520px">{% csrf_token %}
+  {% for field in form %}
+  <div class="frow">
+    <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+    <div>{{ field }}{% if field.errors %}<div style="color:var(--red);font-size:12px">{{ field.errors.0 }}</div>{% endif %}</div>
+  </div>
+  {% endfor %}
+  <button class="btn" type="submit">Create and design</button>
+</form>
+{% endblock %}

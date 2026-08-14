@@ -1,0 +1,81 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Other Charges{% endblock %}
+{% block head %}
+<style>
+.intac-win{background:#e8e8e8;border:1px solid #9ca3af;border-radius:4px;max-width:920px;box-shadow:0 2px 10px rgba(15,23,42,.08)}
+.intac-win-title{background:linear-gradient(180deg,#0d9488,#0f766e);color:#fff;padding:6px 12px;font-weight:700;font-size:13.5px}
+.intac-body{padding:12px 14px 16px;background:#f9fafb}
+.chg-form-grid{display:grid;grid-template-columns:1.4fr 80px 120px 100px 70px 70px auto;gap:8px;align-items:end;margin-bottom:14px}
+.chg-form-grid label{display:block;font-size:11px;color:#64748b;margin-bottom:2px}
+.chg-form-grid input,.chg-form-grid select{width:100%;padding:4px 6px;font-size:13px}
+.einv-grid{display:grid;grid-template-columns:1.4fr 160px 110px;gap:8px;align-items:end;
+  margin:0 0 12px;padding-top:10px;border-top:1px dashed #cbd5e1}
+.einv-grid label{display:block;font-size:11px;color:#64748b;margin-bottom:2px}
+.einv-grid input,.einv-grid select{width:100%;padding:4px 6px;font-size:13px}
+</style>
+{% endblock %}
+{% block content %}
+<div class="intac-win">
+  <div class="intac-win-title">Purchase — Other Charges (master)</div>
+  <div class="intac-body">
+    <p style="margin:0 0 12px;color:#64748b;font-size:13px">
+      These options appear in the Purchase Voucher Other Charges dropdown (F9).
+      Mark <b>Tax</b> for GST ledgers so amounts feed the Tax line in Purchase Details.
+      A charge that carries GST of its own cannot travel as “other charge” on an e-invoice —
+      set it to become its own line and give it an HSN / SAC.
+    </p>
+
+    <form method="post" class="panel" style="padding:12px;margin-bottom:14px">
+      {% csrf_token %}
+      {% if edit_obj %}<input type="hidden" name="pk" value="{{ edit_obj.pk }}">{% endif %}
+      {{ form.non_field_errors }}
+      <div class="chg-form-grid">
+        <div><label>Name</label>{{ form.name }}{{ form.name.errors }}</div>
+        <div><label>% tage</label>{{ form.percent }}</div>
+        <div><label>B/A Tax</label>{{ form.before_after }}</div>
+        <div><label>Add/Less</label>{{ form.add_less }}</div>
+        <div><label>Tax?</label><div style="padding-top:4px">{{ form.is_tax }}</div></div>
+        <div><label>Active</label><div style="padding-top:4px">{{ form.is_active }}</div></div>
+        <div><button class="btn" type="submit">{% if edit_obj %}Update{% else %}Add{% endif %}</button></div>
+      </div>
+      <div class="einv-grid">
+        <div><label>On an e-invoice</label>{{ form.einv_treatment }}</div>
+        <div><label>Service HSN / SAC</label>{{ form.einv_hsn }}{{ form.einv_hsn.errors }}</div>
+        <div><label>Charge GST %</label>{{ form.einv_gst_percent }}</div>
+      </div>
+      <div style="display:none">{{ form.sort_order }}</div>
+    </form>
+
+    <table class="grid">
+      <thead>
+        <tr><th>Name</th><th class="num">%</th><th>B/A Tax</th><th>Add/Less</th><th>Tax</th><th>Active</th><th></th></tr>
+      </thead>
+      <tbody>
+      {% for a in accounts %}
+        <tr>
+          <td>{{ a.name }}</td>
+          <td class="num">{{ a.percent }}</td>
+          <td>{{ a.get_before_after_display }}</td>
+          <td>{{ a.get_add_less_display }}</td>
+          <td>{% if a.is_tax %}Yes{% else %}—{% endif %}</td>
+          <td>{% if a.is_active %}Yes{% else %}No{% endif %}</td>
+          <td><a href="?edit={{ a.pk }}">Edit</a></td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="7">No charge accounts yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+
+    <div style="margin-top:14px">
+      <a class="btn secondary" href="{% url 'purchase-list' %}">Back to purchases</a>
+      <a class="btn" href="{% url 'purchase-new' %}">New purchase</a>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script>
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") location.href = "{% url 'purchase-list' %}";
+});
+</script>{% endblock %}

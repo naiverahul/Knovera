@@ -1,0 +1,9 @@
+[Unit]
+Description=Nightly Orflax Stockflow backup at 22:30
+
+[Timer]
+OnCalendar=*-*-* 22:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

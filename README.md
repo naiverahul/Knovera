@@ -1,19 +1,58 @@
 # Orflax Stockflow
 
-Production weigh-in and gate dispatch for Orflax.
+Accounting + factory system replacing INTAC: masters, receipts/payments, purchases, GST billing, dispatch slips with gate-QR, production weigh-in, stock, reports with graphs. One Django monolith, one PostgreSQL. Push notifications via self-hosted ntfy. Verified backups to pen drive + S3.
 
-See [SPEC.md](SPEC.md) for the product rules.
+- Session / handoff summary: [CONTEXT.md](CONTEXT.md)
+- Product rules: [SPEC.md](SPEC.md)
+- Features + UI spec (from the INTAC recordings): [FEATURES.md](FEATURES.md)
+- Architecture and decisions: [PLAN.md](PLAN.md)
+- Hardware: [BUY.md](BUY.md)
 
-## Hardware (first station)
+## Web UI
 
-- Heavy-duty platform scale **150 kg**, **RS-232 PRINT** (RSA / industrial)
-- FTDI USB–serial if the indicator is DB9
-- **A4** printer (laser/inkjet) — slips and bills
-- **1–2** USB 2D scanners **or** phones for gate QR (mobile app)
-- Mini PC at the scale + UPS
+Login at `/` (bright teal theme, keyboard-first: `F2` new entry, `/` search, `Ctrl+P` print).
 
-No label printer. No per-unit barcodes.
+- **Masters**: customers, suppliers (opening balance, credit days), products with composition (BOM) and live stock.
+- **Vouchers**: receipt & payment entry (cash / cheque / UPI / NEFT, "against bill nos.").
+- **Transactions**: purchases (raw stock in), production batches (scale PRINTs stream in live), dispatch slips (vehicle-number check, A4 print with QR: slip / bill / both), GST bills (CGST+SGST vs IGST automatic, amount in words).
+- **Reports**: sales analysis with chart + CSV, stock report (machine vs manual), stock ledger, customer/supplier ledgers (Dr/Cr running balance), production loss, pending challan, GST summary, backup health.
+- **Gate**: `/gate/` full-screen QR scan for the gate phone.
+- **Roles**: Company → User Manager (Owner / Office / Gate). Superusers are Owner.
 
-## Software
+## Run (development)
 
-PostgreSQL, web app, mobile app, local scale agent. Details in SPEC.md.
+```bash
+python3 -m venv .venv
+./.venv/bin/pip install -r requirements.txt
+# PostgreSQL must be running with a "stockflow" db/user (see below)
+./.venv/bin/python manage.py migrate
+./.venv/bin/python manage.py createsuperuser
+./.venv/bin/python manage.py bootstrap_roles
+./.venv/bin/python manage.py runserver
+```
+
+Database bootstrap:
+
+```sql
+CREATE USER stockflow WITH PASSWORD 'stockflow';
+CREATE DATABASE stockflow OWNER stockflow;
+```
+
+Settings are environment-driven: `STOCKFLOW_DB_*`, `STOCKFLOW_NTFY_URL`, `STOCKFLOW_NTFY_TOPIC_PREFIX`, `STOCKFLOW_NTFY_TOKEN`.
+
+## API
+
+| Endpoint | Caller | Purpose |
+| --- | --- | --- |
+| `POST /api/scale/print/` | Scale agent | One PRINT: units + weight into the open batch; BOM raw materials auto-deducted |
+| `POST /api/gate/scan/` | Gate mobile | Slip QR token; reduces stock once (idempotent) |
+| `POST /api/dispatch/<id>/bill/` | Web | Convert dispatch slip to bill |
+| `POST /api/backup/report/` | backup.sh | Record run; triggers ntfy success/failure/reminder push |
+
+## Backups
+
+`scripts/backup.sh` (systemd timer at 22:30): pg_dump → archive check → **restore test into a scratch db with row-count comparison** → SHA-256 → pen drive (label `STOCKBAK`) copy with re-read verification → S3 encrypted upload → report to the app, which pushes ntfy: success / FAILED / "insert pen drive". The admin shows every `BackupRun`.
+
+## Notifications
+
+ntfy topics `orflax-entry`, `orflax-dispatch`, `orflax-backup`. Subscribe in the ntfy Android/iOS app pointed at your AWS ntfy server.

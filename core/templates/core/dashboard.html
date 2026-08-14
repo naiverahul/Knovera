@@ -1,0 +1,89 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block body_class %}dashboard-page{% endblock %}
+{% block content_wrap_class %}content dash-shell{% endblock %}
+{% block topbar_title %}Dashboard{% endblock %}
+{% block flash_messages %}{% endblock %}
+{% block content %}
+<div class="dash-left">
+  {% if messages %}
+  <ul class="messages">{% for m in messages %}<li class="{{ m.tags }}">{{ m }}</li>{% endfor %}</ul>
+  {% endif %}
+  <h1>Dashboard</h1>
+
+  <div class="cards">
+    <div class="card teal"><div class="label">Production today</div>
+      <div class="value">{{ prod_today.kg|floatformat:1 }} kg</div>
+      <div class="label">{{ prod_today.units|floatformat:0 }} units</div></div>
+    <div class="card teal"><div class="label">Dispatches gated today</div>
+      <div class="value">{{ dispatches_today }}</div></div>
+    <div class="card"><div class="label">Stock value (sale rate)</div>
+      <div class="value">₹{{ stock_value|floatformat:0 }}</div></div>
+    <div class="card {% if receivables > 0 %}warn{% endif %}"><div class="label">Receivables</div>
+      <div class="value">₹{{ receivables|floatformat:0 }}</div></div>
+    <div class="card {% if backup_age_h == None or backup_age_h > 36 %}bad{% endif %}">
+      <div class="label">Last verified backup</div>
+      <div class="value">{% if backup_age_h != None %}{{ backup_age_h }} h ago{% else %}never{% endif %}</div></div>
+  </div>
+
+  <div class="actions">
+    <a class="btn" href="{% url 'dispatch-new' %}">+ Dispatch slip</a>
+    <a class="btn" href="{% url 'bill-new' %}">+ Bill</a>
+    <a class="btn secondary" href="{% url 'voucher-new' 'receipt' %}">+ Receipt</a>
+    <a class="btn secondary" href="{% url 'batch-list' %}">Production batches</a>
+    {% if pending_slips %}<a class="btn secondary" href="{% url 'report-pending-slips' %}">{{ pending_slips }} slip(s) awaiting bill</a>{% endif %}
+  </div>
+
+  {% if open_batches %}
+  <h2>Open production batches</h2>
+  <table class="grid"><thead><tr><th>#</th><th>Product</th><th>Station</th><th class="num">Units</th><th class="num">kg</th><th></th></tr></thead>
+  <tbody>
+  {% for b in open_batches %}
+  <tr><td>{{ b.pk }}</td><td>{{ b.product.name }}</td><td>{{ b.station }}</td>
+      <td class="num">{{ b.total_units }}</td><td class="num">{{ b.total_kg }}</td>
+      <td><a href="{% url 'batch-detail' b.pk %}">open</a></td></tr>
+  {% endfor %}
+  </tbody></table>
+  {% endif %}
+
+  <h2>Sales — last 12 months</h2>
+  <div class="panel" style="max-width:100%"><canvas id="salesChart" height="90"></canvas>
+    <div style="color:var(--muted);font-size:11.5px;margin-top:6px">Source: bills in Stockflow · monthly grand totals (₹)</div>
+  </div>
+
+  <h2>Top customers (12 months)</h2>
+  <table class="grid" style="max-width:640px"><thead><tr><th>Party</th><th class="num">Sales ₹</th></tr></thead><tbody>
+  {% for c in top_customers %}<tr><td>{{ c.party__name }}</td><td class="num">{{ c.total|floatformat:0 }}</td></tr>
+  {% empty %}<tr><td colspan="2">No bills yet.</td></tr>{% endfor %}
+  </tbody></table>
+</div>
+
+<aside class="dash-right" aria-label="Recent activity">
+  <h2>Recent stock activity</h2>
+  <table class="grid">
+    <thead><tr><th>Time</th><th>Product</th><th class="num">Units</th><th class="num">kg</th><th>Reason</th></tr></thead>
+    <tbody>
+    {% for r in recent %}
+    <tr><td>{{ r.created_at|date:"d/m H:i" }}</td><td>{{ r.product.code }}</td>
+        <td class="num">{{ r.delta_units|floatformat:0 }}</td><td class="num">{{ r.delta_kg }}</td>
+        <td>{{ r.get_reason_display }}</td></tr>
+    {% empty %}<tr><td colspan="5">Nothing yet.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</aside>
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'core/chart.umd.js' %}"></script>
+<script>
+const sales = JSON.parse('{{ sales_chart|escapejs }}');
+if (sales.labels.length) {
+  new Chart(document.getElementById("salesChart"), {
+    type: "bar",
+    data: { labels: sales.labels,
+      datasets: [{ label: "Sales ₹", data: sales.values, backgroundColor: "#0d9488" }] },
+    options: { plugins: { legend: { display: false } },
+      scales: { y: { title: { display: true, text: "₹" } } } }
+  });
+}
+</script>
+{% endblock %}

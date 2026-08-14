@@ -1,0 +1,589 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}{{ window_title }}{% endblock %}
+{% block head %}
+<style>
+.content{max-width:1100px}
+.intac-win{background:#e8e8e8;border:1px solid #9ca3af;border-radius:4px;box-shadow:0 2px 10px rgba(15,23,42,.08)}
+.intac-win-title{background:linear-gradient(180deg,#0d9488,#0f766e);color:#fff;padding:6px 12px;font-weight:700;font-size:13.5px}
+.intac-bar{display:flex;align-items:center;gap:4px;padding:8px 10px;background:#f3f4f6;border-bottom:1px solid #d1d5db;flex-wrap:wrap}
+.ibar{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:52px;padding:4px 6px;border:1px solid transparent;border-radius:4px;background:transparent;color:#111;font-size:11px;font-weight:600;text-decoration:none;cursor:pointer}
+.ibar:hover{background:#ccfbf1;border-color:#99f6e4;text-decoration:none;color:#0f766e}
+.ibar .ii{width:26px;height:26px;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:12px;margin-bottom:2px;background:#fff;border:1px solid #cbd5e1}
+.ibar.new .ii{background:#dbeafe;border-color:#93c5fd}
+.ibar.edit .ii{background:#fef3c7;border-color:#fcd34d}
+.ibar.del .ii{background:#fee2e2;border-color:#fca5a5;color:#b91c1c;font-weight:800}
+.ibar.save .ii{background:#dcfce7;border-color:#86efac}
+.ibar.print .ii{background:#e0e7ff;border-color:#a5b4fc}
+.ibar.exit .ii{background:#fecaca;border-color:#f87171}
+.ibar:disabled,.ibar.disabled{opacity:.45;pointer-events:none}
+.print-wrap{position:relative}
+.print-menu{display:none;position:absolute;top:100%;left:0;z-index:20;background:#fff;border:1px solid #cbd5e1;border-radius:4px;min-width:160px;box-shadow:0 8px 20px rgba(15,23,42,.12)}
+.print-wrap.open .print-menu{display:block}
+.print-menu a{display:block;padding:8px 12px;font-size:12.5px;color:#111;text-decoration:none}
+.print-menu a:hover{background:#f0fdfa;color:#0f766e}
+.rct-body{padding:10px 12px 14px;background:#f9fafb}
+.rct-head{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:center;margin-bottom:10px}
+.rct-head label{font-size:12.5px;color:#374151}
+.rct-head input[type=date],.rct-head select{padding:4px 6px;font-size:13px}
+.dep-radios{display:flex;gap:12px;align-items:center;font-size:13px}
+.dep-radios label{display:flex;align-items:center;gap:4px;min-width:0}
+.entry-row{display:grid;grid-template-columns:1.6fr 110px 120px 1.2fr;gap:8px;align-items:end;background:#fff;border:1px solid #d1d5db;border-radius:4px;padding:8px;margin-bottom:8px}
+.entry-row label{display:block;font-size:11px;color:#64748b;margin-bottom:2px}
+.entry-row input,.entry-row select,.entry-row textarea{width:100%;padding:4px 6px;font-size:13px}
+.cash-bal{font-size:12.5px;font-weight:700;color:#b91c1c;margin:4px 0 8px}
+.lines-grid,.bill-grid{width:100%;border-collapse:collapse;background:#fff;font-size:12.5px}
+.lines-grid th,.bill-grid th{background:#0d9488;color:#fff;padding:5px 8px;text-align:left;font-weight:600}
+.lines-grid td,.bill-grid td{border-bottom:1px solid #e5e7eb;padding:4px 8px}
+.lines-grid .num,.bill-grid .num{text-align:right;font-variant-numeric:tabular-nums}
+.lines-grid .row-del{color:#b91c1c;cursor:pointer;border:0;background:transparent;font-weight:700}
+.tot-row{display:flex;gap:16px;align-items:center;justify-content:flex-end;margin:8px 0;font-size:13px}
+.tot-row input{width:110px;padding:3px 6px;text-align:right;font-size:13px}
+.hint-bar{font-size:12px;color:#64748b;padding:8px 12px 10px;border-top:1px solid #d1d5db;background:#f3f4f6}
+.hidden-forms{display:none}
+.btn-mini{padding:4px 10px;font-size:12px;border:1px solid #99f6e4;background:#ccfbf1;border-radius:4px;cursor:pointer;font-weight:600;color:#0f766e}
+.btn-mini:hover{background:#99f6e4}
+.help-overlay{display:none;position:fixed;inset:0;z-index:90;background:rgba(15,23,42,.35);align-items:center;justify-content:center;padding:16px}
+.help-overlay.open{display:flex}
+.help-panel{background:#f9fafb;border:1px solid #9ca3af;border-radius:6px;box-shadow:0 16px 40px rgba(15,23,42,.25);max-width:860px;width:100%;max-height:90vh;overflow:auto}
+.help-title{display:flex;justify-content:space-between;align-items:center;background:linear-gradient(180deg,#0d9488,#0f766e);color:#fff;padding:8px 12px;font-weight:700;font-size:13.5px}
+.help-title button{border:1px solid rgba(255,255,255,.45);background:rgba(255,255,255,.15);color:#fff;border-radius:4px;padding:4px 10px;font-size:12px;cursor:pointer}
+.help-body{padding:12px 14px}
+.help-filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+.help-filters input,.help-filters select{padding:4px 6px;font-size:13px}
+.help-filters .grow{flex:1;min-width:140px}
+.help-table{width:100%;border-collapse:collapse;font-size:12.5px;background:#fff}
+.help-table th{background:#e5e7eb;padding:5px 8px;text-align:left}
+.help-table td{padding:5px 8px;border-bottom:1px solid #e5e7eb;cursor:pointer}
+.help-table tr:hover td,.help-table tr.sel td{background:#ccfbf1}
+.help-table .muted{color:#64748b;font-size:11.5px}
+.bank-add{display:inline-flex;gap:6px;align-items:center}
+.bill-grid input{width:100%;padding:2px 4px;font-size:12.5px;border:1px solid #d1d5db}
+.bill-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:10px 0 4px;flex-wrap:wrap}
+.bill-head b{font-size:12.5px;color:#0f766e}
+.bill-opt{font-size:11.5px;color:#64748b}
+.bill-empty{font-size:12.5px;color:#64748b;padding:8px;background:#f3f4f6;border:1px dashed #d1d5db;border-radius:4px;margin-top:6px}
+.bill-grid tr.sel{background:#ecfdf5}
+.bill-grid td.due-live{font-weight:600;color:#0f766e}
+@media (max-width:900px){.entry-row{grid-template-columns:1fr}}
+</style>
+{% endblock %}
+{% block content %}
+<div class="intac-win">
+  <div class="intac-win-title">{{ window_title }}{% if voucher %} — {{ voucher.voucher_no }}{% endif %}</div>
+
+  <form method="post" id="voucherEntryForm" {% if readonly %}onsubmit="return false"{% endif %}>
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    <div class="hidden-forms">
+      {{ form.party }}{{ form.amount }}{{ form.mode }}{{ form.against }}
+      {{ line_formset.management_form }}
+      {{ adjust_formset.management_form }}
+      <div id="lineForms"></div>
+      <div id="adjForms"></div>
+    </div>
+
+    <div class="intac-bar no-print">
+      <a class="ibar new" href="{% url 'voucher-new' vtype %}" title="F2 New"><span class="ii">📄</span>New</a>
+      {% if voucher %}
+      <a class="ibar edit" href="{% url 'voucher-edit' vtype voucher.pk %}?mode=edit" title="F3 Modify"><span class="ii">✎</span>Modify</a>
+      <a class="ibar del" href="{% url 'voucher-delete' vtype voucher.pk %}" title="F4 Delete"><span class="ii">✕</span>Delete</a>
+      {% else %}
+      <a class="ibar edit" href="{% url 'voucher-list' vtype %}" title="F3 Modify — date filter on list"><span class="ii">✎</span>Modify</a>
+      <span class="ibar del disabled"><span class="ii">✕</span>Delete</span>
+      {% endif %}
+      <button class="ibar save" type="submit" title="F5 Save"{% if readonly %} disabled{% endif %}><span class="ii">💾</span>Save</button>
+      <div class="print-wrap" id="printWrap">
+        {% if voucher %}
+        <button class="ibar print" type="button" id="btnPrint" title="Print"><span class="ii">🖨</span>Print</button>
+        <div class="print-menu">
+          <a href="{% url 'voucher-print' vtype voucher.pk %}?doc=voucher" target="_blank">Print Voucher (F6)</a>
+          <a href="{% url 'voucher-print' vtype voucher.pk %}?doc=receipt" target="_blank">{{ print_slip_label }}</a>
+        </div>
+        {% else %}
+        <span class="ibar print disabled"><span class="ii">🖨</span>Print</span>
+        {% endif %}
+      </div>
+      <a class="ibar exit" href="{% url 'voucher-list' vtype %}" title="Esc Exit"><span class="ii">🚪</span>Exit</a>
+    </div>
+
+    <div class="rct-body">
+      <div class="rct-head">
+        <div class="dep-radios">
+          <label><input type="radio" name="deposit" value="cash" {% if form.deposit.value == 'cash' or not form.deposit.value %}checked{% endif %} {% if readonly %}disabled{% endif %}> Cash</label>
+          <label><input type="radio" name="deposit" value="bank" {% if form.deposit.value == 'bank' %}checked{% endif %} {% if readonly %}disabled{% endif %}> Bank</label>
+        </div>
+        <div class="bank-add" id="bankBlock">
+          <label>Bank</label>
+          <select name="bank" id="id_bank" {% if readonly %}disabled{% endif %}>
+            <option value="">— select —</option>
+            {% for b in banks %}
+            <option value="{{ b.pk }}" {% if form.bank.value|stringformat:"s" == b.pk|stringformat:"s" %}selected{% endif %}>{{ b.display_label }} ({{ b.code }})</option>
+            {% endfor %}
+          </select>
+          {% if not readonly %}
+          <a class="btn-mini" id="btnAddBank" href="{% url 'bank-new' %}" target="_blank" title="Masters → Bank">+ bank</a>
+          {% endif %}
+        </div>
+        <div>
+          <label>Date</label>
+          {{ form.voucher_date }}
+        </div>
+      </div>
+
+      <div class="entry-row">
+        <div>
+          <label>Account</label>
+          <input type="text" id="accountDisplay" readonly placeholder="Click to pick account…" style="cursor:pointer;background:#fff" {% if readonly %}disabled{% endif %}>
+          <input type="hidden" id="accountKey">
+        </div>
+        <div>
+          <label>Cheque No</label>
+          {{ form.reference }}
+        </div>
+        <div>
+          <label>Amount</label>
+          <input type="number" step="0.01" min="0.01" id="entryAmount" {% if readonly %}disabled{% endif %}>
+        </div>
+        <div>
+          <label>Narration</label>
+          <input type="text" name="note" id="id_note" value="{{ form.note.value|default:'' }}" maxlength="200" {% if readonly %}disabled{% endif %}>
+        </div>
+      </div>
+      <div class="cash-bal" id="cashBal">Cash Balance: {{ cash_balance|floatformat:2 }}</div>
+
+      {% if not readonly %}
+      <div style="margin-bottom:8px">
+        <button type="button" class="btn-mini" id="btnAddLine">+ Add line</button>
+      </div>
+      {% endif %}
+
+      <table class="lines-grid" id="linesGrid">
+        <thead><tr><th>Account</th><th class="num">Amount</th><th>Narration</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+
+      <div class="tot-row">
+        <label>Adj. Amount <input type="text" id="adjAmount" readonly value="0.00"></label>
+        <label>Total <input type="text" id="totalAmount" readonly value="0.00"></label>
+      </div>
+
+      <div class="bill-head">
+        <b>Against bills</b>
+        <span class="bill-opt">Optional — leave Adjust at 0 = on account (still posts to ledger). Fill Adjust to settle specific bills; Due shrinks as you type.</span>
+      </div>
+      <table class="bill-grid" id="billGrid">
+        <thead>
+          <tr>
+            <th style="width:28px"></th>
+            <th>Bill No</th><th>Bill Date</th>
+            <th class="num">Bill Amt</th><th class="num">Due Amt</th>
+            <th class="num">Adjust</th><th>Through</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <div id="billEmpty" class="bill-empty" style="display:none">No open bills/purchases for this account — {{ vtype }} will be on account.</div>
+    </div>
+  </form>
+  <div class="hint-bar no-print">F2 New · F3 Modify · F4 Delete · F5 Save · F6 Print Voucher · F7 Print {{ vtype|title }} · Esc Exit · Cheque no optional · Bill Adjust optional (on account OK)</div>
+</div>
+
+<div class="help-overlay" id="helpOverlay">
+  <div class="help-panel">
+    <div class="help-title">
+      <span>HELP — Account (default / customer / supplier)</span>
+      <button type="button" id="helpClose">Back</button>
+    </div>
+    <div class="help-body">
+      <div class="help-filters">
+        <input class="grow" id="helpQ" placeholder="Search on Name / Code / Address / Mobile">
+        <input id="helpCode" placeholder="Code" style="width:100px">
+        <select id="helpType">
+          <option value="">All types</option>
+          <option value="default">Default</option>
+          <option value="customer">Customer</option>
+          <option value="supplier">Supplier</option>
+          <option value="both">Both</option>
+        </select>
+        <label style="font-size:12px"><input type="checkbox" id="helpOnCode"> Help on Code</label>
+        <button type="button" class="btn-mini" id="helpClear">Clear All</button>
+      </div>
+      <table class="help-table" id="helpTable">
+        <thead><tr><th>Name</th><th>Code</th><th>Type</th><th>Address</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const READONLY = {{ readonly|yesno:"true,false" }};
+  const CATALOG = {{ account_catalog_json|safe }};
+  const EXISTING_LINES = {{ existing_lines_json|safe }};
+  const EXISTING_ADJUSTS = {{ existing_adjusts_json|safe }};
+  const BILLS_URL = "{{ bills_url_template }}";
+  const BANK_NEW_URL = "{{ bank_new_url }}";
+  const VOUCHER_ID = {{ voucher.pk|default:"null" }};
+  const CSRF = document.querySelector("[name=csrfmiddlewaretoken]").value;
+
+  const lines = [];
+  const bills = [];
+
+  const linesBody = document.querySelector("#linesGrid tbody");
+  const billBody = document.querySelector("#billGrid tbody");
+  const lineForms = document.getElementById("lineForms");
+  const adjForms = document.getElementById("adjForms");
+  const totalEl = document.getElementById("totalAmount");
+  const adjEl = document.getElementById("adjAmount");
+  const accountDisplay = document.getElementById("accountDisplay");
+  const accountKey = document.getElementById("accountKey");
+  const entryAmount = document.getElementById("entryAmount");
+  const noteEl = document.getElementById("id_note");
+  const bankBlock = document.getElementById("bankBlock");
+
+  function money(n) {
+    return (Number(n) || 0).toFixed(2);
+  }
+
+  function syncDepositUI() {
+    const dep = document.querySelector("input[name=deposit]:checked");
+    const isBank = dep && dep.value === "bank";
+    bankBlock.style.opacity = isBank ? "1" : ".45";
+    document.getElementById("id_bank").disabled = READONLY || !isBank;
+    document.getElementById("cashBal").style.display = isBank ? "none" : "";
+  }
+
+  document.querySelectorAll("input[name=deposit]").forEach(r => r.addEventListener("change", syncDepositUI));
+  syncDepositUI();
+
+  function renderLines() {
+    linesBody.innerHTML = "";
+    let total = 0;
+    lines.forEach((ln, i) => {
+      total += Number(ln.amount) || 0;
+      const tr = document.createElement("tr");
+      tr.innerHTML = `<td>${escapeHtml(ln.name)}</td><td class="num">${money(ln.amount)}</td><td>${escapeHtml(ln.narration || "")}</td>
+        <td>${READONLY ? "" : `<button type="button" class="row-del" data-i="${i}">✕</button>`}</td>`;
+      linesBody.appendChild(tr);
+    });
+    totalEl.value = money(total);
+    document.getElementById("id_amount").value = money(total);
+    linesBody.querySelectorAll(".row-del").forEach(btn => {
+      btn.addEventListener("click", () => {
+        lines.splice(Number(btn.dataset.i), 1);
+        renderLines();
+        rebuildLineForms();
+      });
+    });
+    rebuildLineForms();
+    maybeLoadBills();
+  }
+
+  function renderBills() {
+    billBody.innerHTML = "";
+    let adjSum = 0;
+    bills.forEach((b, i) => {
+      const adj = Number(b.adjust_amt) || 0;
+      adjSum += adj;
+      const liveDue = Math.max(0, (Number(b.base_due) || 0) - adj);
+      const checked = adj > 0 ? "checked" : "";
+      const tr = document.createElement("tr");
+      if (adj > 0) tr.classList.add("sel");
+      tr.innerHTML = `<td><input type="checkbox" class="bill-chk" data-i="${i}" ${checked} ${READONLY ? "disabled" : ""}></td>
+        <td>${escapeHtml(b.bill_no)}</td>
+        <td>${escapeHtml(fmtDate(b.bill_date))}</td>
+        <td class="num">${money(b.bill_amt)}</td>
+        <td class="num due-live">${money(liveDue)}</td>
+        <td class="num"><input type="number" step="0.01" min="0" max="${money(b.base_due)}" data-i="${i}" class="adj-inp" value="${money(b.adjust_amt)}" ${READONLY ? "disabled" : ""}></td>
+        <td><input type="text" data-i="${i}" class="thru-inp" value="${escapeHtml(b.through || "")}" ${READONLY ? "disabled" : ""}></td>`;
+      billBody.appendChild(tr);
+    });
+    adjEl.value = money(adjSum);
+    const empty = document.getElementById("billEmpty");
+    if (empty) empty.style.display = bills.length ? "none" : (accountKey.value.startsWith("party:") ? "" : "none");
+
+    billBody.querySelectorAll(".bill-chk").forEach(chk => {
+      chk.addEventListener("change", () => {
+        const i = Number(chk.dataset.i);
+        if (chk.checked) {
+          const remain = remainingToAllocate();
+          const due = Number(bills[i].base_due) || 0;
+          bills[i].adjust_amt = money(Math.min(due, remain > 0 ? remain : due));
+        } else {
+          bills[i].adjust_amt = "0.00";
+        }
+        renderBills();
+      });
+    });
+    billBody.querySelectorAll(".adj-inp").forEach(inp => {
+      inp.addEventListener("input", () => {
+        const i = Number(inp.dataset.i);
+        let v = Number(inp.value) || 0;
+        const max = Number(bills[i].base_due) || 0;
+        if (v > max) v = max;
+        bills[i].adjust_amt = money(v);
+        // live due without full re-render of focus
+        const tr = inp.closest("tr");
+        tr.querySelector(".due-live").textContent = money(Math.max(0, max - v));
+        tr.querySelector(".bill-chk").checked = v > 0;
+        tr.classList.toggle("sel", v > 0);
+        let sum = 0;
+        bills.forEach((b, idx) => { sum += idx === i ? v : (Number(b.adjust_amt) || 0); });
+        adjEl.value = money(sum);
+        rebuildAdjForms();
+      });
+      inp.addEventListener("change", () => {
+        bills[Number(inp.dataset.i)].adjust_amt = money(inp.value);
+        renderBills();
+      });
+    });
+    billBody.querySelectorAll(".thru-inp").forEach(inp => {
+      inp.addEventListener("change", () => {
+        bills[Number(inp.dataset.i)].through = inp.value;
+        rebuildAdjForms();
+      });
+    });
+    rebuildAdjForms();
+  }
+
+  function fmtDate(iso) {
+    if (!iso) return "";
+    const p = String(iso).slice(0, 10).split("-");
+    if (p.length !== 3) return iso;
+    return `${p[2]}/${p[1]}/${p[0]}`;
+  }
+
+  function remainingToAllocate() {
+    const total = Number(totalEl.value) || Number(entryAmount.value) || 0;
+    const used = bills.reduce((s, b) => s + (Number(b.adjust_amt) || 0), 0);
+    return Math.max(0, total - used);
+  }
+
+  function rebuildLineForms() {
+    const totalInput = document.getElementById("id_lines-TOTAL_FORMS");
+    const initialInput = document.getElementById("id_lines-INITIAL_FORMS");
+    lineForms.innerHTML = "";
+    lines.forEach((ln, i) => {
+      lineForms.insertAdjacentHTML("beforeend", `
+        <input type="hidden" name="lines-${i}-account_key" value="${escapeAttr(ln.key)}">
+        <input type="hidden" name="lines-${i}-amount" value="${escapeAttr(ln.amount)}">
+        <input type="hidden" name="lines-${i}-narration" value="${escapeAttr(ln.narration || "")}">
+        <input type="hidden" name="lines-${i}-sort_order" value="${i}">
+        <input type="hidden" name="lines-${i}-DELETE" value="">
+      `);
+    });
+    totalInput.value = String(lines.length);
+    if (initialInput) initialInput.value = "0";
+  }
+
+  function rebuildAdjForms() {
+    const totalInput = document.getElementById("id_adjusts-TOTAL_FORMS");
+    const initialInput = document.getElementById("id_adjusts-INITIAL_FORMS");
+    adjForms.innerHTML = "";
+    let n = 0;
+    bills.forEach((b) => {
+      if (!(Number(b.adjust_amt) > 0)) return;
+      adjForms.insertAdjacentHTML("beforeend", `
+        <input type="hidden" name="adjusts-${n}-bill" value="${escapeAttr(b.bill_id || "")}">
+        <input type="hidden" name="adjusts-${n}-purchase" value="${escapeAttr(b.purchase_id || "")}">
+        <input type="hidden" name="adjusts-${n}-bill_no" value="${escapeAttr(b.bill_no)}">
+        <input type="hidden" name="adjusts-${n}-bill_date" value="${escapeAttr(b.bill_date || "")}">
+        <input type="hidden" name="adjusts-${n}-bill_amt" value="${escapeAttr(b.bill_amt)}">
+        <input type="hidden" name="adjusts-${n}-due_amt" value="${escapeAttr(b.base_due)}">
+        <input type="hidden" name="adjusts-${n}-adjust_amt" value="${escapeAttr(b.adjust_amt)}">
+        <input type="hidden" name="adjusts-${n}-through" value="${escapeAttr(b.through || "")}">
+        <input type="hidden" name="adjusts-${n}-DELETE" value="">
+      `);
+      n += 1;
+    });
+    totalInput.value = String(n);
+    if (initialInput) initialInput.value = "0";
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  }
+  function escapeAttr(s) {
+    return escapeHtml(s);
+  }
+
+  function addLineFromEntry() {
+    const key = accountKey.value;
+    const name = accountDisplay.value;
+    const amount = entryAmount.value;
+    if (!key || !amount) {
+      alert("Pick account and enter amount.");
+      return;
+    }
+    lines.push({
+      key, name, amount, narration: noteEl.value || "",
+    });
+    entryAmount.value = "";
+    renderLines();
+  }
+
+  document.getElementById("btnAddLine")?.addEventListener("click", addLineFromEntry);
+
+  async function loadBillsForParty(partyId) {
+    document.getElementById("id_party").value = partyId || "";
+    if (!partyId) {
+      bills.length = 0;
+      renderBills();
+      return;
+    }
+    let url = BILLS_URL.replace("{id}", partyId);
+    if (VOUCHER_ID) url += `?voucher=${VOUCHER_ID}`;
+    try {
+      const res = await fetch(url, {headers: {"Accept": "application/json"}});
+      const data = await res.json();
+      const prev = Object.fromEntries(bills.map(b => [b.bill_no, b]));
+      bills.length = 0;
+      (data.bills || []).forEach(row => {
+        const old = prev[row.bill_no] || EXISTING_ADJUSTS.find(a => a.bill_no === row.bill_no);
+        bills.push({
+          kind: row.kind || "bill",
+          bill_id: row.bill_id || "",
+          purchase_id: row.purchase_id || "",
+          bill_no: row.bill_no,
+          bill_date: row.bill_date,
+          bill_amt: row.bill_amt,
+          base_due: row.due_amt,
+          due_amt: row.due_amt,
+          adjust_amt: old ? old.adjust_amt : "0.00",
+          through: old ? (old.through || "") : "",
+        });
+      });
+      renderBills();
+    } catch (e) {
+      console.warn(e);
+    }
+  }
+
+  async function maybeLoadBills() {
+    const partyLine = [...lines].reverse().find(l => l.key.startsWith("party:"));
+    const key = accountKey.value;
+    if (partyLine) {
+      await loadBillsForParty(partyLine.key.split(":")[1]);
+      return;
+    }
+    if (key && key.startsWith("party:")) {
+      await loadBillsForParty(key.split(":")[1]);
+      return;
+    }
+    if (!EXISTING_ADJUSTS.length) {
+      bills.length = 0;
+      renderBills();
+    }
+    document.getElementById("id_party").value = "";
+  }
+
+  /* HELP overlay */
+  const overlay = document.getElementById("helpOverlay");
+  const helpBody = document.querySelector("#helpTable tbody");
+
+  function openHelp() {
+    if (READONLY) return;
+    overlay.classList.add("open");
+    document.getElementById("helpQ").focus();
+    renderHelp();
+  }
+  function closeHelp() { overlay.classList.remove("open"); }
+
+  function renderHelp() {
+    const q = (document.getElementById("helpQ").value || "").toLowerCase();
+    const code = (document.getElementById("helpCode").value || "").toLowerCase();
+    const typ = document.getElementById("helpType").value;
+    const onCode = document.getElementById("helpOnCode").checked;
+    helpBody.innerHTML = "";
+    CATALOG.filter(row => {
+      if (typ && row.type !== typ) return false;
+      if (code && !(row.code || "").toLowerCase().includes(code)) return false;
+      if (!q) return true;
+      const blob = onCode
+        ? (row.code || "")
+        : `${row.name} ${row.code} ${row.address || ""} ${row.mobile || ""}`;
+      return blob.toLowerCase().includes(q);
+    }).forEach(row => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `<td>${escapeHtml(row.name)}</td><td>${escapeHtml(row.code || "")}</td>
+        <td class="muted">${escapeHtml(row.type)}</td><td class="muted">${escapeHtml(row.address || "")}</td>`;
+      tr.addEventListener("click", () => {
+        accountKey.value = row.key;
+        accountDisplay.value = row.name;
+        closeHelp();
+        if (row.key.startsWith("party:")) {
+          loadBillsForParty(row.key.split(":")[1]);
+        } else {
+          bills.length = 0;
+          renderBills();
+          document.getElementById("id_party").value = "";
+        }
+      });
+      helpBody.appendChild(tr);
+    });
+  }
+
+  accountDisplay.addEventListener("click", openHelp);
+  document.getElementById("helpClose").addEventListener("click", closeHelp);
+  ["helpQ","helpCode","helpType","helpOnCode"].forEach(id => {
+    document.getElementById(id).addEventListener("input", renderHelp);
+    document.getElementById(id).addEventListener("change", renderHelp);
+  });
+  document.getElementById("helpClear").addEventListener("click", () => {
+    document.getElementById("helpQ").value = "";
+    document.getElementById("helpCode").value = "";
+    document.getElementById("helpType").value = "";
+    document.getElementById("helpOnCode").checked = false;
+    renderHelp();
+  });
+
+  document.getElementById("btnAddBank")?.addEventListener("click", () => {
+    /* opens Masters Bank in new tab — refresh page after save to see new A/c */
+  });
+
+  const printWrap = document.getElementById("printWrap");
+  document.getElementById("btnPrint")?.addEventListener("click", () => printWrap.classList.toggle("open"));
+
+  document.getElementById("voucherEntryForm").addEventListener("submit", (e) => {
+    if (READONLY) { e.preventDefault(); return; }
+    if (!lines.length) {
+      // auto-add current entry row if filled
+      if (accountKey.value && entryAmount.value) addLineFromEntry();
+    }
+    if (!lines.length) {
+      e.preventDefault();
+      alert("Add at least one Account / Amount line.");
+      return;
+    }
+    rebuildLineForms();
+    rebuildAdjForms();
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "F2") { e.preventDefault(); location.href = "{% url 'voucher-new' vtype %}"; }
+    if (e.key === "F3") { e.preventDefault(); location.href = "{% url 'voucher-list' vtype %}"; }
+    if (e.key === "F5" && !READONLY) { e.preventDefault(); document.getElementById("voucherEntryForm").requestSubmit(); }
+    if (e.key === "Escape") { e.preventDefault(); location.href = "{% url 'voucher-list' vtype %}"; }
+    {% if voucher %}
+    if (e.key === "F6") { e.preventDefault(); window.open("{% url 'voucher-print' vtype voucher.pk %}?doc=voucher", "_blank"); }
+    if (e.key === "F7") { e.preventDefault(); window.open("{% url 'voucher-print' vtype voucher.pk %}?doc=receipt", "_blank"); }
+    {% endif %}
+  });
+
+  /* seed */
+  EXISTING_LINES.forEach(l => lines.push(l));
+  EXISTING_ADJUSTS.forEach(a => bills.push({
+    ...a,
+    bill_id: a.bill_id || "",
+    purchase_id: a.purchase_id || "",
+    base_due: a.due_amt,
+  }));
+  renderLines();
+  if (EXISTING_ADJUSTS.length) renderBills();
+  // If editing / account already party in first line, bills reload via renderLines → maybeLoadBills
+})();
+</script>
+{% endblock %}

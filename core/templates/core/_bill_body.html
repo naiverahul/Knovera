@@ -1,0 +1,82 @@
+{% comment %}
+Fixed body of a sales bill. Rendered once into a hidden host; billsheet.js
+clones it onto as many A4 sheets as the items need.
+{% endcomment %}
+<div data-part="meta">
+  <div class="binfo">
+    <div>
+      <div class="lbl">Details of Receiver (Bill To)</div>
+      <div class="party-name">{{ bill.party.name }}</div>
+      <div>{{ bill.party.address|linebreaksbr }}</div>
+      {% if bill.party.city %}<div>{{ bill.party.city }}{% if bill.party.state %} {{ bill.party.state }}{% endif %}</div>{% endif %}
+      <div>GSTIN No : {{ bill.party.gstin }}</div>
+      <div class="lbl" style="margin-top:5px">Details of Consignee (Shipped To)</div>
+      {% if bill.consignee_name %}<div>{{ bill.consignee_name }}</div>{% endif %}
+      {% if bill.consignee_address %}<div>{{ bill.consignee_address|linebreaksbr }}</div>{% endif %}
+      <div>GSTIN Number : {{ bill.consignee_gstin }}</div>
+    </div>
+    <div class="rowset">
+      <span>Invoice No.</span><span>:</span><b>{{ bill.bill_no }}</b>
+      <span>Weight</span><span>:</span><span>{{ bill.weight }}</span>
+      <span>No.of Bag.</span><span>:</span><span>{{ bill.bags }}</span>
+      <span>G/R No.</span><span>:</span><span>{{ bill.gr_no }}</span>
+      <span>Transporter</span><span>:</span><span>{{ bill.transporter }}</span>
+      <span>Banker</span><span>:</span><span>{{ bill.banker }}</span>
+      <span>CD %</span><span>:</span><span>{% if bill.cd_percent %}{{ bill.cd_percent|floatformat:2 }}{% endif %}</span>
+    </div>
+    <div>
+      <div>Date : <b>{{ bill.bill_date|date:"d/m/Y" }}</b></div>
+      <div class="uidline">Ref id {{ bill.bill_uid }}</div>
+    </div>
+  </div>
+</div>
+
+<table data-part="table" class="blines">
+  <thead>
+    <tr>
+      <th class="sn">SN</th><th>Particulars</th>
+      <th class="num colq">Qty</th><th class="colu"></th>
+      <th class="num colr">Rate</th><th class="num cold">Dis%</th>
+      <th class="num coln">Nt.Rate</th><th class="num cola">Amount</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for l in bill.lines.all %}
+    <tr class="item">
+      <td class="sn">{{ forloop.counter }}</td>
+      <td>{{ l.description }}
+        {% for c in l.component_rows %}
+        <div class="comp">
+          <span class="f">{{ c.factor|floatformat:"-3" }}</span><span class="op">*</span>
+          <span class="r">{{ c.rate|floatformat:"-2" }}</span><span class="eq">=</span>
+          <span class="a">{{ c.amount|floatformat:2 }}</span>
+        </div>
+        {% endfor %}
+      </td>
+      <td class="num colq">{{ l.units|floatformat:"-3" }}</td>
+      <td class="colu">{{ l.unit_label }}</td>
+      <td class="num colr">{{ l.rate|floatformat:2 }}</td>
+      <td class="num cold">{{ l.discount_percent|floatformat:1 }}</td>
+      <td class="num coln">{{ l.net_rate|floatformat:2 }}</td>
+      <td class="num cola">{{ l.amount|floatformat:2 }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<div data-part="totals" class="btotals">
+  <div class="totrow"><span class="lab">Taxable Amount :</span><span class="val">{{ bill.taxable|floatformat:2 }}</span></div>
+  <div class="totrow"><span class="lab">GST Amount :</span><span class="val">{{ bill.tax_amount|floatformat:2 }}</span></div>
+  {% for c in bill.charges.all %}
+  <div class="totrow">
+    <span class="lab">{% if c.add_less == 'less' %}Less{% else %}Add{% endif %}
+      <span style="font-weight:400;font-size:9.5px">{{ c.charge_account.name|upper }}</span></span>
+    <span class="val">{{ c.amount|floatformat:2 }}</span>
+  </div>
+  {% endfor %}
+  {% if bill.round_off %}
+  <div class="totrow"><span class="lab">Round Off</span><span class="val">{{ bill.round_off|floatformat:2 }}</span></div>
+  {% endif %}
+  <div class="totrow grand"><span class="lab">Total Invoice Value</span><span class="val">{{ bill.grand_total|floatformat:2 }}</span></div>
+  <div class="words">Amount In Words : {{ bill.amount_in_words }}</div>
+</div>

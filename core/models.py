@@ -1,0 +1,2325 @@
+"""Orflax Stockflow core models.
+
+Stock truth lives in StockLedger (append-only). Everything else references it.
+Entry: weigh lines add finished stock and auto-consume raw materials per BOM.
+Dispatch: gate QR scan removes finished stock. Bills are separate documents.
+"""
+
+from datetime import timedelta
+from decimal import ROUND_DOWN, Decimal
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
+from django.db import models, transaction
+from django.utils import timezone
+
+# Indian vehicle registrations: standard (MH12AB1234, DL1CAA1111) and
+# Bharat series (22BH1234AB). Spaces/hyphens are stripped before validation.
+VEHICLE_NUMBER_REGEX = r"^([A-Z]{2}\d{1,2}[A-Z]{1,3}\d{4}|\d{2}BH\d{4}[A-Z]{1,2})$"
+
+vehicle_number_validator = RegexValidator(
+    regex=VEHICLE_NUMBER_REGEX,
+    message="Vehicle number must be a valid Indian registration, e.g. MH12AB1234 or 22BH1234AB.",
+)
+
+
+def normalize_vehicle_number(raw: str) -> str:
+    return (raw or "").upper().replace(" ", "").replace("-", "")
+
+
+_ONES = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten",
+         "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen",
+         "Eighteen", "Nineteen"]
+_TENS = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"]
+
+
+def _two(n: int) -> str:
+    return _ONES[n] if n < 20 else (_TENS[n // 10] + (" " + _ONES[n % 10] if n % 10 else ""))
+
+
+def _num_words(n: int) -> str:
+    """Indian numbering: crore / lakh / thousand / hundred."""
+    if n == 0:
+        return "Zero"
+    parts = []
+    for div, label in ((10**7, "Crore"), (10**5, "Lakh"), (1000, "Thousand"), (100, "Hundred")):
+        q, n = divmod(n, div)
+        if q:
+            parts.append(f"{_num_words(q) if q >= 100 else _two(q)} {label}")
+    if n:
+        parts.append(_two(n))
+    return " ".join(parts)
+
+
+def rupees_in_words(amount) -> str:
+    from decimal import Decimal as D
+
+    amount = D(amount).quantize(D("0.01"))
+    rupees = int(amount)
+    paise = int((amount - rupees) * 100)
+    words = f"Rupees {_num_words(rupees)}"
+    if paise:
+        words += f" and {_two(paise)} Paise"
+    return words + " Only"
+
+
+def financial_year_label(day=None, start_month: int = 4) -> str:
+    """Indian FY label used on sales bills: 14/07/2026 → ``26-27`` (April start)."""
+    day = day or timezone.localdate()
+    start_year = day.year if day.month >= start_month else day.year - 1
+    return f"{start_year % 100:02d}-{(start_year + 1) % 100:02d}"
+
+
+class EntryMode(models.TextChoices):
+    MACHINE = "machine", "Machine (scale PRINT)"
+    MANUAL = "manual", "Manual entry"
+
+
+class Unit(models.Model):
+    """Unit of measure for products / BOM / stock. Standards seeded; users can add more.
+
+    ``code`` is what the office types and what prints. ``uqc`` is the government
+    Unit Quantity Code sent to the e-invoice portal — the IRP accepts nothing
+    outside its own list, so KG goes out as KGS and ROLL as ROL.
+    """
+
+    # Government UQC list (NIC e-invoice / GSTR schema).
+    UQC_CHOICES = [
+        ("BAG", "BAGS"), ("BAL", "BALE"), ("BDL", "BUNDLES"), ("BKL", "BUCKLES"),
+        ("BOU", "BILLIONS OF UNITS"), ("BOX", "BOX"), ("BTL", "BOTTLES"), ("BUN", "BUNCHES"),
+        ("CAN", "CANS"), ("CBM", "CUBIC METERS"), ("CCM", "CUBIC CENTIMETERS"),
+        ("CMS", "CENTIMETERS"), ("CTN", "CARTONS"), ("DOZ", "DOZENS"), ("DRM", "DRUMS"),
+        ("GGK", "GREAT GROSS"), ("GMS", "GRAMMES"), ("GRS", "GROSS"), ("GYD", "GROSS YARDS"),
+        ("KGS", "KILOGRAMS"), ("KLR", "KILOLITRE"), ("KME", "KILOMETRE"), ("MLT", "MILLILITRE"),
+        ("MTR", "METERS"), ("MTS", "METRIC TON"), ("NOS", "NUMBERS"), ("PAC", "PACKS"),
+        ("PCS", "PIECES"), ("PRS", "PAIRS"), ("QTL", "QUINTAL"), ("ROL", "ROLLS"),
+        ("SET", "SETS"), ("SQF", "SQUARE FEET"), ("SQM", "SQUARE METERS"), ("SQY", "SQUARE YARDS"),
+        ("TBS", "TABLETS"), ("TGM", "TEN GROSS"), ("THD", "THOUSANDS"), ("TON", "TONNES"),
+        ("TUB", "TUBES"), ("UGS", "US GALLONS"), ("UNT", "UNITS"), ("YDS", "YARDS"),
+        ("OTH", "OTHERS"),
+    ]
+
+    # code, name, is_weight, uqc
+    STANDARD = [
+        ("NOS", "Numbers", False, "NOS"),
+        ("PCS", "Pieces", False, "PCS"),
+        ("KG", "Kilogram", True, "KGS"),
+        ("G", "Gram", True, "GMS"),
+        ("MTR", "Meter", False, "MTR"),
+        ("CM", "Centimeter", False, "CMS"),
+        ("LTR", "Litre", False, "OTH"),
+        ("ML", "Millilitre", False, "MLT"),
+        ("BOX", "Box", False, "BOX"),
+        ("SET", "Set", False, "SET"),
+        ("ROLL", "Roll", False, "ROL"),
+        ("BAG", "Bag", False, "BAG"),
+        ("PAIR", "Pair", False, "PRS"),
+        ("DOZ", "Dozen", False, "DOZ"),
+    ]
+
+    code = models.CharField(max_length=16, unique=True)
+    name = models.CharField(max_length=40)
+    uqc = models.CharField(
+        max_length=3, blank=True, choices=UQC_CHOICES, verbose_name="UQC (e-invoice)",
+        help_text="Government unit code sent to the e-invoice portal. Required to raise an IRN.",
+    )
+    is_weight = models.BooleanField(
+        default=False,
+        help_text="If true, stock movements use kg column; else units column.",
+    )
+    is_standard = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["code"]
+
+    def __str__(self):
+        return f"{self.code} — {self.name}"
+
+    def save(self, *args, **kwargs):
+        self.code = (self.code or "").strip().upper()
+        self.name = (self.name or self.code).strip()
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def ensure_standards(cls):
+        for code, name, is_weight, uqc in cls.STANDARD:
+            cls.objects.update_or_create(
+                code=code,
+                defaults={
+                    "name": name, "is_weight": is_weight, "uqc": uqc,
+                    "is_standard": True, "is_active": True,
+                },
+            )
+
+    @classmethod
+    def get_nos(cls) -> "Unit":
+        cls.ensure_standards()
+        return cls.objects.get(code="NOS")
+
+
+class Product(models.Model):
+    """SKU master. Standard (catalog) or customised (linked to one customer/supplier).
+
+    Any product can be produced and/or purchased/consumed as raw — no finished/raw split.
+    Unique business key is ``code``: SPRO######## or CPRO######## (immutable, up to 1 crore each).
+    """
+
+    class ProductType(models.TextChoices):
+        STANDARD = "standard", "Standard"
+        CUSTOMISED = "customised", "Customised"
+
+    CODE_DIGITS = 8  # SPRO/CPRO + 8 digits → up to 1 crore each
+    CODE_PREFIX = {
+        ProductType.STANDARD: "SPRO",
+        ProductType.CUSTOMISED: "CPRO",
+    }
+
+    name = models.CharField(max_length=120)
+    code = models.CharField(
+        max_length=16, unique=True,
+        help_text="Unique immutable code. Auto SPRO00000001 / CPRO00000001 — never changed after create.",
+    )
+    product_type = models.CharField(
+        max_length=12, choices=ProductType.choices, default=ProductType.STANDARD,
+    )
+    party = models.ForeignKey(
+        "Party", null=True, blank=True, on_delete=models.PROTECT,
+        related_name="custom_products",
+        help_text="Required for customised products — link to customer or supplier.",
+    )
+    unit_weight_kg = models.DecimalField(
+        max_digits=10, decimal_places=3, null=True, blank=True,
+        help_text="Optional nominal weight of one unit (kg).",
+    )
+    unit = models.ForeignKey(
+        Unit, on_delete=models.PROTECT, related_name="products",
+        null=True, blank=True,
+        help_text="Unit of measure — used in billing, dispatch, production, BOM.",
+    )
+    sale_rate = models.DecimalField(
+        max_digits=12, decimal_places=2, default=Decimal("0"),
+        help_text="Legacy field; rates are entered at billing / dispatch, not on the product master.",
+    )
+    hsn_code = models.CharField(max_length=10, blank=True)
+    gst_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0"))
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["product_type", "name"]
+
+    def __str__(self):
+        return f"{self.name} ({self.code})" if self.code else self.name
+
+    @classmethod
+    def code_prefix(cls, product_type: str) -> str:
+        return cls.CODE_PREFIX.get(product_type, cls.CODE_PREFIX[cls.ProductType.STANDARD])
+
+    @classmethod
+    def next_code(cls, product_type: str = "standard") -> str:
+        """Next unique code: SPRO00000001 / CPRO00000001. Always incremental per type."""
+        prefix = cls.code_prefix(product_type)
+        digits = cls.CODE_DIGITS
+        max_seq = 0
+        for code in cls.objects.filter(code__istartswith=prefix).values_list("code", flat=True):
+            code = (code or "").strip().upper()
+            suffix = code[len(prefix):] if code.startswith(prefix) else ""
+            if suffix.isdigit():
+                max_seq = max(max_seq, int(suffix))
+        seq = max_seq + 1
+        if seq > 10**digits:
+            raise ValidationError(
+                f"Product code sequence exceeded {10**digits:,} (1 crore) for {prefix}. Contact support."
+            )
+        while True:
+            candidate = f"{prefix}{seq:0{digits}d}"
+            if not cls.objects.filter(code__iexact=candidate).exists():
+                return candidate
+            seq += 1
+            if seq > 10**digits:
+                raise ValidationError(
+                    f"Product code sequence exceeded {10**digits:,} (1 crore) for {prefix}. Contact support."
+                )
+
+    def ensure_code(self):
+        """Assign code only once. Never change an existing code (or product_type)."""
+        if self.pk:
+            row = (
+                type(self).objects.filter(pk=self.pk)
+                .values_list("code", "product_type").first()
+            )
+            if row and row[0]:
+                self.code = row[0]
+                self.product_type = row[1]
+                return
+        self.code = self.next_code(self.product_type or self.ProductType.STANDARD)
+
+    def clean(self):
+        if self.product_type == self.ProductType.CUSTOMISED:
+            if not self.party_id:
+                raise ValidationError({"party": "Customised products must be linked to a customer or supplier."})
+        else:
+            self.party = None
+
+    def save(self, *args, **kwargs):
+        if self.product_type != self.ProductType.CUSTOMISED:
+            self.party = None
+        if not self.unit_id:
+            self.unit = Unit.get_nos()
+        self.ensure_code()
+        super().save(*args, **kwargs)
+
+    @property
+    def is_customised(self) -> bool:
+        return self.product_type == self.ProductType.CUSTOMISED
+
+    @property
+    def stock_units(self) -> Decimal:
+        agg = self.ledger_rows.aggregate(u=models.Sum("delta_units"))
+        return agg["u"] or Decimal("0")
+
+    @property
+    def stock_kg(self) -> Decimal:
+        agg = self.ledger_rows.aggregate(w=models.Sum("delta_kg"))
+        return agg["w"] or Decimal("0")
+
+    def delete_blockers(self) -> list[str]:
+        """Cannot delete if stock ledger is not clear, or used as raw material elsewhere."""
+        blockers = []
+        units = self.stock_units
+        kg = self.stock_kg
+        if units != 0 or kg != 0:
+            blockers.append(
+                f"Stock ledger not clear: {units} units / {kg} kg (must both be 0)."
+            )
+        used_in = list(
+            self.used_in_boms.select_related("finished_product")
+            .values_list("finished_product__code", "finished_product__name")
+        )
+        if used_in:
+            names = ", ".join(f"{c} ({n})" for c, n in used_in[:8])
+            more = f" (+{len(used_in) - 8} more)" if len(used_in) > 8 else ""
+            blockers.append(f"Used as raw material in: {names}{more}.")
+        return blockers
+
+    def can_delete(self) -> bool:
+        return not self.delete_blockers()
+
+
+class BomLine(models.Model):
+    """Composition: raw material consumed per ONE unit of the finished product.
+
+    ``qty_per_unit`` is in the raw material's own unit (KG, NOS, MTR, …).
+    Production entry (and optionally other flows) auto-deducts this × finished units.
+    """
+
+    finished_product = models.ForeignKey(
+        Product, on_delete=models.CASCADE, related_name="bom_lines",
+    )
+    raw_material = models.ForeignKey(
+        Product, on_delete=models.PROTECT, related_name="used_in_boms",
+    )
+    qty_per_unit = models.DecimalField(
+        max_digits=12, decimal_places=4, validators=[MinValueValidator(Decimal("0.0001"))],
+        help_text="Qty of raw material (in raw's unit) consumed to make one finished unit.",
+    )
+
+    class Meta:
+        unique_together = [("finished_product", "raw_material")]
+
+    def clean(self):
+        if (
+            self.finished_product_id
+            and self.raw_material_id
+            and self.finished_product_id == self.raw_material_id
+        ):
+            raise ValidationError({"raw_material": "A product cannot be its own raw material."})
+
+    def __str__(self):
+        u = self.raw_material.unit.code if self.raw_material_id and self.raw_material.unit_id else "?"
+        return f"{self.finished_product.code}: {self.qty_per_unit} {u} {self.raw_material.code}/unit"
+
+    def consume_deltas(self, finished_units) -> tuple[Decimal, Decimal]:
+        """Return (delta_units, delta_kg) to apply to raw stock for this many finished units."""
+        qty = self.qty_per_unit * Decimal(finished_units)
+        unit = self.raw_material.unit
+        if unit and unit.is_weight:
+            return Decimal("0"), -qty
+        return -qty, Decimal("0")
+
+
+class CompanyProfile(models.Model):
+    """Singleton: our own identity printed on invoices and slips."""
+
+    name = models.CharField(max_length=160, default="ORFLAX (INDIA) PVT. LTD.")
+    legal_name = models.CharField(
+        max_length=160, blank=True,
+        help_text="Name as registered on the GSTIN. Sent to the e-invoice portal; falls back to the name above.",
+    )
+    gstin = models.CharField(max_length=15, blank=True)
+    address = models.TextField(blank=True, help_text="Free text — printed on invoices and slips.")
+    # Discrete address, required by the e-invoice schema (free text above is not accepted).
+    address_line1 = models.CharField(max_length=100, blank=True, verbose_name="Address line 1")
+    address_line2 = models.CharField(max_length=100, blank=True, verbose_name="Address line 2")
+    city = models.CharField(max_length=60, blank=True, verbose_name="City / location")
+    pin = models.CharField(max_length=6, blank=True, verbose_name="PIN code")
+    phone = models.CharField(max_length=40, blank=True)
+    email = models.EmailField(blank=True)
+    state_code = models.CharField(
+        max_length=2, default="27",
+        help_text="Two-digit GST state code; decides CGST+SGST vs IGST on bills.",
+    )
+    bank_details = models.TextField(blank=True, help_text="Printed on invoices.")
+
+    # Sales bill numbering: financial-year series like 26-27/008636
+    fy_start_month = models.PositiveSmallIntegerField(
+        default=4, validators=[MinValueValidator(1), MaxValueValidator(12)],
+        verbose_name="FY starts in month",
+        help_text="4 = April (Indian financial year).",
+    )
+    bill_number_digits = models.PositiveSmallIntegerField(
+        default=6, validators=[MinValueValidator(1), MaxValueValidator(10)],
+        verbose_name="Bill serial digits",
+        help_text="26-27/XXXXXX → 6 digits.",
+    )
+    bill_number_start = models.PositiveIntegerField(
+        default=1,
+        verbose_name="First serial of a new FY",
+        help_text="Set to continue an existing INTAC series, e.g. 8636.",
+    )
+
+    class Meta:
+        verbose_name_plural = "company profile"
+
+    def __str__(self):
+        return self.name
+
+    @classmethod
+    def get(cls) -> "CompanyProfile":
+        obj = cls.objects.first()
+        return obj if obj else cls.objects.create()
+
+
+class Party(models.Model):
+    """Customer or supplier ledger account — INTAC-style master fields."""
+
+    class Type(models.TextChoices):
+        CUSTOMER = "customer", "Customer"
+        SUPPLIER = "supplier", "Supplier"
+        BOTH = "both", "Customer & supplier"
+
+    class OpeningSide(models.TextChoices):
+        DR = "Dr", "Dr"
+        CR = "Cr", "Cr"
+
+    name = models.CharField(max_length=160)
+    code = models.CharField(
+        max_length=32, unique=True,
+        help_text="Unique immutable code. Auto CUST000001 / SUP000001 — never changed after create.",
+    )
+    party_type = models.CharField(max_length=10, choices=Type.choices, default=Type.CUSTOMER)
+
+    address_line1 = models.CharField(max_length=120, blank=True)
+    address_line2 = models.CharField(max_length=120, blank=True)
+    address_line3 = models.CharField(max_length=120, blank=True)
+    address = models.TextField(blank=True, help_text="Joined address lines; kept for prints/ledgers.")
+    phone = models.CharField(max_length=30, blank=True)
+    fax = models.CharField(max_length=30, blank=True)
+    mobile = models.CharField(max_length=30, blank=True)
+    email = models.EmailField(blank=True)
+    telex = models.CharField(max_length=40, blank=True)
+
+    city = models.CharField(max_length=80, blank=True)
+    state = models.CharField(max_length=80, blank=True)
+    pin = models.CharField(max_length=10, blank=True)
+
+    opening_amount = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
+    opening_side = models.CharField(max_length=2, choices=OpeningSide.choices, default=OpeningSide.DR, blank=True)
+    opening_balance = models.DecimalField(
+        max_digits=14, decimal_places=2, default=Decimal("0"),
+        help_text="Signed: positive = party owes us (Dr). Negative = we owe (Cr).",
+    )
+    credit_days = models.PositiveSmallIntegerField(default=0)
+    interest_percent = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal("0"))
+    credit_limit = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
+
+    aadhar = models.CharField(max_length=20, blank=True)
+    cst_no = models.CharField(max_length=40, blank=True)
+    pan_no = models.CharField(max_length=20, blank=True)
+    tin_no = models.CharField(max_length=40, blank=True)
+    gstin = models.CharField(max_length=15, blank=True)
+    gst_applicable_date = models.DateField(null=True, blank=True)
+    category = models.CharField(max_length=60, blank=True)
+    state_code = models.CharField(
+        max_length=2, blank=True,
+        help_text="Two-digit GST state code (first 2 digits of GSTIN).",
+    )
+
+    bank = models.CharField(max_length=120, blank=True)
+    transport = models.CharField(max_length=120, blank=True)
+    contact_person = models.CharField(max_length=80, blank=True)
+
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name_plural = "parties"
+
+    def __str__(self):
+        return f"{self.name} ({self.code})" if self.code else self.name
+
+    @classmethod
+    def code_prefix(cls, party_type: str) -> str:
+        if party_type == cls.Type.SUPPLIER:
+            return "SUP"
+        return "CUST"  # customer and both
+
+    @classmethod
+    def next_code(cls, party_type: str = "customer") -> str:
+        """Next unique code: CUST000001 / SUP000001 (prefix + 6 digits). Always incremental."""
+        prefix = cls.code_prefix(party_type)
+        max_seq = 0
+        for code in cls.objects.filter(code__istartswith=prefix).values_list("code", flat=True):
+            code = (code or "").strip().upper()
+            if len(code) == len(prefix) + 6 and code.startswith(prefix) and code[len(prefix):].isdigit():
+                max_seq = max(max_seq, int(code[len(prefix):]))
+            elif code.startswith(prefix) and code[len(prefix):].isdigit():
+                max_seq = max(max_seq, int(code[len(prefix):]))
+        seq = max_seq + 1
+        while True:
+            candidate = f"{prefix}{seq:06d}"
+            if not cls.objects.filter(code__iexact=candidate).exists():
+                return candidate
+            seq += 1
+
+    def ensure_code(self):
+        """Assign code only once. Never change an existing code."""
+        if self.pk:
+            existing = (
+                type(self).objects.filter(pk=self.pk).values_list("code", flat=True).first()
+            )
+            if existing:
+                self.code = existing
+                return
+        # New record — always mint the next incremental code (ignore any posted value)
+        self.code = self.next_code(self.party_type or self.Type.CUSTOMER)
+
+    def sync_address_and_opening(self):
+        lines = [self.address_line1, self.address_line2, self.address_line3]
+        self.address = "\n".join(l for l in lines if l).strip()
+        amt = abs(self.opening_amount or Decimal("0"))
+        if self.opening_side == self.OpeningSide.CR:
+            self.opening_balance = -amt
+        else:
+            self.opening_balance = amt
+
+    def save(self, *args, **kwargs):
+        self.ensure_code()
+        self.sync_address_and_opening()
+        if not self.state_code and len(self.gstin) == 15:
+            self.state_code = self.gstin[:2]
+        super().save(*args, **kwargs)
+
+    @property
+    def is_customer(self) -> bool:
+        return self.party_type in (self.Type.CUSTOMER, self.Type.BOTH)
+
+    @property
+    def is_supplier(self) -> bool:
+        return self.party_type in (self.Type.SUPPLIER, self.Type.BOTH)
+
+    def delete_blockers(self) -> list[str]:
+        """Voice rule: delete only when ledger is clear and nothing pending."""
+        blockers = []
+        bal = self.current_balance
+        if bal != 0:
+            side = "Dr" if bal > 0 else "Cr"
+            blockers.append(f"Ledger balance is ₹{abs(bal):.2f} {side} (must be 0).")
+        pending = self.dispatches.filter(status__in=["draft", "gated"]).count()
+        if pending:
+            blockers.append(f"{pending} pending dispatch slip(s) (draft/gated).")
+        if self.bills.exists() or self.purchases.exists() or self.vouchers.exists():
+            # Allow delete only if balance already 0; still warn if history exists?
+            # Voice: "ledger is not 0 and 0 on both credit and debit" — balance check is enough.
+            # Also: "all orders pending are being dispatched"
+            pass
+        return blockers
+
+    def can_delete(self) -> bool:
+        return not self.delete_blockers()
+
+    def ledger_rows(self, date_from=None, date_to=None):
+        """Unified ledger: bills/purchases/receipts/payments as Dr/Cr rows with running balance."""
+        rows = []
+        for bill in self.bills.all():
+            rows.append({
+                "date": bill.bill_date, "particular": f"Bill No. {bill.bill_no}",
+                "lf": "Sales", "debit": bill.grand_total, "credit": Decimal("0"), "obj": bill,
+            })
+        for pur in self.purchases.all():
+            rows.append({
+                "date": pur.purchase_date, "particular": f"Purchase {pur.purchase_no}",
+                "lf": "Purchase", "debit": Decimal("0"), "credit": pur.grand_total, "obj": pur,
+            })
+        # Party lines on multi-line vouchers, else header party amount (legacy / single).
+        line_voucher_ids = set()
+        for line in self.voucher_lines.select_related("voucher"):
+            v = line.voucher
+            line_voucher_ids.add(v.id)
+            particular = (
+                f"{v.get_mode_display()} {v.reference}".strip()
+                + (f" — {line.narration}" if line.narration else "")
+                + f" Against Bill Nos. {v.against or '-'}"
+            )
+            if v.voucher_type == PartyVoucher.Type.RECEIPT:
+                rows.append({
+                    "date": v.voucher_date, "particular": particular,
+                    "lf": "CASHAC", "debit": Decimal("0"), "credit": line.amount, "obj": v,
+                })
+            else:
+                rows.append({
+                    "date": v.voucher_date, "particular": particular,
+                    "lf": "CASHAC", "debit": line.amount, "credit": Decimal("0"), "obj": v,
+                })
+        for v in self.vouchers.all():
+            if v.id in line_voucher_ids:
+                continue
+            if v.voucher_type == PartyVoucher.Type.RECEIPT:
+                rows.append({
+                    "date": v.voucher_date,
+                    "particular": f"{v.get_mode_display()} {v.reference}".strip() + f" Against Bill Nos. {v.against or '-'}",
+                    "lf": "CASHAC", "debit": Decimal("0"), "credit": v.amount, "obj": v,
+                })
+            else:
+                rows.append({
+                    "date": v.voucher_date,
+                    "particular": f"{v.get_mode_display()} {v.reference}".strip() + f" Against {v.against or '-'}",
+                    "lf": "CASHAC", "debit": v.amount, "credit": Decimal("0"), "obj": v,
+                })
+        rows.sort(key=lambda r: r["date"])
+        if date_from:
+            rows = [r for r in rows if r["date"] >= date_from]
+        if date_to:
+            rows = [r for r in rows if r["date"] <= date_to]
+        balance = self.opening_balance
+        for r in rows:
+            balance += r["debit"] - r["credit"]
+            r["balance"] = balance
+        return rows
+
+    @property
+    def current_balance(self) -> Decimal:
+        rows = self.ledger_rows()
+        return rows[-1]["balance"] if rows else self.opening_balance
+
+    def outstanding_bills(self):
+        """Open sales bills + purchases still due after prior voucher adjusts.
+
+        Receipt may allocate against these (optional). Zero adjusts = on account;
+        still posts to party ledger either way.
+        """
+        from django.db.models import Sum
+
+        rows = []
+        for bill in self.bills.all().order_by("bill_date", "id"):
+            adjusted = (
+                bill.voucher_adjusts.aggregate(s=Sum("adjust_amt"))["s"] or Decimal("0")
+            )
+            due = (bill.grand_total - adjusted).quantize(Decimal("0.01"))
+            if due > 0:
+                rows.append({
+                    "kind": "bill",
+                    "bill": bill,
+                    "purchase": None,
+                    "bill_no": bill.bill_no,
+                    "bill_date": bill.bill_date,
+                    "bill_amt": bill.grand_total,
+                    "due_amt": due,
+                })
+        for pur in self.purchases.all().order_by("purchase_date", "id"):
+            adjusted = (
+                pur.voucher_adjusts.aggregate(s=Sum("adjust_amt"))["s"] or Decimal("0")
+            )
+            # Also count legacy rows stored only by purchase_no text
+            if not adjusted:
+                adjusted = (
+                    PartyVoucherBillAdjust.objects.filter(
+                        purchase__isnull=True, bill__isnull=True, bill_no=pur.purchase_no,
+                    ).aggregate(s=Sum("adjust_amt"))["s"] or Decimal("0")
+                )
+            due = (pur.grand_total - adjusted).quantize(Decimal("0.01"))
+            if due > 0:
+                rows.append({
+                    "kind": "purchase",
+                    "bill": None,
+                    "purchase": pur,
+                    "bill_no": pur.purchase_no,
+                    "bill_date": pur.purchase_date,
+                    "bill_amt": pur.grand_total,
+                    "due_amt": due,
+                })
+        rows.sort(key=lambda r: (r["bill_date"] or timezone.localdate(), r["bill_no"]))
+        return rows
+
+
+class StockLedger(models.Model):
+    """Append-only stock movements. Positive delta = stock in."""
+
+    class Reason(models.TextChoices):
+        PRODUCTION = "production", "Production entry"
+        RAW_CONSUMPTION = "raw_consumption", "Raw material consumed (BOM)"
+        DISPATCH = "dispatch", "Dispatch (gate scan)"
+        ADJUSTMENT = "adjustment", "Manual adjustment"
+        RAW_PURCHASE = "raw_purchase", "Raw material received"
+
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="ledger_rows")
+    delta_units = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
+    delta_kg = models.DecimalField(max_digits=12, decimal_places=3, default=Decimal("0"))
+    reason = models.CharField(max_length=20, choices=Reason.choices)
+    entry_mode = models.CharField(max_length=10, choices=EntryMode.choices, default=EntryMode.MACHINE)
+    weigh_line = models.ForeignKey("WeighLine", null=True, blank=True, on_delete=models.SET_NULL)
+    dispatch = models.ForeignKey("Dispatch", null=True, blank=True, on_delete=models.SET_NULL)
+    note = models.CharField(max_length=200, blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["product", "created_at"])]
+
+    def __str__(self):
+        return f"{self.product.code} {self.delta_units:+}u {self.delta_kg:+}kg ({self.reason})"
+
+
+class EntryBatch(models.Model):
+    """Production run: open with a product, PRINT in a loop, close with remainder prompt."""
+
+    class Status(models.TextChoices):
+        OPEN = "open", "Open"
+        CLOSED = "closed", "Closed"
+
+    product = models.ForeignKey(
+        Product, on_delete=models.PROTECT, related_name="entry_batches",
+    )
+    default_units_per_print = models.PositiveSmallIntegerField(default=10)
+    status = models.CharField(max_length=8, choices=Status.choices, default=Status.OPEN)
+    station = models.CharField(max_length=40, blank=True)
+    opened_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+    opened_at = models.DateTimeField(auto_now_add=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-opened_at"]
+        verbose_name_plural = "entry batches"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["station"],
+                condition=models.Q(status="open"),
+                name="one_open_batch_per_station",
+            )
+        ]
+
+    def __str__(self):
+        return f"Batch #{self.pk} {self.product.code} [{self.status}]"
+
+    @property
+    def total_units(self):
+        return self.weigh_lines.aggregate(u=models.Sum("units"))["u"] or 0
+
+    @property
+    def total_kg(self):
+        return self.weigh_lines.aggregate(w=models.Sum("weight_kg"))["w"] or Decimal("0")
+
+    def close(self):
+        self.status = self.Status.CLOSED
+        self.closed_at = timezone.now()
+        self.save(update_fields=["status", "closed_at"])
+
+
+class WeighLine(models.Model):
+    """One PRINT (or one manual entry) inside an entry batch.
+
+    Saving a machine/manual line writes finished-goods stock IN and
+    auto-consumes raw materials per the product's BOM.
+    """
+
+    batch = models.ForeignKey(EntryBatch, on_delete=models.PROTECT, related_name="weigh_lines")
+    units = models.PositiveIntegerField(help_text="Piece count on the scale for this PRINT.")
+    weight_kg = models.DecimalField(
+        max_digits=10, decimal_places=3, validators=[MinValueValidator(Decimal("0.001"))]
+    )
+    entry_mode = models.CharField(max_length=10, choices=EntryMode.choices, default=EntryMode.MACHINE)
+    is_remainder = models.BooleanField(default=False, help_text="Remainder units logged at batch close.")
+    manual_reason = models.CharField(max_length=40, blank=True)  # over_100kg / small_lot
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.units}u {self.weight_kg}kg [{self.entry_mode}]"
+
+    def clean(self):
+        if self.batch_id and self.batch.status != EntryBatch.Status.OPEN and not self.pk:
+            raise ValidationError("Batch is closed; open a new batch to log entries.")
+        if (
+            self.entry_mode == EntryMode.MACHINE
+            and self.weight_kg is not None
+            and self.weight_kg > Decimal(str(settings.MACHINE_MAX_WEIGHT_KG))
+        ):
+            raise ValidationError(
+                f"Machine entries are limited to {settings.MACHINE_MAX_WEIGHT_KG} kg; use manual entry."
+            )
+
+    @transaction.atomic
+    def save(self, *args, **kwargs):
+        is_new = self.pk is None
+        self.full_clean()
+        super().save(*args, **kwargs)
+        if is_new:
+            self._write_stock()
+
+    def _write_stock(self):
+        product = self.batch.product
+        StockLedger.objects.create(
+            product=product,
+            delta_units=Decimal(self.units),
+            delta_kg=self.weight_kg,
+            reason=StockLedger.Reason.PRODUCTION,
+            entry_mode=self.entry_mode,
+            weigh_line=self,
+            created_by=self.created_by,
+        )
+        # BOM auto-deduction: consume raw material for the units just produced.
+        for bom in product.bom_lines.select_related("raw_material", "raw_material__unit"):
+            du, dk = bom.consume_deltas(self.units)
+            StockLedger.objects.create(
+                product=bom.raw_material,
+                delta_units=du,
+                delta_kg=dk,
+                reason=StockLedger.Reason.RAW_CONSUMPTION,
+                entry_mode=self.entry_mode,
+                weigh_line=self,
+                created_by=self.created_by,
+                note=f"BOM for {product.code} × {self.units}",
+            )
+
+
+class Dispatch(models.Model):
+    """Typed dispatch. Stock falls only when the slip QR is scanned at the gate."""
+
+    class Status(models.TextChoices):
+        DRAFT = "draft", "Draft"
+        GATED = "gated", "Gated (stock reduced)"
+        BILLED = "billed", "Billed"
+        CANCELLED = "cancelled", "Cancelled"
+
+    slip_no = models.CharField(max_length=20, unique=True, blank=True)
+    party = models.ForeignKey(Party, on_delete=models.PROTECT, related_name="dispatches")
+    transport_name = models.CharField(max_length=120)
+    vehicle_number = models.CharField(max_length=12, validators=[vehicle_number_validator])
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
+    qr_token = models.CharField(max_length=36, unique=True, blank=True)
+    gated_at = models.DateTimeField(null=True, blank=True)
+    gated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="gated_dispatches",
+    )
+    notes = models.TextField(blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name_plural = "dispatches"
+
+    def __str__(self):
+        return f"Slip {self.slip_no or self.pk} → {self.party.name} [{self.status}]"
+
+    def save(self, *args, **kwargs):
+        self.vehicle_number = normalize_vehicle_number(self.vehicle_number)
+        if not self.qr_token:
+            import uuid
+
+            self.qr_token = str(uuid.uuid4())
+        if not self.slip_no:
+            today = timezone.localdate()
+            prefix = f"DS{today:%y%m}"
+            last = (
+                Dispatch.objects.filter(slip_no__startswith=prefix)
+                .order_by("-slip_no")
+                .values_list("slip_no", flat=True)
+                .first()
+            )
+            seq = int(last[len(prefix):]) + 1 if last else 1
+            self.slip_no = f"{prefix}{seq:04d}"
+        self.full_clean(exclude=["qr_token", "slip_no"])
+        super().save(*args, **kwargs)
+
+    @transaction.atomic
+    def gate_scan(self, user=None):
+        """Called when the slip QR is scanned at the gate. Idempotent.
+
+        Works whether the bill was made before or after the truck leaves:
+        gating is tracked by gated_at, not only by status.
+        """
+        if self.gated_at is not None:
+            return False
+        if self.status == self.Status.CANCELLED:
+            raise ValidationError("Dispatch is cancelled; cannot gate.")
+        for line in self.lines.select_related("product"):
+            StockLedger.objects.create(
+                product=line.product,
+                delta_units=-line.units,
+                delta_kg=-(line.weight_kg or Decimal("0")),
+                reason=StockLedger.Reason.DISPATCH,
+                entry_mode=EntryMode.MANUAL,
+                dispatch=self,
+                created_by=user,
+            )
+        self.gated_at = timezone.now()
+        self.gated_by = user
+        if self.status == self.Status.DRAFT:
+            self.status = self.Status.GATED
+        self.save()
+        return True
+
+
+class DispatchLine(models.Model):
+    dispatch = models.ForeignKey(Dispatch, on_delete=models.CASCADE, related_name="lines")
+    product = models.ForeignKey(Product, on_delete=models.PROTECT)
+    units = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))])
+    weight_kg = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
+    rate = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+
+    def __str__(self):
+        return f"{self.product.code} × {self.units}"
+
+
+class BankAccount(models.Model):
+    """Company bank A/c master — used on Receipt/Payment Cash|Bank deposit side.
+
+    `name` = Account label the user gives (e.g. "Main Current").
+    `code` = immutable unique key BNK000001… (like Party.code).
+    """
+
+    code = models.CharField(
+        max_length=20, unique=True, blank=True, default="",
+        help_text="Unique immutable code. Auto BNK000001 — never changed after create.",
+    )
+    name = models.CharField(
+        max_length=80,
+        help_text="Account label you choose (shown in Cash/Bank dropdown).",
+    )
+    bank_name = models.CharField(max_length=80, blank=True, default="", help_text="Bank name, e.g. Canara Bank.")
+    branch = models.CharField(max_length=120, blank=True, default="")
+    account_no = models.CharField(max_length=40, blank=True, default="")
+    ifsc = models.CharField(max_length=20, blank=True, default="")
+    account_type = models.CharField(
+        max_length=20, blank=True, default="",
+        help_text="e.g. Current / Savings.",
+    )
+    holder_name = models.CharField(max_length=120, blank=True, default="")
+    is_active = models.BooleanField(default=True)
+    sort_order = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["sort_order", "name"]
+        verbose_name = "Bank account"
+        verbose_name_plural = "Bank accounts"
+
+    def __str__(self):
+        return f"{self.name} ({self.code})" if self.code else self.name
+
+    @property
+    def display_label(self) -> str:
+        bits = [self.name]
+        if self.bank_name and self.bank_name != self.name:
+            bits.append(self.bank_name)
+        if self.account_no:
+            bits.append(f"…{self.account_no[-4:]}" if len(self.account_no) > 4 else self.account_no)
+        return " · ".join(bits)
+
+    @classmethod
+    def next_code(cls) -> str:
+        prefix = "BNK"
+        last = (
+            cls.objects.filter(code__startswith=prefix)
+            .order_by("-code")
+            .values_list("code", flat=True)
+            .first()
+        )
+        seq = int(last[len(prefix):]) + 1 if last and last[len(prefix):].isdigit() else 1
+        return f"{prefix}{seq:06d}"
+
+    def ensure_code(self):
+        if self.code:
+            return
+        self.code = self.next_code()
+
+    def save(self, *args, **kwargs):
+        self.name = (self.name or "").strip()
+        self.bank_name = (self.bank_name or "").strip()
+        self.branch = (self.branch or "").strip()
+        self.account_no = (self.account_no or "").strip()
+        self.ifsc = (self.ifsc or "").strip().upper()
+        self.account_type = (self.account_type or "").strip()
+        self.holder_name = (self.holder_name or "").strip()
+        creating = self.pk is None
+        if creating or not self.code:
+            self.ensure_code()
+        elif self.pk:
+            # Code immutable after create
+            old = type(self).objects.filter(pk=self.pk).values_list("code", flat=True).first()
+            if old:
+                self.code = old
+        super().save(*args, **kwargs)
+
+    def delete_blockers(self):
+        blockers = []
+        n = self.vouchers.count()
+        if n:
+            blockers.append(f"Used on {n} receipt/payment voucher(s).")
+        return blockers
+
+    @classmethod
+    def ensure_defaults(cls):
+        defaults = [
+            ("Main Canara", "CANARA BANK", "Current"),
+            ("Main SBI", "SBI", "Current"),
+            ("Main HDFC", "HDFC BANK", "Current"),
+        ]
+        for i, (label, bank, atype) in enumerate(defaults, start=1):
+            if cls.objects.filter(bank_name=bank).exists() or cls.objects.filter(name=label).exists():
+                continue
+            # Migrate old rows that only had name=bank
+            old = cls.objects.filter(name=bank).first()
+            if old:
+                if not old.bank_name:
+                    old.bank_name = bank
+                if not old.name or old.name == bank:
+                    old.name = label
+                if not old.account_type:
+                    old.account_type = atype
+                old.sort_order = i * 10
+                old.save()
+                continue
+            cls.objects.create(
+                name=label,
+                bank_name=bank,
+                account_type=atype,
+                is_active=True,
+                sort_order=i * 10,
+            )
+
+
+class PartyVoucher(models.Model):
+    """Receipt (money in) or Payment (money out). INTAC-style multi-line + bill adjust."""
+
+    class Type(models.TextChoices):
+        RECEIPT = "receipt", "Receipt"
+        PAYMENT = "payment", "Payment"
+
+    class Mode(models.TextChoices):
+        CASH = "cash", "Cash"
+        CHEQUE = "cheque", "CHQ NO."
+        UPI = "upi", "UPI"
+        NEFT = "neft", "NEFT/RTGS"
+
+    class Deposit(models.TextChoices):
+        CASH = "cash", "Cash"
+        BANK = "bank", "Bank"
+
+    voucher_type = models.CharField(max_length=8, choices=Type.choices)
+    voucher_no = models.CharField(max_length=20, unique=True, blank=True)
+    party = models.ForeignKey(
+        Party, null=True, blank=True, on_delete=models.PROTECT, related_name="vouchers",
+        help_text="Primary party (first party line). Null if only ledger lines.",
+    )
+    voucher_date = models.DateField(default=timezone.localdate)
+    amount = models.DecimalField(max_digits=14, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))])
+    deposit = models.CharField(max_length=8, choices=Deposit.choices, default=Deposit.CASH)
+    bank = models.ForeignKey(
+        BankAccount, null=True, blank=True, on_delete=models.PROTECT, related_name="vouchers",
+    )
+    mode = models.CharField(max_length=8, choices=Mode.choices, default=Mode.CASH)
+    reference = models.CharField(max_length=60, blank=True, help_text="Cheque no / UTR / UPI ref.")
+    against = models.CharField(max_length=120, blank=True, help_text="Bill numbers this settles, e.g. 25-26/0376.")
+    note = models.CharField(max_length=200, blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-voucher_date", "-id"]
+
+    def __str__(self):
+        who = self.party.name if self.party_id else (self.note or self.voucher_no or "voucher")
+        if self.pk and not self.party_id:
+            who = self.display_account
+        return f"{self.get_voucher_type_display()} {self.voucher_no} {who} ₹{self.amount}"
+
+    @property
+    def display_account(self) -> str:
+        if self.pk:
+            line = self.lines.select_related("party", "ledger_account").first()
+            if line:
+                return line.account_label
+        if self.party_id:
+            return self.party.name
+        return self.note or "(no account)"
+
+    def sync_mode_from_deposit(self):
+        if self.deposit == self.Deposit.CASH:
+            self.mode = self.Mode.CASH
+            self.bank = None
+        elif self.reference.strip():
+            self.mode = self.Mode.CHEQUE
+        elif self.mode == self.Mode.CASH:
+            self.mode = self.Mode.NEFT
+
+    def save(self, *args, **kwargs):
+        self.sync_mode_from_deposit()
+        if not self.voucher_no:
+            prefix = "RCT" if self.voucher_type == self.Type.RECEIPT else "PMT"
+            today = timezone.localdate()
+            series = f"{prefix}{today:%y%m}"
+            last = (
+                PartyVoucher.objects.filter(voucher_no__startswith=series)
+                .order_by("-voucher_no").values_list("voucher_no", flat=True).first()
+            )
+            seq = int(last[len(series):]) + 1 if last else 1
+            self.voucher_no = f"{series}{seq:04d}"
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def cash_balance(cls) -> Decimal:
+        """Running cash book: cash receipts − cash payments."""
+        from django.db.models import Sum
+
+        r = cls.objects.filter(
+            voucher_type=cls.Type.RECEIPT, deposit=cls.Deposit.CASH,
+        ).aggregate(s=Sum("amount"))["s"] or Decimal("0")
+        p = cls.objects.filter(
+            voucher_type=cls.Type.PAYMENT, deposit=cls.Deposit.CASH,
+        ).aggregate(s=Sum("amount"))["s"] or Decimal("0")
+        return (r - p).quantize(Decimal("0.01"))
+
+
+class PartyVoucherLine(models.Model):
+    """One Account / Amount / Narration row on a receipt or payment."""
+
+    voucher = models.ForeignKey(PartyVoucher, on_delete=models.CASCADE, related_name="lines")
+    party = models.ForeignKey(
+        Party, null=True, blank=True, on_delete=models.PROTECT, related_name="voucher_lines",
+    )
+    ledger_account = models.ForeignKey(
+        "PurchaseAccount", null=True, blank=True, on_delete=models.PROTECT,
+        related_name="voucher_lines",
+        help_text="Default ledger option (reuses PUR A/c names from INTAC).",
+    )
+    amount = models.DecimalField(max_digits=14, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))])
+    narration = models.CharField(max_length=200, blank=True)
+    sort_order = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["sort_order", "id"]
+
+    def clean(self):
+        if bool(self.party_id) == bool(self.ledger_account_id):
+            raise ValidationError("Line needs exactly one of party or ledger account.")
+
+    @property
+    def account_label(self) -> str:
+        if self.party_id:
+            return self.party.name
+        if self.ledger_account_id:
+            return self.ledger_account.name
+        return ""
+
+    def __str__(self):
+        return f"{self.account_label} ₹{self.amount}"
+
+
+class PartyVoucherBillAdjust(models.Model):
+    """Bill-wise adjustment on a receipt (INTAC: Bill No / Due / Adjust / Through).
+
+    Optional: leave Adjust blank / 0 = on-account receipt (still hits party ledger).
+    Can point at a sales Bill or a Purchase voucher.
+    """
+
+    voucher = models.ForeignKey(PartyVoucher, on_delete=models.CASCADE, related_name="bill_adjusts")
+    bill = models.ForeignKey(
+        "Bill", null=True, blank=True, on_delete=models.SET_NULL, related_name="voucher_adjusts",
+    )
+    purchase = models.ForeignKey(
+        "Purchase", null=True, blank=True, on_delete=models.SET_NULL, related_name="voucher_adjusts",
+    )
+    bill_no = models.CharField(max_length=40)
+    bill_date = models.DateField(null=True, blank=True)
+    bill_amt = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
+    due_amt = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
+    adjust_amt = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
+    through = models.CharField(max_length=40, blank=True)
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self):
+        return f"{self.bill_no} adj ₹{self.adjust_amt}"
+
+
+class PurchaseAccount(models.Model):
+    """PUR A/c master — GST purchase ledger used on purchase vouchers.
+
+    Name unique. GST % may be 0. Region: local / interstate / na.
+    Tax type is GST for now (kept as a field so more types can be added later).
+    """
+
+    class TaxType(models.TextChoices):
+        GST = "gst", "GST"
+
+    class Region(models.TextChoices):
+        LOCAL = "local", "Local"
+        INTERSTATE = "interstate", "Interstate"
+        NA = "na", "N/A"
+
+    name = models.CharField(max_length=80, unique=True)
+    tax_type = models.CharField(
+        max_length=10, choices=TaxType.choices, default=TaxType.GST,
+    )
+    region = models.CharField(
+        max_length=12, choices=Region.choices, default=Region.NA,
+    )
+    gst_percent = models.DecimalField(
+        max_digits=6, decimal_places=2, default=Decimal("0"),
+        help_text="May be 0. Copied onto the purchase voucher; editable there too.",
+    )
+    is_active = models.BooleanField(default=True)
+    sort_order = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["sort_order", "name"]
+        verbose_name = "Purchase account (PUR A/c)"
+        verbose_name_plural = "Purchase accounts (PUR A/c)"
+
+    def __str__(self):
+        return self.name
+
+    def clean(self):
+        self.name = (self.name or "").strip()
+        if not self.name:
+            raise ValidationError({"name": "Name is required and must be unique."})
+
+    def save(self, *args, **kwargs):
+        self.name = (self.name or "").strip()
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def ensure_defaults(cls):
+        defaults = [
+            # name, region, gst%, sort
+            ("GST PURCHASE LOCAL 18%", "local", Decimal("18"), 10),
+            ("18% INTERSTATE PURCHASE", "interstate", Decimal("18"), 20),
+            ("12% LOCAL GST PURCHASE", "local", Decimal("12"), 30),
+            ("12% INTERSTATE PURCHASE", "interstate", Decimal("12"), 40),
+            ("LOCAL GST 5%", "local", Decimal("5"), 50),
+            ("5% INTERSTATE PURCHASE", "interstate", Decimal("5"), 60),
+            ("GST 28% PURCHASE AC", "local", Decimal("28"), 70),
+            ("INTERSTATE PURCHASE 28%", "interstate", Decimal("28"), 80),
+            ("CENTRAL SALES", "na", Decimal("0"), 90),
+            ("PURCHASE (NO GST)", "na", Decimal("0"), 100),
+        ]
+        for name, region, pct, order in defaults:
+            cls.objects.update_or_create(
+                name=name,
+                defaults={
+                    "tax_type": cls.TaxType.GST,
+                    "region": region,
+                    "gst_percent": pct,
+                    "is_active": True,
+                    "sort_order": order,
+                },
+            )
+
+
+class PurchaseChargeAccount(models.Model):
+    """Master for Purchase 'Other Charges' (F9) — freight, GST ledgers, loading, etc."""
+
+    class BeforeAfter(models.TextChoices):
+        BEFORE = "before", "Before Tax"
+        AFTER = "after", "After Tax"
+
+    class AddLess(models.TextChoices):
+        ADD = "add", "Add"
+        LESS = "less", "Less"
+
+    class EinvTreatment(models.TextChoices):
+        OTH_CHRG = "oth_chrg", "Other charge (no GST)"
+        SERVICE_ITEM = "service_item", "Taxable service — becomes an invoice line"
+
+    name = models.CharField(max_length=80, unique=True)
+    percent = models.DecimalField(max_digits=7, decimal_places=2, default=Decimal("0"))
+    before_after = models.CharField(
+        max_length=10, choices=BeforeAfter.choices, default=BeforeAfter.BEFORE,
+    )
+    add_less = models.CharField(max_length=10, choices=AddLess.choices, default=AddLess.ADD)
+    is_tax = models.BooleanField(
+        default=False,
+        help_text="If true, amount feeds Tax in Purchase Details (not O.Chg).",
+    )
+    einv_treatment = models.CharField(
+        max_length=14, choices=EinvTreatment.choices, default=EinvTreatment.OTH_CHRG,
+        verbose_name="On an e-invoice",
+        help_text="A taxable charge cannot ride along as 'other charge' — it goes out as its own line.",
+    )
+    einv_hsn = models.CharField(
+        max_length=10, blank=True, verbose_name="Service HSN / SAC",
+        help_text="Needed when the charge goes out as its own line, e.g. 996511 for road transport.",
+    )
+    einv_gst_percent = models.DecimalField(
+        max_digits=5, decimal_places=2, default=Decimal("0"), verbose_name="Charge GST %",
+        help_text="GST rate on the charge itself when it goes out as its own line.",
+    )
+    is_active = models.BooleanField(default=True)
+    sort_order = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["sort_order", "name"]
+
+    def __str__(self):
+        return self.name
+
+    @classmethod
+    def ensure_defaults(cls):
+        defaults = [
+            ("Freight Inward", Decimal("0"), "before", "add", False, 10),
+            ("Loading / Unloading", Decimal("0"), "before", "add", False, 20),
+            ("18% LOCAL PURCHASE (CGST+SGST)", Decimal("18"), "before", "add", True, 30),
+            ("18% INTERSTATE PURCHASE (IGST)", Decimal("18"), "before", "add", True, 40),
+            ("12% LOCAL PURCHASE (CGST+SGST)", Decimal("12"), "before", "add", True, 50),
+            ("12% INTERSTATE PURCHASE (IGST)", Decimal("12"), "before", "add", True, 60),
+            ("5% LOCAL PURCHASE (CGST+SGST)", Decimal("5"), "before", "add", True, 70),
+            ("5% INTERSTATE PURCHASE (IGST)", Decimal("5"), "before", "add", True, 80),
+            ("Round Off Adj.", Decimal("0"), "after", "add", False, 90),
+        ]
+        for name, pct, ba, al, is_tax, order in defaults:
+            cls.objects.update_or_create(
+                name=name,
+                defaults={
+                    "percent": pct,
+                    "before_after": ba,
+                    "add_less": al,
+                    "is_tax": is_tax,
+                    "is_active": True,
+                    "sort_order": order,
+                },
+            )
+
+
+class Purchase(models.Model):
+    """INTAC-style purchase voucher: stock in + supplier ledger credit."""
+
+    purchase_no = models.CharField(max_length=20, unique=True, blank=True)
+    party = models.ForeignKey(Party, on_delete=models.PROTECT, related_name="purchases")
+    purchase_date = models.DateField(default=timezone.localdate)
+    supplier_bill_no = models.CharField(max_length=40, blank=True, verbose_name="Invoice #")
+    purchase_account = models.ForeignKey(
+        PurchaseAccount, null=True, blank=True, on_delete=models.PROTECT,
+        related_name="purchases", verbose_name="PUR A/c",
+    )
+    gst_percent = models.DecimalField(
+        max_digits=6, decimal_places=2, default=Decimal("0"),
+        help_text="Copied from PUR A/c; editable on the voucher. Drives Tax.",
+    )
+    is_cash = models.BooleanField(default=False, verbose_name="Cash Purch.")
+    has_orders = models.BooleanField(default=False, verbose_name="Orders")
+    has_challans = models.BooleanField(default=False, verbose_name="Challans")
+
+    # Purchase Details panel (INTAC)
+    description_of_goods = models.CharField(max_length=200, blank=True)
+    gr_no = models.CharField(max_length=40, blank=True, verbose_name="G.R #")
+    gr_date = models.DateField(null=True, blank=True)
+    order_no = models.CharField(max_length=40, blank=True)
+    order_date = models.DateField(null=True, blank=True)
+    challan_no = models.CharField(max_length=40, blank=True)
+    challan_date = models.DateField(null=True, blank=True)
+    transport = models.CharField(max_length=120, blank=True)
+    banker = models.CharField(max_length=120, blank=True)
+    salesman = models.CharField(max_length=80, blank=True)
+    due_date = models.DateField(null=True, blank=True)
+    detail_notes = models.TextField(blank=True, verbose_name="Description")
+    commission = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
+
+    # Totals (Purchase Details summary)
+    sub_total = models.DecimalField(
+        max_digits=14, decimal_places=2, default=Decimal("0"),
+        help_text="Purchase Amt — sum of line amounts after discount.",
+    )
+    other_charges_bt = models.DecimalField(
+        max_digits=14, decimal_places=2, default=Decimal("0"),
+        verbose_name="O.Chg.B.T",
+    )
+    taxable = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
+    tax_amount = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
+    other_charges_at = models.DecimalField(
+        max_digits=14, decimal_places=2, default=Decimal("0"),
+        verbose_name="O.Chg.A.T",
+    )
+    round_off = models.BooleanField(default=False)
+    round_off_amount = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
+    grand_total = models.DecimalField(
+        max_digits=14, decimal_places=2, default=Decimal("0"),
+        verbose_name="Bill Amt.",
+    )
+    notes = models.CharField(max_length=200, blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-purchase_date", "-id"]
+
+    def __str__(self):
+        return f"Purchase {self.purchase_no} ← {self.party.name}"
+
+    def save(self, *args, **kwargs):
+        if not self.purchase_no:
+            today = timezone.localdate()
+            series = f"PUR{today:%y%m}"
+            last = (
+                Purchase.objects.filter(purchase_no__startswith=series)
+                .order_by("-purchase_no").values_list("purchase_no", flat=True).first()
+            )
+            seq = int(last[len(series):]) + 1 if last else 1
+            self.purchase_no = f"{series}{seq:04d}"
+        super().save(*args, **kwargs)
+
+    def recompute_totals(self, tax_override=None):
+        """Recalc Purchase Amt / O.Chg / Taxable / Tax / Bill Amt.
+
+        Tax primary source = taxable × gst_percent (from PUR A/c, editable on voucher).
+        tax_override: keep a manually typed Tax amount (still editable in UI).
+        Other-charge rows marked is_tax add on top; line gst_percent also adds.
+        """
+        purchase_amt = Decimal("0")
+        line_tax = Decimal("0")
+        for line in self.lines.all():
+            purchase_amt += line.amount
+            line_tax += (line.amount * (line.gst_percent or Decimal("0")) / Decimal("100"))
+
+        o_bt = Decimal("0")
+        o_at = Decimal("0")
+        charges = list(self.charges.select_related("charge_account"))
+
+        for ch in charges:
+            if ch.is_tax_line:
+                continue
+            if ch.before_after == PurchaseChargeAccount.BeforeAfter.BEFORE:
+                o_bt += ch.signed_amount
+            else:
+                o_at += ch.signed_amount
+
+        taxable = (purchase_amt + o_bt).quantize(Decimal("0.01"))
+
+        # PUR A/c GST % → main tax on taxable
+        acct_tax = (
+            taxable * (self.gst_percent or Decimal("0")) / Decimal("100")
+        ).quantize(Decimal("0.01"))
+
+        tax_from_charges = Decimal("0")
+        for ch in charges:
+            if not ch.is_tax_line:
+                continue
+            amt = ch.amount or Decimal("0")
+            if amt == 0 and (ch.percent or 0) > 0:
+                amt = (taxable * ch.percent / Decimal("100")).quantize(Decimal("0.01"))
+                type(ch).objects.filter(pk=ch.pk).update(amount=amt)
+                ch.amount = amt
+            signed = amt if ch.add_less == PurchaseChargeAccount.AddLess.ADD else -amt
+            tax_from_charges += signed
+
+        if tax_override is not None:
+            tax = Decimal(tax_override).quantize(Decimal("0.01"))
+        else:
+            tax = (acct_tax + line_tax + tax_from_charges).quantize(Decimal("0.01"))
+
+        bill = (taxable + tax + o_at).quantize(Decimal("0.01"))
+        round_amt = Decimal("0")
+        if self.round_off:
+            rounded = bill.quantize(Decimal("1"))
+            round_amt = (rounded - bill).quantize(Decimal("0.01"))
+            bill = rounded
+
+        self.sub_total = purchase_amt.quantize(Decimal("0.01"))
+        self.other_charges_bt = o_bt.quantize(Decimal("0.01"))
+        self.taxable = taxable
+        self.tax_amount = tax
+        self.other_charges_at = o_at.quantize(Decimal("0.01"))
+        self.round_off_amount = round_amt
+        self.grand_total = bill
+        self.save(update_fields=[
+            "sub_total", "other_charges_bt", "taxable", "tax_amount",
+            "other_charges_at", "round_off_amount", "grand_total", "gst_percent",
+        ])
+
+    @transaction.atomic
+    def reverse_stock(self, user=None):
+        """Append opposite stock rows for every posted line (edit/delete)."""
+        for line in self.lines.all():
+            line.reverse_stock(user=user or self.created_by)
+
+    @transaction.atomic
+    def delete(self, *args, **kwargs):
+        self.reverse_stock()
+        super().delete(*args, **kwargs)
+
+
+class PurchaseLine(models.Model):
+    purchase = models.ForeignKey(Purchase, on_delete=models.CASCADE, related_name="lines")
+    product = models.ForeignKey(Product, on_delete=models.PROTECT)
+    qty = models.DecimalField(
+        max_digits=12, decimal_places=3,
+        validators=[MinValueValidator(Decimal("0.001"))],
+    )
+    rate = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
+    discount_percent = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal("0"))
+    description = models.CharField(max_length=200, blank=True)
+    hsn_code = models.CharField(max_length=10, blank=True)
+    gst_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0"))
+    stock_posted = models.BooleanField(default=False)
+
+    @property
+    def amount(self) -> Decimal:
+        gross = self.qty * self.rate
+        disc = (self.discount_percent or Decimal("0")) / Decimal("100")
+        return (gross * (Decimal("1") - disc)).quantize(Decimal("0.01"))
+
+    def __str__(self):
+        return f"{self.product.code} × {self.qty}"
+
+    def _stock_deltas(self):
+        """Map qty into units and/or kg based on product unit."""
+        delta_units = Decimal("0")
+        delta_kg = Decimal("0")
+        unit = self.product.unit
+        if unit and unit.is_weight:
+            delta_kg = self.qty
+        else:
+            delta_units = self.qty
+            if self.product.unit_weight_kg:
+                delta_kg = (self.qty * self.product.unit_weight_kg).quantize(Decimal("0.001"))
+        return delta_units, delta_kg
+
+    def post_stock(self):
+        if self.stock_posted:
+            return
+        du, dk = self._stock_deltas()
+        StockLedger.objects.create(
+            product=self.product,
+            delta_units=du,
+            delta_kg=dk,
+            reason=StockLedger.Reason.RAW_PURCHASE,
+            entry_mode=EntryMode.MANUAL,
+            note=f"Purchase {self.purchase.purchase_no}",
+            created_by=self.purchase.created_by,
+        )
+        self.stock_posted = True
+        type(self).objects.filter(pk=self.pk).update(stock_posted=True)
+
+    def reverse_stock(self, user=None):
+        if not self.stock_posted:
+            return
+        du, dk = self._stock_deltas()
+        StockLedger.objects.create(
+            product=self.product,
+            delta_units=-du,
+            delta_kg=-dk,
+            reason=StockLedger.Reason.ADJUSTMENT,
+            entry_mode=EntryMode.MANUAL,
+            note=f"Reverse purchase {self.purchase.purchase_no}",
+            created_by=user or self.purchase.created_by,
+        )
+        self.stock_posted = False
+        type(self).objects.filter(pk=self.pk).update(stock_posted=False)
+
+    @transaction.atomic
+    def save(self, *args, **kwargs):
+        posting = kwargs.pop("post_stock", True)
+        if not self.hsn_code and self.product_id:
+            self.hsn_code = self.product.hsn_code or ""
+        was_posted = False
+        old_product_id = old_qty = None
+        if self.pk:
+            prev = type(self).objects.filter(pk=self.pk).values(
+                "stock_posted", "product_id", "qty",
+            ).first()
+            if prev:
+                was_posted = prev["stock_posted"]
+                old_product_id = prev["product_id"]
+                old_qty = prev["qty"]
+        if was_posted and (old_product_id != self.product_id or old_qty != self.qty):
+            # reverse using old values
+            old = type(self).objects.get(pk=self.pk)
+            old.reverse_stock()
+            self.stock_posted = False
+        super().save(*args, **kwargs)
+        if posting and not self.stock_posted:
+            self.post_stock()
+
+    @transaction.atomic
+    def delete(self, *args, **kwargs):
+        self.reverse_stock()
+        super().delete(*args, **kwargs)
+
+
+class PurchaseChargeLine(models.Model):
+    """Other charge / tax row on a purchase voucher."""
+
+    purchase = models.ForeignKey(Purchase, on_delete=models.CASCADE, related_name="charges")
+    charge_account = models.ForeignKey(
+        PurchaseChargeAccount, on_delete=models.PROTECT, related_name="purchase_lines",
+    )
+    percent = models.DecimalField(max_digits=7, decimal_places=2, default=Decimal("0"))
+    before_after = models.CharField(
+        max_length=10,
+        choices=PurchaseChargeAccount.BeforeAfter.choices,
+        default=PurchaseChargeAccount.BeforeAfter.BEFORE,
+    )
+    add_less = models.CharField(
+        max_length=10,
+        choices=PurchaseChargeAccount.AddLess.choices,
+        default=PurchaseChargeAccount.AddLess.ADD,
+    )
+    amount = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
+    is_tax_line = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self):
+        return f"{self.charge_account.name} {self.amount}"
+
+    @property
+    def signed_amount(self) -> Decimal:
+        amt = self.amount or Decimal("0")
+        return amt if self.add_less == PurchaseChargeAccount.AddLess.ADD else -amt
+
+    def save(self, *args, **kwargs):
+        if self.charge_account_id and not self.pk:
+            acct = self.charge_account
+            if not self.percent:
+                self.percent = acct.percent
+            if not self.before_after:
+                self.before_after = acct.before_after
+            if not self.add_less:
+                self.add_less = acct.add_less
+            self.is_tax_line = acct.is_tax
+        elif self.charge_account_id:
+            self.is_tax_line = self.charge_account.is_tax
+        super().save(*args, **kwargs)
+
+
+class Bill(models.Model):
+    """Sales invoice. Entered directly (INTAC sales voucher) or converted from a dispatch slip.
+
+    Two identities on purpose:
+      * ``bill_uid`` — SB########, minted once, never editable. The database key
+        every other record (receipts, ledger, adjustments) should refer to.
+      * ``bill_no`` — printed number in financial-year series ``26-27/008636``.
+        Auto-suggested but the office may overwrite it (INTAC continuity).
+    """
+
+    UID_PREFIX = "SB"
+    UID_DIGITS = 8
+
+    class DocType(models.TextChoices):
+        INVOICE = "INV", "Tax invoice"
+        CREDIT_NOTE = "CRN", "Credit note"
+        DEBIT_NOTE = "DBN", "Debit note"
+
+    class SupplyType(models.TextChoices):
+        B2B = "B2B", "B2B — registered buyer"
+        SEZWP = "SEZWP", "SEZ with payment of tax"
+        SEZWOP = "SEZWOP", "SEZ without payment of tax"
+        EXPWP = "EXPWP", "Export with payment of tax"
+        EXPWOP = "EXPWOP", "Export without payment of tax"
+        DEXP = "DEXP", "Deemed export"
+
+    class EinvStatus(models.TextChoices):
+        NOT_REQUIRED = "not_required", "Not reported"
+        PENDING = "pending", "Queued"
+        GENERATED = "generated", "IRN generated"
+        CANCELLED = "cancelled", "Cancelled at portal"
+        FAILED = "failed", "Failed"
+
+    bill_uid = models.CharField(
+        max_length=16, unique=True, blank=True, editable=False,
+        help_text="Immutable internal id — SB00000001. Never changes once saved.",
+    )
+    bill_no = models.CharField(
+        max_length=24, unique=True, blank=True, verbose_name="Invoice No.",
+        help_text="Printed number, FY series 26-27/000001. Editable.",
+    )
+    fy_label = models.CharField(max_length=7, blank=True, editable=False)
+    party = models.ForeignKey(Party, on_delete=models.PROTECT, related_name="bills")
+    dispatch = models.OneToOneField(
+        Dispatch, null=True, blank=True, on_delete=models.SET_NULL, related_name="bill"
+    )
+    bill_date = models.DateField(default=timezone.localdate)
+    bill_format = models.ForeignKey(
+        "BillFormat", null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="bills", verbose_name="Print format",
+        help_text="Leave empty to print with the default format.",
+    )
+
+    # Invoice header details (see BILL PK33 layout)
+    consignee_name = models.CharField(max_length=160, blank=True, verbose_name="Shipped to")
+    consignee_address = models.TextField(blank=True)
+    consignee_gstin = models.CharField(max_length=15, blank=True)
+    gr_no = models.CharField(max_length=40, blank=True, verbose_name="G/R No.")
+    transporter = models.CharField(max_length=120, blank=True)
+    banker = models.CharField(max_length=120, blank=True)
+    weight = models.CharField(max_length=40, blank=True)
+    bags = models.CharField(max_length=40, blank=True, verbose_name="No. of Bag.")
+    cd_percent = models.DecimalField(
+        max_digits=6, decimal_places=2, default=Decimal("0"), verbose_name="CD %",
+    )
+    notes = models.CharField(max_length=200, blank=True)
+
+    # Totals
+    sub_total = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
+    other_charges_bt = models.DecimalField(
+        max_digits=14, decimal_places=2, default=Decimal("0"), verbose_name="O.Chg.B.T",
+    )
+    taxable = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
+    cgst = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
+    sgst = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
+    igst = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
+    other_charges_at = models.DecimalField(
+        max_digits=14, decimal_places=2, default=Decimal("0"), verbose_name="O.Chg.A.T",
+    )
+    round_off = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal("0"))
+    tax_amount = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
+    grand_total = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    # ---- GST document character (drives the e-invoice payload)
+    doc_type = models.CharField(
+        max_length=3, choices=DocType.choices, default=DocType.INVOICE, verbose_name="Document",
+    )
+    supply_type = models.CharField(
+        max_length=6, choices=SupplyType.choices, default=SupplyType.B2B, verbose_name="Supply type",
+    )
+    reverse_charge = models.BooleanField(default=False, verbose_name="Reverse charge")
+    against_bill = models.ForeignKey(
+        "self", null=True, blank=True, on_delete=models.PROTECT, related_name="credit_debit_notes",
+        verbose_name="Against invoice",
+        help_text="Original invoice a credit / debit note is raised against.",
+    )
+    against_bill_no = models.CharField(
+        max_length=24, blank=True, verbose_name="Against invoice no.",
+        help_text="Use when the original invoice predates this system.",
+    )
+    against_bill_date = models.DateField(null=True, blank=True)
+
+    # ---- Export / SEZ
+    port_code = models.CharField(max_length=10, blank=True)
+    country_code = models.CharField(max_length=2, blank=True, verbose_name="Buyer country")
+    foreign_currency = models.CharField(max_length=3, blank=True, verbose_name="Currency")
+
+    # ---- E-way bill inputs (Part-A can ride along with the IRN request)
+    transporter_gstin = models.CharField(max_length=15, blank=True)
+    transport_mode = models.CharField(
+        max_length=1, blank=True,
+        choices=[("1", "Road"), ("2", "Rail"), ("3", "Air"), ("4", "Ship")],
+    )
+    vehicle_number = models.CharField(max_length=20, blank=True)
+    distance_km = models.PositiveIntegerField(
+        null=True, blank=True, verbose_name="Distance (km)",
+        help_text="0 lets the portal work it out from the PIN codes.",
+    )
+
+    # ---- What the portal gave back. Stored verbatim: these are legal artefacts.
+    einv_status = models.CharField(
+        max_length=13, choices=EinvStatus.choices, default=EinvStatus.NOT_REQUIRED,
+        verbose_name="E-invoice",
+    )
+    irn = models.CharField(max_length=64, blank=True, db_index=True, verbose_name="IRN")
+    ack_no = models.CharField(max_length=32, blank=True)
+    ack_date = models.CharField(max_length=32, blank=True)
+    signed_invoice = models.TextField(blank=True)
+    signed_qr = models.TextField(blank=True)
+    einv_error = models.TextField(blank=True)
+    einv_reported_at = models.DateTimeField(null=True, blank=True)
+    einv_cancelled_at = models.DateTimeField(null=True, blank=True)
+    ewb_no = models.CharField(max_length=20, blank=True, verbose_name="E-way bill no.")
+    ewb_valid_till = models.CharField(max_length=32, blank=True)
+
+    class Meta:
+        ordering = ["-bill_date", "-id"]
+
+    def __str__(self):
+        return f"Bill {self.bill_no} → {self.party.name}"
+
+    # ---------------------------------------------------------- e-invoice
+
+    @property
+    def has_irn(self) -> bool:
+        return bool(self.irn) and self.einv_status == self.EinvStatus.GENERATED
+
+    @property
+    def cancel_deadline(self):
+        """The portal only accepts a cancellation within 24 hours of reporting."""
+        if not self.einv_reported_at:
+            return None
+        return self.einv_reported_at + timedelta(hours=24)
+
+    @property
+    def can_cancel_at_portal(self) -> bool:
+        deadline = self.cancel_deadline
+        return bool(self.has_irn and deadline and timezone.now() < deadline)
+
+    # ---------------------------------------------------------- numbering
+
+    @classmethod
+    def next_uid(cls) -> str:
+        prefix, digits = cls.UID_PREFIX, cls.UID_DIGITS
+        max_seq = 0
+        for uid in cls.objects.filter(bill_uid__startswith=prefix).values_list("bill_uid", flat=True):
+            tail = (uid or "")[len(prefix):]
+            if tail.isdigit():
+                max_seq = max(max_seq, int(tail))
+        seq = max_seq + 1
+        while True:
+            candidate = f"{prefix}{seq:0{digits}d}"
+            if not cls.objects.filter(bill_uid=candidate).exists():
+                return candidate
+            seq += 1
+
+    @classmethod
+    def fy_label_for(cls, day=None) -> str:
+        company = CompanyProfile.get()
+        return financial_year_label(day, company.fy_start_month or 4)
+
+    @classmethod
+    def next_bill_no(cls, day=None) -> str:
+        """``26-27/000001`` — FY of the bill date + next serial inside that year.
+
+        Serial restarts every financial year at ``bill_number_start``. Existing
+        numbers are scanned instead of counted, so manually typed numbers (or a
+        series carried over from INTAC) keep the run incremental.
+        """
+        company = CompanyProfile.get()
+        digits = company.bill_number_digits or 6
+        prefix = f"{cls.fy_label_for(day)}/"
+        max_seq = (company.bill_number_start or 1) - 1
+        for no in cls.objects.filter(bill_no__startswith=prefix).values_list("bill_no", flat=True):
+            tail = (no or "")[len(prefix):].strip()
+            if tail.isdigit():
+                max_seq = max(max_seq, int(tail))
+        seq = max_seq + 1
+        while True:
+            candidate = f"{prefix}{seq:0{digits}d}"
+            if not cls.objects.filter(bill_no=candidate).exists():
+                return candidate
+            seq += 1
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            # bill_uid is write-once: ignore anything set on the instance.
+            existing = type(self).objects.filter(pk=self.pk).values_list("bill_uid", flat=True).first()
+            if existing:
+                self.bill_uid = existing
+        if not self.bill_uid:
+            self.bill_uid = self.next_uid()
+        if not self.bill_no:
+            self.bill_no = self.next_bill_no(self.bill_date)
+        self.bill_no = self.bill_no.strip()
+        self.fy_label = self.fy_label_for(self.bill_date)
+        super().save(*args, **kwargs)
+
+    # ---------------------------------------------------------- totals
+
+    @property
+    def is_interstate(self) -> bool:
+        company = CompanyProfile.get()
+        party_state = self.party.state_code or company.state_code
+        return party_state != company.state_code
+
+    @staticmethod
+    def _spread(total: Decimal, weights: list, base: list) -> list:
+        """Nudge ``base`` so it adds up to ``total`` exactly, pro rata to ``weights``.
+
+        Used when a typed Tax figure or a tax charge row disagrees with the sum of
+        the per-line GST: the lines still have to reconcile with the header,
+        because the e-invoice portal checks that and so does GSTR-1.
+        """
+        cent = Decimal("0.01")
+        if not base:
+            return []
+        if sum(base) == total:
+            return base
+        weight_total = sum(weights)
+        if weight_total <= 0:
+            return [total] + [Decimal("0")] * (len(base) - 1)
+
+        exact = [total * w / weight_total for w in weights]
+        out = [e.quantize(cent, rounding=ROUND_DOWN) for e in exact]
+        shortfall = int(((total - sum(out)) / cent).to_integral_value())
+        order = sorted(range(len(out)), key=lambda i: exact[i] - out[i], reverse=True)
+        step = cent if shortfall >= 0 else -cent
+        for n in range(abs(shortfall)):
+            out[order[n % len(out)]] += step
+        return out
+
+    def recompute_totals(self, tax_override=None):
+        """Line amounts → other charges → taxable → GST split → invoice value.
+
+        Mirrors the purchase voucher: charge rows sit before or after tax, rows
+        flagged ``is_tax`` feed GST instead of the charge buckets. The GST split
+        is written back onto every line so line sums always equal the header.
+        """
+        lines = list(self.lines.all())
+        sub = Decimal("0")
+        line_tax = Decimal("0")
+        own_tax = []
+        for line in lines:
+            sub += line.amount
+            own = (line.amount * (line.gst_percent or Decimal("0")) / Decimal("100")).quantize(Decimal("0.01"))
+            own_tax.append(own)
+            line_tax += own
+        sub = sub.quantize(Decimal("0.01"))
+
+        o_bt = Decimal("0")
+        o_at = Decimal("0")
+        charges = list(self.charges.select_related("charge_account"))
+        for ch in charges:
+            if ch.is_tax_line:
+                continue
+            if ch.before_after == PurchaseChargeAccount.BeforeAfter.BEFORE:
+                o_bt += ch.signed_amount
+            else:
+                o_at += ch.signed_amount
+
+        taxable = (sub + o_bt).quantize(Decimal("0.01"))
+
+        tax_from_charges = Decimal("0")
+        for ch in charges:
+            if not ch.is_tax_line:
+                continue
+            amt = ch.amount or Decimal("0")
+            if amt == 0 and (ch.percent or 0) > 0:
+                amt = (taxable * ch.percent / Decimal("100")).quantize(Decimal("0.01"))
+                type(ch).objects.filter(pk=ch.pk).update(amount=amt)
+                ch.amount = amt
+            tax_from_charges += amt if ch.add_less == PurchaseChargeAccount.AddLess.ADD else -amt
+
+        if tax_override is not None:
+            tax = Decimal(tax_override).quantize(Decimal("0.01"))
+        else:
+            tax = (line_tax + tax_from_charges).quantize(Decimal("0.01"))
+
+        interstate = self.is_interstate
+        per_line = self._spread(tax, [ln.amount for ln in lines], own_tax)
+        cgst = sgst = igst = Decimal("0")
+        for line, line_tax_amt in zip(lines, per_line):
+            line.taxable_amount = line.amount
+            if interstate:
+                line.igst_amount = line_tax_amt
+                line.cgst_amount = line.sgst_amount = Decimal("0")
+            else:
+                half = (line_tax_amt / 2).quantize(Decimal("0.01"))
+                line.cgst_amount, line.sgst_amount = half, line_tax_amt - half
+                line.igst_amount = Decimal("0")
+            cgst += line.cgst_amount
+            sgst += line.sgst_amount
+            igst += line.igst_amount
+        if lines:
+            BillLine.objects.bulk_update(
+                lines, ["taxable_amount", "cgst_amount", "sgst_amount", "igst_amount"],
+            )
+        elif interstate:
+            igst = tax
+        else:
+            cgst = (tax / 2).quantize(Decimal("0.01"))
+            sgst = tax - cgst
+        self.cgst, self.sgst, self.igst = cgst, sgst, igst
+
+        total = (taxable + tax + o_at).quantize(Decimal("0.01"))
+        rounded = total.quantize(Decimal("1"))
+        self.round_off = (rounded - total).quantize(Decimal("0.01"))
+        self.sub_total = sub
+        self.other_charges_bt = o_bt.quantize(Decimal("0.01"))
+        self.taxable = taxable
+        self.other_charges_at = o_at.quantize(Decimal("0.01"))
+        self.tax_amount = tax
+        self.grand_total = rounded
+        self.save(update_fields=[
+            "sub_total", "other_charges_bt", "taxable", "other_charges_at",
+            "cgst", "sgst", "igst", "round_off", "tax_amount", "grand_total",
+        ])
+
+    @property
+    def amount_in_words(self) -> str:
+        return rupees_in_words(self.grand_total)
+
+    @property
+    def total_qty(self) -> Decimal:
+        return sum((line.units for line in self.lines.all()), Decimal("0"))
+
+    @property
+    def print_format(self) -> "BillFormat":
+        return self.bill_format or BillFormat.get_default()
+
+    @classmethod
+    @transaction.atomic
+    def from_dispatch(cls, dispatch: Dispatch, user=None) -> "Bill":
+        if hasattr(dispatch, "bill") and dispatch.bill is not None:
+            return dispatch.bill
+        bill = cls.objects.create(
+            party=dispatch.party,
+            dispatch=dispatch,
+            created_by=user,
+            transporter=dispatch.transport_name or "",
+        )
+        for line in dispatch.lines.select_related("product"):
+            rate = line.rate if line.rate is not None else line.product.sale_rate
+            BillLine.objects.create(
+                bill=bill,
+                product=line.product,
+                description=line.product.name,
+                units=line.units,
+                rate=rate,
+                gst_percent=line.product.gst_percent,
+            )
+        bill.recompute_totals()
+        dispatch.status = Dispatch.Status.BILLED
+        dispatch.save(update_fields=["status"])
+        return bill
+
+
+class BillLine(models.Model):
+    """One invoice row. ``components`` holds the INTAC rate build-up shown under
+    the row: ``[{"factor": 1.814, "rate": 410, "amount": 743.74}, …]`` — when
+    present their sum is the rate."""
+
+    bill = models.ForeignKey(Bill, on_delete=models.CASCADE, related_name="lines")
+    product = models.ForeignKey(Product, null=True, blank=True, on_delete=models.SET_NULL)
+    description = models.CharField(max_length=200)
+    units = models.DecimalField(max_digits=12, decimal_places=3, verbose_name="Qty")
+    unit_label = models.CharField(max_length=16, blank=True)
+    rate = models.DecimalField(max_digits=12, decimal_places=2)
+    discount_percent = models.DecimalField(
+        max_digits=6, decimal_places=2, default=Decimal("0"), verbose_name="Dis%",
+    )
+    hsn_code = models.CharField(max_length=10, blank=True)
+    gst_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0"))
+    components = models.JSONField(default=list, blank=True)
+    sort_order = models.PositiveSmallIntegerField(default=0)
+
+    # Written by Bill.recompute_totals(). Stored rather than derived because the
+    # e-invoice portal validates every line and reconciles them against the
+    # header, so the split has to be the same numbers we printed and filed.
+    taxable_amount = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
+    cgst_amount = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
+    sgst_amount = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
+    igst_amount = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
+
+    class Meta:
+        ordering = ["sort_order", "id"]
+
+    @property
+    def net_rate(self) -> Decimal:
+        disc = (self.discount_percent or Decimal("0")) / Decimal("100")
+        return (self.rate * (Decimal("1") - disc)).quantize(Decimal("0.01"))
+
+    @property
+    def amount(self) -> Decimal:
+        return (self.units * self.net_rate).quantize(Decimal("0.01"))
+
+    @property
+    def tax_amount(self) -> Decimal:
+        return self.cgst_amount + self.sgst_amount + self.igst_amount
+
+    @property
+    def total_with_tax(self) -> Decimal:
+        return (self.taxable_amount + self.tax_amount).quantize(Decimal("0.01"))
+
+    @property
+    def component_rows(self) -> list:
+        rows = []
+        for raw in self.components or []:
+            try:
+                factor = Decimal(str(raw.get("factor") or "0"))
+                rate = Decimal(str(raw.get("rate") or "0"))
+            except Exception:
+                continue
+            amount = raw.get("amount")
+            amount = Decimal(str(amount)) if amount not in (None, "") else (factor * rate)
+            rows.append({
+                "factor": factor,
+                "rate": rate,
+                "amount": amount.quantize(Decimal("0.01")),
+            })
+        return rows
+
+    def save(self, *args, **kwargs):
+        if self.product_id:
+            if not self.hsn_code:
+                self.hsn_code = self.product.hsn_code or ""
+            if not self.unit_label and self.product.unit_id:
+                self.unit_label = self.product.unit.code
+        rows = self.component_rows
+        if rows:
+            self.rate = sum((r["amount"] for r in rows), Decimal("0")).quantize(Decimal("0.01"))
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.description} × {self.units}"
+
+
+class BillChargeLine(models.Model):
+    """Other charge / tax row on a sales bill — e.g. ``Add BILTI CHARGES 200.00``.
+
+    Shares the purchase Other Charges master so the office maintains one list.
+    """
+
+    bill = models.ForeignKey(Bill, on_delete=models.CASCADE, related_name="charges")
+    charge_account = models.ForeignKey(
+        PurchaseChargeAccount, on_delete=models.PROTECT, related_name="bill_lines",
+    )
+    percent = models.DecimalField(max_digits=7, decimal_places=2, default=Decimal("0"))
+    before_after = models.CharField(
+        max_length=10,
+        choices=PurchaseChargeAccount.BeforeAfter.choices,
+        default=PurchaseChargeAccount.BeforeAfter.AFTER,
+    )
+    add_less = models.CharField(
+        max_length=10,
+        choices=PurchaseChargeAccount.AddLess.choices,
+        default=PurchaseChargeAccount.AddLess.ADD,
+    )
+    amount = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
+    is_tax_line = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self):
+        return f"{self.charge_account.name} {self.amount}"
+
+    @property
+    def signed_amount(self) -> Decimal:
+        amt = self.amount or Decimal("0")
+        return amt if self.add_less == PurchaseChargeAccount.AddLess.ADD else -amt
+
+    def save(self, *args, **kwargs):
+        if self.charge_account_id:
+            self.is_tax_line = self.charge_account.is_tax
+        super().save(*args, **kwargs)
+
+
+class EInvoiceLog(models.Model):
+    """Every conversation with the portal, kept for disputes and audits.
+
+    Credentials are scrubbed before anything is written here.
+    """
+
+    class Action(models.TextChoices):
+        GENERATE = "generate", "Generate IRN"
+        CANCEL = "cancel", "Cancel IRN"
+        FETCH = "fetch", "Fetch by IRN"
+        EWAYBILL = "ewaybill", "E-way bill"
+
+    bill = models.ForeignKey(Bill, on_delete=models.CASCADE, related_name="einvoice_logs")
+    action = models.CharField(max_length=10, choices=Action.choices)
+    provider = models.CharField(max_length=40, blank=True)
+    ok = models.BooleanField(default=False)
+    request = models.JSONField(default=dict, blank=True)
+    response = models.JSONField(default=dict, blank=True)
+    message = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self):
+        return f"{self.get_action_display()} {self.bill.bill_no} {'ok' if self.ok else 'failed'}"
+
+
+def default_format_elements() -> list:
+    """Starter header/footer boxes, positioned in mm inside their band."""
+
+    def text(el_id, band, x, y, w, h, body, **kw):
+        el = {
+            "id": el_id, "band": band, "type": "text", "x": x, "y": y, "w": w, "h": h,
+            "text": body, "font": "Arial", "size": 9, "lh": 1.25, "bold": False,
+            "italic": False, "underline": False, "align": "left", "color": "#000000",
+        }
+        el.update(kw)
+        return el
+
+    return [
+        text("h1", "header", 0, 4, 70, 12, "{{company_name}}", size=20, bold=True, italic=True),
+        text("h2", "header", 72, 1, 60, 18,
+             "SHRI GANESHAY NAMAH\nSHRI SHYAM DEVAY NAMAH\nESTIMATE", size=8, align="center"),
+        text("h3", "header", 72, 17, 60, 10, "R.C.C", font="Georgia", size=17, bold=True, align="center"),
+        text("h4", "header", 136, 6, 58, 14, "{{company_address}}\nGSTIN {{company_gstin}}",
+             size=8, align="right", color="#333333"),
+        text("f1", "footer", 0, 1, 120, 22,
+             "Terms And Conditions :\nGOODS ONCE SOLD WILL NOT BE TAKEN BACK.\n"
+             "1. Our responsibility ceases as soon as the goods leave our godown.\n"
+             "2. Payment strictly within 7 days otherwise int. @24% p.a. will be charged.\n"
+             "3. Dispute if any subject to Delhi Jurisdiction.", size=7.5),
+        text("f2", "footer", 130, 1, 64, 6, "For {{company_name}}", bold=True, align="right"),
+        text("f3", "footer", 130, 16, 64, 6, "AUTHORISED SIGNATORY", size=8, italic=True, align="right"),
+        text("f4", "footer", 0, 23, 60, 4, "Page {{page}} of {{pages}}", size=7, color="#555555"),
+    ]
+
+
+class BillFormat(models.Model):
+    """A printable A4 bill layout, edited straight on the preview page.
+
+    Header and footer are free bands: each holds text and photo boxes placed in
+    millimetres, and their heights are dragged to taste. Whatever is left in the
+    middle is the body area — party block, item table, totals — which flows onto
+    extra pages automatically when the items do not fit.
+    """
+
+    TOKENS = [
+        ("{{company_name}}", "Company name"),
+        ("{{company_address}}", "Company address"),
+        ("{{company_gstin}}", "Company GSTIN"),
+        ("{{company_phone}}", "Company phone"),
+        ("{{company_email}}", "Company email"),
+        ("{{bank_details}}", "Bank details"),
+        ("{{bill_no}}", "Invoice number"),
+        ("{{bill_date}}", "Invoice date"),
+        ("{{party_name}}", "Customer name"),
+        ("{{page}}", "Page number"),
+        ("{{pages}}", "Total pages"),
+    ]
+
+    FONTS = [
+        "Arial", "Helvetica", "Times New Roman", "Georgia", "Courier New",
+        "Verdana", "Tahoma", "Trebuchet MS", "Impact",
+    ]
+
+    name = models.CharField(max_length=80, unique=True)
+    is_default = models.BooleanField(default=False)
+    header_height_mm = models.DecimalField(max_digits=5, decimal_places=1, default=Decimal("30"))
+    footer_height_mm = models.DecimalField(max_digits=5, decimal_places=1, default=Decimal("26"))
+    page_margin_mm = models.DecimalField(max_digits=4, decimal_places=1, default=Decimal("8"))
+    elements = models.JSONField(default=default_format_elements, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+    )
+
+    class Meta:
+        ordering = ["-is_default", "name"]
+        verbose_name = "Bill PDF format"
+        verbose_name_plural = "Bill PDF formats"
+
+    def __str__(self):
+        return self.name
+
+    @classmethod
+    def get_default(cls) -> "BillFormat":
+        obj = cls.objects.filter(is_default=True).first() or cls.objects.first()
+        return obj if obj else cls.objects.create(name="Standard A4", is_default=True)
+
+    def save(self, *args, **kwargs):
+        if not self.name:
+            self.name = "Standard A4"
+        super().save(*args, **kwargs)
+        if self.is_default:
+            type(self).objects.exclude(pk=self.pk).update(is_default=False)
+        elif not type(self).objects.filter(is_default=True).exists():
+            type(self).objects.filter(pk=self.pk).update(is_default=True)
+
+    def duplicate(self, name: str) -> "BillFormat":
+        return type(self).objects.create(
+            name=name,
+            is_default=False,
+            header_height_mm=self.header_height_mm,
+            footer_height_mm=self.footer_height_mm,
+            page_margin_mm=self.page_margin_mm,
+            elements=self.elements,
+        )
+
+    def token_context(self, bill=None) -> dict:
+        company = CompanyProfile.get()
+        ctx = {
+            "company_name": company.name,
+            "company_address": company.address,
+            "company_gstin": company.gstin,
+            "company_phone": company.phone,
+            "company_email": company.email,
+            "bank_details": company.bank_details,
+            "bill_no": bill.bill_no if bill else "",
+            "bill_date": f"{bill.bill_date:%d/%m/%Y}" if bill else "",
+            "party_name": bill.party.name if bill else "",
+        }
+        return {k: (v or "") for k, v in ctx.items()}
+
+    def elements_for(self, bill=None) -> list:
+        """Elements with data tokens filled in. ``{{page}}``/``{{pages}}`` are
+        left for the page renderer, which knows the page count."""
+        tokens = self.token_context(bill)
+        out = []
+        for raw in self.elements or []:
+            el = dict(raw)
+            if el.get("type") == "text":
+                text = el.get("text") or ""
+                for key, value in tokens.items():
+                    text = text.replace("{{%s}}" % key, str(value))
+                el["text"] = text
+            out.append(el)
+        return out
+
+
+class BillFormatAsset(models.Model):
+    """Logo / signature photo uploaded from the format designer."""
+
+    file = models.FileField(upload_to="bill_format/")
+    name = models.CharField(max_length=120, blank=True)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-uploaded_at"]
+
+    def __str__(self):
+        return self.name or self.file.name
+
+
+class BackupRun(models.Model):
+    """Every backup attempt is recorded here by backup.sh via the API."""
+
+    class Result(models.TextChoices):
+        SUCCESS = "success", "Success (verified)"
+        FAILURE = "failure", "Failure"
+        NO_PENDRIVE = "no_pendrive", "Pen drive missing"
+
+    started_at = models.DateTimeField()
+    finished_at = models.DateTimeField(null=True, blank=True)
+    result = models.CharField(max_length=12, choices=Result.choices)
+    dump_size_bytes = models.BigIntegerField(null=True, blank=True)
+    sha256 = models.CharField(max_length=64, blank=True)
+    pendrive_verified = models.BooleanField(default=False)
+    restore_test_passed = models.BooleanField(default=False)
+    s3_uploaded = models.BooleanField(default=False)
+    detail = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-started_at"]
+
+    def __str__(self):
+        return f"{self.started_at:%Y-%m-%d %H:%M} {self.result}"

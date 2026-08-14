@@ -1,0 +1,68 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Batch #{{ batch.pk }}{% endblock %}
+{% block content %}
+<h1>Batch #{{ batch.pk }} — {{ batch.product.name }}
+  <span class="pill {{ batch.status }}">{{ batch.get_status_display }}</span></h1>
+
+<div class="cards">
+  <div class="card teal"><div class="label">Units</div><div class="value" id="tUnits">{{ batch.total_units }}</div></div>
+  <div class="card teal"><div class="label">Total kg</div><div class="value" id="tKg">{{ batch.total_kg }}</div></div>
+  <div class="card"><div class="label">Default units / PRINT</div><div class="value">{{ batch.default_units_per_print }}</div></div>
+  <div class="card"><div class="label">Station</div><div class="value">{{ batch.station|default:"—" }}</div></div>
+</div>
+
+{% if batch.status == 'open' %}
+<div class="actions">
+  <form method="post" action="{% url 'batch-close' batch.pk %}"
+        onsubmit="return confirm('Close batch? Log any remainder units first (manual entry below), or after closing open a new batch.')">
+    {% csrf_token %}<button class="btn danger" type="submit">Close batch</button>
+  </form>
+</div>
+
+<div class="panel" style="margin-bottom:16px">
+  <h2 style="margin-top:0">Manual entry (over 100 kg, small lots, or remainder units)</h2>
+  <form method="post" action="{% url 'batch-manual' batch.pk %}">{% csrf_token %}
+    <div class="frow"><label>Units</label><div>{{ manual_form.units }}</div></div>
+    <div class="frow"><label>Weight kg</label><div>{{ manual_form.weight_kg }}</div></div>
+    <div class="frow"><label>Remainder?</label><div>{{ manual_form.is_remainder }} tick if these are leftover units at batch end</div></div>
+    <div class="frow"><label>Reason</label><div>{{ manual_form.manual_reason }}</div></div>
+    <div class="frow"><label></label><div><button class="btn" type="submit">Save manual entry</button></div></div>
+  </form>
+</div>
+{% endif %}
+
+<h2>Weigh lines (scale PRINTs appear live)</h2>
+<table class="grid" id="linesGrid">
+<thead><tr><th>Time</th><th class="num">Units</th><th class="num">kg</th><th>Mode</th><th>Remainder</th></tr></thead>
+<tbody>
+{% for l in batch.weigh_lines.all %}
+<tr><td>{{ l.created_at|date:"H:i:s" }}</td><td class="num">{{ l.units }}</td>
+    <td class="num">{{ l.weight_kg }}</td>
+    <td><span class="pill {{ l.entry_mode }}">{{ l.entry_mode }}</span></td>
+    <td>{% if l.is_remainder %}yes{% endif %}</td></tr>
+{% empty %}<tr><td colspan="5">No PRINTs yet — press PRINT on the scale.</td></tr>{% endfor %}
+</tbody>
+</table>
+{% endblock %}
+{% block scripts %}
+{% if batch.status == 'open' %}
+<script>
+async function poll() {
+  try {
+    const r = await fetch("{% url 'batch-lines-json' batch.pk %}");
+    const d = await r.json();
+    document.getElementById("tUnits").textContent = d.total_units;
+    document.getElementById("tKg").textContent = d.total_kg;
+    const tb = document.querySelector("#linesGrid tbody");
+    if (d.lines.length) {
+      tb.innerHTML = d.lines.map(l =>
+        `<tr><td>${l.at}</td><td class="num">${l.units}</td><td class="num">${l.kg}</td>` +
+        `<td><span class="pill ${l.mode}">${l.mode}</span></td><td>${l.remainder ? "yes" : ""}</td></tr>`).join("");
+    }
+    if (d.status === "open") setTimeout(poll, 3000);
+  } catch (e) { setTimeout(poll, 6000); }
+}
+setTimeout(poll, 3000);
+</script>
+{% endif %}
+{% endblock %}

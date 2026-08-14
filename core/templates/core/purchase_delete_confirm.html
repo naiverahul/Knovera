@@ -1,0 +1,14 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Delete purchase{% endblock %}
+{% block content %}
+<div class="panel" style="max-width:520px">
+  <h1>Delete purchase {{ purchase.purchase_no }}?</h1>
+  <p>Supplier: <b>{{ purchase.party.name }}</b> · Bill Amt ₹{{ purchase.grand_total|floatformat:2 }}</p>
+  <p style="color:var(--muted)">Stock for all lines will be reversed (append-only ledger). Supplier ledger credit removed with the voucher.</p>
+  <form method="post">
+    {% csrf_token %}
+    <button class="btn" type="submit" style="background:var(--red)">Delete</button>
+    <a class="btn secondary" href="{% url 'purchase-edit' purchase.pk %}">Cancel</a>
+  </form>
+</div>
+{% endblock %}

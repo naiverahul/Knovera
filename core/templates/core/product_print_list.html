@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Product list — {{ company.name }}</title>
+  <style>
+    body{font-family:system-ui,sans-serif;font-size:12px;color:#111;margin:24px}
+    h1{font-size:16px;margin:0 0 4px}
+    .sub{color:#64748b;margin-bottom:14px}
+    table{width:100%;border-collapse:collapse}
+    th,td{border:1px solid #cbd5e1;padding:5px 7px;text-align:left}
+    th{background:#0d9488;color:#fff}
+    .num{text-align:right}
+    @media print{.noprint{display:none}}
+  </style>
+</head>
+<body>
+  <div class="noprint" style="margin-bottom:12px">
+    <button onclick="print()">Print</button>
+    <a href="{% url 'product-list' %}">Back</a>
+  </div>
+  <h1>{{ company.name }} — Product list</h1>
+  <div class="sub">{% if type_filter %}Filter: {{ type_filter }} · {% endif %}{{ products|length }} product(s)</div>
+  <table>
+    <thead>
+      <tr>
+        <th>Code</th><th>Type</th><th>Name</th><th>Unit</th><th>Party</th>
+        <th>HSN</th><th class="num">GST %</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for p in products %}
+      <tr>
+        <td>{{ p.code }}</td>
+        <td>{{ p.get_product_type_display }}</td>
+        <td>{{ p.name }}</td>
+        <td>{% if p.unit %}{{ p.unit.code }}{% endif %}</td>
+        <td>{% if p.party %}{{ p.party.name }}{% endif %}</td>
+        <td>{{ p.hsn_code }}</td>
+        <td class="num">{{ p.gst_percent }}</td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="7">No products.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <script>window.onload=()=>setTimeout(()=>window.print(),200)</script>
+</body>
+</html>

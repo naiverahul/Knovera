@@ -1,0 +1,24 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Production loss{% endblock %}
+{% block content %}
+<h1>Production loss (raw vs finished)</h1>
+<form class="filters no-print" method="get">
+  <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
+  <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
+  <button class="btn small" type="submit">Apply</button>
+  <button class="btn small secondary" type="button" onclick="print()">Print</button>
+</form>
+<table class="grid">
+<thead><tr><th>Finished product</th><th class="num">Units made</th><th class="num">Finished kg</th>
+<th class="num">Raw consumed kg (BOM)</th><th class="num">Loss kg</th><th class="num">Yield %</th></tr></thead>
+<tbody>
+{% for r in rows %}
+<tr><td>{{ r.p.name }}</td><td class="num">{{ r.units|floatformat:0 }}</td>
+    <td class="num">{{ r.kg|floatformat:1 }}</td><td class="num">{{ r.raw_used|floatformat:1 }}</td>
+    <td class="num" {% if r.loss > 0 %}style="color:var(--red);font-weight:600"{% endif %}>{{ r.loss|floatformat:1 }}</td>
+    <td class="num">{% if r.yield_pct != None %}{{ r.yield_pct|floatformat:1 }}{% else %}—{% endif %}</td></tr>
+{% empty %}<tr><td colspan="6">No production in this period (or no BOM set on products).</td></tr>{% endfor %}
+</tbody>
+</table>
+<p style="color:var(--muted)">Raw consumed = composition × units produced. Loss = raw consumed − finished weight. Set composition on each product for this report to work.</p>
+{% endblock %}

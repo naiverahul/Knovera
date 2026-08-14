@@ -1,0 +1,194 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block title %}{{ fmt.name }} — PDF format{% endblock %}
+{% block topbar_title %}PDF format · {{ fmt.name }}{% endblock %}
+{% block content_wrap_class %}content design-shell{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'core/billsheet.css' %}">
+<style>
+.design-shell{max-width:none;padding:10px 16px 40px}
+.dsg{display:grid;grid-template-columns:1fr 300px;gap:14px;align-items:start}
+.dsg-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--surface);
+  border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:10px}
+.dsg-bar .sep{width:1px;align-self:stretch;background:var(--line);margin:0 4px}
+.dsg-bar label{font-size:12px;color:var(--muted)}
+.dsg-bar input[type=number],.dsg-bar select{width:82px;padding:4px 6px}
+.dsg-bar .file{position:relative;overflow:hidden;display:inline-block}
+.dsg-bar .file input{position:absolute;inset:0;opacity:0;cursor:pointer}
+#saveState{font-size:12px;color:var(--muted)}
+#saveState.dirty{color:var(--amber);font-weight:600}
+#saveState.ok{color:var(--green);font-weight:600}
+
+.side{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px;
+  position:sticky;top:88px}
+.side h3{margin:0 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.side .row{display:grid;grid-template-columns:64px 1fr;gap:6px;align-items:center;margin-bottom:7px}
+.side .row label{font-size:12px;color:var(--muted)}
+.side .quad{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-bottom:8px}
+.side .quad label{font-size:10.5px;color:var(--muted);display:block}
+.side textarea{min-height:82px;font-size:12.5px}
+.tgl{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:8px}
+.tgl button{padding:4px 10px;border:1px solid var(--line);background:#fff;border-radius:5px;cursor:pointer;
+  font-size:13px;width:auto}
+.tgl button.on{background:var(--teal);color:#fff;border-color:var(--teal)}
+.tokens{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.tokens button{font-size:10.5px;padding:2px 6px;border:1px dashed var(--line);background:#f8fafc;
+  border-radius:4px;cursor:pointer;width:auto}
+.hintbox{font-size:11.5px;color:var(--muted);line-height:1.5;margin-top:10px}
+
+/* editing chrome on the sheet — screen only */
+.bs-band-edit{outline:1px dashed rgba(13,148,136,.55);outline-offset:-1px}
+.bs-bandtag{position:absolute;right:2px;top:2px;font-size:8px;letter-spacing:.05em;text-transform:uppercase;
+  color:#0f766e;background:rgba(204,251,241,.85);padding:0 4px;border-radius:3px;pointer-events:none}
+.bs-grip{position:absolute;left:0;right:0;height:7px;cursor:ns-resize;background:rgba(13,148,136,.18)}
+.bs-grip:hover{background:rgba(13,148,136,.42)}
+.bs-grip-header{bottom:0}
+.bs-grip-footer{top:0}
+.bs-pick{cursor:move}
+.bs-pick:hover{outline:1px solid rgba(13,148,136,.6);outline-offset:1px}
+.bs-selected{background:rgba(204,251,241,.25)}
+.bs-cropping{outline:1.5px solid var(--amber)!important;cursor:grab}
+.bs-editingtext{outline:1.5px solid var(--amber)!important;background:rgba(254,243,199,.5);cursor:text}
+.bs-frame{position:absolute;box-sizing:border-box;pointer-events:none;outline:1.5px solid var(--teal);outline-offset:1px}
+.bs-handle{position:absolute;width:9px;height:9px;background:#fff;border:1.5px solid var(--teal);
+  border-radius:2px;pointer-events:auto}
+.bs-h-nw{left:0;top:0;cursor:nwse-resize}
+.bs-h-n{left:calc(50% - 4px);top:0;cursor:ns-resize}
+.bs-h-ne{right:0;top:0;cursor:nesw-resize}
+.bs-h-e{right:0;top:calc(50% - 4px);cursor:ew-resize}
+.bs-h-se{right:0;bottom:0;cursor:nwse-resize}
+.bs-h-s{left:calc(50% - 4px);bottom:0;cursor:ns-resize}
+.bs-h-sw{left:0;bottom:0;cursor:nesw-resize}
+.bs-h-w{left:0;top:calc(50% - 4px);cursor:ew-resize}
+.bs-locked{opacity:.94}
+.bs-locked::after{content:"page 2+ — bands repeat automatically";position:absolute;right:6px;top:4px;
+  font-size:8px;color:#94a3b8}
+.bs-body{outline:1px dotted rgba(148,163,184,.7);outline-offset:-1px}
+#billParts{position:absolute;left:-10000px;top:0;width:194mm}
+@media print{
+  .dsg{display:block}.dsg-bar,.side,.hintbox{display:none!important}
+  .bs-grip,.bs-handle,.bs-frame,.bs-bandtag{display:none!important}
+  .bs-selected{background:none}
+  .bs-band-edit,.bs-body{outline:none!important}
+  .bs-stage{zoom:1!important}
+}
+</style>
+{% endblock %}
+
+{% block content %}
+{% if not bill %}
+<div class="panel">
+  <h1>{{ fmt.name }}</h1>
+  <p>The designer works on a real bill so you can see exactly what prints.
+    Make a sales voucher first, then come back here.</p>
+  <p><a class="btn" href="{% url 'bill-new' %}">New bill</a>
+    <a class="btn secondary" href="{% url 'bill-format-list' %}">All formats</a></p>
+</div>
+{% else %}
+<div class="dsg-bar">
+  <button class="btn" id="btnText" type="button">+ Text box</button>
+  <span class="btn secondary file">+ Photo<input type="file" id="photoInput" accept="image/*"></span>
+  <label>into</label>
+  <select id="addBand"><option value="header">Header</option><option value="footer">Footer</option></select>
+  <span class="sep"></span>
+  <label>Header mm</label><input type="number" id="headerMm" step="0.5" min="0" max="120">
+  <label>Footer mm</label><input type="number" id="footerMm" step="0.5" min="0" max="120">
+  <label>Margin mm</label><input type="number" id="marginMm" step="0.5" min="0" max="25">
+  <span class="sep"></span>
+  <label>Sample</label>
+  <select id="billSel" style="width:200px">
+    {% for b in bills %}
+    <option value="{{ b.pk }}" {% if bill and b.pk == bill.pk %}selected{% endif %}>{{ b.bill_no }} — {{ b.party.name|truncatechars:22 }}</option>
+    {% empty %}<option value="">no bills yet</option>{% endfor %}
+  </select>
+  <label>Zoom</label>
+  <select id="zoomSel" style="width:70px">
+    <option value="0.6">60%</option><option value="0.75">75%</option>
+    <option value="0.9" selected>90%</option><option value="1">100%</option>
+  </select>
+  <span class="sep"></span>
+  <button class="btn" id="btnSave" type="button">Save (Ctrl+S)</button>
+  <span id="saveState">saved</span>
+  <a class="btn secondary" href="{% url 'bill-format-list' %}">All formats</a>
+</div>
+
+<div class="dsg">
+  <div>
+    <div class="bs-stage" id="sheets"></div>
+    <p class="hintbox">Drag a box to move it, drag its handles to resize, double-click a text box to type on the page.
+      Drag the teal strip at the band edge to change header/footer height —
+      body area right now is <b id="bodyHeight">—</b> and the bill needs <b id="pageCount">1</b> page(s).</p>
+  </div>
+
+  <aside class="side">
+    <div id="noSel">
+      <h3>Nothing selected</h3>
+      <p class="hintbox" style="margin-top:0">Click a text or photo box on the page to edit it.
+        Arrow keys nudge 0.5 mm (Shift = 5 mm), Delete removes, Escape deselects.
+        Hold Shift while dragging for free (unsnapped) placement.</p>
+    </div>
+
+    <div id="props" style="display:none">
+      <h3 id="propKind">Box</h3>
+      <div class="row">
+        <label>Band</label>
+        <select id="propBand"><option value="header">Header</option><option value="footer">Footer</option></select>
+      </div>
+      <div class="quad">
+        <div><label>X mm</label><input type="number" id="box_x" step="0.5"></div>
+        <div><label>Y mm</label><input type="number" id="box_y" step="0.5"></div>
+        <div><label>W mm</label><input type="number" id="box_w" step="0.5"></div>
+        <div><label>H mm</label><input type="number" id="box_h" step="0.5"></div>
+      </div>
+
+      <div id="textProps">
+        <div class="tgl">
+          <button type="button" id="btnBold" title="Bold"><b>B</b></button>
+          <button type="button" id="btnItalic" title="Italic"><i>I</i></button>
+          <button type="button" id="btnUnder" title="Underline"><u>U</u></button>
+        </div>
+        <div class="row"><label>Font</label>
+          <select id="txtFont">{% for f in fonts %}<option value="{{ f }}">{{ f }}</option>{% endfor %}</select>
+        </div>
+        <div class="row"><label>Size pt</label><input type="number" id="txtSize" step="0.5" min="4" max="72"></div>
+        <div class="row"><label>Line</label><input type="number" id="txtLh" step="0.05" min="0.8" max="3"></div>
+        <div class="row"><label>Align</label>
+          <select id="txtAlign"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select>
+        </div>
+        <div class="row"><label>Colour</label><input type="color" id="txtColor"></div>
+        <textarea id="txtValue" spellcheck="false"></textarea>
+        <div class="tokens">
+          {% for token, label in tokens %}<button type="button" data-token="{{ token }}" title="{{ label }}">{{ token }}</button>{% endfor %}
+        </div>
+      </div>
+
+      <div id="imgProps" style="display:none">
+        <button class="btn secondary" id="btnCrop" type="button" style="width:100%;margin-bottom:8px">Crop / pan mode</button>
+        <div class="row"><label>Zoom</label><input type="range" id="imgZoom" min="0.2" max="4" step="0.05"></div>
+        <div style="text-align:right;font-size:11.5px;color:var(--muted)"><span id="imgZoomVal"></span></div>
+        <button class="btn secondary small" id="imgReset" type="button" style="width:100%;margin-top:6px">Reset crop</button>
+        <p class="hintbox">In crop mode drag the photo inside its box; zoom scales it. The box edge is the crop.</p>
+      </div>
+
+      <div class="tgl" style="margin-top:12px">
+        <button type="button" id="btnDuplicate">Duplicate</button>
+        <button type="button" id="btnDelete" style="color:var(--red)">Delete</button>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<div id="billParts" aria-hidden="true">{% include "core/_bill_body.html" %}</div>
+{{ format_json|json_script:"formatJson" }}
+<script src="{% static 'core/billsheet.js' %}"></script>
+<script>
+window.BILL_DESIGNER = {
+  format: JSON.parse(document.getElementById("formatJson").textContent),
+  saveUrl: "{% url 'bill-format-save' fmt.pk %}",
+  uploadUrl: "{% url 'bill-format-upload' fmt.pk %}",
+  csrf: "{{ csrf_token }}",
+};
+</script>
+<script src="{% static 'core/billdesign.js' %}"></script>
+{% endif %}
+{% endblock %}

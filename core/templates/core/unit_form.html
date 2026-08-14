@@ -1,0 +1,12 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Add unit{% endblock %}
+{% block content %}
+<h1>Add unit</h1>
+<form method="post" class="panel">{% csrf_token %}
+  {% for field in form %}
+  <div class="frow"><label>{{ field.label }}</label><div>{{ field }}{{ field.errors }}</div></div>
+  {% endfor %}
+  <button class="btn" type="submit">Save</button>
+  <a class="btn secondary" href="{% url 'product-list' %}">Cancel</a>
+</form>
+{% endblock %}

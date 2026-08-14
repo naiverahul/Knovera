@@ -1,0 +1,28 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Production{% endblock %}
+{% block content %}
+<h1>Production batches</h1>
+
+<form method="post" action="{% url 'batch-open' %}" class="panel" style="margin-bottom:18px">{% csrf_token %}
+  <h2 style="margin-top:0">Open a batch</h2>
+  <div class="frow"><label>Product</label><div>{{ open_form.product }}</div></div>
+  <div class="frow"><label>Station</label><div>{{ open_form.station }}</div></div>
+  <div class="frow"><label>Units per PRINT</label><div>{{ open_form.default_units_per_print }}</div></div>
+  <div class="frow"><label></label><div><button class="btn" type="submit">Open batch — scale goes live</button></div></div>
+</form>
+
+<table class="grid">
+<thead><tr><th>#</th><th>Product</th><th>Station</th><th>Status</th>
+<th class="num">Units</th><th class="num">kg</th><th>Opened</th><th>Closed</th><th></th></tr></thead>
+<tbody>
+{% for b in batches %}
+<tr><td>{{ b.pk }}</td><td>{{ b.product.name }}</td><td>{{ b.station }}</td>
+    <td><span class="pill {{ b.status }}">{{ b.get_status_display }}</span></td>
+    <td class="num">{{ b.total_units }}</td><td class="num">{{ b.total_kg }}</td>
+    <td>{{ b.opened_at|date:"d/m H:i" }}</td>
+    <td>{% if b.closed_at %}{{ b.closed_at|date:"d/m H:i" }}{% endif %}</td>
+    <td><a href="{% url 'batch-detail' b.pk %}">open</a></td></tr>
+{% empty %}<tr><td colspan="9">No batches yet — open one above.</td></tr>{% endfor %}
+</tbody>
+</table>
+{% endblock %}

@@ -1,0 +1,26 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Backup health{% endblock %}
+{% block content %}
+<h1>Backup health</h1>
+<div class="cards">
+  <div class="card {% if age_h == None or age_h > 36 %}bad{% else %}teal{% endif %}">
+    <div class="label">Last verified backup</div>
+    <div class="value">{% if age_h != None %}{{ age_h }} h ago{% else %}never{% endif %}</div>
+  </div>
+</div>
+<table class="grid">
+<thead><tr><th>Started</th><th>Result</th><th class="num">Size MB</th>
+<th>Restore test</th><th>Pen drive</th><th>S3</th><th>Detail</th></tr></thead>
+<tbody>
+{% for r in runs %}
+<tr><td>{{ r.started_at|date:"d/m/Y H:i" }}</td>
+    <td><span class="pill {{ r.result }}">{{ r.get_result_display }}</span></td>
+    <td class="num">{% if r.dump_size_bytes %}{{ r.dump_size_bytes|filesizeformat }}{% endif %}</td>
+    <td>{% if r.restore_test_passed %}✓{% else %}—{% endif %}</td>
+    <td>{% if r.pendrive_verified %}✓{% else %}—{% endif %}</td>
+    <td>{% if r.s3_uploaded %}✓{% else %}—{% endif %}</td>
+    <td>{{ r.detail|truncatechars:80 }}</td></tr>
+{% empty %}<tr><td colspan="7">No backup has reported yet. Set up scripts/backup.sh on the server.</td></tr>{% endfor %}
+</tbody>
+</table>
+{% endblock %}

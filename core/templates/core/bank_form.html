@@ -1,0 +1,86 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Bank Account{% endblock %}
+{% block head %}
+<style>
+.intac-win{background:#e8e8e8;border:1px solid #9ca3af;border-radius:4px;max-width:720px;box-shadow:0 2px 10px rgba(15,23,42,.08)}
+.intac-win-title{background:linear-gradient(180deg,#0d9488,#0f766e);color:#fff;padding:6px 12px;font-weight:700;font-size:13.5px}
+.intac-bar{display:flex;align-items:center;gap:4px;padding:8px 10px;background:#f3f4f6;border-bottom:1px solid #d1d5db;flex-wrap:wrap}
+.ibar{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:52px;padding:4px 6px;border:1px solid transparent;border-radius:4px;background:transparent;color:#111;font-size:11px;font-weight:600;text-decoration:none;cursor:pointer}
+.ibar:hover{background:#ccfbf1;border-color:#99f6e4;text-decoration:none;color:#0f766e}
+.ibar .ii{width:26px;height:26px;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:12px;margin-bottom:2px;background:#fff;border:1px solid #cbd5e1}
+.ibar.new .ii{background:#dbeafe;border-color:#93c5fd}
+.ibar.edit .ii{background:#fef3c7;border-color:#fcd34d}
+.ibar.del .ii{background:#fee2e2;border-color:#fca5a5;color:#b91c1c;font-weight:800}
+.ibar.save .ii{background:#dcfce7;border-color:#86efac}
+.ibar.exit .ii{background:#fecaca;border-color:#f87171}
+.ibar:disabled,.ibar.disabled{opacity:.45;pointer-events:none}
+.intac-body{padding:14px 16px 16px;background:#f9fafb}
+.intac-row{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.intac-row label{min-width:120px;font-size:12.5px;color:#374151}
+.intac-row input,.intac-row select{flex:1;padding:4px 6px;font-size:13px}
+.code-locked{background:#f1f5f9!important;color:#0f766e;font-weight:700;letter-spacing:.04em;cursor:not-allowed}
+.hint-bar{font-size:12px;color:#64748b;padding:8px 14px 10px;border-top:1px solid #d1d5db;background:#f3f4f6}
+</style>
+{% endblock %}
+{% block content %}
+<div class="intac-win">
+  <div class="intac-win-title">Bank Account{% if bank %} — {{ bank.code }}{% endif %}</div>
+  <form method="post" id="bankForm" {% if readonly %}onsubmit="return false"{% endif %}>
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    <div class="intac-bar no-print">
+      <a class="ibar new" href="{% url 'bank-new' %}" title="F2 New"><span class="ii">📄</span>New</a>
+      {% if bank %}
+      <a class="ibar edit" href="{% url 'bank-edit' bank.pk %}?mode=edit" title="F3 Modify"><span class="ii">✎</span>Modify</a>
+      <a class="ibar del" href="{% url 'bank-delete' bank.pk %}" title="F4 Delete"><span class="ii">✕</span>Delete</a>
+      {% else %}
+      <span class="ibar edit disabled"><span class="ii">✎</span>Modify</span>
+      <span class="ibar del disabled"><span class="ii">✕</span>Delete</span>
+      {% endif %}
+      <button class="ibar save" type="submit" title="F5 Save"{% if readonly %} disabled{% endif %}><span class="ii">💾</span>Save</button>
+      <a class="ibar exit" href="{% url 'bank-list' %}" title="Esc Exit"><span class="ii">🚪</span>Exit</a>
+    </div>
+    <div class="intac-body">
+      <div class="intac-row">
+        <label>Code</label>
+        <input type="text" value="{{ display_code }}" readonly class="code-locked" title="Auto-assigned, cannot change">
+      </div>
+      <div class="intac-row"><label>Account</label>{{ form.name }}</div>
+      <div class="intac-row"><label>Bank name</label>{{ form.bank_name }}</div>
+      <div class="intac-row"><label>Branch</label>{{ form.branch }}</div>
+      <div class="intac-row"><label>Account number</label>{{ form.account_no }}</div>
+      <div class="intac-row"><label>IFSC</label>{{ form.ifsc }}</div>
+      <div class="intac-row"><label>A/c type</label>{{ form.account_type }}</div>
+      <div class="intac-row"><label>Account holder</label>{{ form.holder_name }}</div>
+      <div class="intac-row"><label>Sort</label>{{ form.sort_order }}
+        <label style="min-width:auto;margin-left:12px;display:flex;align-items:center;gap:6px">
+          {{ form.is_active }} Active
+        </label>
+      </div>
+      {% for field in form %}
+        {% if field.errors %}<div style="color:#b91c1c;font-size:12.5px">{{ field.label }}: {{ field.errors|striptags }}</div>{% endif %}
+      {% endfor %}
+    </div>
+  </form>
+  <div class="hint-bar">Code BNK###### immutable · Account = your label for Receipt/Payment dropdown · details print on slips</div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+document.addEventListener("keydown", e => {
+  if (e.key === "F2") { e.preventDefault(); location.href = "{% url 'bank-new' %}"; }
+  if (e.key === "Escape") { e.preventDefault(); location.href = "{% url 'bank-list' %}"; }
+  {% if bank %}
+  if (e.key === "F3") { e.preventDefault(); location.href = "{% url 'bank-edit' bank.pk %}?mode=edit"; }
+  {% endif %}
+  if (e.key === "F5" && !{{ readonly|yesno:"true,false" }}) {
+    e.preventDefault(); document.getElementById("bankForm").requestSubmit();
+  }
+});
+{% if readonly %}
+document.querySelectorAll("#bankForm input:not([type=hidden]), #bankForm select").forEach(el => {
+  if (el.name !== "csrfmiddlewaretoken") el.disabled = true;
+});
+{% endif %}
+</script>
+{% endblock %}

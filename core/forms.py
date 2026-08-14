@@ -1,0 +1,591 @@
+from django import forms
+from django.forms import inlineformset_factory
+from decimal import Decimal
+
+from .models import (
+    BomLine,
+    Bill,
+    BillChargeLine,
+    BillFormat,
+    BillLine,
+    BankAccount,
+    CompanyProfile,
+    Dispatch,
+    DispatchLine,
+    EntryBatch,
+    Party,
+    PartyVoucher,
+    PartyVoucherBillAdjust,
+    PartyVoucherLine,
+    Product,
+    Purchase,
+    PurchaseAccount,
+    PurchaseChargeAccount,
+    PurchaseChargeLine,
+    PurchaseLine,
+    Unit,
+    WeighLine,
+)
+
+
+class PartyForm(forms.ModelForm):
+    class Meta:
+        model = Party
+        fields = [
+            "name", "party_type",
+            "address_line1", "address_line2", "address_line3",
+            "phone", "fax", "mobile", "email", "telex",
+            "city", "state", "pin",
+            "opening_amount", "opening_side",
+            "credit_days", "interest_percent", "credit_limit",
+            "aadhar", "cst_no", "pan_no", "tin_no",
+            "gstin", "gst_applicable_date", "category", "state_code",
+            "bank", "transport", "contact_person",
+            "is_active",
+        ]
+        widgets = {
+            "gst_applicable_date": forms.DateInput(attrs={"type": "date"}),
+            "opening_amount": forms.NumberInput(attrs={"step": "0.01"}),
+            "interest_percent": forms.NumberInput(attrs={"step": "0.01"}),
+            "credit_limit": forms.NumberInput(attrs={"step": "0.01"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for name in self.fields:
+            if name != "is_active":
+                self.fields[name].required = False
+        self.fields["name"].required = True
+        # Prefill opening_amount/side from signed opening_balance when editing
+        if self.instance and self.instance.pk:
+            bal = self.instance.opening_balance or Decimal("0")
+            if "opening_amount" not in self.data:
+                self.fields["opening_amount"].initial = abs(bal)
+                self.fields["opening_side"].initial = "Cr" if bal < 0 else "Dr"
+            if not self.instance.address_line1 and self.instance.address:
+                lines = self.instance.address.splitlines()
+                self.fields["address_line1"].initial = lines[0] if len(lines) > 0 else ""
+                self.fields["address_line2"].initial = lines[1] if len(lines) > 1 else ""
+                self.fields["address_line3"].initial = lines[2] if len(lines) > 2 else ""
+
+    def clean_name(self):
+        name = (self.cleaned_data.get("name") or "").strip()
+        if not name:
+            raise forms.ValidationError("Name is required.")
+        return name.upper()
+
+
+class ProductForm(forms.ModelForm):
+    class Meta:
+        model = Product
+        fields = [
+            "product_type", "party", "name", "unit", "unit_weight_kg",
+            "hsn_code", "gst_percent", "is_active",
+        ]
+        labels = {
+            "product_type": "Type",
+            "party": "Linked party",
+            "unit_weight_kg": "Weight (kg)",
+            "unit": "Unit",
+            "hsn_code": "HSN",
+            "gst_percent": "GST %",
+        }
+        help_texts = {
+            "party": "Required for customised products.",
+            "unit_weight_kg": "Optional.",
+        }
+        widgets = {
+            "unit_weight_kg": forms.NumberInput(attrs={"step": "0.001", "placeholder": "Optional"}),
+            "gst_percent": forms.NumberInput(attrs={"step": "0.01"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        Unit.ensure_standards()
+        self.fields["party"].queryset = Party.objects.filter(is_active=True).order_by("name")
+        self.fields["party"].required = False
+        self.fields["party"].empty_label = "— Select customer or supplier —"
+        self.fields["unit"].queryset = Unit.objects.filter(is_active=True).order_by("code")
+        self.fields["unit"].required = True
+        self.fields["unit_weight_kg"].required = False
+        if not self.instance.pk and not self.initial.get("unit"):
+            self.fields["unit"].initial = Unit.get_nos()
+        if self.instance and self.instance.pk:
+            self.fields["product_type"].disabled = True
+
+    def clean_name(self):
+        name = (self.cleaned_data.get("name") or "").strip()
+        if not name:
+            raise forms.ValidationError("Name is required.")
+        return name
+
+    def clean(self):
+        cleaned = super().clean()
+        if self.instance and self.instance.pk:
+            cleaned["product_type"] = self.instance.product_type
+        ptype = cleaned.get("product_type") or Product.ProductType.STANDARD
+        party = cleaned.get("party")
+        if ptype == Product.ProductType.CUSTOMISED:
+            if not party:
+                self.add_error("party", "Select a customer or supplier for this customised product.")
+        else:
+            cleaned["party"] = None
+        return cleaned
+
+
+class UnitForm(forms.ModelForm):
+    class Meta:
+        model = Unit
+        fields = ["code", "name", "is_weight", "uqc"]
+        labels = {"is_weight": "Weight unit (stock in kg)"}
+        widgets = {
+            "code": forms.TextInput(attrs={"placeholder": "e.g. COIL", "maxlength": 16}),
+            "name": forms.TextInput(attrs={"placeholder": "Display name"}),
+        }
+
+    def clean_code(self):
+        code = (self.cleaned_data.get("code") or "").strip().upper()
+        if not code:
+            raise forms.ValidationError("Code required.")
+        if Unit.objects.filter(code__iexact=code).exists():
+            raise forms.ValidationError(f"Unit {code} already exists.")
+        return code
+
+
+BomFormSet = inlineformset_factory(
+    Product, BomLine, fk_name="finished_product",
+    fields=["raw_material", "qty_per_unit"], extra=1, can_delete=True,
+)
+
+
+class VoucherForm(forms.ModelForm):
+    class Meta:
+        model = PartyVoucher
+        fields = [
+            "party", "voucher_date", "amount", "deposit", "bank",
+            "mode", "reference", "against", "note",
+        ]
+        widgets = {"voucher_date": forms.DateInput(attrs={"type": "date"})}
+
+    def __init__(self, *args, voucher_type=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["bank"].queryset = BankAccount.objects.filter(is_active=True)
+        self.fields["bank"].required = False
+        self.fields["party"].required = False
+        if voucher_type in (PartyVoucher.Type.RECEIPT, PartyVoucher.Type.PAYMENT):
+            self.fields["party"].queryset = Party.objects.filter(
+                party_type__in=[Party.Type.CUSTOMER, Party.Type.BOTH, Party.Type.SUPPLIER],
+                is_active=True,
+            )
+            self.fields["party"].required = False
+
+
+class BankAccountForm(forms.ModelForm):
+    class Meta:
+        model = BankAccount
+        fields = [
+            "name", "bank_name", "branch", "account_no", "ifsc",
+            "account_type", "holder_name", "is_active", "sort_order",
+        ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["name"].label = "Account"
+        self.fields["bank_name"].label = "Bank name"
+        self.fields["account_no"].label = "Account number"
+        self.fields["ifsc"].label = "IFSC"
+        self.fields["holder_name"].label = "Account holder"
+        self.fields["account_type"].label = "A/c type"
+        for f in ("name", "bank_name"):
+            self.fields[f].required = True
+
+
+class PartyVoucherLineForm(forms.ModelForm):
+    account_key = forms.CharField(required=False)
+
+    class Meta:
+        model = PartyVoucherLine
+        fields = ["amount", "narration", "sort_order"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance and self.instance.pk:
+            if self.instance.party_id:
+                self.fields["account_key"].initial = f"party:{self.instance.party_id}"
+            elif self.instance.ledger_account_id:
+                self.fields["account_key"].initial = f"ledger:{self.instance.ledger_account_id}"
+
+    def clean(self):
+        cleaned = super().clean()
+        if self.cleaned_data.get("DELETE"):
+            return cleaned
+        key = (cleaned.get("account_key") or "").strip()
+        amount = cleaned.get("amount")
+        if not amount and not key:
+            return cleaned
+        if not key:
+            raise forms.ValidationError("Account required on each line.")
+        if not amount:
+            raise forms.ValidationError("Amount required on each line.")
+        kind, _, raw_id = key.partition(":")
+        try:
+            pk = int(raw_id)
+        except ValueError as exc:
+            raise forms.ValidationError("Bad account key.") from exc
+        cleaned["_party"] = None
+        cleaned["_ledger"] = None
+        if kind == "party":
+            cleaned["_party"] = Party.objects.filter(pk=pk, is_active=True).first()
+            if not cleaned["_party"]:
+                raise forms.ValidationError("Party not found.")
+        elif kind == "ledger":
+            cleaned["_ledger"] = PurchaseAccount.objects.filter(pk=pk, is_active=True).first()
+            if not cleaned["_ledger"]:
+                raise forms.ValidationError("Ledger account not found.")
+        else:
+            raise forms.ValidationError("Account must be party:… or ledger:…")
+        self.instance.party = cleaned["_party"]
+        self.instance.ledger_account = cleaned["_ledger"]
+        return cleaned
+
+    def save(self, commit=True):
+        obj = super().save(commit=False)
+        obj.party = self.cleaned_data.get("_party")
+        obj.ledger_account = self.cleaned_data.get("_ledger")
+        if commit:
+            obj.save()
+        return obj
+
+
+PartyVoucherLineFormSet = inlineformset_factory(
+    PartyVoucher, PartyVoucherLine, form=PartyVoucherLineForm,
+    extra=0, can_delete=True, min_num=0, validate_min=False,
+)
+
+
+class PartyVoucherBillAdjustForm(forms.ModelForm):
+    class Meta:
+        model = PartyVoucherBillAdjust
+        fields = ["bill", "purchase", "bill_no", "bill_date", "bill_amt", "due_amt", "adjust_amt", "through"]
+        widgets = {"bill_date": forms.DateInput(attrs={"type": "date"})}
+
+
+PartyVoucherBillAdjustFormSet = inlineformset_factory(
+    PartyVoucher, PartyVoucherBillAdjust, form=PartyVoucherBillAdjustForm,
+    extra=0, can_delete=True,
+)
+
+
+class PurchaseForm(forms.ModelForm):
+    class Meta:
+        model = Purchase
+        fields = [
+            "party", "purchase_date", "supplier_bill_no", "purchase_account",
+            "gst_percent", "tax_amount",
+            "is_cash", "has_orders", "has_challans",
+            "description_of_goods", "gr_no", "gr_date",
+            "order_no", "order_date", "challan_no", "challan_date",
+            "transport", "banker", "salesman", "due_date",
+            "detail_notes", "commission", "round_off", "notes",
+        ]
+        widgets = {
+            "purchase_date": forms.DateInput(attrs={"type": "date"}),
+            "gr_date": forms.DateInput(attrs={"type": "date"}),
+            "order_date": forms.DateInput(attrs={"type": "date"}),
+            "challan_date": forms.DateInput(attrs={"type": "date"}),
+            "due_date": forms.DateInput(attrs={"type": "date"}),
+            "detail_notes": forms.Textarea(attrs={"rows": 3}),
+            "gst_percent": forms.NumberInput(attrs={"step": "0.01", "id": "id_gst_percent"}),
+            "tax_amount": forms.NumberInput(attrs={"step": "0.01", "id": "id_tax_amount"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["party"].queryset = Party.objects.filter(
+            party_type__in=[Party.Type.SUPPLIER, Party.Type.BOTH], is_active=True
+        )
+        self.fields["party"].empty_label = "— select supplier —"
+        self.fields["purchase_account"].queryset = PurchaseAccount.objects.filter(is_active=True)
+        self.fields["purchase_account"].empty_label = "— select PUR A/c —"
+        for name in self.fields:
+            if name not in ("is_cash", "has_orders", "has_challans", "round_off", "party"):
+                self.fields[name].required = False
+        self.fields["party"].required = True
+        self.fields["purchase_date"].required = True
+
+
+PurchaseLineFormSet = inlineformset_factory(
+    Purchase, PurchaseLine,
+    fields=["product", "qty", "rate", "discount_percent", "description", "hsn_code", "gst_percent"],
+    extra=0, can_delete=True,
+)
+
+
+PurchaseChargeFormSet = inlineformset_factory(
+    Purchase, PurchaseChargeLine,
+    fields=["charge_account", "percent", "before_after", "add_less", "amount"],
+    extra=0, can_delete=True,
+)
+
+
+class PurchaseAccountForm(forms.ModelForm):
+    class Meta:
+        model = PurchaseAccount
+        fields = ["name", "tax_type", "region", "gst_percent", "is_active", "sort_order"]
+        widgets = {
+            "gst_percent": forms.NumberInput(attrs={"step": "0.01", "min": "0"}),
+        }
+
+    def clean_name(self):
+        name = (self.cleaned_data.get("name") or "").strip()
+        if not name:
+            raise forms.ValidationError("Name is required.")
+        qs = PurchaseAccount.objects.filter(name__iexact=name)
+        if self.instance and self.instance.pk:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise forms.ValidationError("This PUR A/c name already exists (must be unique).")
+        return name
+
+
+class PurchaseChargeAccountForm(forms.ModelForm):
+    class Meta:
+        model = PurchaseChargeAccount
+        fields = [
+            "name", "percent", "before_after", "add_less", "is_tax",
+            "einv_treatment", "einv_hsn", "einv_gst_percent", "is_active", "sort_order",
+        ]
+        widgets = {
+            "percent": forms.NumberInput(attrs={"step": "0.01"}),
+            "einv_gst_percent": forms.NumberInput(attrs={"step": "0.01"}),
+            "einv_hsn": forms.TextInput(attrs={"placeholder": "996511"}),
+        }
+
+    def clean(self):
+        data = super().clean()
+        if data.get("einv_treatment") == PurchaseChargeAccount.EinvTreatment.SERVICE_ITEM:
+            if not (data.get("einv_hsn") or "").strip():
+                self.add_error("einv_hsn", "A charge billed as its own line needs an HSN / SAC.")
+        return data
+
+
+
+class DispatchForm(forms.ModelForm):
+    class Meta:
+        model = Dispatch
+        fields = ["party", "transport_name", "vehicle_number", "notes"]
+        widgets = {"notes": forms.Textarea(attrs={"rows": 2})}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["party"].queryset = Party.objects.filter(
+            party_type__in=[Party.Type.CUSTOMER, Party.Type.BOTH], is_active=True
+        )
+
+
+DispatchLineFormSet = inlineformset_factory(
+    Dispatch, DispatchLine,
+    fields=["product", "units", "weight_kg", "rate"], extra=3, can_delete=False,
+)
+
+
+class BillForm(forms.ModelForm):
+    """Sales voucher header. ``bill_no`` is pre-filled with the next FY serial
+    but stays editable; ``bill_uid`` is never exposed."""
+
+    class Meta:
+        model = Bill
+        fields = [
+            "party", "bill_no", "bill_date", "bill_format", "tax_amount",
+            "consignee_name", "consignee_address", "consignee_gstin",
+            "gr_no", "transporter", "banker", "weight", "bags", "cd_percent", "notes",
+        ]
+        widgets = {
+            "bill_date": forms.DateInput(attrs={"type": "date"}),
+            "consignee_address": forms.Textarea(attrs={"rows": 2}),
+            "cd_percent": forms.NumberInput(attrs={"step": "0.01"}),
+            "tax_amount": forms.NumberInput(attrs={"step": "0.01", "id": "id_tax_amount"}),
+            "bill_no": forms.TextInput(attrs={"placeholder": "26-27/000001"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["party"].queryset = Party.objects.filter(
+            party_type__in=[Party.Type.CUSTOMER, Party.Type.BOTH], is_active=True
+        )
+        self.fields["party"].empty_label = "— select customer —"
+        for name in self.fields:
+            self.fields[name].required = False
+        self.fields["party"].required = True
+        self.fields["bill_date"].required = True
+        self.fields["bill_format"].queryset = BillFormat.objects.all()
+        self.fields["bill_format"].empty_label = "— default format —"
+        if not self.instance.pk and not self.initial.get("bill_no"):
+            self.fields["bill_no"].initial = Bill.next_bill_no()
+        if not self.instance.pk and not self.initial.get("bill_format"):
+            default = BillFormat.objects.filter(is_default=True).first()
+            if default:
+                self.fields["bill_format"].initial = default.pk
+
+    def clean_bill_no(self):
+        no = (self.cleaned_data.get("bill_no") or "").strip()
+        if not no:
+            return no
+        qs = Bill.objects.filter(bill_no__iexact=no)
+        if self.instance and self.instance.pk:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise forms.ValidationError(f"Invoice no. {no} is already used by another bill.")
+        return no
+
+
+BillLineFormSet = inlineformset_factory(
+    Bill, BillLine,
+    fields=[
+        "product", "description", "units", "unit_label", "rate",
+        "discount_percent", "hsn_code", "gst_percent", "components", "sort_order",
+    ],
+    extra=0, can_delete=True,
+)
+
+
+BillChargeFormSet = inlineformset_factory(
+    Bill, BillChargeLine,
+    fields=["charge_account", "percent", "before_after", "add_less", "amount"],
+    extra=0, can_delete=True,
+)
+
+
+class BillFormatForm(forms.ModelForm):
+    """Name / band heights. The boxes themselves are edited on the preview page."""
+
+    class Meta:
+        model = BillFormat
+        fields = ["name", "header_height_mm", "footer_height_mm", "page_margin_mm", "is_default"]
+        widgets = {
+            "header_height_mm": forms.NumberInput(attrs={"step": "0.5", "min": "0", "max": "120"}),
+            "footer_height_mm": forms.NumberInput(attrs={"step": "0.5", "min": "0", "max": "120"}),
+            "page_margin_mm": forms.NumberInput(attrs={"step": "0.5", "min": "0", "max": "25"}),
+        }
+
+    def clean_name(self):
+        name = (self.cleaned_data.get("name") or "").strip()
+        if not name:
+            raise forms.ValidationError("Give the format a name.")
+        qs = BillFormat.objects.filter(name__iexact=name)
+        if self.instance and self.instance.pk:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise forms.ValidationError("A format with that name already exists.")
+        return name
+
+
+class BatchOpenForm(forms.ModelForm):
+    class Meta:
+        model = EntryBatch
+        fields = ["product", "station", "default_units_per_print"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["product"].queryset = Product.objects.filter(is_active=True)
+
+
+class ManualWeighForm(forms.ModelForm):
+    class Meta:
+        model = WeighLine
+        fields = ["units", "weight_kg", "is_remainder", "manual_reason"]
+
+
+class CompanyProfileForm(forms.ModelForm):
+    class Meta:
+        model = CompanyProfile
+        fields = [
+            "name", "legal_name", "gstin", "address", "address_line1", "address_line2",
+            "city", "pin", "phone", "email", "state_code", "bank_details",
+            "fy_start_month", "bill_number_digits", "bill_number_start",
+        ]
+        widgets = {
+            "address": forms.Textarea(attrs={"rows": 2}),
+            "bank_details": forms.Textarea(attrs={"rows": 2}),
+            "pin": forms.TextInput(attrs={"inputmode": "numeric", "maxlength": 6}),
+        }
+
+    def clean_pin(self):
+        pin = (self.cleaned_data.get("pin") or "").strip()
+        if pin and (len(pin) != 6 or not pin.isdigit()):
+            raise forms.ValidationError("PIN code must be 6 digits.")
+        return pin
+
+
+class UserManageForm(forms.Form):
+    """Create / edit staff users and assign Owner / Office / Gate role."""
+
+    ROLE_CHOICES = [
+        ("Owner", "Owner — full access"),
+        ("Office", "Office — entry, billing, reports"),
+        ("Gate", "Gate — scan only"),
+    ]
+
+    username = forms.CharField(max_length=150)
+    password = forms.CharField(
+        max_length=128, required=False, widget=forms.PasswordInput,
+        help_text="Leave blank when editing to keep the current password.",
+    )
+    first_name = forms.CharField(max_length=150, required=False)
+    role = forms.ChoiceField(choices=ROLE_CHOICES, initial="Office")
+    is_active = forms.BooleanField(required=False, initial=True)
+
+    def __init__(self, *args, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.user = user
+        if user is not None:
+            self.fields["username"].initial = user.username
+            self.fields["first_name"].initial = user.first_name
+            self.fields["is_active"].initial = user.is_active
+            role = user.groups.values_list("name", flat=True).first()
+            if user.is_superuser:
+                role = "Owner"
+            if role in dict(self.ROLE_CHOICES):
+                self.fields["role"].initial = role
+            self.fields["password"].required = False
+        else:
+            self.fields["password"].required = True
+            self.fields["password"].help_text = ""
+
+    def clean_username(self):
+        from django.contrib.auth.models import User
+
+        username = self.cleaned_data["username"].strip()
+        qs = User.objects.filter(username=username)
+        if self.user is not None:
+            qs = qs.exclude(pk=self.user.pk)
+        if qs.exists():
+            raise forms.ValidationError("That username is already taken.")
+        return username
+
+    def save(self):
+        from django.contrib.auth.models import Group, User
+
+        data = self.cleaned_data
+        if self.user is None:
+            user = User.objects.create_user(
+                username=data["username"],
+                password=data["password"],
+                first_name=data.get("first_name") or "",
+            )
+        else:
+            user = self.user
+            user.username = data["username"]
+            user.first_name = data.get("first_name") or ""
+            if data.get("password"):
+                user.set_password(data["password"])
+        user.is_active = bool(data.get("is_active"))
+        role = data["role"]
+        user.is_staff = role == "Owner"
+        user.is_superuser = role == "Owner"
+        user.save()
+        for name in ("Owner", "Office", "Gate"):
+            Group.objects.get_or_create(name=name)
+        user.groups.clear()
+        user.groups.add(Group.objects.get(name=role))
+        return user

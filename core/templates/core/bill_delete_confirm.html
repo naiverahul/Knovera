@@ -1,0 +1,15 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Delete bill{% endblock %}
+{% block content %}
+<div class="panel" style="max-width:560px">
+  <h1>Delete bill {{ bill.bill_no }}?</h1>
+  <p>Customer: <b>{{ bill.party.name }}</b> · Total ₹{{ bill.grand_total|floatformat:2 }}</p>
+  <p style="color:var(--muted)">Internal id {{ bill.bill_uid }} is retired with the record and never reused for another bill.
+  {% if bill.dispatch %}Slip {{ bill.dispatch.slip_no }} goes back to “gated” so it can be billed again.{% endif %}</p>
+  <form method="post">
+    {% csrf_token %}
+    <button class="btn" type="submit" style="background:var(--red)">Delete</button>
+    <a class="btn secondary" href="{% url 'bill-edit' bill.pk %}">Cancel</a>
+  </form>
+</div>
+{% endblock %}

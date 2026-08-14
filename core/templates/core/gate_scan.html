@@ -1,0 +1,74 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Gate scan{% endblock %}
+{% block head %}
+<style>
+.scanwrap{max-width:480px;margin:0 auto;text-align:center}
+#result{border-radius:12px;padding:26px 18px;margin-top:14px;font-size:19px;font-weight:700;display:none}
+#result.ok{background:#dcfce7;color:#14532d;display:block}
+#result.err{background:#fee2e2;color:#7f1d1d;display:block}
+#video{width:100%;border-radius:12px;background:#000}
+.bigin{font-size:20px;padding:12px;text-align:center}
+</style>
+{% endblock %}
+{% block content %}
+<div class="scanwrap">
+  <h1>Gate scan</h1>
+  <p style="color:var(--muted)">Scan the QR on the dispatch slip. Stock is reduced once per slip.</p>
+  <video id="video" playsinline hidden></video>
+  <input class="bigin" id="token" placeholder="…or type / scan slip QR here" autofocus>
+  <div style="margin-top:10px">
+    <button class="btn" id="startCam" type="button">Start camera</button>
+    <button class="btn secondary" id="submitBtn" type="button">Submit</button>
+  </div>
+  <div id="result"></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+const resultEl = document.getElementById("result");
+async function send(token) {
+  if (!token) return;
+  resultEl.className = ""; resultEl.style.display = "none";
+  try {
+    const r = await fetch("{% url 'gate-scan' %}", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRFToken": "{{ csrf_token }}" },
+      body: JSON.stringify({ qr_token: token.trim() })
+    });
+    const d = await r.json();
+    if (d.ok) {
+      resultEl.className = "ok";
+      resultEl.innerHTML = (d.already_gated ? "ALREADY GATED<br>" : "OK — STOCK REDUCED<br>") +
+        `${d.slip_no} · ${d.party}<br>Vehicle ${d.vehicle}`;
+      if (navigator.vibrate) navigator.vibrate(120);
+    } else {
+      resultEl.className = "err";
+      resultEl.textContent = d.error || "Rejected";
+    }
+  } catch (e) { resultEl.className = "err"; resultEl.textContent = "Network error — retry"; }
+  document.getElementById("token").value = "";
+}
+document.getElementById("submitBtn").onclick = () => send(document.getElementById("token").value);
+document.getElementById("token").addEventListener("keydown", e => {
+  if (e.key === "Enter") send(e.target.value);
+});
+// Camera scan via BarcodeDetector (Chrome/Android). Fallback: type or HID scanner into the box.
+document.getElementById("startCam").onclick = async () => {
+  const video = document.getElementById("video");
+  if (!("BarcodeDetector" in window)) { alert("Camera scanning not supported in this browser — use the input box."); return; }
+  const detector = new BarcodeDetector({ formats: ["qr_code"] });
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+  video.srcObject = stream; video.hidden = false; await video.play();
+  let busy = false;
+  setInterval(async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const codes = await detector.detect(video);
+      if (codes.length) await send(codes[0].rawValue);
+    } catch (e) {}
+    busy = false;
+  }, 700);
+};
+</script>
+{% endblock %}

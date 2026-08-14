@@ -1,0 +1,35 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Print customer{% endblock %}
+{% block head %}
+<style>
+.doc{background:#fff;border:1px solid var(--line);max-width:720px;padding:22px 26px;font-size:13px}
+.doc h2{margin:0 0 4px;text-align:center}
+.doc .sub{text-align:center;color:#555;margin-bottom:12px;font-size:12px}
+.doc table{width:100%;border-collapse:collapse}
+.doc td{padding:4px 6px;vertical-align:top;border-bottom:1px solid #eee}
+.doc td.lbl{width:140px;color:#64748b}
+@media print{.doc{border:none}}
+</style>
+{% endblock %}
+{% block content %}
+<div class="actions no-print">
+  <button class="btn" onclick="print()">Print</button>
+  <a class="btn secondary" href="{% url 'party-edit' party.pk %}">Back</a>
+</div>
+<div class="doc">
+  <h2>{{ company.name }}</h2>
+  <div class="sub">Customer master · {{ party.name }}</div>
+  <table>
+    <tr><td class="lbl">Name</td><td>{{ party.name }}</td><td class="lbl">Code</td><td>{{ party.code }}</td></tr>
+    <tr><td class="lbl">Address</td><td colspan="3">{{ party.address|linebreaksbr }}</td></tr>
+    <tr><td class="lbl">City</td><td>{{ party.city }}</td><td class="lbl">State / Pin</td><td>{{ party.state }} {{ party.pin }}</td></tr>
+    <tr><td class="lbl">Phone</td><td>{{ party.phone }}</td><td class="lbl">Mobile</td><td>{{ party.mobile }}</td></tr>
+    <tr><td class="lbl">Email</td><td>{{ party.email }}</td><td class="lbl">Cont. Person</td><td>{{ party.contact_person }}</td></tr>
+    <tr><td class="lbl">GSTIN</td><td>{{ party.gstin }}</td><td class="lbl">PAN</td><td>{{ party.pan_no }}</td></tr>
+    <tr><td class="lbl">Transport</td><td>{{ party.transport }}</td><td class="lbl">Bank</td><td>{{ party.bank }}</td></tr>
+    <tr><td class="lbl">Cr Days / Limit</td><td>{{ party.credit_days }} / ₹{{ party.credit_limit }}</td>
+        <td class="lbl">Opening</td><td>₹{{ party.opening_amount }} {{ party.opening_side }}</td></tr>
+    <tr><td class="lbl">Current balance</td><td colspan="3"><b>₹{{ balance|floatformat:2 }} {% if balance >= 0 %}Dr{% else %}Cr{% endif %}</b></td></tr>
+  </table>
+</div>
+{% endblock %}

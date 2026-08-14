@@ -1,0 +1,31 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Dispatch entry{% endblock %}
+{% block content %}
+<h1>New dispatch slip</h1>
+<form method="post" class="panel">{% csrf_token %}
+  {{ form.non_field_errors }}
+  {% for field in form %}
+  <div class="frow"><label>{{ field.label }}{% if field.name == 'vehicle_number' %} *{% endif %}</label>
+    <div>{{ field }}{{ field.errors }}</div></div>
+  {% endfor %}
+
+  <h2>Lines</h2>
+  {{ formset.management_form }}
+  <table class="grid">
+    <thead><tr><th>Product</th><th>Units</th><th>Weight kg (opt)</th><th>Rate ₹ (opt)</th></tr></thead>
+    <tbody>
+    {% for f in formset %}
+      <tr><td>{{ f.id }}{{ f.product }}{{ f.product.errors }}</td>
+          <td>{{ f.units }}{{ f.units.errors }}</td>
+          <td>{{ f.weight_kg }}</td><td>{{ f.rate }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  <div style="margin-top:14px">
+    <button class="btn" type="submit">Save & print slip</button>
+    <a class="btn secondary" href="{% url 'dispatch-list' %}">Cancel</a>
+  </div>
+</form>
+<p style="color:var(--muted)">Vehicle number is checked against Indian formats (MH12AB1234 / 22BH1234AB). Stock is reduced only when the gate scans the slip QR.</p>
+{% endblock %}

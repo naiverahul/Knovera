@@ -1,0 +1,40 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}{{ vtype|title }}s{% endblock %}
+{% block content %}
+<h1>{% if vtype == 'receipt' %}Receipts{% else %}Payments{% endif %}</h1>
+<div class="actions" style="flex-wrap:wrap;gap:8px">
+  <a class="btn" href="{% url 'voucher-new' vtype %}">+ New {{ vtype }} (F2)</a>
+  <form method="get" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0">
+    <label style="font-size:12.5px">From <input type="date" name="from" value="{{ date_from }}"></label>
+    <label style="font-size:12.5px">To <input type="date" name="to" value="{{ date_to }}"></label>
+    <button class="btn secondary" type="submit">OK</button>
+    <a class="btn secondary" href="{% url 'voucher-list' vtype %}">All</a>
+  </form>
+  <input class="filterbox" data-filter="#vGrid" placeholder="Search party / no / ref… ( / )">
+</div>
+<table class="grid" id="vGrid">
+<thead><tr><th>No.</th><th>Date</th><th>Account</th><th class="num">Amount ₹</th>
+<th>Cash/Bank</th><th>Reference</th><th>Against</th><th></th></tr></thead>
+<tbody>
+{% for v in vouchers %}
+<tr>
+  <td><a href="{% url 'voucher-edit' vtype v.pk %}">{{ v.voucher_no }}</a></td>
+  <td>{{ v.voucher_date|date:"d/m/Y" }}</td>
+  <td>{% if v.party %}<a href="{% url 'party-ledger' v.party.pk %}">{{ v.party.name }}</a>{% else %}{{ v.display_account }}{% endif %}</td>
+  <td class="num">{{ v.amount|floatformat:2 }}</td>
+  <td>{{ v.get_deposit_display }}{% if v.bank %} · {{ v.bank.display_label }}{% endif %}</td>
+  <td>{{ v.reference }}</td>
+  <td>{{ v.against }}</td>
+  <td>
+    <a href="{% url 'voucher-edit' vtype v.pk %}?mode=edit">Edit</a>
+    · <a href="{% url 'voucher-print' vtype v.pk %}?doc=receipt" target="_blank">Print</a>
+  </td>
+</tr>
+{% empty %}<tr><td colspan="8">None yet.</td></tr>{% endfor %}
+</tbody>
+</table>
+<p style="color:var(--muted);font-size:12.5px">Modify: open list → date filter (From/To) → pick row. F2 new.</p>
+{% endblock %}
+{% block scripts %}<script>
+document.addEventListener("keydown", e => { if (e.key === "F2") location.href = "{% url 'voucher-new' vtype %}"; });
+</script>{% endblock %}

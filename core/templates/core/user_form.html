@@ -1,0 +1,19 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}User entry{% endblock %}
+{% block content %}
+<h1>{% if target %}Edit {{ target.username }}{% else %}New user{% endif %}</h1>
+<form method="post" class="panel">{% csrf_token %}
+  {{ form.non_field_errors }}
+  <div class="frow"><label>Username</label><div>{{ form.username }}{{ form.username.errors }}</div></div>
+  <div class="frow"><label>Password</label><div>{{ form.password }}{{ form.password.errors }}
+    {% if form.password.help_text %}<div style="color:var(--muted);font-size:12px;margin-top:3px">{{ form.password.help_text }}</div>{% endif %}
+  </div></div>
+  <div class="frow"><label>Name</label><div>{{ form.first_name }}{{ form.first_name.errors }}</div></div>
+  <div class="frow"><label>Role</label><div>{{ form.role }}{{ form.role.errors }}</div></div>
+  <div class="frow"><label>Active</label><div>{{ form.is_active }} Active account</div></div>
+  <div class="frow"><label></label><div>
+    <button class="btn" type="submit">Save</button>
+    <a class="btn secondary" href="{% url 'user-list' %}">Cancel</a>
+  </div></div>
+</form>
+{% endblock %}

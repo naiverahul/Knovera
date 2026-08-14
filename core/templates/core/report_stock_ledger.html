@@ -1,0 +1,30 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Stock ledger{% endblock %}
+{% block content %}
+<h1>Stock ledger (every movement)</h1>
+<form class="filters no-print" method="get">
+  <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
+  <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
+  <div><label>Product</label><select name="product"><option value="">All</option>
+    {% for p in products %}<option value="{{ p.pk }}" {% if sel_product == p.pk|stringformat:"s" %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+  </select></div>
+  <div><label>Reason</label><select name="reason"><option value="">All</option>
+    {% for val, label in reasons %}<option value="{{ val }}" {% if sel_reason == val %}selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select></div>
+  <button class="btn small" type="submit">Apply</button>
+  <button class="btn small secondary" type="button" onclick="print()">Print</button>
+</form>
+<table class="grid">
+<thead><tr><th>When</th><th>Product</th><th class="num">Δ Units</th><th class="num">Δ kg</th>
+<th>Reason</th><th>Mode</th><th>Ref</th></tr></thead>
+<tbody>
+{% for r in rows %}
+<tr><td>{{ r.created_at|date:"d/m/Y H:i" }}</td><td>{{ r.product.name }}</td>
+    <td class="num">{{ r.delta_units|floatformat:0 }}</td><td class="num">{{ r.delta_kg }}</td>
+    <td>{{ r.get_reason_display }}</td>
+    <td><span class="pill {{ r.entry_mode }}">{{ r.entry_mode }}</span></td>
+    <td>{% if r.dispatch %}{{ r.dispatch.slip_no }}{% elif r.note %}{{ r.note }}{% endif %}</td></tr>
+{% empty %}<tr><td colspan="7">No movements for this filter.</td></tr>{% endfor %}
+</tbody>
+</table>
+{% endblock %}

@@ -1,0 +1,792 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block topbar_title %}Purchase Voucher{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'core/lookup.css' %}">
+<style>
+.content{max-width:1180px}
+.intac-win{background:#e8e8e8;border:1px solid #9ca3af;border-radius:4px;box-shadow:0 2px 10px rgba(15,23,42,.08)}
+.intac-win-title{background:linear-gradient(180deg,#0d9488,#0f766e);color:#fff;padding:6px 12px;font-weight:700;font-size:13.5px}
+.intac-bar{display:flex;align-items:center;gap:4px;padding:8px 10px;background:#f3f4f6;border-bottom:1px solid #d1d5db;flex-wrap:wrap}
+.ibar{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:52px;padding:4px 6px;border:1px solid transparent;border-radius:4px;background:transparent;color:#111;font-size:11px;font-weight:600;text-decoration:none;cursor:pointer}
+.ibar:hover{background:#ccfbf1;border-color:#99f6e4;text-decoration:none;color:#0f766e}
+.ibar .ii{width:26px;height:26px;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:12px;margin-bottom:2px;background:#fff;border:1px solid #cbd5e1}
+.ibar.new .ii{background:#dbeafe;border-color:#93c5fd}
+.ibar.edit .ii{background:#fef3c7;border-color:#fcd34d}
+.ibar.del .ii{background:#fee2e2;border-color:#fca5a5;color:#b91c1c;font-weight:800}
+.ibar.save .ii{background:#dcfce7;border-color:#86efac}
+.ibar.exit .ii{background:#fecaca;border-color:#f87171}
+.ibar.det .ii{background:#e0e7ff;border-color:#a5b4fc}
+.ibar.det.active{background:#ccfbf1;border-color:#99f6e4;color:#0f766e}
+.ibar:disabled,.ibar.disabled{opacity:.45;pointer-events:none}
+.pur-body{padding:10px 12px 14px;background:#f9fafb}
+.pur-head{display:grid;grid-template-columns:1.4fr 1fr auto;gap:10px 16px;align-items:start;margin-bottom:10px}
+.pur-head label{display:inline-block;min-width:72px;font-size:12.5px;color:#374151}
+.pur-row{display:flex;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap}
+.pur-row input,.pur-row select{flex:1;min-width:0;padding:4px 6px;font-size:13px}
+.pur-flags{display:flex;flex-direction:column;gap:4px;font-size:12.5px;padding-top:2px}
+.pur-flags label{display:flex;align-items:center;gap:6px;min-width:0}
+.entry-strip{display:grid;grid-template-columns:2.2fr 70px 70px 70px 90px auto;gap:6px;align-items:end;background:#fff;border:1px solid #d1d5db;border-radius:4px;padding:8px;margin-bottom:8px}
+.entry-strip label{display:block;font-size:11px;color:#64748b;margin-bottom:2px}
+.entry-strip input,.entry-strip select{width:100%;padding:4px 6px;font-size:13px}
+.entry-meta{display:grid;grid-template-columns:1fr 120px;gap:8px;margin:0 0 8px;padding:0 2px}
+.entry-meta label{font-size:11px;color:#64748b}
+.entry-meta input,.entry-meta textarea{width:100%;padding:4px 6px;font-size:13px}
+.lines-grid,.chg-grid{width:100%;border-collapse:collapse;background:#fff;font-size:12.5px}
+.lines-grid th,.chg-grid th{background:#0d9488;color:#fff;padding:5px 8px;text-align:left;font-weight:600}
+.lines-grid td,.chg-grid td{border-bottom:1px solid #e5e7eb;padding:4px 8px}
+.lines-grid .num,.chg-grid .num{text-align:right;font-variant-numeric:tabular-nums}
+.lines-grid tr:hover,.chg-grid tr:hover{background:#f0fdfa}
+.lines-grid .row-del,.chg-grid .row-del{color:#b91c1c;cursor:pointer;border:0;background:transparent;font-weight:700}
+.pur-lower{display:grid;grid-template-columns:1.35fr 320px;gap:12px;margin-top:10px}
+.chg-box{background:#fff;border:1px solid #d1d5db;border-radius:4px;padding:8px}
+.chg-box h3{margin:0 0 6px;font-size:12.5px;color:#0f766e}
+.chg-entry{display:grid;grid-template-columns:1.4fr 70px 100px 80px 90px auto;gap:5px;align-items:end;margin-bottom:8px}
+.chg-entry label{display:block;font-size:10.5px;color:#64748b;margin-bottom:1px}
+.chg-entry input,.chg-entry select{width:100%;padding:3px 5px;font-size:12.5px}
+.summary{background:#fff;border:1px solid #d1d5db;border-radius:4px;padding:10px 12px}
+.summary h3{margin:0 0 8px;font-size:13px;color:#0f766e}
+.summary .srow{display:flex;justify-content:space-between;gap:10px;padding:3px 0;font-size:13px;border-bottom:1px dotted #e5e7eb}
+.summary .srow.total{font-weight:700;border-bottom:0;border-top:2px solid #0d9488;margin-top:6px;padding-top:8px;font-size:14px}
+.summary .srow input[type=number]{width:110px;padding:3px 6px;font-size:13px;text-align:right}
+.pur-row #id_gst_percent{max-width:90px;flex:0 0 90px}
+.pur-row #id_purchase_account{flex:1;min-width:160px}
+/* INTAC-style Purchase Details overlay */
+.details-overlay{
+  display:none;position:fixed;inset:0;z-index:80;
+  background:rgba(15,23,42,.35);align-items:center;justify-content:center;padding:16px;
+}
+.details-overlay.open{display:flex}
+.details-panel{
+  display:block;background:#f9fafb;border:1px solid #9ca3af;border-radius:6px;
+  box-shadow:0 16px 40px rgba(15,23,42,.25);max-width:820px;width:100%;max-height:90vh;overflow:auto;
+}
+.details-panel-title{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  background:linear-gradient(180deg,#0d9488,#0f766e);color:#fff;padding:8px 12px;font-weight:700;font-size:13.5px;
+}
+.details-panel-title button{
+  appearance:none;border:1px solid rgba(255,255,255,.45);background:rgba(255,255,255,.15);
+  color:#fff;border-radius:4px;padding:4px 10px;font-size:12px;font-weight:600;cursor:pointer;
+}
+.details-panel-title button:hover{background:rgba(255,255,255,.28)}
+.details-panel-body{padding:14px 16px 16px}
+.details-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 16px}
+.details-grid .drow{display:flex;align-items:center;gap:6px}
+.details-grid label{min-width:110px;font-size:12.5px;color:#374151;flex-shrink:0}
+.details-grid input,.details-grid select,.details-grid textarea{flex:1;padding:4px 6px;font-size:13px;min-width:0}
+.details-grid .pair{display:flex;gap:6px;flex:1;min-width:0}
+.details-grid .pair input[type=date]{flex:0 0 140px}
+.hint-bar{font-size:12px;color:#64748b;padding:8px 12px 10px;border-top:1px solid #d1d5db;background:#f3f4f6}
+.hidden-forms{display:none}
+.btn-mini{padding:4px 10px;font-size:12px;border:1px solid #99f6e4;background:#ccfbf1;border-radius:4px;cursor:pointer;font-weight:600;color:#0f766e}
+.btn-mini:hover{background:#99f6e4}
+.supplier-hint{font-size:11.5px;color:#64748b;margin-top:-2px;margin-bottom:6px}
+@media (max-width:900px){
+  .pur-head,.pur-lower,.details-grid,.entry-strip,.chg-entry{grid-template-columns:1fr}
+}
+</style>
+{% endblock %}
+{% block content %}
+<div class="intac-win">
+  <div class="intac-win-title">Purchase Voucher{% if purchase %} — {{ purchase.purchase_no }}{% endif %}</div>
+
+  <form method="post" id="purchaseForm" {% if readonly %}onsubmit="return false"{% endif %}>
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+
+    <div class="intac-bar no-print">
+      <a class="ibar new" href="{% url 'purchase-new' %}" title="F2 New"><span class="ii">📄</span>New</a>
+      {% if purchase %}
+      <a class="ibar edit" href="{% url 'purchase-edit' purchase.pk %}?mode=edit" title="F3 Modify"><span class="ii">✎</span>Modify</a>
+      <a class="ibar del" href="{% url 'purchase-delete' purchase.pk %}" title="F4 Delete"><span class="ii">✕</span>Delete</a>
+      {% else %}
+      <span class="ibar edit disabled"><span class="ii">✎</span>Modify</span>
+      <span class="ibar del disabled"><span class="ii">✕</span>Delete</span>
+      {% endif %}
+      <button class="ibar save" type="submit" title="F5 Save"{% if readonly %} disabled{% endif %}><span class="ii">💾</span>Save</button>
+      <button class="ibar det" type="button" id="btnDetails" title="Purchase Details — GR, Order, Transport…"><span class="ii">📋</span>Details</button>
+      <a class="ibar exit" href="{% url 'purchase-list' %}" title="Esc Exit"><span class="ii">🚪</span>Exit</a>
+    </div>
+
+    <div class="pur-body">
+      <div class="pur-head">
+        <div>
+          <div class="pur-row"><label>Supplier</label>{{ form.party }}</div>
+          <div class="supplier-hint" id="supplierHint">{% if purchase %}{{ purchase.party.code }}{% if purchase.party.city %} · {{ purchase.party.city }}{% endif %}{% endif %}</div>
+          <div class="pur-row"><label>PUR A/c</label>{{ form.purchase_account }}
+            <a href="{% url 'purchase-accounts' %}" title="Manage PUR A/c" style="font-size:11px;white-space:nowrap">+ add</a>
+          </div>
+          <div class="pur-row"><label>GST %</label>{{ form.gst_percent }}
+            <span id="purAcHint" style="font-size:11px;color:#64748b"></span>
+          </div>
+        </div>
+        <div>
+          <div class="pur-row"><label>Invoice #</label>{{ form.supplier_bill_no }}</div>
+          <div class="pur-row"><label>Invoice Date</label>{{ form.purchase_date }}</div>
+        </div>
+        <div class="pur-flags">
+          <label>{{ form.is_cash }} Cash Purch.</label>
+          <label>{{ form.has_orders }} Orders</label>
+          <label>{{ form.has_challans }} Challans</label>
+        </div>
+      </div>
+
+      {% if not readonly %}
+      <div class="entry-strip" id="entryStrip">
+        <div>
+          <label>Product</label>
+          <select id="eProduct"><option value="">— select product —</option></select>
+        </div>
+        <div><label>Qty</label><input type="number" id="eQty" step="0.001" min="0" value=""></div>
+        <div><label>Rate</label><input type="number" id="eRate" step="0.01" min="0" value=""></div>
+        <div><label>Disc %</label><input type="number" id="eDisc" step="0.01" min="0" value="0"></div>
+        <div><label>Amount</label><input type="number" id="eAmt" step="0.01" readonly tabindex="-1"></div>
+        <div><button type="button" class="btn-mini" id="btnAddLine">Add ▾</button></div>
+      </div>
+      <div class="entry-meta">
+        <div><label>Description</label><input type="text" id="eDesc"></div>
+        <div><label>HSNCODE</label><input type="text" id="eHsn"></div>
+      </div>
+      {% endif %}
+
+      <table class="lines-grid" id="linesTable">
+        <thead>
+          <tr><th style="width:40px">S.No</th><th>Product</th><th class="num" style="width:80px">Qty</th>
+              <th class="num" style="width:80px">Rate</th><th class="num" style="width:70px">Disc</th>
+              <th class="num" style="width:100px">Amount</th>{% if not readonly %}<th style="width:36px"></th>{% endif %}</tr>
+        </thead>
+        <tbody id="linesBody"></tbody>
+      </table>
+      <div style="text-align:right;font-size:12.5px;margin:4px 0 0;color:#64748b">T.QTY <b id="tQty">0</b></div>
+
+      <div class="pur-lower">
+        <div class="chg-box">
+          <h3>Other Charges {% if not readonly %}<a href="{% url 'purchase-charges' %}" style="font-weight:500;font-size:11px;margin-left:8px">edit options (F9)</a>{% endif %}</h3>
+          {% if not readonly %}
+          <div class="chg-entry">
+            <div>
+              <label>Charges A/c</label>
+              <select id="cAcct"><option value="">— select —</option></select>
+            </div>
+            <div><label>% tage</label><input type="number" id="cPct" step="0.01" value="0"></div>
+            <div>
+              <label>B/A Tax</label>
+              <select id="cBA"><option value="before">Before Tax</option><option value="after">After Tax</option></select>
+            </div>
+            <div>
+              <label>Add/Less</label>
+              <select id="cAL"><option value="add">Add</option><option value="less">Less</option></select>
+            </div>
+            <div><label>Amount</label><input type="number" id="cAmt" step="0.01" value="0"></div>
+            <div><button type="button" class="btn-mini" id="btnAddChg">Add</button></div>
+          </div>
+          {% endif %}
+          <table class="chg-grid">
+            <thead><tr><th>Charges A/c</th><th class="num">%</th><th>B/A Tax</th><th>Add/Less</th><th class="num">Amount</th>{% if not readonly %}<th></th>{% endif %}</tr></thead>
+            <tbody id="chgBody"></tbody>
+          </table>
+        </div>
+
+        <div class="summary" id="summaryBox">
+          <h3>Purchase Details</h3>
+          <div class="srow"><span>Purchase Amt.</span><span id="sPurchase">0.00</span></div>
+          <div class="srow"><span>O.Chg.B.T</span><span id="sOChgBT">0.00</span></div>
+          <div class="srow"><span>Taxable</span><span id="sTaxable">0.00</span></div>
+          <div class="srow"><span>Tax</span>
+            <span style="display:flex;align-items:center;gap:4px">
+              {{ form.tax_amount }}
+              <input type="hidden" name="tax_manual" id="tax_manual" value="0">
+            </span>
+          </div>
+          <div class="srow"><span>O.Chg.A.T</span><span id="sOChgAT">0.00</span></div>
+          <div class="srow"><span><label style="display:flex;align-items:center">{{ form.round_off }} Round Off</label></span><span id="sRound">0.00</span></div>
+          <div class="srow total"><span>Bill Amt.</span><span id="sBill">0.00</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="hidden-forms" id="hiddenForms" aria-hidden="true">
+      {{ formset.management_form }}
+      {% for f in formset %}
+        <div class="line-form" data-index="{{ forloop.counter0 }}">
+          {{ f.id }}{{ f.DELETE }}{{ f.product }}{{ f.qty }}{{ f.rate }}{{ f.discount_percent }}{{ f.description }}{{ f.hsn_code }}{{ f.gst_percent }}
+        </div>
+      {% endfor %}
+      {{ charge_formset.management_form }}
+      {% for f in charge_formset %}
+        <div class="chg-form" data-index="{{ forloop.counter0 }}">
+          {{ f.id }}{{ f.DELETE }}{{ f.charge_account }}{{ f.percent }}{{ f.before_after }}{{ f.add_less }}{{ f.amount }}
+        </div>
+      {% endfor %}
+    </div>
+
+    {# INTAC Purchase Details popup — inside form so fields POST with Save #}
+    <div class="details-overlay" id="detailsOverlay" aria-hidden="true">
+      <div class="details-panel" id="detailsPanel" role="dialog" aria-labelledby="detailsTitle">
+        <div class="details-panel-title">
+          <span id="detailsTitle">Purchase Details</span>
+          <button type="button" id="btnDetailsBack" title="Back to voucher">← Back</button>
+        </div>
+        <div class="details-panel-body">
+          <div class="details-grid">
+            <div>
+              <div class="drow"><label>Desc. of Goods</label>{{ form.description_of_goods }}</div>
+              <div class="drow"><label>G.R # / Date</label><span class="pair">{{ form.gr_no }}{{ form.gr_date }}</span></div>
+              <div class="drow"><label>Order # / Date</label><span class="pair">{{ form.order_no }}{{ form.order_date }}</span></div>
+              <div class="drow"><label>Challan # / Date</label><span class="pair">{{ form.challan_no }}{{ form.challan_date }}</span></div>
+              <div class="drow"><label>Transport</label>{{ form.transport }}</div>
+              <div class="drow"><label>Banker</label>{{ form.banker }}</div>
+            </div>
+            <div>
+              <div class="drow"><label>Sales Man</label>{{ form.salesman }}</div>
+              <div class="drow"><label>Due Date</label>{{ form.due_date }}</div>
+              <div class="drow"><label>Commission</label>{{ form.commission }}</div>
+              <div class="drow" style="align-items:flex-start"><label>Description</label>{{ form.detail_notes }}</div>
+              <div class="drow"><label>Notes</label>{{ form.notes }}</div>
+            </div>
+          </div>
+          <div style="margin-top:14px;text-align:right">
+            <button type="button" class="btn-mini" id="btnDetailsDone">Done</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="hint-bar">
+      F2 New · F3 Modify · F4 Delete · F5 Save · Esc Exit
+      · Supplier / PUR A/c / Product / Charges open a search pane — type to filter, ↑↓ Enter to pick
+      · Details = GR / Order / Challan / Transport / Salesman
+      · PUR A/c drives GST % (editable) → Tax (editable) → Bill Amt
+      · Saving increases stock + credits supplier ledger
+    </div>
+  </form>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{% static 'core/lookup.js' %}"></script>
+<script>
+const PRODUCTS = {{ products_json|safe }};
+const CHARGES = {{ charges_json|safe }};
+const PUR_ACCOUNTS = {{ pur_accounts_json|safe }};
+const SUPPLIERS = {{ suppliers_json|safe }};
+const READONLY = {{ readonly|yesno:"true,false" }};
+
+const lines = [];
+const chgs = [];
+let taxManual = false;
+
+function money(n){ return (Math.round((Number(n)||0)*100)/100).toFixed(2); }
+function lineAmount(qty, rate, disc){
+  const g = (Number(qty)||0) * (Number(rate)||0);
+  return g * (1 - (Number(disc)||0)/100);
+}
+
+function regionLabel(r){
+  if(r === "local") return "Local";
+  if(r === "interstate") return "Interstate";
+  return "N/A";
+}
+
+function applyPurAccount(fromUser){
+  const sel = document.getElementById("id_purchase_account");
+  if(!sel) return;
+  const acct = PUR_ACCOUNTS.find(x => String(x.id) === String(sel.value));
+  const hint = document.getElementById("purAcHint");
+  const gstEl = document.getElementById("id_gst_percent");
+  if(!acct){
+    if(hint) hint.textContent = "";
+    return;
+  }
+  if(hint) hint.textContent = `${acct.tax_type.toUpperCase()} · ${regionLabel(acct.region)}`;
+  if(fromUser && gstEl){
+    gstEl.value = acct.gst_percent;
+    taxManual = false;
+    document.getElementById("tax_manual").value = "0";
+  }
+  recompute();
+}
+
+function fillProductSelect(){
+  const sel = document.getElementById("eProduct");
+  if(!sel) return;
+  PRODUCTS.forEach(p => {
+    const o = document.createElement("option");
+    o.value = p.id;
+    o.textContent = `${p.name} (${p.code})`;
+    o.dataset.hsn = p.hsn_code || "";
+    o.dataset.gst = p.gst_percent || "0";
+    sel.appendChild(o);
+  });
+}
+function fillChargeSelect(){
+  const sel = document.getElementById("cAcct");
+  if(!sel) return;
+  CHARGES.forEach(c => {
+    const o = document.createElement("option");
+    o.value = c.id;
+    o.textContent = c.name;
+    o.dataset.percent = c.percent;
+    o.dataset.ba = c.before_after;
+    o.dataset.al = c.add_less;
+    o.dataset.tax = c.is_tax ? "1" : "0";
+    sel.appendChild(o);
+  });
+}
+
+/* Every picker on this voucher opens as a search pane instead of a dropdown.
+   Rows are built from the live <option> list so the value always exists. */
+function attachLookups(){
+  if(!window.Lookup) return;
+  const index = arr => { const m = {}; arr.forEach(x => m[String(x.id)] = x); return m; };
+  const rowsFor = (sel, map, build) => () => Array.from(sel.options)
+    .filter(o => o.value)
+    .map(o => build(map[o.value] || {}, o));
+  const num = v => (v === null || v === undefined || v === "") ? "" : Number(v).toFixed(2);
+
+  const party = document.getElementById("id_party");
+  if(party) Lookup.attach(party, {
+    title: "Supplier",
+    placeholder: "— select supplier —",
+    searchHint: "name / code / city / GSTIN",
+    columns: [
+      {key:"code", label:"Code", width:"130px"},
+      {key:"name", label:"Name"},
+      {key:"city", label:"City", width:"130px", cls:"muted"},
+      {key:"gstin", label:"GSTIN", width:"165px", cls:"muted"},
+    ],
+    rows: rowsFor(party, index(SUPPLIERS), (s, o) => ({
+      value: o.value, code: s.code || "", name: s.name || o.textContent.trim(),
+      city: s.city || "", gstin: s.gstin || "", search: s.address_line1 || "",
+    })),
+  });
+
+  const purAc = document.getElementById("id_purchase_account");
+  if(purAc) Lookup.attach(purAc, {
+    title: "Purchase account",
+    placeholder: "— select PUR A/c —",
+    searchHint: "name / tax type",
+    columns: [
+      {key:"name", label:"Account"},
+      {key:"tax", label:"Tax", width:"90px", cls:"muted"},
+      {key:"region", label:"Region", width:"110px", cls:"muted"},
+      {key:"gst", label:"GST %", width:"80px", cls:"num muted"},
+    ],
+    rows: rowsFor(purAc, index(PUR_ACCOUNTS), (a, o) => ({
+      value: o.value, name: a.name || o.textContent.trim(),
+      tax: (a.tax_type || "").toUpperCase(), region: a.region ? regionLabel(a.region) : "",
+      gst: num(a.gst_percent),
+    })),
+  });
+
+  const prod = document.getElementById("eProduct");
+  if(prod) Lookup.attach(prod, {
+    title: "Product",
+    placeholder: "— select product —",
+    searchHint: "name / code / HSN",
+    columns: [
+      {key:"code", label:"Code", width:"155px"},
+      {key:"name", label:"Product"},
+      {key:"unit", label:"Unit", width:"70px", cls:"muted"},
+      {key:"hsn", label:"HSN", width:"95px", cls:"muted"},
+      {key:"gst", label:"GST %", width:"75px", cls:"num muted"},
+    ],
+    rows: rowsFor(prod, index(PRODUCTS), (p, o) => ({
+      value: o.value, code: p.code || "", name: p.name || o.textContent.trim(),
+      unit: p.unit__code || "", hsn: p.hsn_code || "", gst: num(p.gst_percent),
+    })),
+  });
+
+  const chg = document.getElementById("cAcct");
+  if(chg) Lookup.attach(chg, {
+    title: "Charges account",
+    placeholder: "— select —",
+    searchHint: "name",
+    columns: [
+      {key:"name", label:"Charges A/c"},
+      {key:"pct", label:"%", width:"70px", cls:"num muted"},
+      {key:"ba", label:"B/A Tax", width:"100px", cls:"muted"},
+      {key:"al", label:"Add/Less", width:"90px", cls:"muted"},
+    ],
+    rows: rowsFor(chg, index(CHARGES), (c, o) => ({
+      value: o.value, name: c.name || o.textContent.trim(), pct: num(c.percent),
+      ba: c.before_after === "after" ? "After Tax" : "Before Tax",
+      al: c.add_less === "less" ? "Less" : "Add",
+    })),
+  });
+}
+
+function syncEntryAmount(){
+  const amt = lineAmount(
+    document.getElementById("eQty")?.value,
+    document.getElementById("eRate")?.value,
+    document.getElementById("eDisc")?.value
+  );
+  const el = document.getElementById("eAmt");
+  if(el) el.value = money(amt);
+}
+
+function renderLines(){
+  const body = document.getElementById("linesBody");
+  body.innerHTML = "";
+  let tqty = 0;
+  lines.forEach((ln, i) => {
+    if(ln.DELETE) return;
+    tqty += Number(ln.qty)||0;
+    const p = PRODUCTS.find(x => String(x.id) === String(ln.product)) || {};
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${i+1}</td>
+      <td>${p.name || ln.product} <span style="color:#94a3b8;font-size:11px">${p.code||""}</span></td>
+      <td class="num">${Number(ln.qty).toFixed(2)}</td>
+      <td class="num">${money(ln.rate)}</td>
+      <td class="num">${money(ln.discount_percent)}</td>
+      <td class="num">${money(lineAmount(ln.qty, ln.rate, ln.discount_percent))}</td>
+      ${READONLY ? "" : `<td><button type="button" class="row-del" data-i="${i}">✕</button></td>`}`;
+    body.appendChild(tr);
+  });
+  document.getElementById("tQty").textContent = tqty.toFixed(2);
+  body.querySelectorAll(".row-del").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const i = Number(btn.dataset.i);
+      if(lines[i].id){ lines[i].DELETE = true; }
+      else { lines.splice(i, 1); }
+      renderLines(); recompute();
+    });
+  });
+}
+
+function renderCharges(){
+  const body = document.getElementById("chgBody");
+  body.innerHTML = "";
+  chgs.forEach((c, i) => {
+    if(c.DELETE) return;
+    const acct = CHARGES.find(x => String(x.id) === String(c.charge_account)) || {};
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${acct.name || c.charge_account}</td>
+      <td class="num">${money(c.percent)}</td>
+      <td>${c.before_after === "after" ? "After Tax" : "Before Tax"}</td>
+      <td>${c.add_less === "less" ? "Less" : "Add"}</td>
+      <td class="num">${money(c.amount)}</td>
+      ${READONLY ? "" : `<td><button type="button" class="row-del" data-i="${i}">✕</button></td>`}`;
+    body.appendChild(tr);
+  });
+  body.querySelectorAll(".row-del").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const i = Number(btn.dataset.i);
+      if(chgs[i].id){ chgs[i].DELETE = true; }
+      else { chgs.splice(i, 1); }
+      renderCharges(); recompute();
+    });
+  });
+}
+
+function recompute(){
+  let purchaseAmt = 0;
+  let lineTax = 0;
+  lines.forEach(ln => {
+    if(ln.DELETE) return;
+    const amt = lineAmount(ln.qty, ln.rate, ln.discount_percent);
+    purchaseAmt += amt;
+    lineTax += amt * (Number(ln.gst_percent)||0) / 100;
+  });
+  let oBT = 0, oAT = 0, taxChg = 0;
+
+  chgs.forEach(c => {
+    if(c.DELETE) return;
+    const acct = CHARGES.find(x => String(x.id) === String(c.charge_account)) || {};
+    const isTax = acct.is_tax || c.is_tax;
+    if(isTax) return;
+    let amt = Number(c.amount)||0;
+    if(!amt && Number(c.percent)>0){
+      amt = purchaseAmt * Number(c.percent) / 100;
+      c.amount = money(amt);
+    }
+    const signed = (c.add_less === "less" ? -1 : 1) * amt;
+    if(c.before_after === "after") oAT += signed; else oBT += signed;
+  });
+  const taxable = purchaseAmt + oBT;
+  chgs.forEach(c => {
+    if(c.DELETE) return;
+    const acct = CHARGES.find(x => String(x.id) === String(c.charge_account)) || {};
+    const isTax = acct.is_tax || c.is_tax;
+    if(!isTax) return;
+    let amt = Number(c.amount)||0;
+    if(!amt && Number(c.percent)>0){
+      amt = taxable * Number(c.percent) / 100;
+      c.amount = money(amt);
+    }
+    taxChg += (c.add_less === "less" ? -1 : 1) * amt;
+  });
+
+  const gstPct = Number(document.getElementById("id_gst_percent")?.value) || 0;
+  const acctTax = taxable * gstPct / 100;
+  let tax = acctTax + lineTax + taxChg;
+  const taxEl = document.getElementById("id_tax_amount");
+  if(taxManual && taxEl){
+    tax = Number(taxEl.value) || 0;
+  } else if(taxEl){
+    taxEl.value = money(tax);
+  }
+
+  let bill = taxable + tax + oAT;
+  let roundAmt = 0;
+  const roundEl = document.getElementById("id_round_off");
+  if(roundEl && roundEl.checked){
+    const rounded = Math.round(bill);
+    roundAmt = rounded - bill;
+    bill = rounded;
+  }
+  document.getElementById("sPurchase").textContent = money(purchaseAmt);
+  document.getElementById("sOChgBT").textContent = money(oBT);
+  document.getElementById("sTaxable").textContent = money(taxable);
+  document.getElementById("sOChgAT").textContent = money(oAT);
+  document.getElementById("sRound").textContent = money(roundAmt);
+  document.getElementById("sBill").textContent = money(bill);
+  renderCharges();
+}
+
+function loadFromHidden(){
+  document.querySelectorAll(".line-form").forEach(div => {
+    const product = div.querySelector("[name$='-product']")?.value;
+    if(!product && !div.querySelector("[name$='-id']")?.value) return;
+    lines.push({
+      id: div.querySelector("[name$='-id']")?.value || "",
+      product,
+      qty: div.querySelector("[name$='-qty']")?.value || "0",
+      rate: div.querySelector("[name$='-rate']")?.value || "0",
+      discount_percent: div.querySelector("[name$='-discount_percent']")?.value || "0",
+      description: div.querySelector("[name$='-description']")?.value || "",
+      hsn_code: div.querySelector("[name$='-hsn_code']")?.value || "",
+      gst_percent: div.querySelector("[name$='-gst_percent']")?.value || "0",
+      DELETE: false,
+    });
+  });
+  document.querySelectorAll(".chg-form").forEach(div => {
+    const charge_account = div.querySelector("[name$='-charge_account']")?.value;
+    if(!charge_account && !div.querySelector("[name$='-id']")?.value) return;
+    chgs.push({
+      id: div.querySelector("[name$='-id']")?.value || "",
+      charge_account,
+      percent: div.querySelector("[name$='-percent']")?.value || "0",
+      before_after: div.querySelector("[name$='-before_after']")?.value || "before",
+      add_less: div.querySelector("[name$='-add_less']")?.value || "add",
+      amount: div.querySelector("[name$='-amount']")?.value || "0",
+      DELETE: false,
+    });
+  });
+}
+
+function writeHidden(){
+  const hf = document.getElementById("hiddenForms");
+  const activeLines = lines;
+  const activeChgs = chgs;
+  let html = "";
+  html += `<input type="hidden" name="lines-TOTAL_FORMS" value="${activeLines.length}">`;
+  html += `<input type="hidden" name="lines-INITIAL_FORMS" value="${activeLines.filter(l=>l.id).length}">`;
+  html += `<input type="hidden" name="lines-MIN_NUM_FORMS" value="0">`;
+  html += `<input type="hidden" name="lines-MAX_NUM_FORMS" value="1000">`;
+  activeLines.forEach((ln, i) => {
+    html += `<input type="hidden" name="lines-${i}-id" value="${ln.id||""}">`;
+    html += `<input type="hidden" name="lines-${i}-product" value="${ln.product}">`;
+    html += `<input type="hidden" name="lines-${i}-qty" value="${ln.qty}">`;
+    html += `<input type="hidden" name="lines-${i}-rate" value="${ln.rate}">`;
+    html += `<input type="hidden" name="lines-${i}-discount_percent" value="${ln.discount_percent||0}">`;
+    html += `<input type="hidden" name="lines-${i}-description" value="${(ln.description||"").replace(/"/g,"&quot;")}">`;
+    html += `<input type="hidden" name="lines-${i}-hsn_code" value="${ln.hsn_code||""}">`;
+    html += `<input type="hidden" name="lines-${i}-gst_percent" value="${ln.gst_percent||0}">`;
+    if(ln.DELETE) html += `<input type="hidden" name="lines-${i}-DELETE" value="on">`;
+  });
+  html += `<input type="hidden" name="charges-TOTAL_FORMS" value="${activeChgs.length}">`;
+  html += `<input type="hidden" name="charges-INITIAL_FORMS" value="${activeChgs.filter(c=>c.id).length}">`;
+  html += `<input type="hidden" name="charges-MIN_NUM_FORMS" value="0">`;
+  html += `<input type="hidden" name="charges-MAX_NUM_FORMS" value="1000">`;
+  activeChgs.forEach((c, i) => {
+    html += `<input type="hidden" name="charges-${i}-id" value="${c.id||""}">`;
+    html += `<input type="hidden" name="charges-${i}-charge_account" value="${c.charge_account}">`;
+    html += `<input type="hidden" name="charges-${i}-percent" value="${c.percent||0}">`;
+    html += `<input type="hidden" name="charges-${i}-before_after" value="${c.before_after}">`;
+    html += `<input type="hidden" name="charges-${i}-add_less" value="${c.add_less}">`;
+    html += `<input type="hidden" name="charges-${i}-amount" value="${c.amount||0}">`;
+    if(c.DELETE) html += `<input type="hidden" name="charges-${i}-DELETE" value="on">`;
+  });
+  hf.innerHTML = html;
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  fillProductSelect();
+  fillChargeSelect();
+  attachLookups();
+  loadFromHidden();
+  renderLines();
+  renderCharges();
+  recompute();
+
+  ["eQty","eRate","eDisc"].forEach(id => {
+    document.getElementById(id)?.addEventListener("input", syncEntryAmount);
+  });
+  document.getElementById("eProduct")?.addEventListener("change", e => {
+    const opt = e.target.selectedOptions[0];
+    if(!opt) return;
+    document.getElementById("eHsn").value = opt.dataset.hsn || "";
+  });
+  document.getElementById("cAcct")?.addEventListener("change", e => {
+    const opt = e.target.selectedOptions[0];
+    if(!opt || !opt.value) return;
+    document.getElementById("cPct").value = opt.dataset.percent || "0";
+    document.getElementById("cBA").value = opt.dataset.ba || "before";
+    document.getElementById("cAL").value = opt.dataset.al || "add";
+    // auto amount from % of current purchase amt / taxable
+    recompute();
+    const pct = Number(opt.dataset.percent)||0;
+    if(pct > 0){
+      const base = opt.dataset.tax === "1"
+        ? Number(document.getElementById("sTaxable").textContent)
+        : Number(document.getElementById("sPurchase").textContent);
+      document.getElementById("cAmt").value = money(base * pct / 100);
+    }
+  });
+
+  document.getElementById("btnAddLine")?.addEventListener("click", () => {
+    const product = document.getElementById("eProduct").value;
+    const qty = document.getElementById("eQty").value;
+    const rate = document.getElementById("eRate").value;
+    if(!product || !qty){ alert("Select product and enter qty."); return; }
+    const opt = document.getElementById("eProduct").selectedOptions[0];
+    lines.push({
+      id: "", product, qty, rate,
+      discount_percent: document.getElementById("eDisc").value || "0",
+      description: document.getElementById("eDesc").value || "",
+      hsn_code: document.getElementById("eHsn").value || "",
+      gst_percent: "0",
+      DELETE: false,
+    });
+    document.getElementById("eQty").value = "";
+    document.getElementById("eRate").value = "";
+    document.getElementById("eDisc").value = "0";
+    document.getElementById("eAmt").value = "";
+    document.getElementById("eDesc").value = "";
+    renderLines(); recompute();
+    Lookup.focus(document.getElementById("eProduct"));
+  });
+
+  document.getElementById("btnAddChg")?.addEventListener("click", () => {
+    const charge_account = document.getElementById("cAcct").value;
+    if(!charge_account){ alert("Select a charges account."); return; }
+    const opt = document.getElementById("cAcct").selectedOptions[0];
+    chgs.push({
+      id: "",
+      charge_account,
+      percent: document.getElementById("cPct").value || "0",
+      before_after: document.getElementById("cBA").value,
+      add_less: document.getElementById("cAL").value,
+      amount: document.getElementById("cAmt").value || "0",
+      is_tax: opt?.dataset.tax === "1",
+      DELETE: false,
+    });
+    document.getElementById("cAmt").value = "0";
+    renderCharges(); recompute();
+  });
+
+  document.getElementById("id_round_off")?.addEventListener("change", recompute);
+  document.getElementById("id_purchase_account")?.addEventListener("change", () => applyPurAccount(true));
+  document.getElementById("id_gst_percent")?.addEventListener("input", () => {
+    taxManual = false;
+    document.getElementById("tax_manual").value = "0";
+    recompute();
+  });
+  document.getElementById("id_tax_amount")?.addEventListener("input", () => {
+    taxManual = true;
+    document.getElementById("tax_manual").value = "1";
+    recompute();
+  });
+  applyPurAccount(false);
+
+  function openDetails(){
+    const ov = document.getElementById("detailsOverlay");
+    const btn = document.getElementById("btnDetails");
+    if(!ov) return;
+    ov.classList.add("open");
+    ov.setAttribute("aria-hidden", "false");
+    btn?.classList.add("active");
+    const first = ov.querySelector("input:not([type=hidden]), textarea, select");
+    if(first && !READONLY) first.focus();
+  }
+  function closeDetails(){
+    const ov = document.getElementById("detailsOverlay");
+    const btn = document.getElementById("btnDetails");
+    if(!ov) return;
+    ov.classList.remove("open");
+    ov.setAttribute("aria-hidden", "true");
+    btn?.classList.remove("active");
+    btn?.focus();
+  }
+  document.getElementById("btnDetails")?.addEventListener("click", e => {
+    e.preventDefault();
+    e.stopPropagation();
+    const ov = document.getElementById("detailsOverlay");
+    if(ov?.classList.contains("open")) closeDetails();
+    else openDetails();
+  });
+  document.getElementById("btnDetailsBack")?.addEventListener("click", e => {
+    e.preventDefault();
+    closeDetails();
+  });
+  document.getElementById("btnDetailsDone")?.addEventListener("click", e => {
+    e.preventDefault();
+    closeDetails();
+  });
+  document.getElementById("detailsOverlay")?.addEventListener("click", e => {
+    if(e.target.id === "detailsOverlay") closeDetails();
+  });
+
+  document.getElementById("id_party")?.addEventListener("change", e => {
+    const s = SUPPLIERS.find(x => String(x.id) === String(e.target.value));
+    const hint = document.getElementById("supplierHint");
+    if(!s){ hint.textContent = ""; return; }
+    hint.textContent = [s.code, s.city, s.gstin].filter(Boolean).join(" · ");
+  });
+
+  document.getElementById("purchaseForm")?.addEventListener("submit", e => {
+    if(READONLY){ e.preventDefault(); return; }
+    const alive = lines.filter(l => !l.DELETE);
+    if(!alive.length){
+      e.preventDefault();
+      alert("Add at least one product line.");
+      return;
+    }
+    writeHidden();
+  });
+
+  document.addEventListener("keydown", e => {
+    if(e.key === "Escape"){
+      const ov = document.getElementById("detailsOverlay");
+      if(ov?.classList.contains("open")){
+        e.preventDefault();
+        closeDetails();
+        return;
+      }
+      location.href = "{% url 'purchase-list' %}";
+      return;
+    }
+    if(e.key === "F2"){ e.preventDefault(); location.href = "{% url 'purchase-new' %}"; }
+    {% if purchase %}
+    if(e.key === "F3"){ e.preventDefault(); location.href = "{% url 'purchase-edit' purchase.pk %}?mode=edit"; }
+    if(e.key === "F4"){ e.preventDefault(); location.href = "{% url 'purchase-delete' purchase.pk %}"; }
+    {% endif %}
+    if(e.key === "F5" && !READONLY){
+      e.preventDefault();
+      document.getElementById("purchaseForm").requestSubmit();
+    }
+  });
+
+  {% if readonly %}
+  document.querySelectorAll("#purchaseForm input, #purchaseForm select, #purchaseForm textarea").forEach(el => {
+    if(el.type === "hidden" || el.closest(".intac-bar")) return;
+    el.disabled = true;
+  });
+  document.querySelectorAll(".lk-field").forEach(el => el.disabled = true);
+  {% endif %}
+});
+</script>
+{% endblock %}

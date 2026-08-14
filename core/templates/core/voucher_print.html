@@ -1,0 +1,86 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}{% if doc == 'receipt' %}Print Receipt{% else %}Print Voucher{% endif %}{% endblock %}
+{% block head %}
+<style>
+@media print {
+  .no-print, .menubar, .titlebar, .toolbar, .hint-bar { display:none !important; }
+  body { background:#fff; }
+  .content { max-width:none; margin:0; padding:0; }
+}
+.print-sheet{background:#fff;border:1px solid #cbd5e1;padding:24px 28px;max-width:720px;margin:0 auto;font-size:13px}
+.print-sheet h1{margin:0 0 4px;font-size:18px;color:#0f766e}
+.print-sheet .meta{color:#64748b;margin-bottom:16px}
+.print-sheet table{width:100%;border-collapse:collapse;margin-top:12px}
+.print-sheet th,.print-sheet td{border-bottom:1px solid #e5e7eb;padding:6px 8px;text-align:left}
+.print-sheet th{background:#f0fdfa;color:#0f766e}
+.print-sheet .num{text-align:right;font-variant-numeric:tabular-nums}
+.print-sheet .total{font-weight:700;border-top:2px solid #0d9488}
+</style>
+{% endblock %}
+{% block content %}
+<div class="actions no-print" style="margin-bottom:12px">
+  <button class="btn" type="button" onclick="window.print()">Print</button>
+  <a class="btn secondary" href="{% url 'voucher-edit' vtype voucher.pk %}">Back</a>
+</div>
+<div class="print-sheet">
+  <h1>{{ company.name }}</h1>
+    <div class="meta">
+    {% if doc == 'receipt' %}
+      {% if vtype == 'payment' %}PAYMENT SLIP{% else %}RECEIPT{% endif %}
+    {% else %}
+      {{ voucher.get_voucher_type_display|upper }} VOUCHER
+    {% endif %}
+    · {{ voucher.voucher_no }} · {{ voucher.voucher_date|date:"d/m/Y" }}
+  </div>
+  <p>
+    <b>{{ voucher.get_deposit_display }}</b>
+    {% if voucher.bank %}
+    <br>
+    <b>Account:</b> {{ voucher.bank.name }} ({{ voucher.bank.code }})
+    <br>
+    <b>Bank:</b> {{ voucher.bank.bank_name }}{% if voucher.bank.branch %} · {{ voucher.bank.branch }}{% endif %}
+    {% if voucher.bank.account_no %}<br><b>A/c No:</b> {{ voucher.bank.account_no }}{% endif %}
+    {% if voucher.bank.ifsc %} · <b>IFSC:</b> {{ voucher.bank.ifsc }}{% endif %}
+    {% if voucher.bank.account_type %}<br><b>Type:</b> {{ voucher.bank.account_type }}{% endif %}
+    {% if voucher.bank.holder_name %} · <b>Holder:</b> {{ voucher.bank.holder_name }}{% endif %}
+    {% endif %}
+    {% if voucher.reference %}<br>Cheque/Ref: {{ voucher.reference }}{% endif %}
+  </p>
+  {% if voucher.note %}<p>Narration: {{ voucher.note }}</p>{% endif %}
+
+  <table>
+    <thead><tr><th>Account</th><th class="num">Amount ₹</th><th>Narration</th></tr></thead>
+    <tbody>
+    {% for line in voucher.lines.all %}
+      <tr><td>{{ line.account_label }}</td><td class="num">{{ line.amount|floatformat:2 }}</td><td>{{ line.narration }}</td></tr>
+    {% empty %}
+      <tr><td>{{ voucher.display_account }}</td><td class="num">{{ voucher.amount|floatformat:2 }}</td><td>{{ voucher.note }}</td></tr>
+    {% endfor %}
+    <tr class="total"><td>Total</td><td class="num">{{ voucher.amount|floatformat:2 }}</td><td></td></tr>
+    </tbody>
+  </table>
+
+  {% if voucher.bill_adjusts.exists %}
+  <h3 style="margin:18px 0 6px;font-size:14px;color:#0f766e">Against bills</h3>
+  <table>
+    <thead><tr><th>Bill No</th><th>Date</th><th class="num">Bill Amt</th><th class="num">Adjust</th><th>Through</th></tr></thead>
+    <tbody>
+    {% for a in voucher.bill_adjusts.all %}
+      <tr>
+        <td>{{ a.bill_no }}</td>
+        <td>{% if a.bill_date %}{{ a.bill_date|date:"d/m/Y" }}{% endif %}</td>
+        <td class="num">{{ a.bill_amt|floatformat:2 }}</td>
+        <td class="num">{{ a.adjust_amt|floatformat:2 }}</td>
+        <td>{{ a.through }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% elif voucher.against %}
+  <p style="margin-top:12px">Against Bill Nos.: {{ voucher.against }}</p>
+  {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}
+<script>window.addEventListener("load", () => { /* optional auto-print */ });</script>
+{% endblock %}

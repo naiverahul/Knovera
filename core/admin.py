@@ -1,0 +1,189 @@
+from django.contrib import admin
+
+from .models import (
+    BackupRun,
+    BankAccount,
+    Bill,
+    BillFormat,
+    BillLine,
+    BomLine,
+    CompanyProfile,
+    Dispatch,
+    DispatchLine,
+    EntryBatch,
+    Party,
+    PartyVoucher,
+    PartyVoucherBillAdjust,
+    PartyVoucherLine,
+    Product,
+    Purchase,
+    PurchaseAccount,
+    PurchaseChargeAccount,
+    PurchaseChargeLine,
+    PurchaseLine,
+    StockLedger,
+    Unit,
+    WeighLine,
+)
+
+
+@admin.register(CompanyProfile)
+class CompanyProfileAdmin(admin.ModelAdmin):
+    list_display = ("name", "gstin", "state_code")
+
+
+@admin.register(BankAccount)
+class BankAccountAdmin(admin.ModelAdmin):
+    list_display = ("code", "name", "bank_name", "branch", "account_no", "ifsc", "is_active", "sort_order")
+    search_fields = ("code", "name", "bank_name", "account_no", "ifsc")
+    list_filter = ("is_active", "bank_name")
+    readonly_fields = ("code",)
+
+
+class PartyVoucherLineInline(admin.TabularInline):
+    model = PartyVoucherLine
+    extra = 0
+
+
+class PartyVoucherBillAdjustInline(admin.TabularInline):
+    model = PartyVoucherBillAdjust
+    extra = 0
+
+
+@admin.register(PartyVoucher)
+class PartyVoucherAdmin(admin.ModelAdmin):
+    list_display = ("voucher_no", "voucher_type", "party", "voucher_date", "amount", "deposit", "mode", "reference")
+    list_filter = ("voucher_type", "deposit", "mode")
+    search_fields = ("voucher_no", "party__name", "reference")
+    inlines = [PartyVoucherLineInline, PartyVoucherBillAdjustInline]
+
+
+class PurchaseLineInline(admin.TabularInline):
+    model = PurchaseLine
+    extra = 1
+
+
+class PurchaseChargeLineInline(admin.TabularInline):
+    model = PurchaseChargeLine
+    extra = 0
+
+
+@admin.register(PurchaseAccount)
+class PurchaseAccountAdmin(admin.ModelAdmin):
+    list_display = ("name", "tax_type", "region", "gst_percent", "is_active", "sort_order")
+    list_filter = ("tax_type", "region", "is_active")
+    search_fields = ("name",)
+
+
+@admin.register(PurchaseChargeAccount)
+class PurchaseChargeAccountAdmin(admin.ModelAdmin):
+    list_display = ("name", "percent", "before_after", "add_less", "is_tax", "is_active", "sort_order")
+    list_filter = ("is_tax", "before_after", "is_active")
+    search_fields = ("name",)
+
+
+@admin.register(Purchase)
+class PurchaseAdmin(admin.ModelAdmin):
+    list_display = ("purchase_no", "party", "purchase_date", "sub_total", "tax_amount", "grand_total")
+    inlines = [PurchaseLineInline, PurchaseChargeLineInline]
+    readonly_fields = (
+        "purchase_no", "sub_total", "other_charges_bt", "taxable",
+        "tax_amount", "other_charges_at", "round_off_amount", "grand_total",
+    )
+
+
+class BomLineInline(admin.TabularInline):
+    model = BomLine
+    fk_name = "finished_product"
+    extra = 1
+
+
+@admin.register(Unit)
+class UnitAdmin(admin.ModelAdmin):
+    list_display = ("code", "name", "is_weight", "is_standard", "is_active")
+    list_filter = ("is_weight", "is_standard", "is_active")
+    search_fields = ("code", "name")
+
+
+@admin.register(Product)
+class ProductAdmin(admin.ModelAdmin):
+    list_display = ("code", "product_type", "name", "unit", "party", "hsn_code", "gst_percent", "stock_units", "stock_kg", "is_active")
+    list_filter = ("product_type", "unit", "is_active")
+    search_fields = ("name", "code", "party__name", "party__code", "hsn_code")
+    readonly_fields = ("code",)
+    autocomplete_fields = ("party", "unit")
+    inlines = [BomLineInline]
+
+
+@admin.register(Party)
+class PartyAdmin(admin.ModelAdmin):
+    list_display = ("name", "code", "party_type", "city", "gstin", "mobile", "opening_balance", "is_active")
+    list_filter = ("party_type", "is_active", "city")
+    search_fields = ("name", "code", "gstin", "city", "mobile")
+
+
+class WeighLineInline(admin.TabularInline):
+    model = WeighLine
+    extra = 0
+    readonly_fields = ("units", "weight_kg", "entry_mode", "is_remainder", "created_at")
+    can_delete = False
+
+
+@admin.register(EntryBatch)
+class EntryBatchAdmin(admin.ModelAdmin):
+    list_display = ("id", "product", "station", "status", "total_units", "total_kg", "opened_at", "closed_at")
+    list_filter = ("status", "product")
+    inlines = [WeighLineInline]
+
+
+class DispatchLineInline(admin.TabularInline):
+    model = DispatchLine
+    extra = 1
+
+
+@admin.register(Dispatch)
+class DispatchAdmin(admin.ModelAdmin):
+    list_display = ("slip_no", "party", "transport_name", "vehicle_number", "status", "created_at", "gated_at")
+    list_filter = ("status",)
+    search_fields = ("slip_no", "party__name", "vehicle_number")
+    inlines = [DispatchLineInline]
+    readonly_fields = ("qr_token", "slip_no", "gated_at", "gated_by")
+
+
+class BillLineInline(admin.TabularInline):
+    model = BillLine
+    extra = 1
+
+
+@admin.register(Bill)
+class BillAdmin(admin.ModelAdmin):
+    list_display = ("bill_no", "party", "bill_date", "sub_total", "tax_amount", "grand_total")
+    search_fields = ("bill_no", "party__name")
+    inlines = [BillLineInline]
+    readonly_fields = ("bill_no", "sub_total", "tax_amount", "grand_total")
+
+
+@admin.register(BillFormat)
+class BillFormatAdmin(admin.ModelAdmin):
+    list_display = ("name", "is_default", "header_height_mm", "footer_height_mm", "updated_at")
+    readonly_fields = ("updated_at",)
+
+
+@admin.register(StockLedger)
+class StockLedgerAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "product", "delta_units", "delta_kg", "reason", "entry_mode")
+    list_filter = ("reason", "entry_mode", "product")
+    readonly_fields = [f.name for f in StockLedger._meta.fields]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(BackupRun)
+class BackupRunAdmin(admin.ModelAdmin):
+    list_display = ("started_at", "result", "dump_size_bytes", "pendrive_verified", "restore_test_passed", "s3_uploaded")
+    list_filter = ("result",)
+    readonly_fields = [f.name for f in BackupRun._meta.fields]

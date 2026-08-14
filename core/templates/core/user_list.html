@@ -1,0 +1,28 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}User Manager{% endblock %}
+{% block content %}
+<h1>User Manager</h1>
+<p style="color:var(--muted)">Assign Owner / Office / Gate roles. Same idea as INTAC User Manager — without the Django admin screen.</p>
+<div class="actions">
+  <a class="btn" href="{% url 'user-new' %}">+ New user</a>
+</div>
+<table class="grid" id="userGrid">
+<thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Active</th><th></th></tr></thead>
+<tbody>
+{% for row in rows %}
+<tr>
+  <td>{{ row.user.username }}</td>
+  <td>{{ row.user.first_name }}</td>
+  <td><span class="role-badge">{{ row.role }}</span></td>
+  <td>{% if row.user.is_active %}Yes{% else %}No{% endif %}</td>
+  <td><a href="{% url 'user-edit' row.user.pk %}">edit</a></td>
+</tr>
+{% empty %}
+<tr><td colspan="5">No users yet.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+<p style="color:var(--muted);margin-top:14px;font-size:12.5px">
+  <b>Owner</b> — everything · <b>Office</b> — masters, vouchers, billing, reports · <b>Gate</b> — QR scan only
+</p>
+{% endblock %}

@@ -1,0 +1,32 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Sales bills{% endblock %}
+{% block content %}
+<h1>Sales bills</h1>
+<div class="actions">
+  <a class="btn" href="{% url 'bill-new' %}">+ New bill (F2)</a>
+  <a class="btn secondary" href="{% url 'bill-format-list' %}">PDF formats</a>
+  <input class="filterbox" data-filter="#bGrid" placeholder="Search invoice / party… ( / )">
+</div>
+<table class="grid" id="bGrid">
+<thead><tr><th>Invoice No.</th><th>Ref id</th><th>Date</th><th>Party</th><th>From slip</th>
+<th class="num">Taxable</th><th class="num">CGST</th><th class="num">SGST</th><th class="num">IGST</th>
+<th class="num">Total ₹</th><th></th></tr></thead>
+<tbody>
+{% for b in bills %}
+<tr><td><a href="{% url 'bill-edit' b.pk %}">{{ b.bill_no }}</a></td>
+    <td style="color:var(--muted);font-size:12px">{{ b.bill_uid }}</td>
+    <td>{{ b.bill_date|date:"d/m/Y" }}</td>
+    <td><a href="{% url 'party-ledger' b.party.pk %}">{{ b.party.name }}</a></td>
+    <td>{% if b.dispatch %}{{ b.dispatch.slip_no }}{% endif %}</td>
+    <td class="num">{{ b.taxable|floatformat:2 }}</td>
+    <td class="num">{{ b.cgst|floatformat:2 }}</td><td class="num">{{ b.sgst|floatformat:2 }}</td>
+    <td class="num">{{ b.igst|floatformat:2 }}</td>
+    <td class="num"><b>{{ b.grand_total|floatformat:2 }}</b></td>
+    <td><a href="{% url 'bill-print' b.pk %}">print</a></td></tr>
+{% empty %}<tr><td colspan="11">No bills yet.</td></tr>{% endfor %}
+</tbody>
+</table>
+{% endblock %}
+{% block scripts %}<script>
+document.addEventListener("keydown", e => { if (e.key === "F2") location.href = "{% url 'bill-new' %}"; });
+</script>{% endblock %}

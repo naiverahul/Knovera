@@ -1,0 +1,16 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}{{ vtype|title }} entry{% endblock %}
+{% block content %}
+<h1>Payment entry — money paid to supplier</h1>
+<form method="post" class="panel">{% csrf_token %}
+  {{ form.non_field_errors }}
+  {% for field in form %}
+  <div class="frow"><label>{{ field.label }}</label><div>{{ field }}{{ field.errors }}</div></div>
+  {% endfor %}
+  <div class="frow"><label></label><div>
+    <button class="btn" type="submit">Save {{ vtype }}</button>
+    <a class="btn secondary" href="{% url 'voucher-list' vtype %}">Cancel</a>
+  </div></div>
+</form>
+<p style="color:var(--muted)">Receipt uses INTAC Cash/Bank + multi-line + bill adjust screen.</p>
+{% endblock %}

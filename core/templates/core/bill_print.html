@@ -1,0 +1,36 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block topbar_title %}Bill print{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'core/billsheet.css' %}">
+<style>
+#billParts{position:absolute;left:-10000px;top:0;width:194mm}
+@media print{.actions,.no-print{display:none!important}}
+</style>
+{% endblock %}
+{% block content %}
+<div class="actions no-print">
+  <button class="btn" onclick="print()">Print (Ctrl+P)</button>
+  {% if bill %}<a class="btn secondary" href="{% url 'bill-edit' bill.pk %}">Open voucher</a>{% endif %}
+  <a class="btn secondary" href="{% url 'bill-format-design' fmt.pk %}">Edit “{{ fmt.name }}”</a>
+  <a class="btn secondary" href="{% url 'bill-format-list' %}">All PDF formats</a>
+  <a class="btn secondary" href="{% url 'bill-list' %}">Back to bills</a>
+</div>
+
+{% if not bill %}
+<p class="no-print">No bill to show yet. Create a sales voucher first.</p>
+{% else %}
+<div id="billParts" aria-hidden="true">{% include "core/_bill_body.html" %}</div>
+<div class="bs-stage" id="sheets"></div>
+
+{{ format_json|json_script:"formatJson" }}
+<script src="{% static 'core/billsheet.js' %}"></script>
+<script>
+BillSheet.render({
+  mount: document.getElementById("sheets"),
+  format: JSON.parse(document.getElementById("formatJson").textContent),
+  parts: BillSheet.partsFrom(document.getElementById("billParts")),
+});
+</script>
+{% endif %}
+{% endblock %}

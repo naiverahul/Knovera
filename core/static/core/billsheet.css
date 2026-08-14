@@ -1,0 +1,54 @@
+/* A4 bill sheet. Shared by the print page and the format designer so both show
+   exactly the same paper. All geometry is in mm; text sizes are in pt. */
+
+.bs-stage{display:flex;flex-direction:column;align-items:center;gap:16px}
+.bs-sheet{
+  position:relative;box-sizing:border-box;background:#fff;color:#000;
+  font-family:Arial,Helvetica,sans-serif;font-size:10.5px;
+  box-shadow:0 2px 10px rgba(15,23,42,.16);
+}
+.bs-inner{position:relative;box-sizing:border-box;display:flex;flex-direction:column}
+.bs-band{position:relative;box-sizing:border-box;overflow:hidden;flex:0 0 auto}
+.bs-band-header{border-bottom:1.2px solid #000}
+.bs-band-footer{border-top:1.2px solid #000}
+.bs-body{position:relative;box-sizing:border-box;overflow:hidden;flex:0 0 auto}
+
+.bs-el{position:absolute;box-sizing:border-box;overflow:hidden}
+.bs-text{white-space:pre-wrap;word-break:break-word}
+.bs-image img{position:absolute;display:block;max-width:none}
+
+/* ---- fixed body: customer block, item table, totals ---- */
+.binfo{display:grid;grid-template-columns:1.25fr 1fr .7fr;gap:6px 14px;padding:5px 0 7px}
+.binfo .lbl{font-size:9.5px;color:#333}
+.binfo .rowset{display:grid;grid-template-columns:74px 8px 1fr;row-gap:2px;font-size:10px}
+.binfo .party-name{font-weight:700;font-size:11.5px}
+.binfo .uidline{font-size:8.5px;color:#666;margin-top:4px}
+
+.blines{width:100%;border-collapse:collapse;table-layout:fixed}
+.blines thead th{border-top:1px solid #000;border-bottom:1px solid #000;background:#ececec;
+  font-size:10px;padding:3px 5px;text-align:left;font-weight:600}
+.blines td{padding:3px 5px;font-size:10px;vertical-align:top}
+.blines .num{text-align:right;font-variant-numeric:tabular-nums}
+.blines .sn{width:24px;font-size:9px;color:#333}
+.blines .colq{width:60px}.blines .colu{width:38px}.blines .colr{width:62px}
+.blines .cold{width:40px}.blines .coln{width:62px}.blines .cola{width:78px}
+.comp{margin-top:1px;font-size:9px}
+.comp span{display:inline-block}
+.comp .f{width:52px}.comp .op{width:14px;text-align:center}.comp .r{width:48px}
+.comp .eq{width:14px;text-align:center}.comp .a{width:66px;text-align:right}
+
+.btotals{padding-top:6px}
+.totrow{display:grid;grid-template-columns:1fr 140px;gap:6px;font-size:10.5px;padding:1px 0}
+.totrow .lab{text-align:right;font-weight:600}
+.totrow .val{text-align:right;border-bottom:1px solid #000;font-variant-numeric:tabular-nums}
+.totrow.grand .lab,.totrow.grand .val{font-weight:700;font-size:11.5px}
+.words{border-top:1px solid #000;border-bottom:1px solid #000;padding:3px 0;margin:5px 0 0;font-size:10px}
+.bs-cont{font-size:9px;color:#555;padding-top:3px;text-align:right}
+
+@media print{
+  @page{size:A4;margin:0}
+  html,body{background:#fff}
+  .bs-stage{display:block;gap:0}
+  .bs-sheet{box-shadow:none;margin:0;page-break-after:always;break-after:page}
+  .bs-sheet.bs-last{page-break-after:auto;break-after:auto}
+}

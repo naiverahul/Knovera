@@ -1,0 +1,97 @@
+from django.conf import settings
+from django.conf.urls.static import static
+from django.contrib.auth import views as auth_views
+from django.urls import path
+from django.views.generic import RedirectView
+
+from core import api, views
+
+urlpatterns = [
+    # Stockflow User Manager replaces Django's /admin/ screen
+    path("admin/", RedirectView.as_view(pattern_name="user-list", permanent=False)),
+
+    # Auth
+    path("login/", auth_views.LoginView.as_view(template_name="core/login.html"), name="login"),
+    path("logout/", auth_views.LogoutView.as_view(next_page="login"), name="logout"),
+
+    # App
+    path("", views.dashboard, name="dashboard"),
+    path("parties/", views.party_list, name="party-list"),
+    path("parties/new/", views.party_form, name="party-new"),
+    path("parties/<int:pk>/edit/", views.party_form, name="party-edit"),
+    path("parties/<int:pk>/delete/", views.party_delete, name="party-delete"),
+    path("parties/<int:pk>/print/", views.party_print, name="party-print"),
+    path("parties/<int:pk>/ledger/", views.party_ledger, name="party-ledger"),
+    path("parties/check-code/", views.party_check_code, name="party-check-code"),
+    path("products/", views.product_list, name="product-list"),
+    path("products/new/", views.product_form, name="product-new"),
+    path("products/<int:pk>/edit/", views.product_form, name="product-edit"),
+    path("products/<int:pk>/delete/", views.product_delete, name="product-delete"),
+    path("products/print/", views.product_print_list, name="product-print"),
+    path("units/new/", views.unit_create, name="unit-new"),
+
+    path("vouchers/<str:vtype>/", views.voucher_list, name="voucher-list"),
+    path("vouchers/<str:vtype>/new/", views.voucher_form, name="voucher-new"),
+    path("vouchers/<str:vtype>/<int:pk>/", views.voucher_form, name="voucher-edit"),
+    path("vouchers/<str:vtype>/<int:pk>/delete/", views.voucher_delete, name="voucher-delete"),
+    path("vouchers/<str:vtype>/<int:pk>/print/", views.voucher_print, name="voucher-print"),
+    path("banks/", views.bank_list, name="bank-list"),
+    path("banks/new/", views.bank_form, name="bank-new"),
+    path("banks/<int:pk>/", views.bank_form, name="bank-edit"),
+    path("banks/<int:pk>/delete/", views.bank_delete, name="bank-delete"),
+    path("api/receipt/bills/<int:party_id>/", views.receipt_party_bills, name="receipt-party-bills"),
+
+    path("purchases/", views.purchase_list, name="purchase-list"),
+    path("purchases/new/", views.purchase_form, name="purchase-new"),
+    path("purchases/<int:pk>/", views.purchase_form, name="purchase-edit"),
+    path("purchases/<int:pk>/delete/", views.purchase_delete, name="purchase-delete"),
+    path("purchases/accounts/", views.purchase_account_list, name="purchase-accounts"),
+    path("purchases/charges/", views.purchase_charge_list, name="purchase-charges"),
+
+    path("production/", views.batch_list, name="batch-list"),
+    path("production/open/", views.batch_open, name="batch-open"),
+    path("production/<int:pk>/", views.batch_detail, name="batch-detail"),
+    path("production/<int:pk>/manual/", views.batch_manual_line, name="batch-manual"),
+    path("production/<int:pk>/close/", views.batch_close, name="batch-close"),
+    path("production/<int:pk>/lines.json", views.batch_lines_json, name="batch-lines-json"),
+
+    path("dispatch/", views.dispatch_list, name="dispatch-list"),
+    path("dispatch/new/", views.dispatch_form, name="dispatch-new"),
+    path("dispatch/<int:pk>/print/<str:doc>/", views.dispatch_print, name="dispatch-print"),
+    path("dispatch/<int:pk>/make-bill/", views.dispatch_to_bill_ui, name="dispatch-make-bill"),
+
+    path("bills/", views.bill_list, name="bill-list"),
+    path("bills/new/", views.bill_form, name="bill-new"),
+    path("bills/<int:pk>/", views.bill_form, name="bill-edit"),
+    path("bills/<int:pk>/delete/", views.bill_delete, name="bill-delete"),
+    path("bills/<int:pk>/print/", views.bill_print, name="bill-print"),
+
+    path("gate/", views.gate_scan_page, name="gate-scan-page"),
+
+    path("reports/sales/", views.report_sales, name="report-sales"),
+    path("reports/stock/", views.report_stock, name="report-stock"),
+    path("reports/stock-ledger/", views.report_stock_ledger, name="report-stock-ledger"),
+    path("reports/loss/", views.report_loss, name="report-loss"),
+    path("reports/gst/", views.report_gst, name="report-gst"),
+    path("reports/pending-slips/", views.report_pending_slips, name="report-pending-slips"),
+    path("reports/backups/", views.report_backups, name="report-backups"),
+
+    path("settings/company/", views.company_settings, name="company-settings"),
+    path("settings/pdf-formats/", views.bill_format_list, name="bill-format-list"),
+    path("settings/pdf-formats/<int:pk>/design/", views.bill_format_designer, name="bill-format-design"),
+    path("settings/pdf-formats/<int:pk>/save/", views.bill_format_save, name="bill-format-save"),
+    path("settings/pdf-formats/<int:pk>/upload/", views.bill_format_upload, name="bill-format-upload"),
+    path("settings/pdf-formats/<int:pk>/<str:action>/", views.bill_format_action, name="bill-format-action"),
+    path("settings/users/", views.user_list, name="user-list"),
+    path("settings/users/new/", views.user_form, name="user-new"),
+    path("settings/users/<int:pk>/edit/", views.user_form, name="user-edit"),
+
+    # Machine APIs
+    path("api/scale/print/", api.scale_print, name="scale-print"),
+    path("api/gate/scan/", api.gate_scan, name="gate-scan"),
+    path("api/dispatch/<int:dispatch_id>/bill/", api.dispatch_to_bill, name="dispatch-to-bill"),
+    path("api/backup/report/", api.backup_report, name="backup-report"),
+]
+
+if settings.DEBUG:
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

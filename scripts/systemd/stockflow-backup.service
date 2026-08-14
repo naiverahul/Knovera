@@ -1,0 +1,9 @@
+[Unit]
+Description=Orflax Stockflow verified backup
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=stockflow
+EnvironmentFile=/etc/stockflow/backup.env
+ExecStart=/opt/stockflow/scripts/backup.sh

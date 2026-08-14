@@ -1,0 +1,23 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Stock report{% endblock %}
+{% block content %}
+<h1>Stock on hand</h1>
+<div class="actions">
+  <input class="filterbox" data-filter="#sGrid" placeholder="Search product… ( / )">
+  <button class="btn small secondary" type="button" onclick="print()">Print</button>
+</div>
+<table class="grid" id="sGrid">
+<thead><tr><th>Code</th><th>Product</th><th class="num">Units</th><th class="num">kg</th>
+<th class="num">Machine kg in</th><th class="num">Manual kg in</th><th class="num">Value ₹</th></tr></thead>
+<tbody>
+{% for r in rows %}
+<tr><td>{{ r.p.code }}</td><td>{{ r.p.name }}</td>
+    <td class="num">{{ r.units|floatformat:0 }}</td><td class="num">{{ r.kg|floatformat:1 }}</td>
+    <td class="num">{{ r.machine_kg|floatformat:1 }}</td>
+    <td class="num">{{ r.manual_kg|floatformat:1 }}</td>
+    <td class="num">{{ r.value|floatformat:0 }}</td></tr>
+{% empty %}<tr><td colspan="7">No products.</td></tr>{% endfor %}
+</tbody>
+</table>
+<p style="color:var(--muted)">Machine vs manual shows how much production weight came from the scale (accurate) vs typed entries.</p>
+{% endblock %}

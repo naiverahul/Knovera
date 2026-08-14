@@ -1,0 +1,36 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Products — View{% endblock %}
+{% block content %}
+<h1>Products</h1>
+<div class="actions no-print">
+  <a class="btn" href="{% url 'product-new' %}">+ New product (F2)</a>
+  <a class="btn secondary" href="{% url 'product-print' %}{% if type_filter %}?type={{ type_filter }}{% endif %}" target="_blank">Print list</a>
+  <a class="btn {% if type_filter == '' %}{% else %}secondary{% endif %}" href="{% url 'product-list' %}">All</a>
+  <a class="btn {% if type_filter == 'standard' %}{% else %}secondary{% endif %}" href="{% url 'product-list' %}?type=standard">Standard</a>
+  <a class="btn {% if type_filter == 'customised' %}{% else %}secondary{% endif %}" href="{% url 'product-list' %}?type=customised">Customised</a>
+  <input class="filterbox" data-filter="#prodGrid" placeholder="Search name / code / party… ( / )">
+</div>
+<table class="grid" id="prodGrid">
+<thead><tr>
+  <th>Code</th><th>Type</th><th>Name</th><th>Unit</th><th>Linked party</th>
+  <th>HSN</th><th class="num">GST %</th>
+  <th class="num">Stock units</th><th class="num">Stock kg</th>
+</tr></thead>
+<tbody>
+{% for p in products %}
+<tr>
+  <td><a href="{% url 'product-edit' p.pk %}?mode=view">{{ p.code }}</a></td>
+  <td>{{ p.get_product_type_display }}</td>
+  <td><a href="{% url 'product-edit' p.pk %}?mode=view">{{ p.name }}</a></td>
+  <td>{% if p.unit %}{{ p.unit.code }}{% else %}—{% endif %}</td>
+  <td>{% if p.party %}{{ p.party.code }} — {{ p.party.name }}{% else %}—{% endif %}</td>
+  <td>{{ p.hsn_code }}</td><td class="num">{{ p.gst_percent }}</td>
+  <td class="num">{{ p.stock_units|floatformat:0 }}</td><td class="num">{{ p.stock_kg|floatformat:1 }}</td>
+</tr>
+{% empty %}<tr><td colspan="9">No products yet.</td></tr>{% endfor %}
+</tbody>
+</table>
+{% endblock %}
+{% block scripts %}<script>
+document.addEventListener("keydown", e => { if (e.key === "F2") location.href = "{% url 'product-new' %}"; });
+</script>{% endblock %}

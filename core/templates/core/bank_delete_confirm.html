@@ -1,0 +1,18 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Delete bank{% endblock %}
+{% block content %}
+<div class="panel" style="max-width:520px">
+  <h1>Delete {{ bank.code }} — {{ bank.name }}?</h1>
+  <p>{{ bank.bank_name }}{% if bank.account_no %} · {{ bank.account_no }}{% endif %}{% if bank.ifsc %} · {{ bank.ifsc }}{% endif %}</p>
+  {% if blockers %}
+  <p style="color:#b91c1c">{{ blockers|join:" " }}</p>
+  <a class="btn secondary" href="{% url 'bank-edit' bank.pk %}">Back</a>
+  {% else %}
+  <form method="post">
+    {% csrf_token %}
+    <button class="btn" type="submit" style="background:#b91c1c">Delete</button>
+    <a class="btn secondary" href="{% url 'bank-edit' bank.pk %}">Cancel</a>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

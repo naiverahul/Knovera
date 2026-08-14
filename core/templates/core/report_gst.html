@@ -1,0 +1,30 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}GST summary{% endblock %}
+{% block content %}
+<h1>GST summary (outward)</h1>
+<form class="filters no-print" method="get">
+  <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
+  <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
+  <button class="btn small" type="submit">Apply</button>
+  <button class="btn small secondary" type="button" onclick="print()">Print</button>
+</form>
+<h2>By rate</h2>
+<table class="grid">
+<thead><tr><th class="num">GST %</th><th class="num">Taxable value ₹</th><th class="num">Tax ₹</th></tr></thead>
+<tbody>
+{% for r in rows %}
+<tr><td class="num">{{ r.rate }}</td><td class="num">{{ r.taxable|floatformat:2 }}</td><td class="num">{{ r.tax|floatformat:2 }}</td></tr>
+{% empty %}<tr><td colspan="3">No bills in period.</td></tr>{% endfor %}
+</tbody>
+</table>
+<h2>Totals</h2>
+<table class="grid">
+<tbody>
+<tr><td>Taxable</td><td class="num">{{ totals.sub|floatformat:2 }}</td></tr>
+<tr><td>CGST</td><td class="num">{{ totals.cgst|floatformat:2 }}</td></tr>
+<tr><td>SGST</td><td class="num">{{ totals.sgst|floatformat:2 }}</td></tr>
+<tr><td>IGST</td><td class="num">{{ totals.igst|floatformat:2 }}</td></tr>
+<tr class="total"><td>Grand total billed</td><td class="num">{{ totals.grand|floatformat:2 }}</td></tr>
+</tbody>
+</table>
+{% endblock %}
