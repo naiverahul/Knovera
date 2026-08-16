@@ -2,119 +2,128 @@
 
 Goal: a saved sales bill can be reported to an Invoice Registration Portal (IRP), gets back an IRN and a signed QR, and prints them on the A4 invoice. Nothing about the existing voucher flow changes for the operator except one new button and a status strip.
 
-Scope: B2B sales bills, credit notes, and optionally Part-A of the e-way bill. Purchases are out of scope — supplier e-invoices arrive as documents, they are not generated here.
+Scope: B2B sales bills, credit notes, exports / SEZ, and e-way bill Part-A. Purchases are out of scope — supplier e-invoices arrive as documents, they are not generated here.
 
-> Thresholds and deadlines below are the current understanding and must be confirmed with the company CA before go-live. As of writing: e-invoicing is mandatory for B2B supplies, exports, SEZ and credit/debit notes for taxpayers above ₹5 crore aggregate turnover; B2C is excluded; taxpayers at ₹10 crore and above must report within 30 days of the document date.
+> Thresholds and deadlines must stay confirmed with the company CA. As of writing: e-invoicing is mandatory for B2B supplies, exports, SEZ and credit/debit notes for taxpayers above ₹5 crore aggregate turnover; B2C is excluded; taxpayers at ₹10 crore and above must report within 30 days of the document date.
 
-## Decision — how we talk to the IRP
+## Decisions (locked)
 
-| Option | What it means | Verdict |
-| --- | --- | --- |
-| **Direct NIC API** | Free. Register for API access on the e-invoice portal. Every call is wrapped in crypto: RSA-encrypt the password with NIC's public key to get an AuthToken + session key (SEK, valid 6 h), then AES-encrypt each payload with the SEK. Sandbox at `einv-apisandbox.nic.in` needs its own registration. | Build against this first — it is the reference behaviour and costs nothing to test. |
-| **GSP / ASP** (ClearTax, Masters India, IRIS, Cygnet, Zoho…) | Plain REST with an API key. They handle encryption, retries, IRP failover, and usually e-way bill in the same account. Per-invoice pricing. | Recommended for production on a single-company install. |
+| Question | Answer |
+| --- | --- |
+| Applies now? | Yes — build for production use. |
+| Provider | **GSTZen** (CloudZen Software Labs) — GSP. Docs: https://my.gstzen.in/docs/api/ |
+| Scope | Domestic B2B + exports / SEZ + credit notes + e-way bill in the same flow. |
+| Until GSTZen live API is wired | **Bulk JSON download** from Utility → upload on the GST / IRP bulk JSON screen. |
 
-The payload is identical either way, so the client is written behind one interface and the provider is a setting:
+### Why GSTZen (not direct NIC)
+
+Direct NIC needs RSA password encrypt + AES session keys and IP whitelisting. GSTZen takes the same NIC INV-01 JSON over a plain HTTPS call with their token / JWT, and they talk to the IRP. Payload builder stays provider-agnostic.
 
 ```
 core/einvoice/
-  payload.py    # Bill  -> INV-01 dict  (provider independent, pure function, unit tested)
-  base.py       # Provider interface: generate(payload) / cancel(irn, reason) / fetch(irn)
-  nic.py        # Direct NIC: RSA auth, SEK/AES envelope, token cache
-  gsp.py        # Generic REST provider driven by settings (base url, key, header names)
-  __init__.py   # get_provider() from settings.EINVOICE
+  payload.py     # Bill -> INV-01 dict  (done, unit tested)
+  gstzen.py      # POST generate / cancel / e-way  (afterwards)
+  __init__.py
 ```
 
-Credentials live in environment variables (never in the database, never in git): `EINVOICE_PROVIDER`, `EINVOICE_BASE_URL`, `EINVOICE_GSTIN`, `EINVOICE_USERNAME`, `EINVOICE_PASSWORD`, `EINVOICE_CLIENT_ID`, `EINVOICE_CLIENT_SECRET`. A `sandbox` flag switches base URLs so nobody files a test invoice against production by accident.
+Credentials (env only, never git):
 
-## Phase 0 — GST data foundation
+```bash
+EINVOICE_PROVIDER=gstzen
+EINVOICE_BASE_URL=https://my.gstzen.in
+EINVOICE_GSTZEN_TOKEN=...          # or username/password for JWT
+EINVOICE_GSTIN=27...
+EINVOICE_SANDBOX=0
+```
 
-The IRP rejects a payload for data problems long before it looks at the business logic. These gaps have to close first; each is small on its own.
+Auth options GSTZen documents:
 
-**Line-level tax becomes authoritative.** Today `Bill.recompute_totals()` derives tax largely at header level and splits it into `cgst`/`sgst`/`igst`. The IRP validates each item's `AssAmt`, `GstRt` and tax amounts, then cross-checks the header totals against the sum of the lines with a ±1 rupee tolerance. So `BillLine` gains stored `taxable`, `cgst_amt`, `sgst_amt`, `igst_amt`, computed per line, and the header becomes their sum plus round-off. This is the single biggest change in the plan and the one that most affects existing screens.
+- Profile API key as header `Token: <key>`, or
+- JWT: `POST /accounts/api/login/token/` → Bearer `access` (~24h) — https://my.gstzen.in/docs/api/jwt-authentication-api
 
-**Other Charges mapping.** Charge rows currently fold into the tax/total maths. In INV-01 they are either `OthChrg` (non-taxable, header or item level) or an item in their own right if they attract GST. Each `PurchaseChargeAccount` needs a flag saying which it is.
+Exact generate / cancel paths: copy from https://my.gstzen.in/docs/api/ → **E-Invoice API Documentation** when wiring the client.
 
-**UQC on units.** `Unit.code` holds `KG`, `G`, `ML`, `ROLL`, `PAIR`; the IRP only accepts the government UQC list (`KGS`, `GMS`, `MLT`, `ROL`, `PRS`, `NOS`, `PCS`, `MTR`, `LTR`, `BOX`, `SET`, `BAG`, `DOZ`, …). Add `Unit.uqc` with a data migration mapping the seeded standards, and require it on any unit used in billing.
+---
 
-**HSN.** Mandatory, six digits for most turnover bands. Add a validator on `Product.hsn_code` and a report of products missing or short on HSN, so the list can be cleaned before the first live invoice.
+## GSTZen account setup (you do this; code waits)
 
-**Seller identity.** `CompanyProfile` has `name`, `gstin`, `state_code` and a free-text `address`. The schema needs discrete `Addr1`, `Addr2`, `Loc` (city), `Pin` and `Stcd`, plus legal name vs trade name. Add those fields; keep the free-text address for printing.
+1. Sign up / log in at https://my.gstzen.in/ and add Orflax’s GSTIN.
+2. Confirm the plan includes e-invoice API (and e-way bill if needed).
+3. On NIC production https://einvoice1.gst.gov.in/ → **API Registration → Create API User** → OTP → **Through GSP** → select **CLOUDZEN SOFTWARE LABS PRIVATE LIMITED (GSTZen)** → create `API_…` username + password. Guide: https://gstzen.in/a/creating-e-invoice-api-login-details-andproviding-it-to-gstzen.html
+4. In GSTZen → GSTIN → **E-Invoicing → Configure API Credentials** → paste that NIC username/password (Production).
+5. Copy GSTZen API token (or confirm JWT login) into local `.env` (gitignored).
+6. For sandbox trials, use a **separate** NIC sandbox user (GSTZen documents Client ID `AAFCC29ERP82ZSO` for CloudZen on https://einv-apisandbox.nic.in/) — never mix sandbox and production credentials.
 
-**Buyer identity.** `Party` already has `gstin`, `state_code`, `city`, `pin`, `address_line1`. Add validation at bill save: a B2B e-invoice needs a syntactically valid 15-character GSTIN, a state code, and a PIN. The GSTIN can be verified live against the IRP's taxpayer-details API and cached on the party.
+---
 
-**Credit notes.** The app cannot issue one today. Since an e-invoice can only be cancelled within 24 hours and never edited, a credit note document type is a hard requirement for live use — otherwise a mistake found on day two has no legal remedy in the system.
+## Interim — Bulk JSON download (now)
 
-## Phase 1 — the payload builder
+Until the live GSTZen generate call is wired, the office can still file e-invoices:
 
-`payload.py` turns a `Bill` into the INV-01 dict. Pure function, no network, fully unit-testable against saved fixtures. Mapping:
+1. **Utility → Bulk e-invoice JSON** lists bills without an IRN.
+2. Pre-flight runs on each row (`core/einvoice.preflight`). Ready rows can be selected; blocked rows show plain-language reasons.
+3. **Download** builds a ZIP of one NIC INV-01 `.json` file per ready bill (from `build_payload`), named from the invoice number.
+4. Operator uploads that ZIP / those files on the GST / IRP **bulk JSON** upload screen.
+5. After the portal returns IRNs, paste/update can come later; for now the download is one-way filing help.
 
-| INV-01 | Source |
-| --- | --- |
-| `Version` | constant (`1.1`) |
-| `TranDtls.TaxSch` / `SupTyp` / `RegRev` | `GST` / `B2B` (later `SEZWP`, `EXPWP`) / reverse-charge flag on the bill |
-| `DocDtls.Typ` / `No` / `Dt` | `INV` or `CRN` / `Bill.bill_no` / `bill_date` as `dd/mm/yyyy` |
-| `SellerDtls.*` | `CompanyProfile` (new discrete address fields) |
-| `BuyerDtls.*`, `POS` | `Bill.party`; `POS` = buyer state code |
-| `ShipDtls.*` | consignee block already on the bill, when it differs from the buyer |
-| `ItemList[].PrdDesc` / `HsnCd` / `Qty` / `Unit` | `BillLine.description` / `hsn_code` / `units` / `unit.uqc` |
-| `ItemList[].UnitPrice` / `TotAmt` / `Discount` / `AssAmt` | `rate` (3 dp) / gross / discount / taxable |
-| `ItemList[].GstRt` / `IgstAmt` / `CgstAmt` / `SgstAmt` | `gst_percent` and the new per-line tax fields |
-| `ItemList[].TotItemVal` | `AssAmt` + taxes + item-level `OthChrg` |
-| `ValDtls.*` | bill header: `taxable`, `cgst`, `sgst`, `igst`, other charges, `round_off`, `grand_total` |
-| `EwbDtls.*` | transporter, vehicle, distance from the details overlay (Phase 5) |
+This reuses the same payload the GSTZen API will send later — no second schema.
 
-Non-obvious rules the builder must enforce: invoice number ≤ 16 characters, alphanumeric plus `/` and `-`, not starting with `0`, `/` or `-` (the existing `26-27/000001` is fine); amounts at 2 decimals and unit price at 3; `AssAmt = TotAmt − Discount`; header totals reconciling with the line sums within ±1; `IgstOnIntra` only for the rare intra-state IGST case.
+---
 
-The builder also runs a **pre-flight check** that returns a list of human-readable problems ("party has no PIN", "line 3 has no HSN") so the operator sees them in the voucher instead of a raw IRP error code.
+## Phase 0 — GST data foundation (done)
 
-## Phase 2 — the IRP client
+Already in the repo:
 
-`nic.py` implements: fetch public key → RSA-encrypt password → `POST /eivital/v1.04/auth` → cache AuthToken + SEK until expiry → AES-encrypt payloads → `POST /eicore/v1.03/Invoice` to generate, plus get-by-IRN and cancel endpoints. Exact API versions get confirmed against the live sandbox documentation rather than hardcoded from memory; they are settings.
+- `Unit.uqc` + seeded mapping (`KG`→`KGS`, `ROLL`→`ROL`, …)
+- `CompanyProfile` legal name + discrete address / city / PIN
+- `BillLine` per-line `taxable_amount` / `cgst` / `sgst` / `igst`; header reconciles from lines
+- Charge accounts: `einv_treatment` (other charge vs service line) + service HSN / GST %
+- `Bill` doc type, supply type, reverse charge, export / e-way fields, IRN result fields, `EInvoiceLog`
+- `core/einvoice/payload.py` + preflight + tests in `core/tests.py`
 
-Everything the IRP returns is stored verbatim — the signed invoice and signed QR are legal artefacts, not derived data. Every request and response (with credentials scrubbed) is written to an `EInvoiceLog` row so a dispute can be traced.
+Still to clean in live data before filing: company PIN / address lines, any unit without UQC (e.g. `COIL`), party PIN / GSTIN / HSN gaps.
 
-Failures split into three buckets, handled differently: **validation errors** (fix the data, retry), **duplicate IRN** (the IRP already has it — fetch and store it rather than erroring), and **transport failures** (retry with backoff; the bill stays valid and unreported meanwhile).
+## Phase 1 — payload builder (done)
 
-## Phase 3 — workflow and UI
+See `core/einvoice/payload.py`. INV-01 mapping, credit-note `RefDtls`, export `ExpDtls`, e-way `EwbDtls`, service charges as extra items.
 
-New `Bill` fields: `irn`, `ack_no`, `ack_date`, `signed_invoice`, `signed_qr`, `ewb_no`, `ewb_valid_till`, `einv_status` (`not_required` / `pending` / `generated` / `cancelled` / `failed`), `einv_error`, `einv_cancelled_at`.
+## Phase 1b — Bulk JSON UI (this interim)
 
-On the sales voucher, a status strip next to the toolbar shows the state, and a **Generate IRN** button appears once the bill is saved and passes pre-flight. Generation is synchronous with a spinner (the IRP normally answers in a second or two) and falls back to a retry queue if it times out. Once an IRN exists the bill's GST-relevant fields lock — the only routes are cancel-within-24-hours or a credit note.
+- Route: `/utility/einvoice-json/`
+- Menu: Utility → Bulk e-invoice JSON
+- Filters: date from / to; optional “ready only”
+- POST download → ZIP of ready selected bills
 
-Two supporting screens: a **pending / failed e-invoices** report (anything unreported past its deadline is red), and a **cancel** action that takes an IRP reason code and blocks itself after the 24-hour window.
+## Phase 2 — GSTZen client (afterwards)
 
-## Phase 4 — IRN and QR on the printed bill
+`gstzen.py`: authenticate → `generate(payload)` → parse IRN / AckNo / AckDt / SignedQR / SignedInvoice → `cancel(irn, reason)` → optional e-way endpoints. Log scrubbed traffic to `EInvoiceLog`.
 
-`BillFormat` already has `text` and `image` boxes edited on the preview page. Add a third box type, `qr`, that renders the signed QR at print time (generated server-side with the existing `qrcode` dependency, from `Bill.signed_qr`), plus new tokens `{{irn}}`, `{{ack_no}}`, `{{ack_date}}` for the text boxes. Existing formats are untouched; the operator drags a QR box onto the header of whichever formats need it. On a bill with no IRN the box renders as an empty placeholder in the designer and prints nothing.
+Failures: validation (show preflight / portal message), duplicate IRN (fetch/store), transport (retry; bill stays unreported).
 
-## Phase 5 — e-way bill (optional, same trip)
+## Phase 3 — voucher workflow UI (afterwards)
 
-If the bill carries transporter ID, vehicle number and distance, the same generate call returns an EWB number and validity. Otherwise it can be raised later from the stored IRN. Reuses the transport fields already in the details overlay.
+Status strip + Generate IRN + lock GST fields after IRN + cancel within 24h + pending/failed report.
 
-## Phase 6 — GSTR-1 reconciliation
+## Phase 4 — QR on printed bill (afterwards)
 
-The IRP auto-populates GSTR-1, but the filing still has to be checked against our books. Extend the existing GST report with a B2B section matched by IRN, showing anything reported-but-not-in-books or in-books-but-unreported for the period.
+`BillFormat` box type `qr` + tokens `{{irn}}`, `{{ack_no}}`, `{{ack_date}}`.
 
-## Migrations
+## Phase 5 — e-way bill (afterwards)
 
-1. `Unit.uqc` + data migration for the seeded standards.
-2. `CompanyProfile` discrete address / legal name / trade name / PIN.
-3. `BillLine` per-line tax columns + backfill from existing bills.
-4. `PurchaseChargeAccount.othchrg_kind`.
-5. `Bill` e-invoice columns; `EInvoiceLog` model.
-6. Credit note document type on `Bill`.
+Transporter / vehicle / distance already on the bill; raise with IRN or follow-up call via GSTZen e-way APIs.
+
+## Phase 6 — GSTR-1 reconciliation (afterwards)
+
+GST report B2B section matched by IRN.
+
+## Migrations (done through 0018)
+
+1. UQC, company address, line tax, charge einv fields — `0017_…`
+2. Bill e-invoice / credit-note / export / e-way columns + `EInvoiceLog` — `0018_…`
 
 ## Testing
 
-- Unit tests on `payload.py` against saved bill fixtures, asserting the reconciliation rules the IRP enforces.
-- The NIC sandbox end to end: generate, fetch, cancel, duplicate-IRN, and a deliberately invalid payload for each pre-flight message.
-- A print test that the QR on the PDF scans and decodes to the signed JWT.
-- The existing smoke tests keep passing with `EINVOICE_PROVIDER` unset — e-invoicing must be entirely optional for a fresh install.
-
-## Open questions
-
-1. Company aggregate turnover — does e-invoicing apply now, or are we building ahead of the threshold? Decides Phase 0 urgency.
-2. GSP already engaged, or start on the NIC sandbox?
-3. Are there exports or SEZ sales, or B2B domestic only? Exports add `ExpDtls` and a different supply type.
-4. Is the e-way bill wanted in the same flow, or handled separately today?
-5. Who holds the IRP API credentials, and does the factory box have reliable outbound internet at invoicing time?
+- Unit tests on `payload.py` (done).
+- Bulk ZIP: only ready bills, filenames safe, JSON parses as INV-01.
+- Later: GSTZen sandbox generate / cancel / duplicate; QR print scan.
+- E-invoicing stays optional when `EINVOICE_PROVIDER` unset.

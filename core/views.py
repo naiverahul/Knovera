@@ -6,6 +6,7 @@ import csv
 import io
 import json
 import re
+import zipfile
 from datetime import timedelta
 from decimal import Decimal
 from functools import wraps
@@ -13,13 +14,15 @@ from functools import wraps
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Count, DecimalField, F, Sum, Value
 from django.db.models.functions import Coalesce, TruncMonth
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+
+from .einvoice import build_payload, preflight
 
 from .forms import (
     BatchOpenForm,
@@ -52,6 +55,7 @@ from .models import (
     Bill,
     BillFormat,
     BillFormatAsset,
+    BillLine,
     CompanyProfile,
     Dispatch,
     EntryBatch,
@@ -61,13 +65,19 @@ from .models import (
     PartyVoucherBillAdjust,
     PartyVoucherLine,
     Product,
+    ProductCategory,
+    ProductRateValue,
     Purchase,
     PurchaseAccount,
     PurchaseChargeAccount,
+    RateCardEntry,
+    RateFormula,
+    RateVariable,
     StockLedger,
     Unit,
     WeighLine,
 )
+from . import rate_engine
 
 DEC0 = Value(Decimal("0"), output_field=DecimalField())
 
@@ -355,6 +365,7 @@ def product_form(request, pk=None):
             f.fields["qty_per_unit"].required = False
         if formset.is_valid():
             formset.save()
+            _save_product_rate_values(obj, request.POST.get("rate_values"))
             messages.success(request, f"Saved {obj.name} ({obj.code}).")
             return redirect(f"{reverse('product-edit', args=[obj.pk])}?mode=view")
 
@@ -369,6 +380,29 @@ def product_form(request, pk=None):
         for p in Product.objects.filter(is_active=True).select_related("unit")
     }
 
+    # Rate-engine: per-category product-scope variables for the Rates tab.
+    categories_json = [
+        {
+            "id": c.pk,
+            "name": c.name,
+            "vars": [
+                {
+                    "code": v.code, "name": v.name, "unit": v.unit,
+                    "default": float(v.default_value),
+                }
+                for v in c.variables.all()
+                if v.scope == RateVariable.Scope.PRODUCT
+            ],
+        }
+        for c in ProductCategory.objects.filter(is_active=True).prefetch_related("variables")
+    ]
+    rate_values = {}
+    if product:
+        rate_values = {
+            pv.variable.code: float(pv.value)
+            for pv in product.rate_values.select_related("variable")
+        }
+
     return render(request, "core/product_form.html", {
         "form": form, "formset": formset, "product": product,
         "display_code": display_code,
@@ -378,9 +412,33 @@ def product_form(request, pk=None):
         "blockers": product.delete_blockers() if product else [],
         "window_title": "Products",
         "unit_map_json": json.dumps(unit_map),
+        "categories_json": json.dumps(categories_json),
+        "rate_values_json": json.dumps(rate_values),
         "unit_form": UnitForm(),
         "uqc_choices": Unit.UQC_CHOICES,
     })
+
+
+def _save_product_rate_values(product: Product, raw: str | None) -> None:
+    """Upsert the product-scope variable values posted by the Rates tab."""
+    if not product.category_id:
+        return
+    try:
+        payload = json.loads(raw or "{}")
+    except ValueError:
+        return
+    if not isinstance(payload, dict):
+        return
+    for var in product.category.variables.filter(scope=RateVariable.Scope.PRODUCT):
+        if var.code not in payload:
+            continue
+        try:
+            value = Decimal(str(payload[var.code]))
+        except Exception:
+            continue
+        ProductRateValue.objects.update_or_create(
+            product=product, variable=var, defaults={"value": value},
+        )
 
 
 @office
@@ -1064,8 +1122,10 @@ def bill_form(request, pk=None):
 
     products = list(
         Product.objects.filter(is_active=True)
-        .select_related("unit")
-        .values("id", "name", "code", "hsn_code", "gst_percent", "sale_rate", "unit__code")
+        .values(
+            "id", "name", "code", "hsn_code", "gst_percent", "sale_rate",
+            "unit__code", "category_id", "party_id",
+        )
     )
     charge_accounts = list(
         PurchaseChargeAccount.objects.filter(is_active=True).values(
@@ -1090,6 +1150,51 @@ def bill_form(request, pk=None):
         "charges_json": json.dumps(charge_accounts, default=str),
         "customers_json": json.dumps(customers, default=str),
     })
+
+
+@office
+def bill_party_rates(request, party_id):
+    """Latest billed rate (+ rate-calc inputs) per product for one customer.
+
+    Powers the voucher's defaults: pick a customer, and every product
+    remembers what it was billed at last time — including the values typed
+    into the rate panel (line/product scope only; global inputs must keep
+    following today's Rate Card). Postgres ``DISTINCT ON`` with the
+    (party, -bill_date, -id) index — one indexed scan, no full sort.
+    """
+    qs = (
+        BillLine.objects
+        .filter(bill__party_id=party_id, product_id__isnull=False)
+        .order_by("product_id", "-bill__bill_date", "-bill__id", "-id")
+        .distinct("product_id")
+        .values("product_id", "rate", "rate_calc", "bill__bill_no", "bill__bill_date")
+    )
+    exclude_bill = request.GET.get("exclude_bill") or ""
+    if exclude_bill.isdigit():
+        qs = qs.exclude(bill_id=int(exclude_bill))
+
+    rates = {}
+    for r in qs:
+        entry = {
+            "rate": float(r["rate"]),
+            "bill_no": r["bill__bill_no"],
+            "date": r["bill__bill_date"].strftime("%d/%m/%Y"),
+        }
+        calc = r["rate_calc"] or {}
+        if calc.get("inputs"):
+            seed = {
+                row["code"]: row["value"]
+                for row in calc.get("results") or []
+                if row.get("kind") == "input"
+                and row.get("scope") in ("line", "product")
+                and row.get("value") is not None
+            }
+            if seed:
+                entry["inputs"] = seed
+                if calc.get("show"):
+                    entry["show"] = calc["show"]
+        rates[str(r["product_id"])] = entry
+    return JsonResponse({"rates": rates})
 
 
 @office
@@ -1423,6 +1528,97 @@ def report_backups(request):
     return render(request, "core/report_backups.html", {"runs": runs, "age_h": age_h})
 
 
+def _safe_einvoice_filename(bill_no: str) -> str:
+    """Invoice numbers like 26-27/000001 become filesystem-safe JSON names."""
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (bill_no or "bill").strip()) or "bill"
+    return f"{cleaned}.json"
+
+
+@office
+def einvoice_bulk_json(request):
+    """Utility: download NIC INV-01 JSON for bills without IRN (bulk portal upload).
+
+    Live GSTZen IRN generation comes later — this is the interim filing path.
+    """
+    date_from, date_to = _date_range(request, default_days=31)
+    ready_only = request.GET.get("ready") == "1" or request.POST.get("ready") == "1"
+
+    qs = (
+        Bill.objects.filter(bill_date__gte=date_from, bill_date__lte=date_to)
+        .exclude(einv_status=Bill.EinvStatus.GENERATED)
+        .exclude(irn__gt="")
+        .select_related("party")
+        .prefetch_related("lines__product__unit", "charges__charge_account")
+        .order_by("bill_date", "bill_no")
+    )
+
+    rows = []
+    for bill in qs:
+        problems = preflight(bill)
+        ready = not problems
+        if ready_only and not ready:
+            continue
+        rows.append({"bill": bill, "problems": problems, "ready": ready})
+
+    if request.method == "POST" and request.POST.get("action") == "download":
+        ids = [int(x) for x in request.POST.getlist("bill_id") if str(x).isdigit()]
+        if not ids:
+            messages.error(request, "Select at least one ready bill.")
+            return redirect(
+                f"{reverse('einvoice-bulk-json')}?from={date_from}&to={date_to}"
+                + ("&ready=1" if ready_only else "")
+            )
+        selected = {
+            b.pk: b for b in Bill.objects.filter(pk__in=ids)
+            .select_related("party")
+            .prefetch_related("lines__product__unit", "charges__charge_account")
+        }
+        buf = io.BytesIO()
+        written = 0
+        skipped = []
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for pk in ids:
+                bill = selected.get(pk)
+                if not bill:
+                    continue
+                problems = preflight(bill)
+                if problems:
+                    skipped.append(f"{bill.bill_no}: {problems[0]}")
+                    continue
+                payload = build_payload(bill)
+                zf.writestr(
+                    _safe_einvoice_filename(bill.bill_no),
+                    json.dumps(payload, indent=2, ensure_ascii=False),
+                )
+                written += 1
+        if not written:
+            messages.error(
+                request,
+                "No ready invoices to export. " + (" ".join(skipped[:3]) if skipped else ""),
+            )
+            return redirect(
+                f"{reverse('einvoice-bulk-json')}?from={date_from}&to={date_to}"
+                + ("&ready=1" if ready_only else "")
+            )
+        resp = HttpResponse(buf.getvalue(), content_type="application/zip")
+        resp["Content-Disposition"] = (
+            f'attachment; filename="einvoice-json-{date_from}-to-{date_to}.zip"'
+        )
+        if skipped:
+            messages.warning(request, f"Skipped {len(skipped)} blocked bill(s).")
+        return resp
+
+    ready_count = sum(1 for r in rows if r["ready"])
+    return render(request, "core/einvoice_bulk_json.html", {
+        "rows": rows,
+        "date_from": date_from,
+        "date_to": date_to,
+        "ready_only": ready_only,
+        "ready_count": ready_count,
+        "blocked_count": len(rows) - ready_count,
+    })
+
+
 # ---------------------------------------------------------------- settings
 
 @owner
@@ -1461,3 +1657,212 @@ def user_form(request, pk=None):
         messages.success(request, f"User {saved.username} saved ({form.cleaned_data['role']}).")
         return redirect("user-list")
     return render(request, "core/user_form.html", {"form": form, "target": target})
+
+
+# ---------------------------------------------------------------- rate engine
+
+
+@office
+def category_list(request):
+    cats = ProductCategory.objects.annotate(
+        n_products=Count("products", distinct=True),
+        n_variables=Count("variables", distinct=True),
+        n_formulas=Count("formulas", distinct=True),
+    )
+    return render(request, "core/category_list.html", {"categories": cats})
+
+
+@owner
+def category_new(request):
+    from django.utils.text import slugify
+
+    if request.method != "POST":
+        return redirect("product-category-list")
+    name = (request.POST.get("name") or "").strip()
+    if not name:
+        messages.error(request, "Category name is required.")
+        return redirect("product-category-list")
+    code = slugify(name)[:40] or "category"
+    base, n = code, 2
+    while ProductCategory.objects.filter(models.Q(code=code) | models.Q(name__iexact=name)).exists():
+        if ProductCategory.objects.filter(name__iexact=name).exists():
+            messages.error(request, f"Category '{name}' already exists.")
+            return redirect("product-category-list")
+        code = f"{base}-{n}"
+        n += 1
+    cat = ProductCategory.objects.create(name=name, code=code)
+    return redirect("rate-sheet-design", pk=cat.pk)
+
+
+@owner
+def category_delete(request, pk):
+    cat = get_object_or_404(ProductCategory, pk=pk)
+    if request.method == "POST":
+        blockers = cat.delete_blockers()
+        if blockers:
+            messages.error(request, " ".join(blockers))
+        else:
+            cat.delete()
+            messages.success(request, f"Category {cat.name} deleted.")
+    return redirect("product-category-list")
+
+
+def _category_definition(cat: ProductCategory) -> dict:
+    return {
+        "variables": [
+            {
+                "code": v.code, "name": v.name, "scope": v.scope, "unit": v.unit,
+                "default_value": float(v.default_value), "show_on_bill": v.show_on_bill,
+            }
+            for v in cat.variables.all()
+        ],
+        "formulas": [
+            {
+                "code": f.code, "name": f.name, "expression": f.expression, "unit": f.unit,
+                "is_rate": f.is_rate, "show_on_bill": f.show_on_bill,
+            }
+            for f in cat.formulas.all()
+        ],
+    }
+
+
+@owner
+def rate_sheet_designer(request, pk):
+    cat = get_object_or_404(ProductCategory, pk=pk)
+    return render(request, "core/rate_sheet_designer.html", {
+        "category": cat,
+        "definition_json": json.dumps(_category_definition(cat)),
+    })
+
+
+@owner
+def rate_sheet_save(request, pk):
+    cat = get_object_or_404(ProductCategory, pk=pk)
+    if request.method != "POST":
+        return JsonResponse({"ok": False, "errors": ["POST required."]}, status=405)
+    try:
+        payload = json.loads(request.body.decode("utf-8"))
+        variables = list(payload.get("variables") or [])
+        formulas = list(payload.get("formulas") or [])
+    except (ValueError, AttributeError):
+        return JsonResponse({"ok": False, "errors": ["Bad JSON."]}, status=400)
+
+    errors = rate_engine.validate_definition(variables, formulas)
+    if errors:
+        return JsonResponse({"ok": False, "errors": errors}, status=400)
+
+    with transaction.atomic():
+        existing_vars = {v.code: v for v in cat.variables.all()}
+        keep = []
+        for i, row in enumerate(variables):
+            code = row["code"].strip()
+            obj = existing_vars.get(code) or RateVariable(category=cat, code=code)
+            obj.name = (row.get("name") or code).strip()[:80]
+            obj.scope = row.get("scope") if row.get("scope") in RateVariable.Scope.values else RateVariable.Scope.PRODUCT
+            obj.unit = (row.get("unit") or "").strip()[:16]
+            obj.default_value = Decimal(str(row.get("default_value") or "0"))
+            obj.show_on_bill = bool(row.get("show_on_bill"))
+            obj.sort_order = i
+            obj.save()
+            keep.append(code)
+            if obj.scope == RateVariable.Scope.GLOBAL:
+                entry, created = RateCardEntry.objects.get_or_create(
+                    code=code,
+                    defaults={"name": obj.name, "unit": obj.unit, "value": obj.default_value},
+                )
+                if not created and (entry.name != obj.name or entry.unit != obj.unit):
+                    entry.name, entry.unit = obj.name, obj.unit
+                    entry.save(update_fields=["name", "unit", "updated_at"])
+        cat.variables.exclude(code__in=keep).delete()
+
+        existing_formulas = {f.code: f for f in cat.formulas.all()}
+        keep = []
+        for i, row in enumerate(formulas):
+            code = row["code"].strip()
+            obj = existing_formulas.get(code) or RateFormula(category=cat, code=code)
+            obj.name = (row.get("name") or code).strip()[:80]
+            obj.expression = (row.get("expression") or "").strip()
+            obj.unit = (row.get("unit") or "").strip()[:16]
+            obj.is_rate = bool(row.get("is_rate"))
+            obj.show_on_bill = bool(row.get("show_on_bill"))
+            obj.sort_order = i
+            obj.save()
+            keep.append(code)
+        cat.formulas.exclude(code__in=keep).delete()
+
+    return JsonResponse({"ok": True})
+
+
+@office
+def rate_card(request):
+    if request.method == "POST":
+        changed = 0
+        for entry in RateCardEntry.objects.all():
+            raw = request.POST.get(f"value_{entry.pk}")
+            if raw in (None, ""):
+                continue
+            try:
+                value = Decimal(str(raw))
+            except Exception:
+                messages.error(request, f"{entry.name}: '{raw}' is not a number.")
+                continue
+            if value != entry.value:
+                entry.value = value
+                entry.updated_by = request.user
+                entry.save(update_fields=["value", "updated_by", "updated_at"])
+                changed += 1
+        if changed:
+            messages.success(request, f"Rate card updated — {changed} rate(s) changed.")
+        return redirect("rate-card")
+    entries = RateCardEntry.objects.all()
+    return render(request, "core/rate_card.html", {"entries": entries})
+
+
+@office
+def rate_eval(request):
+    """Voucher/product/designer preview: resolve inputs + run all formulas.
+
+    POST JSON: {"category": id?, "product": id?, "overrides": {code: value}}.
+    Category falls back to the product's category.
+    """
+    if request.method != "POST":
+        return JsonResponse({"error": "POST required."}, status=405)
+    try:
+        payload = json.loads(request.body.decode("utf-8"))
+    except ValueError:
+        return JsonResponse({"error": "Bad JSON."}, status=400)
+
+    product = None
+    if payload.get("product"):
+        product = Product.objects.filter(pk=payload["product"]).first()
+    category = None
+    definition = payload.get("definition")
+    if isinstance(definition, dict):
+        # Designer live test: evaluate an unsaved sheet.
+        variables = list(definition.get("variables") or [])
+        formulas = list(definition.get("formulas") or [])
+        def_errors = rate_engine.validate_definition(variables, formulas)
+        if def_errors:
+            return JsonResponse({"error": "Definition invalid.", "errors": def_errors}, status=400)
+        category = rate_engine.draft_category(variables, formulas)
+    elif payload.get("category"):
+        category = (
+            ProductCategory.objects.prefetch_related("variables", "formulas")
+            .filter(pk=payload["category"]).first()
+        )
+    if category is None and product is not None and product.category_id:
+        category = (
+            ProductCategory.objects.prefetch_related("variables", "formulas")
+            .get(pk=product.category_id)
+        )
+    if category is None:
+        return JsonResponse({"error": "No category."}, status=400)
+
+    overrides = payload.get("overrides") or {}
+    if not isinstance(overrides, dict):
+        overrides = {}
+    try:
+        result = rate_engine.full_eval(category, product=product, overrides=overrides)
+    except rate_engine.RateEngineError as exc:
+        return JsonResponse({"error": str(exc)}, status=400)
+    return JsonResponse(result)

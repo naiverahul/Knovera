@@ -30,6 +30,14 @@ urlpatterns = [
     path("products/print/", views.product_print_list, name="product-print"),
     path("units/new/", views.unit_create, name="unit-new"),
 
+    path("categories/", views.category_list, name="product-category-list"),
+    path("categories/new/", views.category_new, name="product-category-new"),
+    path("categories/<int:pk>/delete/", views.category_delete, name="product-category-delete"),
+    path("categories/<int:pk>/sheet/", views.rate_sheet_designer, name="rate-sheet-design"),
+    path("categories/<int:pk>/sheet/save/", views.rate_sheet_save, name="rate-sheet-save"),
+    path("rate-card/", views.rate_card, name="rate-card"),
+    path("rate/eval/", views.rate_eval, name="rate-eval"),
+
     path("vouchers/<str:vtype>/", views.voucher_list, name="voucher-list"),
     path("vouchers/<str:vtype>/new/", views.voucher_form, name="voucher-new"),
     path("vouchers/<str:vtype>/<int:pk>/", views.voucher_form, name="voucher-edit"),
@@ -62,6 +70,7 @@ urlpatterns = [
 
     path("bills/", views.bill_list, name="bill-list"),
     path("bills/new/", views.bill_form, name="bill-new"),
+    path("bills/party-rates/<int:party_id>/", views.bill_party_rates, name="bill-party-rates"),
     path("bills/<int:pk>/", views.bill_form, name="bill-edit"),
     path("bills/<int:pk>/delete/", views.bill_delete, name="bill-delete"),
     path("bills/<int:pk>/print/", views.bill_print, name="bill-print"),
@@ -82,6 +91,7 @@ urlpatterns = [
     path("settings/pdf-formats/<int:pk>/save/", views.bill_format_save, name="bill-format-save"),
     path("settings/pdf-formats/<int:pk>/upload/", views.bill_format_upload, name="bill-format-upload"),
     path("settings/pdf-formats/<int:pk>/<str:action>/", views.bill_format_action, name="bill-format-action"),
+    path("utility/einvoice-json/", views.einvoice_bulk_json, name="einvoice-bulk-json"),
     path("settings/users/", views.user_list, name="user-list"),
     path("settings/users/new/", views.user_form, name="user-new"),
     path("settings/users/<int:pk>/edit/", views.user_form, name="user-edit"),

@@ -5,14 +5,17 @@ These use a throwaway test database — they never touch the working data.
 """
 from datetime import timedelta
 from decimal import Decimal
+import json
 
 from django.test import TestCase
 from django.utils import timezone
 
 from .einvoice import SCHEMA_VERSION, build_payload, preflight
+from . import rate_engine
 from .models import (
     Bill, BillChargeLine, BillLine, CompanyProfile, Party, Product,
-    PurchaseChargeAccount, Unit,
+    ProductCategory, ProductRateValue, PurchaseChargeAccount, RateCardEntry,
+    RateFormula, RateVariable, Unit,
 )
 
 
@@ -273,3 +276,387 @@ class EinvoicePayloadTests(TestCase):
         self.bill.einv_reported_at = timezone.now() - timedelta(hours=25)
         self.bill.save()
         self.assertFalse(self.bill.can_cancel_at_portal)
+
+
+class BulkEinvoiceJsonTests(TestCase):
+    """Utility screen: ZIP of NIC INV-01 files for portal bulk upload."""
+
+    def setUp(self):
+        from django.contrib.auth.models import Group, User
+
+        Unit.ensure_standards()
+        self.nos = Unit.objects.get(code="NOS")
+        CompanyProfile.objects.create(
+            name="ORFLAX", legal_name="ORFLAX INDIA PRIVATE LIMITED",
+            gstin="27AAAAA0000A1Z5", state_code="27", address_line1="Plot 12",
+            city="Pune", pin="411018",
+        )
+        self.party = Party.objects.create(
+            name="Far Buyer", state_code="07", gstin="07CCCCC2222C1Z5",
+            address_line1="12 Main Road", city="Delhi", pin="110001",
+        )
+        product = Product.objects.create(
+            name="Sheet", unit=self.nos, hsn_code="391810", gst_percent=Decimal("18"),
+        )
+        self.bill = Bill.objects.create(party=self.party)
+        BillLine.objects.create(
+            bill=self.bill, product=product, description="Sheet",
+            units=Decimal("1"), rate=Decimal("1000"), gst_percent=Decimal("18"),
+        )
+        self.bill.recompute_totals()
+        Group.objects.get_or_create(name="Owner")
+        self.user = User.objects.create_user("owner", password="x")
+        self.user.is_superuser = True
+        self.user.save()
+        self.client.force_login(self.user)
+
+    def test_page_lists_ready_bill(self):
+        r = self.client.get("/utility/einvoice-json/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, self.bill.bill_no)
+        self.assertContains(r, "Ready")
+
+    def test_download_zip_contains_inv01(self):
+        import io
+        import zipfile
+
+        r = self.client.post("/utility/einvoice-json/", {
+            "action": "download",
+            "from": "2020-01-01",
+            "to": "2030-01-01",
+            "bill_id": [str(self.bill.pk)],
+        })
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r["Content-Type"], "application/zip")
+        zf = zipfile.ZipFile(io.BytesIO(r.content))
+        names = zf.namelist()
+        self.assertEqual(len(names), 1)
+        data = json.loads(zf.read(names[0]))
+        self.assertEqual(data["Version"], "1.1")
+        self.assertEqual(data["DocDtls"]["No"], self.bill.bill_no)
+
+
+def _charak_category():
+    """Category matching the charak ledger sheet: net weight + rod+drawing rate."""
+    cat = ProductCategory.objects.create(name="Copper Charak", code="copper-charak")
+    vs = [
+        ("gross_weight", "Gross Weight", "line", "kg", "0", False),
+        ("reels_sr", "Reels SR", "line", "nos", "0", False),
+        ("reel_sr_wt", "SR Reel Wt", "constant", "kg", "0.150", False),
+        ("rod_rate", "Rod Rate", "global", "₹/kg", "1382", True),
+        ("drawing", "Drawing", "product", "₹/kg", "28", True),
+    ]
+    for i, (code, name, scope, unit, dv, show) in enumerate(vs):
+        RateVariable.objects.create(
+            category=cat, code=code, name=name, scope=scope, unit=unit,
+            default_value=Decimal(dv), show_on_bill=show, sort_order=i,
+        )
+    RateCardEntry.objects.create(code="rod_rate", name="Rod Rate", value=Decimal("1382"))
+    fs = [
+        ("reels_weight", "Reels Weight", "reels_sr * reel_sr_wt", "kg", False, False),
+        ("net_weight", "Net Weight", "gross_weight - reels_weight", "kg", False, True),
+        ("rate", "Rate / kg", "rod_rate + drawing", "₹/kg", True, False),
+    ]
+    for i, (code, name, expr, unit, is_rate, show) in enumerate(fs):
+        RateFormula.objects.create(
+            category=cat, code=code, name=name, expression=expr, unit=unit,
+            is_rate=is_rate, show_on_bill=show, sort_order=i,
+        )
+    return cat
+
+
+class RateEngineTests(TestCase):
+    """The named formula engine that replaces the Excel price sheets."""
+
+    def setUp(self):
+        Unit.ensure_standards()
+        self.cat = _charak_category()
+
+    def test_charak_sheet_numbers_reproduce(self):
+        # From the ledger screenshot: 75.100 gross, 17 SR reels →
+        # net 72.550, rate 1382+28 = 1410, amount 102295.50.
+        values, _meta = rate_engine.resolve_inputs(
+            self.cat, overrides={"gross_weight": "75.100", "reels_sr": "17"},
+        )
+        results, errors = rate_engine.evaluate(self.cat, values)
+        self.assertEqual(errors, {})
+        by_code = {r["code"]: r["value"] for r in results}
+        self.assertAlmostEqual(by_code["net_weight"], 72.550, places=3)
+        self.assertEqual(by_code["rate"], 1410.0)
+        self.assertAlmostEqual(by_code["net_weight"] * by_code["rate"], 102295.5, places=2)
+
+    def test_global_scope_reads_rate_card(self):
+        RateCardEntry.objects.filter(code="rod_rate").update(value=Decimal("1500"))
+        payload = rate_engine.full_eval(self.cat)
+        self.assertEqual(payload["rate"], 1528.0)  # 1500 + 28
+
+    def test_product_scope_reads_product_value(self):
+        product = Product.objects.create(name="8.3 Wire", category=self.cat)
+        var = self.cat.variables.get(code="drawing")
+        ProductRateValue.objects.create(product=product, variable=var, value=Decimal("26"))
+        payload = rate_engine.full_eval(self.cat, product=product)
+        self.assertEqual(payload["rate"], 1408.0)  # 1382 + 26
+
+    def test_power_operator_and_functions(self):
+        cat = ProductCategory.objects.create(name="P", code="p")
+        RateVariable.objects.create(category=cat, code="gauge", name="G", scope="product",
+                                    default_value=Decimal("0.5"))
+        RateFormula.objects.create(category=cat, code="w", name="W",
+                                   expression="ROUND(gauge^2 * 1.25, 4)", sort_order=0)
+        results, errors = rate_engine.evaluate(cat, {"gauge": 0.5})
+        self.assertEqual(errors, {})
+        self.assertEqual(results[0]["value"], 0.3125)
+
+    def test_percent_postfix_operator(self):
+        cat = ProductCategory.objects.create(name="Pct", code="pct")
+        RateVariable.objects.create(category=cat, code="cost", name="Cost", scope="product",
+                                    default_value=Decimal("200"))
+        RateVariable.objects.create(category=cat, code="margin_pct", name="Margin %", scope="product",
+                                    unit="%", default_value=Decimal("6"))
+        # cost * margin_pct% -> 200 * 0.06; literal 25% -> 0.25; a / b% -> a / (b/100).
+        RateFormula.objects.create(category=cat, code="margin", name="Margin",
+                                   expression="cost * margin_pct%", sort_order=0)
+        RateFormula.objects.create(category=cat, code="lit", name="Lit",
+                                   expression="cost * 25%", sort_order=1)
+        RateFormula.objects.create(category=cat, code="div", name="Div",
+                                   expression="cost / 50%", sort_order=2)
+        results, errors = rate_engine.evaluate(
+            cat, {"cost": 200.0, "margin_pct": 6.0})
+        self.assertEqual(errors, {})
+        by_code = {r["code"]: r["value"] for r in results}
+        self.assertEqual(by_code["margin"], 12.0)
+        self.assertEqual(by_code["lit"], 50.0)
+        self.assertEqual(by_code["div"], 400.0)
+
+    def test_validate_catches_cycles_and_unknowns(self):
+        errors = rate_engine.validate_definition(
+            [{"code": "a", "default_value": 1}],
+            [
+                {"code": "b", "expression": "c + 1"},
+                {"code": "c", "expression": "b + missing"},
+            ],
+        )
+        text = " ".join(errors)
+        self.assertIn("missing", text)
+        self.assertIn("loop", text)
+
+    def test_validate_rejects_bad_codes_and_double_rate(self):
+        errors = rate_engine.validate_definition(
+            [{"code": "Bad Code", "default_value": 0}],
+            [
+                {"code": "r1", "expression": "1", "is_rate": True},
+                {"code": "r2", "expression": "2", "is_rate": True},
+            ],
+        )
+        text = " ".join(errors)
+        self.assertIn("invalid", text)
+        self.assertIn("Only one formula", text)
+
+    def test_bill_line_snapshot_sets_rate_and_survives_rate_card_change(self):
+        party = Party.objects.create(name="Buyer", state_code="27")
+        product = Product.objects.create(name="8.3 Wire", category=self.cat)
+        bill = Bill.objects.create(party=party)
+        line = BillLine.objects.create(
+            bill=bill, product=product, description="8.3 Wire",
+            units=Decimal("72.550"), rate=Decimal("0"),
+            rate_calc={
+                "category": self.cat.pk,
+                "inputs": {"gross_weight": 75.1, "reels_sr": 17},
+                "show": {"rod_rate": True, "net_weight": True},
+            },
+        )
+        line.refresh_from_db()
+        self.assertEqual(line.rate, Decimal("1410.00"))
+        codes = {r["code"] for r in line.rate_calc["results"]}
+        self.assertIn("net_weight", codes)
+        # Printable rows honour the show map.
+        labels = [r["code"] for r in line.rate_calc_rows]
+        self.assertIn("rod_rate", labels)
+        self.assertIn("net_weight", labels)
+        self.assertNotIn("reels_weight", labels)
+        # Rate card moves later — saved bill keeps its numbers on re-read.
+        RateCardEntry.objects.filter(code="rod_rate").update(value=Decimal("9999"))
+        line.refresh_from_db()
+        self.assertEqual(line.rate, Decimal("1410.00"))
+
+    def test_legacy_components_still_drive_rate(self):
+        party = Party.objects.create(name="Buyer2", state_code="27")
+        bill = Bill.objects.create(party=party)
+        line = BillLine.objects.create(
+            bill=bill, description="Manual", units=Decimal("1"), rate=Decimal("0"),
+            components=[{"factor": 1.814, "rate": 410}],
+        )
+        line.refresh_from_db()
+        self.assertEqual(line.rate, Decimal("743.74"))
+
+    def test_billing_writes_product_scope_values_back_to_master(self):
+        party = Party.objects.create(name="Buyer3", state_code="27")
+        product = Product.objects.create(name="8.3 Wire B", category=self.cat)
+        var = self.cat.variables.get(code="drawing")  # product scope
+        ProductRateValue.objects.create(product=product, variable=var, value=Decimal("26"))
+        bill = Bill.objects.create(party=party)
+        BillLine.objects.create(
+            bill=bill, product=product, description="8.3 Wire B",
+            units=Decimal("1"), rate=Decimal("0"),
+            rate_calc={
+                "category": self.cat.pk,
+                "inputs": {"gross_weight": 75.1, "reels_sr": 17, "drawing": 31},
+                "show": {},
+            },
+        )
+        # Billed drawing cost becomes the product's new default…
+        pv = ProductRateValue.objects.get(product=product, variable=var)
+        self.assertEqual(pv.value, Decimal("31.0000"))
+        # …and the next eval picks it up without overrides.
+        payload = rate_engine.full_eval(self.cat, product=product)
+        by_code = {r["code"]: r["value"] for r in payload["inputs"]}
+        self.assertEqual(by_code["drawing"], 31.0)
+        # Global rate-card values are NOT written back by billing.
+        self.assertEqual(
+            RateCardEntry.objects.get(code="rod_rate").value, Decimal("1382.0000"),
+        )
+
+
+class RateEngineViewTests(TestCase):
+    def setUp(self):
+        from django.contrib.auth.models import User
+
+        Unit.ensure_standards()
+        self.cat = _charak_category()
+        self.user = User.objects.create_user("owner2", password="x")
+        self.user.is_superuser = True
+        self.user.save()
+        self.client.force_login(self.user)
+
+    def test_eval_endpoint_with_category_and_overrides(self):
+        r = self.client.post("/rate/eval/", json.dumps({
+            "category": self.cat.pk,
+            "overrides": {"gross_weight": 77.4, "reels_sr": 16},
+        }), content_type="application/json")
+        self.assertEqual(r.status_code, 200)
+        data = r.json()
+        by_code = {x["code"]: x["value"] for x in data["results"]}
+        self.assertAlmostEqual(by_code["net_weight"], 75.0, places=3)
+        self.assertEqual(data["rate"], 1410.0)
+
+    def test_eval_endpoint_with_draft_definition(self):
+        r = self.client.post("/rate/eval/", json.dumps({
+            "definition": {
+                "variables": [{"code": "x", "name": "X", "scope": "line", "default_value": 2}],
+                "formulas": [{"code": "y", "name": "Y", "expression": "x * 10", "is_rate": True}],
+            },
+            "overrides": {"x": 3},
+        }), content_type="application/json")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["rate"], 30.0)
+
+    def test_rate_sheet_save_roundtrip(self):
+        r = self.client.post(f"/categories/{self.cat.pk}/sheet/save/", json.dumps({
+            "variables": [
+                {"code": "gross_weight", "name": "Gross Weight", "scope": "line", "default_value": 0},
+                {"code": "rod_rate", "name": "Rod Rate", "scope": "global", "default_value": 1382},
+            ],
+            "formulas": [
+                {"code": "rate", "name": "Rate", "expression": "rod_rate", "is_rate": True},
+            ],
+        }), content_type="application/json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertTrue(r.json()["ok"])
+        self.assertEqual(self.cat.variables.count(), 2)
+        self.assertEqual(self.cat.formulas.count(), 1)
+        # Removed variables are gone; kept codes updated in place.
+        self.assertFalse(self.cat.variables.filter(code="drawing").exists())
+
+    def test_rate_sheet_save_rejects_bad_formula(self):
+        r = self.client.post(f"/categories/{self.cat.pk}/sheet/save/", json.dumps({
+            "variables": [],
+            "formulas": [{"code": "rate", "name": "R", "expression": "nope + 1", "is_rate": True}],
+        }), content_type="application/json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("unknown", " ".join(r.json()["errors"]).lower())
+
+    def test_seed_command_idempotent(self):
+        from django.core.management import call_command
+
+        call_command("seed_rate_categories", verbosity=0)
+        n = ProductCategory.objects.count()
+        call_command("seed_rate_categories", verbosity=0)
+        self.assertEqual(ProductCategory.objects.count(), n)
+        evo = ProductCategory.objects.get(code="copper-cable-evo")
+        # 0.75 MM M/S WIRE row from the EVO sheet: rate 520.4612
+        payload = rate_engine.full_eval(evo, overrides={
+            "strands": 10, "total_weight": 1, "gauge": 0.1, "length": 100, "box_cost": 18,
+        })
+        self.assertAlmostEqual(payload["rate"], 520.4612, places=4)
+
+
+class BillPartyRatesTests(TestCase):
+    """Latest-billed-rate endpoint that feeds voucher rate defaults."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+
+        Unit.ensure_standards()
+        CompanyProfile.objects.create(name="ORFLAX", gstin="27AAAAA0000A1Z5", state_code="27")
+        self.a = Party.objects.create(name="A Traders", state_code="27")
+        self.b = Party.objects.create(name="B Traders", state_code="27")
+        self.p = Product.objects.create(name="Wire", gst_percent=Decimal("18"))
+        self.q = Product.objects.create(name="Rod", gst_percent=Decimal("18"))
+        user = User.objects.create_user("owner3", password="x", is_superuser=True)
+        self.client.force_login(user)
+
+    def _bill(self, party, date, rows):
+        bill = Bill.objects.create(party=party, bill_date=date)
+        for product, rate in rows:
+            BillLine.objects.create(
+                bill=bill, product=product, description=product.name,
+                units=Decimal("1"), rate=Decimal(rate),
+            )
+        return bill
+
+    def test_latest_rate_per_product_scoped_to_party(self):
+        import datetime as dt
+
+        self._bill(self.a, dt.date(2026, 1, 1), [(self.p, "100")])
+        newest = self._bill(self.a, dt.date(2026, 2, 1), [(self.p, "150"), (self.q, "60")])
+        self._bill(self.b, dt.date(2026, 3, 1), [(self.p, "999")])  # other customer
+
+        r = self.client.get(f"/bills/party-rates/{self.a.pk}/")
+        self.assertEqual(r.status_code, 200)
+        rates = r.json()["rates"]
+        self.assertEqual(rates[str(self.p.pk)]["rate"], 150.0)
+        self.assertEqual(rates[str(self.p.pk)]["bill_no"], newest.bill_no)
+        self.assertEqual(rates[str(self.q.pk)]["rate"], 60.0)
+
+        # Editing the newest bill itself: exclude it, previous rate surfaces.
+        r = self.client.get(f"/bills/party-rates/{self.a.pk}/?exclude_bill={newest.pk}")
+        rates = r.json()["rates"]
+        self.assertEqual(rates[str(self.p.pk)]["rate"], 100.0)
+        self.assertNotIn(str(self.q.pk), rates)
+
+    def test_empty_for_party_without_bills(self):
+        r = self.client.get(f"/bills/party-rates/{self.b.pk}/")
+        self.assertEqual(r.json()["rates"], {})
+
+    def test_rate_calc_inputs_seed_line_and_product_scopes_only(self):
+        cat = ProductCategory.objects.create(name="Job", code="job")
+        RateVariable.objects.create(category=cat, code="rod_rate", name="Rod Rate",
+                                    scope="product", default_value=Decimal("1400"))
+        RateVariable.objects.create(category=cat, code="copper", name="Copper",
+                                    scope="global", default_value=Decimal("900"))
+        RateFormula.objects.create(category=cat, code="rate", name="Rate",
+                                   expression="rod_rate + copper", is_rate=True)
+        cable = Product.objects.create(name="Cable", category=cat)
+        bill = Bill.objects.create(party=self.a)
+        BillLine.objects.create(
+            bill=bill, product=cable, description="Cable", units=Decimal("1"),
+            rate=Decimal("0"),
+            rate_calc={"category": cat.pk, "inputs": {"rod_rate": 1500},
+                       "show": {"rod_rate": True}},
+        )
+
+        r = self.client.get(f"/bills/party-rates/{self.a.pk}/")
+        entry = r.json()["rates"][str(cable.pk)]
+        self.assertEqual(entry["rate"], 2400.0)  # 1500 + today's copper 900
+        self.assertEqual(entry["inputs"], {"rod_rate": 1500.0})  # global copper NOT pinned
+        self.assertEqual(entry["show"], {"rod_rate": True})

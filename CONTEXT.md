@@ -45,6 +45,21 @@ Stack: Python 3.12, Django 5, DRF, PostgreSQL 16, Chart.js, `qrcode`, `pyserial`
 - Designer `/settings/pdf-formats/<pk>/design/` (Owner) is the preview page itself: drag/resize boxes, drag band edges for height, double-click text to type. No third-party editor library — `core/static/core/billdesign.js`.
 - Text is written with `textContent` and images must be same-site paths; `_clean_elements` in `views.py` clamps every number and whitelists fonts/colours/alignments on save.
 
+## Rate engine (named formulas, no Excel)
+
+- `ProductCategory` owns `RateVariable` rows (inputs; scope = constant / global rate-card / per-product / per-line) and `RateFormula` rows (expressions over those names, e.g. `net_weight = gross_weight - reels_sr*0.150`). One formula per category is `is_rate` → becomes the bill-line rate.
+- Evaluation: `core/rate_engine.py` — simpleeval (safe AST), `^` = power, postfix `x%` = x/100 (Excel-style), IF/ROUND/MIN/MAX/ABS/FLOOR/CEIL/SQRT, topo-sorted, cycle/unknown-name validation. Floats internally (matches the Excel sheets it replaces), rate quantized to 2dp. Designer auto-generates codes from names (locked once saved); units are a dropdown (kg / ₹ / nos / %).
+- Global rates live in `RateCardEntry` (Masters → Rate Card): update copper/PVC rate once, every product follows.
+- Designer `/categories/<pk>/sheet/` (Owner): Excel-feel grid + live test column via `POST /rate/eval/` (accepts saved category, or draft definition, or product + overrides).
+- Product master: `Product.category` + `ProductRateValue` (Rates tab, live preview). Bill voucher: picking a categorised product opens a breakdown panel — every input editable per line, per-row Print checkbox; saved as `BillLine.rate_calc` snapshot (server recomputes on save; old bills immune to later rate/formula changes). Printable rows render under the item next to the legacy `components` build-up, which still works for plain products.
+- Seed: `manage.py seed_rate_categories` (EVO copper/alu, PVC compound, charak job).
+
+## Sales voucher flow (customer-first)
+
+- Product picking is disabled until a customer is chosen; the picker then shows standard products + that customer's customised (`Product.party`) ones only. Lines grid shows a GST% column; ✎ on a line loads it back into the entry strip (Add becomes Update, same row + db id, rate-engine snapshot restored with the bill's own values).
+- Rate defaults on product pick: last rate billed to that customer (`GET /bills/party-rates/<party_id>/`, Postgres `DISTINCT ON`, optional `?exclude_bill=`) > `Product.sale_rate`; a hint line shows "Last billed … on <bill_no>". The picker has a "Last billed" column. For rate-engine products the panel also seeds the last bill's typed inputs + print ticks (line/product scope only — globals always follow today's Rate Card). Saving a bill writes billed product-scope inputs back to `ProductRateValue` — the latest bill becomes the product's new default (line scope stays per-line, globals never write back). Printed sheet (`_bill_body.html`) has a GST% column.
+- Indexes for scale (migration `0021`): `Bill(party, -bill_date, -id)`, `Bill(-bill_date, -id)`, `BillLine(product, -id)`.
+
 ## Party codes (locked)
 
 - Unique key is **`Party.code`**, not name.
@@ -74,7 +89,7 @@ Bootstrap: `manage.py bootstrap_roles`.
 | Backup script | `scripts/backup.sh` + systemd units |
 | Smoke test | `scripts/smoke_test.py` |
 
-Migrations through `0016_billformat_billformatasset_and_more`.
+Migrations through `0021` (rate engine `0019`, `%` help text `0020`, voucher-scale indexes `0021`). Interim filing: **Utility → Bulk e-invoice JSON** downloads NIC INV-01 ZIP for portal bulk upload; live GSTZen IRN comes later (`EINVOICE_PLAN.md`).
 
 ## APIs
 
@@ -82,6 +97,9 @@ Migrations through `0016_billformat_billformatasset_and_more`.
 - `POST /api/gate/scan/` — slip QR → stock out once
 - `POST /api/dispatch/<id>/bill/` — slip → bill
 - `POST /api/backup/report/` — backup.sh → app + ntfy
+- `GET/POST /utility/einvoice-json/` — bulk NIC JSON ZIP for IRP upload (no live IRN yet)
+- `POST /rate/eval/` — rate engine: resolve inputs + run formulas (category / draft / product+overrides)
+- `GET /bills/party-rates/<party_id>/` — latest billed rate per product for one customer (voucher rate defaults)
 
 ## Env / run
 

@@ -31,7 +31,7 @@
 .blines .num{text-align:right;font-variant-numeric:tabular-nums}
 .blines .sn{width:24px;font-size:9px;color:#333}
 .blines .colq{width:60px}.blines .colu{width:38px}.blines .colr{width:62px}
-.blines .cold{width:40px}.blines .coln{width:62px}.blines .cola{width:78px}
+.blines .cold{width:40px}.blines .colg{width:42px}.blines .coln{width:62px}.blines .cola{width:78px}
 .comp{margin-top:1px;font-size:9px}
 .comp span{display:inline-block}
 .comp .f{width:52px}.comp .op{width:14px;text-align:center}.comp .r{width:48px}

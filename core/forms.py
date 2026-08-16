@@ -18,6 +18,7 @@ from .models import (
     PartyVoucherBillAdjust,
     PartyVoucherLine,
     Product,
+    ProductCategory,
     Purchase,
     PurchaseAccount,
     PurchaseChargeAccount,
@@ -79,12 +80,13 @@ class ProductForm(forms.ModelForm):
     class Meta:
         model = Product
         fields = [
-            "product_type", "party", "name", "unit", "unit_weight_kg",
+            "product_type", "party", "category", "name", "unit", "unit_weight_kg",
             "hsn_code", "gst_percent", "is_active",
         ]
         labels = {
             "product_type": "Type",
             "party": "Linked party",
+            "category": "Category",
             "unit_weight_kg": "Weight (kg)",
             "unit": "Unit",
             "hsn_code": "HSN",
@@ -105,6 +107,9 @@ class ProductForm(forms.ModelForm):
         self.fields["party"].queryset = Party.objects.filter(is_active=True).order_by("name")
         self.fields["party"].required = False
         self.fields["party"].empty_label = "— Select customer or supplier —"
+        self.fields["category"].queryset = ProductCategory.objects.filter(is_active=True)
+        self.fields["category"].required = False
+        self.fields["category"].empty_label = "— No category / plain product —"
         self.fields["unit"].queryset = Unit.objects.filter(is_active=True).order_by("code")
         self.fields["unit"].required = True
         self.fields["unit_weight_kg"].required = False
@@ -443,7 +448,8 @@ BillLineFormSet = inlineformset_factory(
     Bill, BillLine,
     fields=[
         "product", "description", "units", "unit_label", "rate",
-        "discount_percent", "hsn_code", "gst_percent", "components", "sort_order",
+        "discount_percent", "hsn_code", "gst_percent", "components", "rate_calc",
+        "sort_order",
     ],
     extra=0, can_delete=True,
 )

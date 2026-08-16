@@ -1,0 +1,40 @@
+{% extends "core/base.html" %}
+{% block title %}Rate Card — Stockflow{% endblock %}
+{% block topbar_title %}Masters → Rate Card{% endblock %}
+{% block content %}
+<h1>Rate Card</h1>
+<p style="color:var(--muted);max-width:640px">
+  Market rates shared by every product that references them (copper rate, PVC rate…).
+  Change a value here and every rate calculation follows immediately. Old bills keep
+  the numbers they were saved with.
+</p>
+
+{% if entries %}
+<form method="post">
+  {% csrf_token %}
+  <table class="grid" style="max-width:640px">
+    <thead><tr><th>Rate</th><th>Code</th><th class="num">Value</th><th>Unit</th><th>Last updated</th></tr></thead>
+    <tbody>
+      {% for e in entries %}
+      <tr>
+        <td>{{ e.name }}</td>
+        <td>{{ e.code }}</td>
+        <td class="num" style="width:140px">
+          <input name="value_{{ e.pk }}" value="{{ e.value|floatformat:"-4" }}" inputmode="decimal"
+                 style="text-align:right">
+        </td>
+        <td>{{ e.unit|default:"—" }}</td>
+        <td>{{ e.updated_at|date:"d/m/Y H:i" }}{% if e.updated_by %} · {{ e.updated_by.username }}{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <div class="actions" style="margin-top:12px">
+    <button class="btn" type="submit">Save rates</button>
+  </div>
+</form>
+{% else %}
+<p>No global rates yet. They appear automatically when a Rate Sheet defines a variable with scope
+  “Rate card (global)” — see <a href="{% url 'product-category-list' %}">Product Categories</a>.</p>
+{% endif %}
+{% endblock %}

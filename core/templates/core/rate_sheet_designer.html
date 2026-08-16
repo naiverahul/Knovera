@@ -1,0 +1,298 @@
+{% extends "core/base.html" %}
+{% block title %}{{ category.name }} — Rate Sheet{% endblock %}
+{% block topbar_title %}Masters → Product Categories → {{ category.name }} → Rate Sheet{% endblock %}
+{% block head %}
+<style>
+.rs-wrap{max-width:1150px}
+.rs-grid{width:100%;border-collapse:collapse;background:var(--surface);border:1px solid var(--line);margin-bottom:6px}
+.rs-grid th{background:var(--teal);color:#fff;text-align:left;padding:5px 8px;font-size:12px;white-space:nowrap}
+.rs-grid td{border-top:1px solid var(--line);padding:3px 5px;vertical-align:top}
+.rs-grid input[type=text],.rs-grid input[type=number],.rs-grid select{
+  width:100%;border:1px solid transparent;background:transparent;padding:4px 6px;border-radius:4px;font:inherit
+}
+.rs-grid input:focus,.rs-grid select:focus{background:#fff;border-color:var(--teal);outline:2px solid var(--teal-light)}
+.rs-grid input.code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;color:var(--teal-dark)}
+.rs-grid input.expr{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+.rs-grid td.chk{text-align:center;width:64px}
+.rs-grid td.res{width:120px;text-align:right;font-variant-numeric:tabular-nums;font-weight:600;padding-right:10px}
+.rs-grid tr.rate-row td{background:#fef9c3}
+.rs-grid td.del{width:30px;text-align:center}
+.rs-grid td.del button{all:unset;cursor:pointer;color:var(--red);font-weight:700;padding:2px 6px}
+.rs-err{color:var(--red);font-size:11.5px;padding:0 6px 3px}
+.rs-toolbar{display:flex;gap:8px;align-items:center;margin:8px 0 16px;flex-wrap:wrap}
+.rs-hint{color:var(--muted);font-size:12.5px;max-width:860px;margin-bottom:10px}
+#saveErrors{color:var(--red);white-space:pre-line;font-size:13px;margin:8px 0}
+.rs-badge{font-size:11px;background:var(--teal-light);color:var(--teal-dark);padding:1px 8px;border-radius:9px}
+#rateOut{font-size:16px;font-weight:700;color:var(--teal-dark)}
+</style>
+{% endblock %}
+{% block content %}
+<div class="rs-wrap">
+<h1>Rate Sheet — {{ category.name }} <span class="rs-badge">{{ category.code }}</span></h1>
+<p class="rs-hint">
+  Works like your Excel price sheet, but rows have <b>names</b> instead of cell numbers
+  (codes are generated automatically from the name). Define <b>inputs</b> (top table), then
+  <b>calculated rows</b> (bottom table) using those codes — e.g.
+  <code>net_weight = gross_weight - reels_sr*0.150</code>. <code>^</code> = power,
+  <code>labour_pct%</code> = divide by 100 (so 6 → 0.06). Tick <b>Rate</b> on the row that
+  becomes the bill rate. <b>Print</b> = default tick for showing that row on the bill (changeable
+  per bill). Test values recalculate instantly.
+</p>
+
+<h2>Inputs</h2>
+<table class="rs-grid" id="varTable">
+  <thead><tr>
+    <th style="width:20%">Name</th><th style="width:14%">Code</th><th style="width:15%">Value from</th>
+    <th style="width:8%">Unit</th><th style="width:11%">Default</th><th class="chk">Print</th>
+    <th style="width:11%">Test value</th><th class="del"></th>
+  </tr></thead>
+  <tbody></tbody>
+</table>
+<div class="rs-toolbar"><button class="btn small secondary" id="addVar" type="button">+ Add input</button></div>
+
+<h2>Calculated rows</h2>
+<table class="rs-grid" id="fTable">
+  <thead><tr>
+    <th style="width:18%">Name</th><th style="width:13%">Code</th><th>Formula</th>
+    <th style="width:7%">Unit</th><th class="chk">Rate</th><th class="chk">Print</th>
+    <th class="res">Result</th><th class="del"></th>
+  </tr></thead>
+  <tbody></tbody>
+</table>
+<div class="rs-toolbar">
+  <button class="btn small secondary" id="addFormula" type="button">+ Add calculated row</button>
+  <span style="flex:1"></span>
+  <span>Bill rate: <span id="rateOut">—</span></span>
+</div>
+
+<div id="saveErrors"></div>
+<div class="rs-toolbar">
+  <button class="btn" id="btnSave" type="button">Save Rate Sheet</button>
+  <a class="btn secondary" href="{% url 'product-category-list' %}">Back to categories</a>
+  <span id="saveState" style="color:var(--muted)"></span>
+</div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const CFG = {
+  saveUrl: "{% url 'rate-sheet-save' category.pk %}",
+  evalUrl: "{% url 'rate-eval' %}",
+  csrf: "{{ csrf_token }}",
+};
+const DEF = JSON.parse("{{ definition_json|escapejs }}");
+let vars = DEF.variables.length ? DEF.variables : [];
+let fs = DEF.formulas.length ? DEF.formulas : [];
+// Codes already saved are locked: renaming them would orphan product values / rate card links.
+vars.forEach(v => v._locked = true);
+fs.forEach(f => f._locked = true);
+let testVals = {};   // code -> test value typed by user
+let dirty = false;
+
+const SCOPES = [
+  ["constant", "Constant (fixed here)"],
+  ["global", "Rate card (global)"],
+  ["product", "Each product"],
+  ["line", "Typed at billing"],
+];
+const UNITS = ["", "kg", "₹", "nos", "%"];
+
+function slug(s){
+  return (s || "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").replace(/^([0-9])/, "v$1").slice(0, 40);
+}
+function allCodes(){ return vars.map(v => v.code).concat(fs.map(f => f.code)); }
+function uniqueSlug(name, self){
+  let base = slug(name) || "row";
+  let code = base, n = 2;
+  const taken = new Set(allCodes().filter(c => c && c !== (self.code || "")));
+  while (taken.has(code)) { code = `${base}_${n}`; n += 1; }
+  return code;
+}
+function unitSelect(kind, i, value){
+  const opts = UNITS.includes(value || "") ? UNITS : [value].concat(UNITS);
+  return `<select data-${kind}="unit" data-i="${i}">` + opts.map(u =>
+    `<option value="${esc(u)}"${(value || "") === u ? " selected" : ""}>${u === "" ? "—" : esc(u)}</option>`
+  ).join("") + `</select>`;
+}
+function esc(s){ const d = document.createElement("div"); d.textContent = s == null ? "" : String(s); return d.innerHTML; }
+
+function renderVars(){
+  const tb = document.querySelector("#varTable tbody");
+  tb.innerHTML = "";
+  vars.forEach((v, i) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td><input type="text" data-k="name" data-i="${i}" value="${esc(v.name)}" placeholder="Rod Rate"></td>
+      <td><input type="text" class="code" data-i="${i}" value="${esc(v.code)}" placeholder="auto" readonly
+           tabindex="-1" title="Generated from the name${v._locked ? " — locked (already saved)" : ""}"></td>
+      <td><select data-k="scope" data-i="${i}">${SCOPES.map(([val, lbl]) =>
+        `<option value="${val}"${v.scope === val ? " selected" : ""}>${lbl}</option>`).join("")}</select></td>
+      <td>${unitSelect("k", i, v.unit)}</td>
+      <td><input type="number" step="any" data-k="default_value" data-i="${i}" value="${esc(v.default_value)}"></td>
+      <td class="chk"><input type="checkbox" data-k="show_on_bill" data-i="${i}"${v.show_on_bill ? " checked" : ""}></td>
+      <td><input type="number" step="any" class="tv" data-code="${esc(v.code)}"
+           value="${testVals[v.code] !== undefined ? esc(testVals[v.code]) : esc(v.default_value)}"></td>
+      <td class="del"><button type="button" data-del-var="${i}" title="Remove">×</button></td>`;
+    tb.appendChild(tr);
+  });
+}
+
+function renderFormulas(){
+  const tb = document.querySelector("#fTable tbody");
+  tb.innerHTML = "";
+  fs.forEach((f, i) => {
+    const tr = document.createElement("tr");
+    if (f.is_rate) tr.className = "rate-row";
+    tr.innerHTML = `
+      <td><input type="text" data-fk="name" data-i="${i}" value="${esc(f.name)}" placeholder="Net Weight"></td>
+      <td><input type="text" class="code" data-i="${i}" value="${esc(f.code)}" placeholder="auto" readonly
+           tabindex="-1" title="Generated from the name${f._locked ? " — locked (already saved)" : ""}"></td>
+      <td><input type="text" class="expr" data-fk="expression" data-i="${i}" value="${esc(f.expression)}"
+           placeholder="gross_weight - reels_sr*0.150"><div class="rs-err" data-err="${esc(f.code)}"></div></td>
+      <td>${unitSelect("fk", i, f.unit)}</td>
+      <td class="chk"><input type="checkbox" data-fk="is_rate" data-i="${i}"${f.is_rate ? " checked" : ""}></td>
+      <td class="chk"><input type="checkbox" data-fk="show_on_bill" data-i="${i}"${f.show_on_bill ? " checked" : ""}></td>
+      <td class="res" data-res="${esc(f.code)}">—</td>
+      <td class="del"><button type="button" data-del-f="${i}" title="Remove">×</button></td>`;
+    tb.appendChild(tr);
+  });
+}
+
+function collectTestVals(){
+  document.querySelectorAll("#varTable .tv").forEach(inp => {
+    if (inp.dataset.code) testVals[inp.dataset.code] = inp.value;
+  });
+}
+
+let evalTimer = null;
+function scheduleEval(){ clearTimeout(evalTimer); evalTimer = setTimeout(runEval, 350); }
+
+async function runEval(){
+  collectTestVals();
+  const overrides = {};
+  vars.forEach(v => { if (testVals[v.code] !== undefined && testVals[v.code] !== "") overrides[v.code] = testVals[v.code]; });
+  let resp, data;
+  try {
+    resp = await fetch(CFG.evalUrl, {
+      method: "POST",
+      headers: {"Content-Type": "application/json", "X-CSRFToken": CFG.csrf},
+      body: JSON.stringify({definition: {variables: vars, formulas: fs}, overrides}),
+    });
+    data = await resp.json();
+  } catch (e) { return; }
+  document.querySelectorAll("[data-err]").forEach(el => el.textContent = "");
+  if (!resp.ok) {
+    document.getElementById("saveErrors").textContent = (data.errors || [data.error || "Cannot evaluate."]).join("\n");
+    document.querySelectorAll("[data-res]").forEach(el => el.textContent = "—");
+    document.getElementById("rateOut").textContent = "—";
+    return;
+  }
+  document.getElementById("saveErrors").textContent = "";
+  (data.results || []).forEach(r => {
+    const cell = document.querySelector(`[data-res="${CSS.escape(r.code)}"]`);
+    if (cell) cell.textContent = r.value === null ? "err" : Number(r.value).toLocaleString("en-IN", {maximumFractionDigits: 4});
+    const err = document.querySelector(`[data-err="${CSS.escape(r.code)}"]`);
+    if (err && data.errors && data.errors[r.code]) err.textContent = data.errors[r.code];
+  });
+  document.getElementById("rateOut").textContent =
+    data.rate === null || data.rate === undefined ? "—" : Number(data.rate).toLocaleString("en-IN", {maximumFractionDigits: 2});
+}
+
+function rerender(){ renderVars(); renderFormulas(); scheduleEval(); }
+
+document.getElementById("addVar").addEventListener("click", () => {
+  vars.push({code: "", name: "", scope: "product", unit: "", default_value: 0, show_on_bill: false});
+  rerender();
+});
+document.getElementById("addFormula").addEventListener("click", () => {
+  fs.push({code: "", name: "", expression: "", unit: "", is_rate: !fs.some(f => f.is_rate), show_on_bill: false});
+  rerender();
+});
+
+document.addEventListener("input", e => {
+  const t = e.target;
+  if (t.dataset.k !== undefined && t.dataset.i !== undefined) {
+    const v = vars[+t.dataset.i];
+    if (t.dataset.k === "show_on_bill") v.show_on_bill = t.checked;
+    else v[t.dataset.k] = t.value;
+    if (t.dataset.k === "name" && !v._locked) {
+      v.code = uniqueSlug(t.value, v);
+      const codeCell = t.closest("tr")?.querySelector("input.code");
+      if (codeCell) codeCell.value = v.code;
+    }
+    dirty = true;
+    scheduleEval();
+  } else if (t.dataset.fk !== undefined && t.dataset.i !== undefined) {
+    const f = fs[+t.dataset.i];
+    if (t.dataset.fk === "is_rate" || t.dataset.fk === "show_on_bill") f[t.dataset.fk] = t.checked;
+    else f[t.dataset.fk] = t.value;
+    if (t.dataset.fk === "name" && !f._locked) {
+      f.code = uniqueSlug(t.value, f);
+      const codeCell = t.closest("tr")?.querySelector("input.code");
+      if (codeCell) codeCell.value = f.code;
+    }
+    dirty = true;
+    scheduleEval();
+  } else if (t.classList.contains("tv")) {
+    scheduleEval();
+  }
+});
+
+document.addEventListener("change", e => {
+  const t = e.target;
+  if (t.dataset.k === "scope") { vars[+t.dataset.i].scope = t.value; dirty = true; scheduleEval(); }
+  if (t.dataset.k === "unit") { vars[+t.dataset.i].unit = t.value; dirty = true; }
+  if (t.dataset.fk === "unit") { fs[+t.dataset.i].unit = t.value; dirty = true; }
+  if (t.dataset.fk === "is_rate") {
+    // Single rate row: untick others.
+    if (t.checked) fs.forEach((f, i) => { f.is_rate = i === +t.dataset.i; });
+    rerender(); dirty = true;
+  }
+});
+
+document.addEventListener("click", e => {
+  const dv = e.target.dataset.delVar, df = e.target.dataset.delF;
+  if (dv !== undefined) { vars.splice(+dv, 1); dirty = true; rerender(); }
+  if (df !== undefined) { fs.splice(+df, 1); dirty = true; rerender(); }
+});
+
+// Re-render on blur of name fields so test-value / result cells pick up the generated code.
+document.addEventListener("focusout", e => {
+  if (e.target.dataset.k === "name" || e.target.dataset.fk === "name") rerender();
+});
+
+document.getElementById("btnSave").addEventListener("click", async () => {
+  const state = document.getElementById("saveState");
+  state.textContent = "Saving…";
+  let resp, data;
+  try {
+    resp = await fetch(CFG.saveUrl, {
+      method: "POST",
+      headers: {"Content-Type": "application/json", "X-CSRFToken": CFG.csrf},
+      body: JSON.stringify({variables: vars, formulas: fs}),
+    });
+    data = await resp.json();
+  } catch (e) {
+    state.textContent = "Network error.";
+    return;
+  }
+  if (data.ok) {
+    dirty = false;
+    vars.forEach(v => v._locked = true);   // saved codes are now referenced elsewhere
+    fs.forEach(f => f._locked = true);
+    rerender();
+    state.textContent = "Saved ✓";
+    document.getElementById("saveErrors").textContent = "";
+    setTimeout(() => state.textContent = "", 2500);
+  } else {
+    state.textContent = "";
+    document.getElementById("saveErrors").textContent = (data.errors || ["Save failed."]).join("\n");
+  }
+});
+
+window.addEventListener("beforeunload", e => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+
+rerender();
+</script>
+{% endblock %}

@@ -1,0 +1,111 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Bulk e-invoice JSON{% endblock %}
+{% block head %}
+<style>
+.content{max-width:1100px}
+.hint-box{background:#f0fdfa;border:1px solid #99f6e4;border-radius:6px;padding:10px 14px;font-size:13px;color:#0f766e;margin:0 0 14px}
+.hint-box a{color:#0f766e;font-weight:600}
+.filters{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:0 0 14px}
+.filters label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}
+.filters input,.filters select{padding:5px 8px;font-size:13px}
+.stats{display:flex;gap:16px;font-size:13px;margin:0 0 10px;color:var(--muted)}
+.stats b{color:var(--ink)}
+.grid .ready{color:#15803d}
+.grid .blocked{color:#b91c1c;font-size:12px}
+.grid .reasons{font-size:11.5px;color:#64748b;max-width:360px}
+.toolbar-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+</style>
+{% endblock %}
+{% block content %}
+<h1>Bulk e-invoice JSON</h1>
+<p class="hint-box">
+  Download NIC invoice JSON for bills that pass pre-flight, then upload the ZIP
+  on the GST / IRP <b>bulk JSON</b> screen. Live IRN via GSTZen comes later —
+  see <code>EINVOICE_PLAN.md</code>.
+</p>
+
+<form class="filters" method="get">
+  <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
+  <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
+  <div>
+    <label>Show</label>
+    <select name="ready">
+      <option value="" {% if not ready_only %}selected{% endif %}>All without IRN</option>
+      <option value="1" {% if ready_only %}selected{% endif %}>Ready only</option>
+    </select>
+  </div>
+  <button class="btn small" type="submit">Apply</button>
+</form>
+
+<div class="stats">
+  <span><b>{{ ready_count }}</b> ready</span>
+  <span><b>{{ blocked_count }}</b> blocked</span>
+  <span><b>{{ rows|length }}</b> listed</span>
+</div>
+
+<form method="post" action="{% url 'einvoice-bulk-json' %}">
+  {% csrf_token %}
+  <input type="hidden" name="from" value="{{ date_from|date:'Y-m-d' }}">
+  <input type="hidden" name="to" value="{{ date_to|date:'Y-m-d' }}">
+  <div class="toolbar-row">
+    <button class="btn" type="submit" name="action" value="download" {% if not ready_count %}disabled{% endif %}>
+      Download JSON ZIP
+    </button>
+    <button class="btn secondary" type="button" id="selReady">Select all ready</button>
+    <button class="btn secondary" type="button" id="selNone">Clear</button>
+  </div>
+
+  <table class="grid">
+    <thead>
+      <tr>
+        <th style="width:36px"></th>
+        <th>Invoice</th>
+        <th>Date</th>
+        <th>Party</th>
+        <th class="num">Taxable</th>
+        <th class="num">Tax</th>
+        <th>Status</th>
+        <th>Pre-flight</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for row in rows %}
+      <tr>
+        <td>
+          {% if row.ready %}
+          <input type="checkbox" name="bill_id" value="{{ row.bill.pk }}" class="ready-cb" checked>
+          {% endif %}
+        </td>
+        <td>
+          <a href="{% url 'bill-edit' row.bill.pk %}">{{ row.bill.bill_no }}</a>
+          <div style="font-size:11px;color:#94a3b8">{{ row.bill.bill_uid }}</div>
+        </td>
+        <td>{{ row.bill.bill_date|date:"d-m-Y" }}</td>
+        <td>{{ row.bill.party.name }}</td>
+        <td class="num">{{ row.bill.taxable|floatformat:2 }}</td>
+        <td class="num">{{ row.bill.tax_amount|floatformat:2 }}</td>
+        <td>{% if row.ready %}<span class="ready">Ready</span>{% else %}<span class="blocked">Blocked</span>{% endif %}</td>
+        <td class="reasons">
+          {% if row.ready %}—{% else %}
+            <ul style="margin:0;padding-left:16px">{% for p in row.problems %}<li>{{ p }}</li>{% endfor %}</ul>
+          {% endif %}
+        </td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="8">No bills without an IRN in this period.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.getElementById("selReady")?.addEventListener("click", () => {
+  document.querySelectorAll(".ready-cb").forEach(cb => cb.checked = true);
+});
+document.getElementById("selNone")?.addEventListener("click", () => {
+  document.querySelectorAll(".ready-cb").forEach(cb => cb.checked = false);
+});
+</script>
+{% endblock %}

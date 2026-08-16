@@ -37,6 +37,7 @@ clones it onto as many A4 sheets as the items need.
       <th class="sn">SN</th><th>Particulars</th>
       <th class="num colq">Qty</th><th class="colu"></th>
       <th class="num colr">Rate</th><th class="num cold">Dis%</th>
+      <th class="num colg">GST%</th>
       <th class="num coln">Nt.Rate</th><th class="num cola">Amount</th>
     </tr>
   </thead>
@@ -52,11 +53,18 @@ clones it onto as many A4 sheets as the items need.
           <span class="a">{{ c.amount|floatformat:2 }}</span>
         </div>
         {% endfor %}
+        {% for r in l.rate_calc_rows %}
+        <div class="comp">
+          <span class="f">{{ r.label }}</span><span class="eq">:</span>
+          <span class="a">{{ r.value|floatformat:2 }}{% if r.unit %} {{ r.unit }}{% endif %}</span>
+        </div>
+        {% endfor %}
       </td>
       <td class="num colq">{{ l.units|floatformat:"-3" }}</td>
       <td class="colu">{{ l.unit_label }}</td>
       <td class="num colr">{{ l.rate|floatformat:2 }}</td>
       <td class="num cold">{{ l.discount_percent|floatformat:1 }}</td>
+      <td class="num colg">{{ l.gst_percent|floatformat:1 }}</td>
       <td class="num coln">{{ l.net_rate|floatformat:2 }}</td>
       <td class="num cola">{{ l.amount|floatformat:2 }}</td>
     </tr>

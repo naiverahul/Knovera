@@ -48,6 +48,7 @@
 .lines-grid .num,.chg-grid .num{text-align:right;font-variant-numeric:tabular-nums}
 .lines-grid tr:hover,.chg-grid tr:hover{background:#f0fdfa}
 .lines-grid .row-del,.chg-grid .row-del{color:#b91c1c;cursor:pointer;border:0;background:transparent;font-weight:700}
+.lines-grid .row-edit{color:#0f766e;cursor:pointer;border:0;background:transparent;font-weight:700}
 .lines-grid .sub{font-size:11px;color:#475569}
 .sal-lower{display:grid;grid-template-columns:1.35fr 340px;gap:12px;margin-top:10px}
 .chg-box{background:#fff;border:1px solid #d1d5db;border-radius:4px;padding:8px}
@@ -146,8 +147,9 @@
         <div><label>HSN</label><input type="text" id="eHsn"></div>
         <div><label>GST %</label><input type="number" id="eGst" step="0.01" value="0"></div>
       </div>
+      <div id="lastRateHint" style="font-size:12px;color:#0f766e;font-weight:600;margin:3px 0 0"></div>
 
-      <div class="comp-box">
+      <div class="comp-box" id="compBox">
         <h4>Rate build-up (optional) — prints under the item, sum becomes the rate</h4>
         <div class="comp-entry">
           <input type="number" id="cFactor" step="0.001" placeholder="1.814">
@@ -160,6 +162,21 @@
         </div>
         <div class="comp-list" id="compList"></div>
       </div>
+
+      <div class="comp-box" id="ratePanel" style="display:none">
+        <h4>Rate calculation — <span id="rpCatName"></span>
+          <span style="font-weight:500;color:#64748b">(edit values for this bill; Print = show row on the invoice)</span></h4>
+        <table style="width:100%;border-collapse:collapse;font-size:12.5px" id="rpTable">
+          <thead><tr style="color:#64748b;font-size:11px;text-align:left">
+            <th style="width:40px">Print</th><th>Row</th><th style="width:140px;text-align:right">Value</th><th style="width:70px">Unit</th>
+          </tr></thead>
+          <tbody id="rpBody"></tbody>
+        </table>
+        <div style="margin-top:6px;display:flex;gap:10px;align-items:center">
+          <span id="rpRate" style="color:#0f766e;font-weight:700"></span>
+          <span id="rpErr" style="color:#b91c1c;font-size:12px"></span>
+        </div>
+      </div>
       {% endif %}
 
       <table class="lines-grid" id="linesTable">
@@ -167,8 +184,9 @@
           <tr><th style="width:38px">SN</th><th>Particulars</th>
               <th class="num" style="width:80px">Qty</th><th style="width:52px">Unit</th>
               <th class="num" style="width:80px">Rate</th><th class="num" style="width:56px">Dis%</th>
+              <th class="num" style="width:56px">GST%</th>
               <th class="num" style="width:80px">Nt.Rate</th><th class="num" style="width:96px">Amount</th>
-              {% if not readonly %}<th style="width:34px"></th>{% endif %}</tr>
+              {% if not readonly %}<th style="width:52px"></th>{% endif %}</tr>
         </thead>
         <tbody id="linesBody"></tbody>
       </table>
@@ -225,7 +243,7 @@
       {{ formset.management_form }}
       {% for f in formset %}
         <div class="line-form" data-index="{{ forloop.counter0 }}">
-          {{ f.id }}{{ f.DELETE }}{{ f.product }}{{ f.description }}{{ f.units }}{{ f.unit_label }}{{ f.rate }}{{ f.discount_percent }}{{ f.hsn_code }}{{ f.gst_percent }}{{ f.components }}{{ f.sort_order }}
+          {{ f.id }}{{ f.DELETE }}{{ f.product }}{{ f.description }}{{ f.units }}{{ f.unit_label }}{{ f.rate }}{{ f.discount_percent }}{{ f.hsn_code }}{{ f.gst_percent }}{{ f.components }}{{ f.rate_calc }}{{ f.sort_order }}
         </div>
       {% endfor %}
       {{ charge_formset.management_form }}
@@ -285,11 +303,16 @@ const CHARGES = {{ charges_json|safe }};
 const CUSTOMERS = {{ customers_json|safe }};
 const COMPANY_STATE = "{{ company.state_code }}";
 const READONLY = {{ readonly|yesno:"true,false" }};
+const BILL_ID = "{{ bill.pk|default_if_none:'' }}";
+const PARTY_RATES_URL = "{% url 'bill-party-rates' 0 %}";
+let PARTY_RATES = {};   // product_id -> {rate, bill_no, date} for the selected customer
 
 const lines = [];
 const chgs = [];
 const draftComps = [];
 let taxManual = false;
+let rp = null; // rate-engine panel state: {category, values{}, show{}, rows[], rate}
+let editIdx = null; // index into lines[] currently loaded in the entry strip for editing
 
 function money(n){ return (Math.round((Number(n)||0)*100)/100).toFixed(2); }
 function netRate(rate, disc){ return (Number(rate)||0) * (1 - (Number(disc)||0)/100); }
@@ -308,6 +331,37 @@ function fillProductSelect(){
     o.dataset.unit = p.unit__code || "";
     sel.appendChild(o);
   });
+}
+
+function currentPartyId(){ return document.getElementById("id_party")?.value || ""; }
+
+/* Standard products always; customised products only for their own customer. */
+function productVisible(p){
+  return !p.party_id || String(p.party_id) === String(currentPartyId());
+}
+
+/* Product picking is locked until a customer is chosen. */
+function syncProductGate(){
+  const sel = document.getElementById("eProduct");
+  if(!sel) return;
+  sel.disabled = !currentPartyId();
+  if(window.Lookup) Lookup.sync(sel);
+}
+
+let PARTY_RATES_READY = Promise.resolve();
+
+function loadPartyRates(){
+  PARTY_RATES_READY = (async () => {
+    PARTY_RATES = {};
+    const pid = currentPartyId();
+    if(!pid) return;
+    try {
+      const url = PARTY_RATES_URL.replace(/0\/$/, pid + "/") + (BILL_ID ? `?exclude_bill=${BILL_ID}` : "");
+      const resp = await fetch(url);
+      if(resp.ok){ PARTY_RATES = (await resp.json()).rates || {}; }
+    } catch(e) { /* offline — defaults fall back to the product rate */ }
+  })();
+  return PARTY_RATES_READY;
 }
 function fillChargeSelect(){
   const sel = document.getElementById("cAcct");
@@ -352,23 +406,33 @@ function attachLookups(){
   });
 
   const prod = document.getElementById("eProduct");
+  const pmap = index(PRODUCTS);
   if(prod) Lookup.attach(prod, {
     title: "Product",
     placeholder: "— select product —",
     searchHint: "name / code / HSN",
+    hint: "Standard + this customer's customised products",
     columns: [
-      {key:"code", label:"Code", width:"155px"},
+      {key:"code", label:"Code", width:"145px"},
       {key:"name", label:"Product"},
-      {key:"unit", label:"Unit", width:"65px", cls:"muted"},
-      {key:"hsn", label:"HSN", width:"90px", cls:"muted"},
-      {key:"gst", label:"GST %", width:"70px", cls:"num muted"},
-      {key:"rate", label:"Rate", width:"85px", cls:"num"},
+      {key:"unit", label:"Unit", width:"60px", cls:"muted"},
+      {key:"hsn", label:"HSN", width:"85px", cls:"muted"},
+      {key:"gst", label:"GST %", width:"65px", cls:"num muted"},
+      {key:"rate", label:"Rate", width:"80px", cls:"num muted"},
+      {key:"last", label:"Last billed", width:"90px", cls:"num"},
     ],
-    rows: rowsFor(prod, index(PRODUCTS), (p, o) => ({
-      value: o.value, code: p.code || "", name: p.name || o.textContent.trim(),
-      unit: p.unit__code || "", hsn: p.hsn_code || "",
-      gst: num(p.gst_percent), rate: num(p.sale_rate),
-    })),
+    rows: () => Array.from(prod.options)
+      .filter(o => o.value && productVisible(pmap[o.value] || {}))
+      .map(o => {
+        const p = pmap[o.value] || {};
+        const last = PARTY_RATES[o.value];
+        return {
+          value: o.value, code: p.code || "", name: p.name || o.textContent.trim(),
+          unit: p.unit__code || "", hsn: p.hsn_code || "",
+          gst: num(p.gst_percent), rate: num(p.sale_rate),
+          last: last ? num(last.rate) : "",
+        };
+      }),
   });
 
   const chg = document.getElementById("cAcct");
@@ -433,6 +497,15 @@ function renderDraftComps(){
   });
 }
 
+function rateCalcSubRows(ln){
+  const rc = ln.rate_calc;
+  if(!rc || !rc.results) return "";
+  return rc.results
+    .filter(r => (rc.show || {})[r.code] !== undefined ? rc.show[r.code] : r.show_on_bill)
+    .map(r => `<div class="sub">${r.name}: <b>${r.value === null ? "err" : Number(r.value).toLocaleString("en-IN", {maximumFractionDigits: 2})}</b>${r.unit ? " " + r.unit : ""}</div>`)
+    .join("");
+}
+
 function renderLines(){
   const body = document.getElementById("linesBody");
   body.innerHTML = "";
@@ -443,27 +516,80 @@ function renderLines(){
     sn += 1;
     tqty += Number(ln.units)||0;
     const comps = (ln.components || []).map(c =>
-      `<div class="sub">${c.factor} * ${c.rate} = ${money(c.amount)}</div>`).join("");
+      `<div class="sub">${c.factor} * ${c.rate} = ${money(c.amount)}</div>`).join("") + rateCalcSubRows(ln);
     const tr = document.createElement("tr");
+    if(i === editIdx) tr.style.background = "#ecfeff";
     tr.innerHTML = `<td>${sn}</td>
       <td>${ln.description || ""}${comps}</td>
       <td class="num">${Number(ln.units).toFixed(3)}</td>
       <td>${ln.unit_label || ""}</td>
       <td class="num">${money(ln.rate)}</td>
       <td class="num">${money(ln.discount_percent)}</td>
+      <td class="num">${money(ln.gst_percent)}</td>
       <td class="num">${money(netRate(ln.rate, ln.discount_percent))}</td>
       <td class="num">${money(lineAmount(ln.units, ln.rate, ln.discount_percent))}</td>
-      ${READONLY ? "" : `<td><button type="button" class="row-del" data-i="${i}">✕</button></td>`}`;
+      ${READONLY ? "" : `<td style="white-space:nowrap">
+        <button type="button" class="row-edit" data-i="${i}" title="Edit this line">✎</button>
+        <button type="button" class="row-del" data-i="${i}" title="Remove">✕</button></td>`}`;
     body.appendChild(tr);
   });
   document.getElementById("tQty").textContent = tqty.toFixed(3);
+  body.querySelectorAll(".row-edit").forEach(btn => {
+    btn.addEventListener("click", () => editLine(Number(btn.dataset.i)));
+  });
   body.querySelectorAll(".row-del").forEach(btn => {
     btn.addEventListener("click", () => {
       const i = Number(btn.dataset.i);
+      if(i === editIdx){ editIdx = null; updateAddBtn(); }
+      else if(editIdx !== null && !lines[i].id && i < editIdx){ editIdx -= 1; }
       if(lines[i].id){ lines[i].DELETE = true; } else { lines.splice(i, 1); }
       renderLines(); recompute();
     });
   });
+}
+
+function updateAddBtn(){
+  const btn = document.getElementById("btnAddLine");
+  if(btn) btn.textContent = editIdx === null ? "Add ▾" : "Update ✓";
+}
+
+/* Load a line back into the entry strip; Add button becomes Update. */
+function editLine(i){
+  const ln = lines[i];
+  if(!ln || ln.DELETE) return;
+  editIdx = i;
+  const prodSel = document.getElementById("eProduct");
+  prodSel.value = ln.product || "";
+  if(window.Lookup) Lookup.sync(prodSel);
+  document.getElementById("eDesc").value = ln.description || "";
+  document.getElementById("eQty").value = ln.units || "";
+  document.getElementById("eUnit").value = ln.unit_label || "";
+  document.getElementById("eRate").value = ln.rate || "";
+  document.getElementById("eDisc").value = ln.discount_percent || "0";
+  document.getElementById("eHsn").value = ln.hsn_code || "";
+  document.getElementById("eGst").value = ln.gst_percent || "0";
+
+  draftComps.length = 0;
+  (ln.components || []).forEach(c => draftComps.push({factor: c.factor, rate: c.rate, amount: c.amount}));
+  renderDraftComps();
+
+  const rc = ln.rate_calc;
+  if(rc && rc.results && rc.results.length){
+    // Rebuild the panel from the line's snapshot — keeps this bill's overrides.
+    rp = {productId: ln.product, category: rc.category,
+          values: Object.assign({}, rc.inputs), show: Object.assign({}, rc.show),
+          rows: rc.results.slice(), rate: null, errors: {}, seq: 0};
+    const rateRow = rp.rows.find(r => r.is_rate);
+    rp.rate = rateRow ? rateRow.value : null;
+    renderRatePanel();
+  } else {
+    hideRatePanel();
+  }
+
+  syncEntryAmount();
+  updateAddBtn();
+  renderLines();
+  document.getElementById("eQty").focus();
 }
 
 function renderCharges(){
@@ -551,6 +677,128 @@ function recompute(){
   renderCharges();
 }
 
+/* ---- Rate engine panel ---- */
+const RATE_EVAL_URL = "{% url 'rate-eval' %}";
+const CSRF = "{{ csrf_token }}";
+
+function hideRatePanel(){
+  rp = null;
+  const panel = document.getElementById("ratePanel");
+  if(panel) panel.style.display = "none";
+  const box = document.getElementById("compBox");
+  if(box) box.style.display = "";
+}
+
+async function rpEval(productId, overrides){
+  const resp = await fetch(RATE_EVAL_URL, {
+    method: "POST",
+    headers: {"Content-Type": "application/json", "X-CSRFToken": CSRF},
+    body: JSON.stringify({product: productId, overrides: overrides || {}}),
+  });
+  const data = await resp.json();
+  if(!resp.ok) throw new Error(data.error || "Rate engine error");
+  return data;
+}
+
+function rpApply(data, rebuild){
+  rp.rows = (data.inputs || []).concat(data.results || []);
+  rp.rate = data.rate;
+  rp.errors = data.errors || {};
+  // Fill missing values only (first load); never clobber what the user is typing.
+  (data.inputs || []).forEach(r => { if(rp.values[r.code] === undefined) rp.values[r.code] = r.value; });
+  if(rebuild) renderRatePanel(); else updateRatePanel();
+  if(rp.rate !== null && rp.rate !== undefined){
+    document.getElementById("eRate").value = money(rp.rate);
+    syncEntryAmount();
+  }
+}
+
+function rpStatus(){
+  document.getElementById("rpRate").textContent =
+    rp.rate === null || rp.rate === undefined ? "No rate row — tick 'Rate' on a formula in the Rate Sheet." : `Rate = ${money(rp.rate)}`;
+  const errs = Object.entries(rp.errors || {});
+  document.getElementById("rpErr").textContent = errs.length ? errs.map(([k, v]) => `${k}: ${v}`).join(" · ") : "";
+}
+
+function rpFormat(v){
+  return v === null || v === undefined ? "err" : Number(v).toLocaleString("en-IN", {maximumFractionDigits: 4});
+}
+
+/* Update computed cells in place — no DOM rebuild, typing keeps focus. */
+function updateRatePanel(){
+  const body = document.getElementById("rpBody");
+  if(!body || !rp) return;
+  rp.rows.forEach(r => {
+    const span = body.querySelector(`[data-res="${r.code}"]`);
+    if(span) span.textContent = rpFormat(r.value);
+  });
+  rpStatus();
+}
+
+function renderRatePanel(){
+  const panel = document.getElementById("ratePanel");
+  const body = document.getElementById("rpBody");
+  if(!panel || !body || !rp) return;
+  panel.style.display = "";
+  const box = document.getElementById("compBox");
+  if(box) box.style.display = "none";
+  body.innerHTML = "";
+  rp.rows.forEach(r => {
+    const shown = rp.show[r.code] !== undefined ? rp.show[r.code] : r.show_on_bill;
+    const isInput = r.kind === "input";
+    const editable = isInput && r.editable;
+    const valCell = editable
+      ? `<input type="number" step="any" class="rp-val" data-code="${r.code}" value="${r.value === null ? "" : r.value}"
+           style="width:100%;text-align:right;padding:3px 5px;font-size:12.5px">`
+      : `<span style="font-weight:600" data-res="${r.code}">${rpFormat(r.value)}</span>`;
+    const tr = document.createElement("tr");
+    if(r.is_rate) tr.style.background = "#fef9c3";
+    tr.innerHTML = `
+      <td style="text-align:center"><input type="checkbox" class="rp-show" data-code="${r.code}"${shown ? " checked" : ""}></td>
+      <td>${r.name}${r.is_rate ? ' <b style="color:#0f766e">(rate)</b>' : ""}${isInput ? "" : ' <small style="color:#94a3b8">ƒ</small>'}</td>
+      <td style="text-align:right">${valCell}</td>
+      <td style="color:#64748b">${r.unit || ""}</td>`;
+    body.appendChild(tr);
+  });
+  rpStatus();
+
+  let t = null;
+  body.querySelectorAll(".rp-val").forEach(inp => {
+    inp.addEventListener("input", () => {
+      rp.values[inp.dataset.code] = inp.value;
+      clearTimeout(t);
+      t = setTimeout(async () => {
+        const seq = ++rp.seq;
+        try {
+          const data = await rpEval(rp.productId, rp.values);
+          if(rp && seq === rp.seq) rpApply(data);   // drop stale responses
+        } catch(e) {}
+      }, 350);
+    });
+  });
+  body.querySelectorAll(".rp-show").forEach(cb => {
+    cb.addEventListener("change", () => { rp.show[cb.dataset.code] = cb.checked; });
+  });
+}
+
+async function loadRatePanel(productId){
+  const p = PRODUCTS.find(x => String(x.id) === String(productId));
+  if(!p || !p.category_id){ hideRatePanel(); return; }
+  await PARTY_RATES_READY;
+  // Seed the panel with what this customer got last time (line/product inputs
+  // + print ticks); globals still come from today's Rate Card on the server.
+  const last = PARTY_RATES[String(p.id)] || {};
+  const seedValues = Object.assign({}, last.inputs || {});
+  const seedShow = Object.assign({}, last.show || {});
+  rp = {productId: p.id, category: p.category_id, values: seedValues, show: seedShow,
+        rows: [], rate: null, errors: {}, seq: 0};
+  try {
+    rpApply(await rpEval(p.id, seedValues), true);
+  } catch(e) {
+    hideRatePanel();
+  }
+}
+
 function loadFromHidden(){
   document.querySelectorAll(".line-form").forEach(div => {
     const product = div.querySelector("[name$='-product']")?.value;
@@ -560,6 +808,11 @@ function loadFromHidden(){
     let comps = [];
     try { comps = JSON.parse(div.querySelector("[name$='-components']")?.value || "[]") || []; }
     catch(err) { comps = []; }
+    let rateCalc = null;
+    try {
+      const raw = div.querySelector("[name$='-rate_calc']")?.value || "";
+      rateCalc = raw ? JSON.parse(raw) : null;
+    } catch(err) { rateCalc = null; }
     lines.push({
       id: id || "",
       product: product || "",
@@ -571,6 +824,7 @@ function loadFromHidden(){
       hsn_code: div.querySelector("[name$='-hsn_code']")?.value || "",
       gst_percent: div.querySelector("[name$='-gst_percent']")?.value || "0",
       components: comps,
+      rate_calc: rateCalc,
       DELETE: false,
     });
   });
@@ -609,6 +863,7 @@ function writeHidden(){
     html += `<input type="hidden" name="lines-${i}-hsn_code" value="${esc(ln.hsn_code)}">`;
     html += `<input type="hidden" name="lines-${i}-gst_percent" value="${esc(ln.gst_percent||0)}">`;
     html += `<input type="hidden" name="lines-${i}-components" value="${esc(JSON.stringify(ln.components||[]))}">`;
+    html += `<input type="hidden" name="lines-${i}-rate_calc" value="${esc(ln.rate_calc ? JSON.stringify(ln.rate_calc) : "")}">`;
     html += `<input type="hidden" name="lines-${i}-sort_order" value="${i}">`;
     if(ln.DELETE) html += `<input type="hidden" name="lines-${i}-DELETE" value="on">`;
   });
@@ -632,6 +887,8 @@ document.addEventListener("DOMContentLoaded", () => {
   fillProductSelect();
   fillChargeSelect();
   attachLookups();
+  syncProductGate();      // products locked until a customer is picked
+  loadPartyRates();       // pre-load last-billed rates when editing an old bill
   loadFromHidden();
   renderLines();
   renderCharges();
@@ -648,15 +905,26 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 
-  document.getElementById("eProduct")?.addEventListener("change", e => {
+  document.getElementById("eProduct")?.addEventListener("change", async e => {
     const opt = e.target.selectedOptions[0];
-    if(!opt || !opt.value) return;
+    const hintEl = document.getElementById("lastRateHint");
+    if(!opt || !opt.value){ hideRatePanel(); if(hintEl) hintEl.textContent = ""; return; }
     document.getElementById("eHsn").value = opt.dataset.hsn || "";
     document.getElementById("eGst").value = opt.dataset.gst || "0";
     document.getElementById("eUnit").value = opt.dataset.unit || "";
     if(!document.getElementById("eDesc").value) document.getElementById("eDesc").value = opt.textContent.replace(/\s*\([^)]*\)\s*$/, "");
-    if(!draftComps.length && opt.dataset.rate) document.getElementById("eRate").value = opt.dataset.rate;
+    await PARTY_RATES_READY;
+    // Default rate: what this customer paid last time > product master rate.
+    const last = PARTY_RATES[opt.value];
+    if(!draftComps.length){
+      if(last) document.getElementById("eRate").value = money(last.rate);
+      else if(opt.dataset.rate) document.getElementById("eRate").value = opt.dataset.rate;
+    }
+    if(hintEl) hintEl.textContent = last
+      ? `Last billed to this customer: ₹${money(last.rate)} on ${last.bill_no} (${last.date})`
+      : "";
     syncEntryAmount();
+    loadRatePanel(opt.value);
   });
 
   document.getElementById("btnAddComp")?.addEventListener("click", () => {
@@ -676,8 +944,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const units = document.getElementById("eQty").value;
     const description = document.getElementById("eDesc").value;
     if(!units || (!product && !description)){ alert("Pick a product (or type particulars) and enter qty."); return; }
-    lines.push({
-      id: "",
+    const usingEngine = rp && String(rp.productId) === String(product);
+    const ln = {
+      id: editIdx !== null ? (lines[editIdx].id || "") : "",
       product,
       description: description || document.getElementById("eProduct").selectedOptions[0]?.textContent || "",
       units,
@@ -686,11 +955,20 @@ document.addEventListener("DOMContentLoaded", () => {
       discount_percent: document.getElementById("eDisc").value || "0",
       hsn_code: document.getElementById("eHsn").value || "",
       gst_percent: document.getElementById("eGst").value || "0",
-      components: draftComps.slice(),
+      components: usingEngine ? [] : draftComps.slice(),
+      rate_calc: usingEngine ? {
+        category: rp.category,
+        inputs: Object.assign({}, rp.values),
+        show: Object.assign({}, rp.show),
+        results: rp.rows.slice(),
+      } : null,
       DELETE: false,
-    });
+    };
+    if(editIdx !== null){ lines[editIdx] = ln; editIdx = null; updateAddBtn(); }
+    else { lines.push(ln); }
     draftComps.length = 0;
     renderDraftComps();
+    hideRatePanel();
     ["eQty","eRate","eAmt","eDesc"].forEach(id => document.getElementById(id).value = "");
     document.getElementById("eDisc").value = "0";
     renderLines(); recompute();
@@ -736,6 +1014,18 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("id_party")?.addEventListener("change", e => {
     const p = CUSTOMERS.find(x => String(x.id) === String(e.target.value));
     const hint = document.getElementById("partyHint");
+    syncProductGate();
+    loadPartyRates();
+    // A customised product of the previous customer must not linger in the strip.
+    const selP = document.getElementById("eProduct");
+    const curProd = PRODUCTS.find(x => String(x.id) === String(selP?.value));
+    if(curProd && !productVisible(curProd)){
+      selP.value = "";
+      if(window.Lookup) Lookup.sync(selP);
+      hideRatePanel();
+      const lr = document.getElementById("lastRateHint");
+      if(lr) lr.textContent = "";
+    }
     if(!p){ hint.textContent = ""; return; }
     hint.textContent = [p.code, p.city, p.gstin].filter(Boolean).join(" · ");
     const tr = document.getElementById("id_transporter");

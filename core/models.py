@@ -189,6 +189,11 @@ class Product(models.Model):
         related_name="custom_products",
         help_text="Required for customised products — link to customer or supplier.",
     )
+    category = models.ForeignKey(
+        "ProductCategory", null=True, blank=True, on_delete=models.PROTECT,
+        related_name="products",
+        help_text="Rate-engine family (Copper Cable, PVC Compound…). Optional.",
+    )
     unit_weight_kg = models.DecimalField(
         max_digits=10, decimal_places=3, null=True, blank=True,
         help_text="Optional nominal weight of one unit (kg).",
@@ -1761,6 +1766,13 @@ class Bill(models.Model):
 
     class Meta:
         ordering = ["-bill_date", "-id"]
+        indexes = [
+            # Party ledger / "latest bills for this customer" — avoids sorting
+            # the whole bills table once it grows into lakhs of rows.
+            models.Index(fields=["party", "-bill_date", "-id"], name="bill_party_date_recent"),
+            # Default list ordering (register pages) on a large table.
+            models.Index(fields=["-bill_date", "-id"], name="bill_date_recent"),
+        ]
 
     def __str__(self):
         return f"Bill {self.bill_no} → {self.party.name}"
@@ -2009,6 +2021,7 @@ class BillLine(models.Model):
 
     bill = models.ForeignKey(Bill, on_delete=models.CASCADE, related_name="lines")
     product = models.ForeignKey(Product, null=True, blank=True, on_delete=models.SET_NULL)
+    # NB: composite index (product, -id) lives in Meta — last-rate and history lookups.
     description = models.CharField(max_length=200)
     units = models.DecimalField(max_digits=12, decimal_places=3, verbose_name="Qty")
     unit_label = models.CharField(max_length=16, blank=True)
@@ -2019,6 +2032,11 @@ class BillLine(models.Model):
     hsn_code = models.CharField(max_length=10, blank=True)
     gst_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0"))
     components = models.JSONField(default=list, blank=True)
+    # Rate-engine snapshot: {"category": id, "inputs": {code: value},
+    # "show": {code: bool}, "results": [{code, name, value, unit, is_rate}, …]}.
+    # Inputs/show are posted by the voucher UI; results + rate are recomputed
+    # server-side on save so the stored breakdown always matches the rate.
+    rate_calc = models.JSONField(null=True, blank=True)
     sort_order = models.PositiveSmallIntegerField(default=0)
 
     # Written by Bill.recompute_totals(). Stored rather than derived because the
@@ -2031,6 +2049,11 @@ class BillLine(models.Model):
 
     class Meta:
         ordering = ["sort_order", "id"]
+        indexes = [
+            # "What did we bill this product at, most recently?" — powers the
+            # last-rate default on the voucher and any product sales history.
+            models.Index(fields=["product", "-id"], name="billline_product_recent"),
+        ]
 
     @property
     def net_rate(self) -> Decimal:
@@ -2067,15 +2090,42 @@ class BillLine(models.Model):
             })
         return rows
 
+    @property
+    def rate_calc_rows(self) -> list:
+        """Printable breakdown rows from the rate-engine snapshot (shown ones only)."""
+        calc = self.rate_calc or {}
+        show = calc.get("show") or {}
+        rows = []
+        for res in calc.get("results") or []:
+            code = res.get("code")
+            if not show.get(code, res.get("show_on_bill", False)):
+                continue
+            try:
+                value = Decimal(str(res.get("value")))
+            except Exception:
+                continue
+            rows.append({
+                "code": code,
+                "label": res.get("name") or code,
+                "value": value.quantize(Decimal("0.01")),
+                "unit": res.get("unit") or "",
+            })
+        return rows
+
     def save(self, *args, **kwargs):
         if self.product_id:
             if not self.hsn_code:
                 self.hsn_code = self.product.hsn_code or ""
             if not self.unit_label and self.product.unit_id:
                 self.unit_label = self.product.unit.code
-        rows = self.component_rows
-        if rows:
-            self.rate = sum((r["amount"] for r in rows), Decimal("0")).quantize(Decimal("0.01"))
+        if (self.rate_calc or {}).get("inputs") is not None:
+            from .rate_engine import snapshot_bill_line  # lazy: avoids import cycle
+
+            snapshot_bill_line(self)
+        else:
+            rows = self.component_rows
+            if rows:
+                self.rate = sum((r["amount"] for r in rows), Decimal("0")).quantize(Decimal("0.01"))
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -2298,6 +2348,141 @@ class BillFormatAsset(models.Model):
 
     def __str__(self):
         return self.name or self.file.name
+
+
+class ProductCategory(models.Model):
+    """Rate-engine product family (Copper Cable, PVC Compound, Charak Job…).
+
+    Owns named rate variables + formulas. The engine in ``core/rate_engine.py``
+    evaluates the formulas as a dependency chain; the formula flagged
+    ``is_rate`` feeds the bill-line rate.
+    """
+
+    name = models.CharField(max_length=80, unique=True)
+    code = models.SlugField(
+        max_length=40, unique=True,
+        help_text="Stable identifier, e.g. copper-cable. Auto-slugged from name.",
+    )
+    description = models.CharField(max_length=200, blank=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name_plural = "product categories"
+
+    def __str__(self):
+        return self.name
+
+    def delete_blockers(self) -> list[str]:
+        count = self.products.count()
+        if count:
+            return [f"{count} product(s) still use this category."]
+        return []
+
+
+class RateCardEntry(models.Model):
+    """Global market rate shared across categories — copper rate, PVC rate…
+
+    Variables with scope ``global`` read their value from here by ``code``,
+    so one update moves every product that references it.
+    """
+
+    code = models.SlugField(max_length=40, unique=True)
+    name = models.CharField(max_length=80)
+    value = models.DecimalField(max_digits=14, decimal_places=4, default=Decimal("0"))
+    unit = models.CharField(max_length=16, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+    )
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name_plural = "rate card entries"
+
+    def __str__(self):
+        return f"{self.name} = {self.value}"
+
+
+class RateVariable(models.Model):
+    """Named input of a category's rate sheet. Scope decides where the value lives."""
+
+    class Scope(models.TextChoices):
+        CONSTANT = "constant", "Constant (category)"
+        GLOBAL = "global", "Rate card (global)"
+        PRODUCT = "product", "Per product"
+        LINE = "line", "Per bill line"
+
+    category = models.ForeignKey(
+        ProductCategory, on_delete=models.CASCADE, related_name="variables",
+    )
+    code = models.SlugField(
+        max_length=40,
+        help_text="Identifier used in formulas: lowercase, digits, underscores. e.g. rod_rate",
+    )
+    name = models.CharField(max_length=80)
+    scope = models.CharField(max_length=10, choices=Scope.choices, default=Scope.PRODUCT)
+    unit = models.CharField(max_length=16, blank=True)
+    default_value = models.DecimalField(max_digits=14, decimal_places=4, default=Decimal("0"))
+    show_on_bill = models.BooleanField(
+        default=False, help_text="Default print-on-bill tick for this row's value.",
+    )
+    sort_order = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["sort_order", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["category", "code"], name="uniq_variable_code_per_category"),
+        ]
+
+    def __str__(self):
+        return f"{self.category.code}.{self.code}"
+
+
+class RateFormula(models.Model):
+    """Computed row of a category's rate sheet, e.g. ``net_weight = gross - reels*0.15``."""
+
+    category = models.ForeignKey(
+        ProductCategory, on_delete=models.CASCADE, related_name="formulas",
+    )
+    code = models.SlugField(max_length=40)
+    name = models.CharField(max_length=80)
+    expression = models.TextField(
+        help_text="Arithmetic over variable/formula codes. ^ = power, x% = x/100. "
+                  "Functions: IF, ROUND, MIN, MAX, ABS, FLOOR, CEIL, SQRT.",
+    )
+    unit = models.CharField(max_length=16, blank=True)
+    is_rate = models.BooleanField(
+        default=False, help_text="This row becomes the bill-line rate (one per category).",
+    )
+    show_on_bill = models.BooleanField(default=False)
+    sort_order = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["sort_order", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["category", "code"], name="uniq_formula_code_per_category"),
+        ]
+
+    def __str__(self):
+        return f"{self.category.code}.{self.code} = {self.expression}"
+
+
+class ProductRateValue(models.Model):
+    """Per-product value of a product-scope rate variable (strand, gauge, drawing…)."""
+
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="rate_values")
+    variable = models.ForeignKey(RateVariable, on_delete=models.CASCADE, related_name="product_values")
+    value = models.DecimalField(max_digits=14, decimal_places=4, default=Decimal("0"))
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["product", "variable"], name="uniq_rate_value_per_product_variable"),
+        ]
+
+    def __str__(self):
+        return f"{self.product.code}.{self.variable.code} = {self.value}"
 
 
 class BackupRun(models.Model):

@@ -1,0 +1,45 @@
+{% extends "core/base.html" %}
+{% block title %}Product Categories — Stockflow{% endblock %}
+{% block topbar_title %}Masters → Product Categories{% endblock %}
+{% block content %}
+<h1>Product Categories</h1>
+
+<div class="actions">
+  <form method="post" action="{% url 'product-category-new' %}" style="display:flex;gap:8px">
+    {% csrf_token %}
+    <input name="name" placeholder="New category name, e.g. Copper Cable" style="width:280px" required>
+    <button class="btn" type="submit">Create + open Rate Sheet</button>
+  </form>
+  <input class="filterbox" placeholder="Filter… ( / )" data-filter="#cats">
+</div>
+
+<table class="grid" id="cats">
+  <thead>
+    <tr>
+      <th>Name</th><th>Code</th><th class="num">Products</th>
+      <th class="num">Variables</th><th class="num">Formulas</th><th>Status</th><th></th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for c in categories %}
+    <tr>
+      <td><a href="{% url 'rate-sheet-design' c.pk %}">{{ c.name }}</a></td>
+      <td>{{ c.code }}</td>
+      <td class="num">{{ c.n_products }}</td>
+      <td class="num">{{ c.n_variables }}</td>
+      <td class="num">{{ c.n_formulas }}</td>
+      <td>{% if c.is_active %}<span class="pill success">active</span>{% else %}<span class="pill cancelled">inactive</span>{% endif %}</td>
+      <td style="white-space:nowrap">
+        <a class="btn small secondary" href="{% url 'rate-sheet-design' c.pk %}">Rate Sheet</a>
+        <form method="post" action="{% url 'product-category-delete' c.pk %}" style="display:inline"
+              onsubmit="return confirm('Delete category {{ c.name }}?')">
+          {% csrf_token %}<button class="btn small danger" type="submit">Delete</button>
+        </form>
+      </td>
+    </tr>
+    {% empty %}
+    <tr><td colspan="7" style="color:var(--muted)">No categories yet. Create one above — then define its variables and formulas in the Rate Sheet.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}
