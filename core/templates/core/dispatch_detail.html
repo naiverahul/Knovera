@@ -1,0 +1,72 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Slip {{ dispatch.slip_no }}{% endblock %}
+{% block content %}
+<div class="actions">
+  <a class="btn secondary" href="{% url 'report-dispatch' %}">← Report</a>
+  {% if dispatch.status != 'cancelled' %}
+  <a class="btn" href="{% url 'dispatch-edit' dispatch.pk %}">Edit</a>
+  <a class="btn secondary" href="{% url 'dispatch-print' dispatch.pk %}">Print</a>
+  {% if not dispatch.is_billed %}
+  <a class="btn secondary" href="{% url 'dispatch-make-bill' dispatch.pk %}">Create bill</a>
+  {% endif %}
+  <a class="btn secondary" href="{% url 'dispatch-cancel' dispatch.pk %}" style="color:#b91c1c">Cancel slip</a>
+  {% endif %}
+</div>
+
+<div class="panel" style="margin-top:12px">
+  <h1 style="margin-top:0">{{ dispatch.slip_no }}
+    <span class="pill {{ dispatch.status }}">{{ dispatch.publish_label }}</span>
+    {% if dispatch.is_billed %}<span class="pill gated">Billed</span>{% else %}<span class="pill draft">Unbilled</span>{% endif %}
+  </h1>
+
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:12px 0 18px">
+    <div>
+      <p style="margin:4px 0"><b>Party:</b> {{ dispatch.party.name }}</p>
+      <p style="margin:4px 0;color:var(--muted);font-size:13px">{{ dispatch.party.address }}</p>
+      {% if dispatch.party.gstin %}<p style="margin:4px 0"><b>GSTIN:</b> {{ dispatch.party.gstin }}</p>{% endif %}
+    </div>
+    <div>
+      <p style="margin:4px 0"><b>Date:</b> {{ dispatch.created_at|date:"d/m/Y H:i" }}</p>
+      <p style="margin:4px 0"><b>Transport:</b> {{ dispatch.transport_name|default:"—" }}</p>
+      <p style="margin:4px 0"><b>Vehicle:</b> {{ dispatch.vehicle_number|default:"—" }}</p>
+      {% if dispatch.created_by %}<p style="margin:4px 0"><b>Created by:</b> {{ dispatch.created_by.username }}</p>{% endif %}
+    </div>
+  </div>
+
+  <h2>Lines</h2>
+  <table class="grid">
+    <thead><tr><th>#</th><th>Product</th><th>Code</th><th>Unit</th><th class="num">Qty</th><th class="num">Weight kg</th></tr></thead>
+    <tbody>
+    {% for l in dispatch.lines.all %}
+    <tr>
+      <td>{{ forloop.counter }}</td>
+      <td>{{ l.product.name }}</td>
+      <td>{{ l.product.code }}</td>
+      <td>{% if l.product.unit %}{{ l.product.unit.code }}{% else %}NOS{% endif %}</td>
+      <td class="num">{{ l.units|floatformat:2 }}</td>
+      <td class="num">{% if l.weight_kg %}{{ l.weight_kg|floatformat:3 }}{% endif %}</td>
+    </tr>
+    {% empty %}
+    <tr><td colspan="6">No lines.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  <h2 style="margin-top:18px">Gate / billing</h2>
+  <p style="margin:4px 0"><b>Gate confirmed:</b>
+    {% if dispatch.gated_at %}Yes — {{ dispatch.gated_at|date:"d/m/Y H:i" }}
+      {% if dispatch.gated_by %}({{ dispatch.gated_by.username }}){% endif %}
+    {% else %}No{% endif %}
+  </p>
+  <p style="margin:4px 0"><b>Confirm by:</b>
+    {% if dispatch.gate_confirm_method %}{{ dispatch.get_gate_confirm_method_display }}{% else %}—{% endif %}
+  </p>
+  <p style="margin:4px 0"><b>Billing:</b>
+    {% if dispatch.is_billed and dispatch.bill %}
+      <a href="{% url 'bill-edit' dispatch.bill.pk %}">{{ dispatch.bill.bill_no }}</a>
+      (₹{{ dispatch.bill.grand_total|floatformat:2 }})
+    {% else %}Unbilled{% endif %}
+  </p>
+  {% if dispatch.notes %}<p style="margin:8px 0 0"><b>Notes:</b> {{ dispatch.notes }}</p>{% endif %}
+</div>
+{% endblock %}

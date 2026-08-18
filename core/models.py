@@ -290,6 +290,22 @@ class Product(models.Model):
         agg = self.ledger_rows.aggregate(w=models.Sum("delta_kg"))
         return agg["w"] or Decimal("0")
 
+    @property
+    def on_hand(self) -> Decimal:
+        """Balance in the product's stock unit: kg for weight units, else units."""
+        if self.unit_id and self.unit.is_weight:
+            return self.stock_kg
+        return self.stock_units
+
+    def reserved_qty(self) -> Decimal:
+        """Qty held by reserved bookings (not yet gated). Overlay — not ledger."""
+        agg = self.booking_lines.filter(booking__status="reserved").aggregate(q=models.Sum("qty"))
+        return agg["q"] or Decimal("0")
+
+    def available_qty(self) -> Decimal:
+        """On-hand minus active booking holds. Booking refuses qty above this."""
+        return self.on_hand - self.reserved_qty()
+
     def delete_blockers(self) -> list[str]:
         """Cannot delete if stock ledger is not clear, or used as raw material elsewhere."""
         blockers = []
@@ -393,6 +409,12 @@ class CompanyProfile(models.Model):
         default=1,
         verbose_name="First serial of a new FY",
         help_text="Set to continue an existing INTAC series, e.g. 8636.",
+    )
+    low_stock_threshold = models.DecimalField(
+        max_digits=12, decimal_places=3, default=Decimal("0"),
+        verbose_name="Low-stock alert below",
+        help_text="Notify when on-hand (kg if the product unit is weight, else units) "
+                  "falls below this. 0 = alerts off.",
     )
 
     class Meta:
@@ -543,9 +565,11 @@ class Party(models.Model):
         if bal != 0:
             side = "Dr" if bal > 0 else "Cr"
             blockers.append(f"Ledger balance is ₹{abs(bal):.2f} {side} (must be 0).")
-        pending = self.dispatches.filter(status__in=["draft", "gated"]).count()
+        pending = self.dispatches.filter(
+            status=Dispatch.Status.DRAFT, gated_at__isnull=True,
+        ).count()
         if pending:
-            blockers.append(f"{pending} pending dispatch slip(s) (draft/gated).")
+            blockers.append(f"{pending} draft dispatch slip(s) not yet gated.")
         if self.bills.exists() or self.purchases.exists() or self.vouchers.exists():
             # Allow delete only if balance already 0; still warn if history exists?
             # Voice: "ledger is not 0 and 0 on both credit and debit" — balance check is enough.
@@ -815,24 +839,37 @@ class WeighLine(models.Model):
 
 
 class Dispatch(models.Model):
-    """Typed dispatch. Stock falls only when the slip QR is scanned at the gate."""
+    """Dispatch slip. Stock falls when marked dispatched (gate QR or auto from bill).
+
+    Two independent flags (UI columns):
+      * publish status — Draft / Published (billed slips are always Published)
+      * billing — Unbilled / Billed (derived from linked Bill)
+    """
 
     class Status(models.TextChoices):
         DRAFT = "draft", "Draft"
-        GATED = "gated", "Gated (stock reduced)"
-        BILLED = "billed", "Billed"
+        PUBLISHED = "published", "Published"
         CANCELLED = "cancelled", "Cancelled"
+
+    class GateConfirm(models.TextChoices):
+        QR = "qr", "QR code"
+        SLIP_NO = "slip_no", "Typed slip number"
+        BILL = "bill", "Auto from bill"
 
     slip_no = models.CharField(max_length=20, unique=True, blank=True)
     party = models.ForeignKey(Party, on_delete=models.PROTECT, related_name="dispatches")
-    transport_name = models.CharField(max_length=120)
-    vehicle_number = models.CharField(max_length=12, validators=[vehicle_number_validator])
+    transport_name = models.CharField(max_length=120, blank=True, default="")
+    vehicle_number = models.CharField(max_length=12, blank=True, default="")
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
     qr_token = models.CharField(max_length=36, unique=True, blank=True)
     gated_at = models.DateTimeField(null=True, blank=True)
     gated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
         related_name="gated_dispatches",
+    )
+    gate_confirm_method = models.CharField(
+        max_length=10, choices=GateConfirm.choices, blank=True, default="",
+        help_text="How the gate confirmed this slip (set on first successful gate).",
     )
     notes = models.TextField(blank=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
@@ -844,6 +881,28 @@ class Dispatch(models.Model):
 
     def __str__(self):
         return f"Slip {self.slip_no or self.pk} → {self.party.name} [{self.status}]"
+
+    @property
+    def is_billed(self) -> bool:
+        if not self.pk:
+            return False
+        try:
+            return self.bill is not None
+        except Dispatch.bill.RelatedObjectDoesNotExist:
+            return False
+
+    @property
+    def billing_label(self) -> str:
+        return "Billed" if self.is_billed else "Unbilled"
+
+    @property
+    def publish_label(self) -> str:
+        return self.get_status_display()
+
+    @property
+    def is_editable(self) -> bool:
+        """Any non-cancelled slip can be opened for edit from the report/list."""
+        return self.status != self.Status.CANCELLED
 
     def save(self, *args, **kwargs):
         self.vehicle_number = normalize_vehicle_number(self.vehicle_number)
@@ -862,15 +921,26 @@ class Dispatch(models.Model):
             )
             seq = int(last[len(prefix):]) + 1 if last else 1
             self.slip_no = f"{prefix}{seq:04d}"
-        self.full_clean(exclude=["qr_token", "slip_no"])
+        # Vehicle optional (bill-created slips may have none); validate only when set.
+        exclude = ["qr_token", "slip_no"]
+        if not self.vehicle_number:
+            exclude.append("vehicle_number")
+        else:
+            vehicle_number_validator(self.vehicle_number)
+        self.full_clean(exclude=exclude)
         super().save(*args, **kwargs)
 
-    @transaction.atomic
-    def gate_scan(self, user=None):
-        """Called when the slip QR is scanned at the gate. Idempotent.
+    def clean(self):
+        super().clean()
+        if self.vehicle_number:
+            vehicle_number_validator(self.vehicle_number)
 
-        Works whether the bill was made before or after the truck leaves:
-        gating is tracked by gated_at, not only by status.
+    @transaction.atomic
+    def gate_scan(self, user=None, confirm_method=""):
+        """Mark material dispatched. Idempotent. Publishes the slip.
+
+        Reduces finished stock by each line's qty (product unit). Negative stock
+        is allowed — over-dispatch is reported under Reports → Negative Stock.
         """
         if self.gated_at is not None:
             return False
@@ -888,9 +958,51 @@ class Dispatch(models.Model):
             )
         self.gated_at = timezone.now()
         self.gated_by = user
-        if self.status == self.Status.DRAFT:
-            self.status = self.Status.GATED
+        if confirm_method and confirm_method in self.GateConfirm.values:
+            self.gate_confirm_method = confirm_method
+        if self.status != self.Status.CANCELLED:
+            self.status = self.Status.PUBLISHED
         self.save()
+        Booking.fulfill_for_dispatch(self)
+        return True
+
+    def mark_billed(self):
+        """Billed slips are always published."""
+        if self.status == self.Status.CANCELLED:
+            raise ValidationError("Cancelled slip cannot be billed.")
+        self.status = self.Status.PUBLISHED
+        self.save(update_fields=["status"])
+
+    @transaction.atomic
+    def cancel(self, user=None, reverse_stock=True):
+        """Cancel an unbilled slip. Linked bill must be deleted first.
+
+        If the slip was gated, reverse stock ledger deltas for this dispatch.
+        """
+        if self.status == self.Status.CANCELLED:
+            return False
+        if self.is_billed:
+            raise ValidationError(
+                "Cannot cancel a billed slip — delete the linked sales bill first."
+            )
+        if reverse_stock and self.gated_at is not None:
+            # Reverse every DISPATCH ledger row for this slip (restore stock).
+            for row in StockLedger.objects.filter(
+                dispatch=self, reason=StockLedger.Reason.DISPATCH,
+            ):
+                StockLedger.objects.create(
+                    product=row.product,
+                    delta_units=-row.delta_units,
+                    delta_kg=-row.delta_kg,
+                    reason=StockLedger.Reason.ADJUSTMENT,
+                    entry_mode=EntryMode.MANUAL,
+                    dispatch=self,
+                    created_by=user,
+                    note=f"Cancel slip {self.slip_no}",
+                )
+        self.status = self.Status.CANCELLED
+        self.save(update_fields=["status"])
+        Booking.unlink_cancelled_dispatch(self)
         return True
 
 
@@ -899,10 +1011,218 @@ class DispatchLine(models.Model):
     product = models.ForeignKey(Product, on_delete=models.PROTECT)
     units = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))])
     weight_kg = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
+    # Optional; not entered on the dispatch form — used only if converting slip → bill.
     rate = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
 
     def __str__(self):
         return f"{self.product.code} × {self.units}"
+
+
+class InsufficientStock(ValidationError):
+    """Booking reserve failed — payload lists per-SKU shortfall."""
+
+    def __init__(self, shortfalls: list):
+        self.shortfalls = shortfalls
+        codes = ", ".join(s["code"] for s in shortfalls)
+        super().__init__(f"Insufficient stock to reserve: {codes}.")
+
+
+class Booking(models.Model):
+    """Customer order hold. Separate from Dispatch/Bill.
+
+    Reserved qty is an overlay on available stock (not a StockLedger row).
+    Creating a slip from a booking copies lines; the hold releases when that
+    slip is gated (physical stock-out happens then, once).
+    """
+
+    class Status(models.TextChoices):
+        RESERVED = "reserved", "Reserved"
+        FULFILLED = "fulfilled", "Fulfilled"
+        CANCELLED = "cancelled", "Cancelled"
+
+    booking_no = models.CharField(max_length=20, unique=True, blank=True)
+    party = models.ForeignKey(Party, on_delete=models.PROTECT, related_name="bookings")
+    booking_date = models.DateField(default=timezone.localdate)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.RESERVED)
+    notes = models.CharField(max_length=200, blank=True)
+    dispatch = models.OneToOneField(
+        "Dispatch", null=True, blank=True, on_delete=models.SET_NULL, related_name="booking",
+    )
+    reserved_at = models.DateTimeField(null=True, blank=True)
+    fulfilled_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Booking {self.booking_no} → {self.party.name} [{self.status}]"
+
+    def save(self, *args, **kwargs):
+        if not self.booking_no:
+            today = timezone.localdate()
+            prefix = f"BK{today:%y%m}"
+            last = (
+                Booking.objects.filter(booking_no__startswith=prefix)
+                .order_by("-booking_no").values_list("booking_no", flat=True).first()
+            )
+            seq = int(last[len(prefix):]) + 1 if last else 1
+            self.booking_no = f"{prefix}{seq:04d}"
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def reserved_qty_map(cls, product_ids) -> dict:
+        rows = (
+            BookingLine.objects.filter(
+                product_id__in=product_ids, booking__status=cls.Status.RESERVED,
+            )
+            .values("product_id")
+            .annotate(q=models.Sum("qty"))
+        )
+        return {r["product_id"]: r["q"] or Decimal("0") for r in rows}
+
+    @classmethod
+    @transaction.atomic
+    def create_reserved(cls, *, party, lines, user=None, notes="", booking_date=None):
+        """Create header + lines and hold stock. ``lines`` = [{product_id, qty, rate}, …]."""
+        if not lines:
+            raise ValidationError("Add at least one product line.")
+        parsed = []
+        needed = {}
+        for raw in lines:
+            try:
+                pid = int(raw.get("product_id") or raw.get("product") or 0)
+                qty = Decimal(str(raw.get("qty") or raw.get("units") or "0"))
+                rate = Decimal(str(raw.get("rate") or "0"))
+            except Exception as exc:
+                raise ValidationError("Each line needs product, qty and rate.") from exc
+            if pid <= 0 or qty <= 0:
+                raise ValidationError("Each line needs a product and qty > 0.")
+            needed[pid] = needed.get(pid, Decimal("0")) + qty
+            parsed.append({"product_id": pid, "qty": qty, "rate": rate})
+
+        pids = list(needed)
+        # Lock products only (no select_related — Postgres rejects FOR UPDATE
+        # on the nullable side of an outer join). Order pk to avoid deadlocks.
+        locked = {
+            p.pk: p
+            for p in Product.objects.select_for_update().filter(pk__in=pids).order_by("pk")
+        }
+        from .costing import booking_quote
+
+        already = cls.reserved_qty_map(pids)
+        shortfalls = []
+        quotes = {}
+        for pid, qty in needed.items():
+            product = locked.get(pid)
+            if product is None or not product.is_active:
+                raise ValidationError(f"Unknown or inactive product id {pid}.")
+            q = booking_quote(product, reserved_override=already.get(pid, Decimal("0")))
+            quotes[pid] = q
+            avail = q["available"]
+            if qty > avail:
+                q3 = Decimal("0.001")
+                shortfalls.append({
+                    "product_id": pid,
+                    "code": product.code,
+                    "needed": str(qty.quantize(q3)),
+                    "available": str(avail.quantize(q3)),
+                    "shortfall": str((qty - avail).quantize(q3)),
+                })
+        if shortfalls:
+            raise InsufficientStock(shortfalls)
+
+        booking = cls(
+            party=party,
+            notes=notes or "",
+            booking_date=booking_date or timezone.localdate(),
+            status=cls.Status.RESERVED,
+            reserved_at=timezone.now(),
+            created_by=user,
+        )
+        booking.save()
+        for item in parsed:
+            product = locked[item["product_id"]]
+            q = quotes[item["product_id"]]
+            BookingLine.objects.create(
+                booking=booking,
+                product=product,
+                qty=item["qty"],
+                booked_rate=item["rate"].quantize(Decimal("0.01")),
+                default_rate=q["default_rate"],
+                unit_cost=q["unit_cost"],
+                on_hand=q["on_hand"],
+                available=q["available"],
+            )
+        return booking
+
+    @classmethod
+    def fulfill_for_dispatch(cls, dispatch):
+        cls.objects.filter(dispatch=dispatch, status=cls.Status.RESERVED).update(
+            status=cls.Status.FULFILLED, fulfilled_at=timezone.now(),
+        )
+
+    @classmethod
+    def unlink_cancelled_dispatch(cls, dispatch):
+        """Slip cancelled before/after gate: reserved bookings keep the hold, lose the slip."""
+        cls.objects.filter(dispatch=dispatch, status=cls.Status.RESERVED).update(dispatch=None)
+
+    @transaction.atomic
+    def cancel_booking(self):
+        if self.status == self.Status.CANCELLED:
+            return False
+        if self.status == self.Status.FULFILLED:
+            raise ValidationError("Fulfilled booking cannot be cancelled.")
+        self.dispatch = None
+        self.status = self.Status.CANCELLED
+        self.save(update_fields=["status", "dispatch"])
+        return True
+
+    @transaction.atomic
+    def to_dispatch(self, user=None) -> "Dispatch":
+        if self.status != self.Status.RESERVED:
+            raise ValidationError("Only a reserved booking can become a dispatch slip.")
+        if self.dispatch_id:
+            return self.dispatch
+        dispatch = Dispatch(
+            party=self.party,
+            notes=f"From booking {self.booking_no}",
+            created_by=user or self.created_by,
+        )
+        dispatch.save()
+        for line in self.lines.select_related("product"):
+            units = line.qty.quantize(Decimal("0.01"))
+            if units < Decimal("0.01"):
+                units = Decimal("0.01")
+            DispatchLine.objects.create(
+                dispatch=dispatch, product=line.product, units=units,
+            )
+        self.dispatch = dispatch
+        self.save(update_fields=["dispatch"])
+        return dispatch
+
+
+class BookingLine(models.Model):
+    booking = models.ForeignKey(Booking, on_delete=models.CASCADE, related_name="lines")
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="booking_lines")
+    qty = models.DecimalField(
+        max_digits=12, decimal_places=3, validators=[MinValueValidator(Decimal("0.001"))],
+    )
+    booked_rate = models.DecimalField(
+        max_digits=12, decimal_places=2,
+        help_text="Rate locked on the booking (raw/BOM cost, overridable).",
+    )
+    default_rate = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
+    unit_cost = models.DecimalField(max_digits=12, decimal_places=4, default=Decimal("0"))
+    on_hand = models.DecimalField(max_digits=12, decimal_places=3, default=Decimal("0"))
+    available = models.DecimalField(max_digits=12, decimal_places=3, default=Decimal("0"))
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self):
+        return f"{self.product.code} × {self.qty} @ {self.booked_rate}"
 
 
 class BankAccount(models.Model):
@@ -1573,11 +1893,50 @@ class PurchaseLine(models.Model):
         super().save(*args, **kwargs)
         if posting and not self.stock_posted:
             self.post_stock()
+        from .costing import record_from_purchase_line
+
+        record_from_purchase_line(self)
 
     @transaction.atomic
     def delete(self, *args, **kwargs):
         self.reverse_stock()
         super().delete(*args, **kwargs)
+
+
+class RawMaterialPrice(models.Model):
+    """Append-oriented purchase-price history for weighted average cost.
+
+    Purchase voucher lines upsert their own row (source of truth for that buy).
+    Manual / market rows have no purchase_line and are never updated in place.
+    """
+
+    class Source(models.TextChoices):
+        PURCHASE = "purchase", "Purchase"
+        MARKET = "market", "Market"
+        OPENING = "opening", "Opening"
+
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="price_history")
+    effective_from = models.DateField(db_index=True)
+    qty = models.DecimalField(
+        max_digits=12, decimal_places=3,
+        validators=[MinValueValidator(Decimal("0.001"))],
+        help_text="Quantity bought (or assumed) at this rate — required for weighted average.",
+    )
+    rate = models.DecimalField(max_digits=12, decimal_places=4)
+    source = models.CharField(max_length=10, choices=Source.choices, default=Source.PURCHASE)
+    purchase_line = models.OneToOneField(
+        "PurchaseLine", null=True, blank=True, on_delete=models.CASCADE,
+        related_name="price_row",
+    )
+    note = models.CharField(max_length=200, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-effective_from", "-id"]
+        indexes = [models.Index(fields=["product", "effective_from"])]
+
+    def __str__(self):
+        return f"{self.product.code} @ {self.rate} from {self.effective_from}"
 
 
 class PurchaseChargeLine(models.Model):
@@ -1670,8 +2029,11 @@ class Bill(models.Model):
     )
     fy_label = models.CharField(max_length=7, blank=True, editable=False)
     party = models.ForeignKey(Party, on_delete=models.PROTECT, related_name="bills")
+    # Every bill owns exactly one dispatch slip. Slip may exist without a bill
+    # (unbilled challan); a bill without a slip is not allowed.
     dispatch = models.OneToOneField(
-        Dispatch, null=True, blank=True, on_delete=models.SET_NULL, related_name="bill"
+        Dispatch, on_delete=models.PROTECT, related_name="bill",
+        help_text="Required. Created from challan or auto-created when saving a blank bill.",
     )
     bill_date = models.DateField(default=timezone.localdate)
     bill_format = models.ForeignKey(
@@ -1990,28 +2352,86 @@ class Bill(models.Model):
     @classmethod
     @transaction.atomic
     def from_dispatch(cls, dispatch: Dispatch, user=None) -> "Bill":
+        """Create (or return) a sales bill using the slip's item lines."""
         if hasattr(dispatch, "bill") and dispatch.bill is not None:
             return dispatch.bill
-        bill = cls.objects.create(
+        if dispatch.status == Dispatch.Status.CANCELLED:
+            raise ValidationError("Cannot bill a cancelled dispatch slip.")
+        bill = cls(
             party=dispatch.party,
             dispatch=dispatch,
             created_by=user,
             transporter=dispatch.transport_name or "",
+            vehicle_number=dispatch.vehicle_number or "",
         )
-        for line in dispatch.lines.select_related("product"):
+        bill.save()
+        for line in dispatch.lines.select_related("product", "product__unit"):
             rate = line.rate if line.rate is not None else line.product.sale_rate
             BillLine.objects.create(
                 bill=bill,
                 product=line.product,
                 description=line.product.name,
                 units=line.units,
+                unit_label=line.product.unit.code if line.product.unit_id else "NOS",
                 rate=rate,
                 gst_percent=line.product.gst_percent,
+                hsn_code=line.product.hsn_code or "",
             )
         bill.recompute_totals()
-        dispatch.status = Dispatch.Status.BILLED
-        dispatch.save(update_fields=["status"])
+        dispatch.mark_billed()  # billed ⇒ always published
         return bill
+
+    @transaction.atomic
+    def ensure_dispatch_slip(self, user=None) -> "Dispatch":
+        """Ensure this bill has a dispatch slip populated from bill lines and marked dispatched.
+
+        Blank-bill path: stub slip may already exist (Bill.dispatch is required).
+        Lines are rewritten from the bill, then stock is reduced once.
+        """
+        if not self.pk:
+            raise ValidationError("Save the bill before ensuring a dispatch slip.")
+        product_lines = list(self.lines.filter(product__isnull=False).select_related("product"))
+        if not product_lines:
+            raise ValidationError("Add bill lines before creating a dispatch slip.")
+
+        if self.dispatch_id:
+            dispatch = self.dispatch
+        else:
+            dispatch = Dispatch(
+                party=self.party,
+                transport_name=self.transporter or "",
+                vehicle_number=normalize_vehicle_number(self.vehicle_number or ""),
+                status=Dispatch.Status.PUBLISHED,
+                notes=f"Auto from bill {self.bill_no}",
+                created_by=user or self.created_by,
+            )
+            dispatch.save()
+            type(self).objects.filter(pk=self.pk).update(dispatch=dispatch)
+            self.dispatch = dispatch
+
+        # Refresh slip header + lines from the bill (blank-bill / stub path).
+        dispatch.party = self.party
+        dispatch.transport_name = self.transporter or dispatch.transport_name or ""
+        if self.vehicle_number:
+            dispatch.vehicle_number = normalize_vehicle_number(self.vehicle_number)
+        if not dispatch.notes:
+            dispatch.notes = f"Auto from bill {self.bill_no}"
+        dispatch.status = Dispatch.Status.PUBLISHED
+        dispatch.save()
+        dispatch.lines.all().delete()
+        for line in product_lines:
+            DispatchLine.objects.create(
+                dispatch=dispatch,
+                product=line.product,
+                units=line.units,
+                rate=line.rate,
+            )
+        if dispatch.gated_at is None:
+            dispatch.gate_scan(
+                user=user or self.created_by,
+                confirm_method=Dispatch.GateConfirm.BILL,
+            )
+        return dispatch
 
 
 class BillLine(models.Model):
@@ -2059,6 +2479,19 @@ class BillLine(models.Model):
     def net_rate(self) -> Decimal:
         disc = (self.discount_percent or Decimal("0")) / Decimal("100")
         return (self.rate * (Decimal("1") - disc)).quantize(Decimal("0.01"))
+
+    @property
+    def unit_cost(self) -> Decimal:
+        if not self.product_id:
+            return Decimal("0")
+        from .costing import unit_cost as _unit_cost
+
+        as_of = self.bill.bill_date if self.bill_id else None
+        return _unit_cost(self.product, as_of)
+
+    @property
+    def profit_per_unit(self) -> Decimal:
+        return (self.net_rate - self.unit_cost).quantize(Decimal("0.01"))
 
     @property
     def amount(self) -> Decimal:
@@ -2508,3 +2941,36 @@ class BackupRun(models.Model):
 
     def __str__(self):
         return f"{self.started_at:%Y-%m-%d %H:%M} {self.result}"
+
+
+class AppNotification(models.Model):
+    """In-app feed for automated events (production entry, gate dispatch, backup).
+
+    Also pushed to ntfy when STOCKFLOW_NTFY_URL is set. Created via notify.push().
+    """
+
+    class Kind(models.TextChoices):
+        ENTRY = "entry", "Production entry"
+        DISPATCH = "dispatch", "Dispatch"
+        BACKUP = "backup", "Backup"
+        STOCK = "stock", "Low stock"
+
+    class Priority(models.TextChoices):
+        LOW = "low", "Low"
+        DEFAULT = "default", "Normal"
+        HIGH = "high", "High"
+        MAX = "max", "Urgent"
+
+    kind = models.CharField(max_length=12, choices=Kind.choices, db_index=True)
+    title = models.CharField(max_length=200)
+    message = models.TextField(blank=True)
+    priority = models.CharField(max_length=10, choices=Priority.choices, default=Priority.DEFAULT)
+    link = models.CharField(max_length=300, blank=True, help_text="Optional in-app path, e.g. /dispatch/12/")
+    is_read = models.BooleanField(default=False, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.get_kind_display()}: {self.title}"

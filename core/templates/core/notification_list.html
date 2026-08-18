@@ -1,0 +1,61 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Notifications{% endblock %}
+{% block content %}
+<h1>Notifications{% if unread %} <span class="pill draft">{{ unread }} unread</span>{% endif %}</h1>
+<p style="color:var(--muted);margin:-6px 0 14px;font-size:13px">
+  Automated alerts: production entry, gate dispatch, backup, low stock. Same events also push to ntfy on phones.
+</p>
+
+<div class="filters no-print">
+  <form method="get" style="display:contents">
+    <label>Type
+      <select name="kind" onchange="this.form.submit()">
+        <option value="">All</option>
+        {% for val,label in kinds %}
+        <option value="{{ val }}" {% if kind_filter == val %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label style="display:flex;align-items:center;gap:6px;padding-bottom:4px">
+      <input type="checkbox" name="unread" value="1" {% if unread_only %}checked{% endif %} onchange="this.form.submit()" style="width:auto">
+      Unread only
+    </label>
+  </form>
+  {% if unread %}
+  <form method="post" action="{% url 'notifications-mark-all' %}" style="margin:0">{% csrf_token %}
+    <button class="btn secondary small" type="submit">Mark all read</button>
+  </form>
+  {% endif %}
+</div>
+
+<table class="grid">
+<thead><tr><th>When</th><th>Type</th><th>Title</th><th>Detail</th><th class="no-print"></th></tr></thead>
+<tbody>
+{% for n in notifications %}
+<tr class="{% if not n.is_read %}notif-unread{% endif %}">
+  <td>{{ n.created_at|date:"d/m/Y H:i" }}</td>
+  <td><span class="pill {{ n.kind }}">{{ n.get_kind_display }}</span>
+      {% if n.priority == "high" or n.priority == "max" %}<span class="pill failure">{{ n.get_priority_display }}</span>{% endif %}
+  </td>
+  <td>{% if not n.is_read %}<strong>{{ n.title }}</strong>{% else %}{{ n.title }}{% endif %}</td>
+  <td>{{ n.message|truncatechars:120 }}</td>
+  <td class="no-print" style="white-space:nowrap">
+    {% if n.link %}
+    <form method="post" action="{% url 'notification-read' n.pk %}" style="display:inline">{% csrf_token %}
+      <input type="hidden" name="next" value="follow">
+      <button class="btn small" type="submit">Open</button>
+    </form>
+    {% endif %}
+    {% if not n.is_read %}
+    <form method="post" action="{% url 'notification-read' n.pk %}" style="display:inline">{% csrf_token %}
+      <button class="btn secondary small" type="submit">Read</button>
+    </form>
+    {% endif %}
+  </td>
+</tr>
+{% empty %}
+<tr><td colspan="5">No notifications yet. They appear when material is weighed in, a slip is gated, a backup reports, or stock falls below the company threshold.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endblock %}

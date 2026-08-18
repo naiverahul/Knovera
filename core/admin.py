@@ -1,11 +1,14 @@
 from django.contrib import admin
 
 from .models import (
+    AppNotification,
     BackupRun,
     BankAccount,
     Bill,
     BillFormat,
     BillLine,
+    Booking,
+    BookingLine,
     BomLine,
     CompanyProfile,
     Dispatch,
@@ -21,6 +24,7 @@ from .models import (
     PurchaseChargeAccount,
     PurchaseChargeLine,
     PurchaseLine,
+    RawMaterialPrice,
     StockLedger,
     Unit,
     WeighLine,
@@ -143,11 +147,15 @@ class DispatchLineInline(admin.TabularInline):
 
 @admin.register(Dispatch)
 class DispatchAdmin(admin.ModelAdmin):
-    list_display = ("slip_no", "party", "transport_name", "vehicle_number", "status", "created_at", "gated_at")
-    list_filter = ("status",)
+    list_display = ("slip_no", "party", "transport_name", "vehicle_number", "status", "is_billed", "gate_confirm_method", "created_at", "gated_at")
+    list_filter = ("status", "gate_confirm_method")
     search_fields = ("slip_no", "party__name", "vehicle_number")
     inlines = [DispatchLineInline]
-    readonly_fields = ("qr_token", "slip_no", "gated_at", "gated_by")
+    readonly_fields = ("qr_token", "slip_no", "gated_at", "gated_by", "gate_confirm_method")
+
+    @admin.display(boolean=True, description="Billed")
+    def is_billed(self, obj):
+        return obj.is_billed
 
 
 class BillLineInline(admin.TabularInline):
@@ -187,3 +195,36 @@ class BackupRunAdmin(admin.ModelAdmin):
     list_display = ("started_at", "result", "dump_size_bytes", "pendrive_verified", "restore_test_passed", "s3_uploaded")
     list_filter = ("result",)
     readonly_fields = [f.name for f in BackupRun._meta.fields]
+
+
+@admin.register(AppNotification)
+class AppNotificationAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "kind", "title", "priority", "is_read")
+    list_filter = ("kind", "is_read", "priority")
+    search_fields = ("title", "message")
+    readonly_fields = ("created_at",)
+
+
+@admin.register(RawMaterialPrice)
+class RawMaterialPriceAdmin(admin.ModelAdmin):
+    list_display = ("effective_from", "product", "qty", "rate", "source", "note")
+    list_filter = ("source", "effective_from")
+    search_fields = ("product__code", "product__name", "note")
+    autocomplete_fields = ("product",)
+    raw_id_fields = ("purchase_line",)
+    readonly_fields = ("created_at",)
+
+
+class BookingLineInline(admin.TabularInline):
+    model = BookingLine
+    extra = 0
+    raw_id_fields = ("product",)
+
+
+@admin.register(Booking)
+class BookingAdmin(admin.ModelAdmin):
+    list_display = ("booking_no", "booking_date", "party", "status", "dispatch")
+    list_filter = ("status", "booking_date")
+    search_fields = ("booking_no", "party__name", "party__code")
+    inlines = [BookingLineInline]
+    readonly_fields = ("booking_no", "reserved_at", "fulfilled_at", "created_at")

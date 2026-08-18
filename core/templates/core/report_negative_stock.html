@@ -1,0 +1,31 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Negative stock{% endblock %}
+{% block content %}
+<h1>Negative stock</h1>
+<p style="color:var(--muted)">Products whose ledger balance is below zero. Gate dispatch always reduces stock — overdraw is allowed so trucks are not blocked.</p>
+<div class="actions">
+  <a class="btn secondary" href="{% url 'report-stock' %}">Full stock report</a>
+  <button class="btn small secondary" type="button" onclick="print()">Print</button>
+</div>
+<table class="grid">
+<thead>
+<tr>
+  <th>Code</th><th>Product</th><th>Stock unit</th>
+  <th class="num">Balance (units)</th><th class="num">Balance (kg)</th>
+</tr>
+</thead>
+<tbody>
+{% for r in rows %}
+<tr style="background:#fef2f2">
+  <td>{{ r.p.code }}</td>
+  <td>{{ r.p.name }}</td>
+  <td>{{ r.unit }} <small style="color:var(--muted)">({{ r.unit_name }})</small></td>
+  <td class="num" style="color:#b91c1c;font-weight:700">{{ r.units|floatformat:2 }}</td>
+  <td class="num" style="color:#b91c1c;font-weight:700">{{ r.kg|floatformat:3 }}</td>
+</tr>
+{% empty %}
+<tr><td colspan="5">No negative stock — all balances ≥ 0.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endblock %}

@@ -1,0 +1,46 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Cost &amp; margin{% endblock %}
+{% block content %}
+<h1>Cost &amp; margin</h1>
+<p style="color:var(--muted);margin:-6px 0 14px">
+  Unit cost = BOM roll-up of raw-material weighted averages when a composition exists;
+  otherwise the product’s own purchase-price average. Margin = sale rate − unit cost
+  (sale rate is the product-master default — bills may differ). Red margin = loss at that default.
+</p>
+<div class="actions no-print">
+  <input class="filterbox" data-filter="#cmGrid" placeholder="Search product… ( / )">
+  <button class="btn small secondary" type="button" onclick="print()">Print</button>
+</div>
+<table class="grid" id="cmGrid">
+<thead>
+<tr>
+  <th>Code</th><th>Product</th><th>Unit</th>
+  <th class="num">On hand</th>
+  <th class="num">Avg buy ₹</th>
+  <th class="num">BOM cost ₹</th>
+  <th class="num">Unit cost ₹</th>
+  <th class="num">Sale rate ₹</th>
+  <th class="num">Margin ₹</th>
+  <th class="no-print"></th>
+</tr>
+</thead>
+<tbody>
+{% for r in rows %}
+<tr{% if r.margin < 0 %} style="background:#fef2f2"{% endif %}>
+  <td>{{ r.p.code }}</td>
+  <td>{{ r.p.name }}</td>
+  <td>{% if r.p.unit %}{{ r.p.unit.code }}{% else %}—{% endif %}</td>
+  <td class="num">{{ r.on_hand }}</td>
+  <td class="num">{{ r.avg }}</td>
+  <td class="num">{% if r.bom %}{{ r.bom }}{% else %}—{% endif %}</td>
+  <td class="num">{{ r.unit_cost }}</td>
+  <td class="num">{{ r.sale }}</td>
+  <td class="num"{% if r.margin < 0 %} style="color:#b91c1c;font-weight:700"{% endif %}>{{ r.margin }}</td>
+  <td class="no-print"><a href="{% url 'product-price-history' r.p.pk %}">prices</a></td>
+</tr>
+{% empty %}
+<tr><td colspan="10">No products with BOM or purchase-price history yet. Save a purchase to start the price book.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endblock %}

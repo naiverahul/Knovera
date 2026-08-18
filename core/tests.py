@@ -13,9 +13,9 @@ from django.utils import timezone
 from .einvoice import SCHEMA_VERSION, build_payload, preflight
 from . import rate_engine
 from .models import (
-    Bill, BillChargeLine, BillLine, CompanyProfile, Party, Product,
+    Bill, BillChargeLine, BillLine, BomLine, CompanyProfile, EntryMode, Party, Product,
     ProductCategory, ProductRateValue, PurchaseChargeAccount, RateCardEntry,
-    RateFormula, RateVariable, Unit,
+    RateFormula, RateVariable, StockLedger, Unit,
 )
 
 
@@ -660,3 +660,185 @@ class BillPartyRatesTests(TestCase):
         self.assertEqual(entry["rate"], 2400.0)  # 1500 + today's copper 900
         self.assertEqual(entry["inputs"], {"rod_rate": 1500.0})  # global copper NOT pinned
         self.assertEqual(entry["show"], {"rod_rate": True})
+
+
+class RawMaterialPriceBookTests(TestCase):
+    """Purchase lines write price history; weighted average + low-stock notify."""
+
+    def setUp(self):
+        Unit.ensure_standards()
+        self.kg = Unit.objects.get(code="KG")
+        self.nos = Unit.objects.get(code="NOS")
+        self.company = CompanyProfile.objects.create(
+            name="ORFLAX", gstin="27AAAAA0000A1Z5", state_code="27",
+            low_stock_threshold=Decimal("100"),
+        )
+        self.supplier = Party.objects.create(
+            name="Raw Co", party_type="supplier", state_code="27", gstin="27DDDDD3333D1Z5",
+        )
+        self.resin = Product.objects.create(name="Resin", unit=self.kg)
+        self.sheet = Product.objects.create(
+            name="Sheet", unit=self.nos, sale_rate=Decimal("500"),
+        )
+        BomLine.objects.create(
+            finished_product=self.sheet, raw_material=self.resin, qty_per_unit=Decimal("2"),
+        )
+
+    def _buy(self, qty, rate):
+        from .models import Purchase, PurchaseLine
+
+        pur = Purchase.objects.create(party=self.supplier)
+        return PurchaseLine.objects.create(
+            purchase=pur, product=self.resin, qty=Decimal(qty), rate=Decimal(rate),
+        )
+
+    def test_weighted_average_from_two_purchases(self):
+        from .costing import average_raw_cost, unit_cost
+
+        self._buy("100", "10")
+        self._buy("300", "20")
+        # (100*10 + 300*20) / 400 = 17.5
+        self.assertEqual(average_raw_cost(self.resin), Decimal("17.5000"))
+        # Sheet BOM: 2 kg resin → unit cost 35
+        self.assertEqual(unit_cost(self.sheet), Decimal("35.0000"))
+        self.assertEqual(
+            (Decimal("500") - unit_cost(self.sheet)).quantize(Decimal("0.01")),
+            Decimal("465.00"),
+        )
+
+    def test_purchase_line_upserts_single_price_row(self):
+        from .models import PurchaseLine, RawMaterialPrice
+
+        line = self._buy("50", "12")
+        self.assertEqual(RawMaterialPrice.objects.filter(product=self.resin).count(), 1)
+        line.rate = Decimal("15")
+        line.save()
+        self.assertEqual(RawMaterialPrice.objects.filter(product=self.resin).count(), 1)
+        self.assertEqual(RawMaterialPrice.objects.get(purchase_line=line).rate, Decimal("15.0000"))
+
+    def test_low_stock_notification(self):
+        from .models import AppNotification, StockLedger, EntryMode
+
+        # Stock in then out below threshold
+        StockLedger.objects.create(
+            product=self.resin, delta_kg=Decimal("150"), delta_units=Decimal("0"),
+            reason=StockLedger.Reason.RAW_PURCHASE, entry_mode=EntryMode.MANUAL,
+        )
+        StockLedger.objects.create(
+            product=self.resin, delta_kg=Decimal("-80"), delta_units=Decimal("0"),
+            reason=StockLedger.Reason.RAW_CONSUMPTION, entry_mode=EntryMode.MANUAL,
+        )
+        # on_hand = 70 < 100
+        self.assertEqual(self.resin.on_hand, Decimal("70.000"))
+        notes = AppNotification.objects.filter(kind=AppNotification.Kind.STOCK)
+        self.assertEqual(notes.count(), 1)
+        self.assertIn(self.resin.code, notes.get().title)
+        # Second stock-out while unread → no duplicate
+        StockLedger.objects.create(
+            product=self.resin, delta_kg=Decimal("-10"), delta_units=Decimal("0"),
+            reason=StockLedger.Reason.RAW_CONSUMPTION, entry_mode=EntryMode.MANUAL,
+        )
+        self.assertEqual(AppNotification.objects.filter(kind=AppNotification.Kind.STOCK).count(), 1)
+
+
+class BookingReserveTests(TestCase):
+    """Booking holds available stock without touching StockLedger until gate."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+
+        Unit.ensure_standards()
+        self.nos = Unit.objects.get(code="NOS")
+        CompanyProfile.objects.create(name="ORFLAX", gstin="27AAAAA0000A1Z5", state_code="27")
+        self.customer = Party.objects.create(
+            name="Buyer", party_type="customer", state_code="27", gstin="27EEEEE4444E1Z5",
+        )
+        self.sheet = Product.objects.create(name="Sheet", unit=self.nos, sale_rate=Decimal("100"))
+        StockLedger.objects.create(
+            product=self.sheet, delta_units=Decimal("10"), delta_kg=Decimal("0"),
+            reason=StockLedger.Reason.PRODUCTION, entry_mode=EntryMode.MANUAL,
+        )
+        self.user = User.objects.create_user("office", password="x", is_superuser=True)
+
+    def test_reserve_ok_and_second_booking_sees_shortfall(self):
+        from .models import Booking, InsufficientStock
+
+        b = Booking.create_reserved(
+            party=self.customer,
+            lines=[{"product_id": self.sheet.pk, "qty": "6", "rate": "35"}],
+            user=self.user,
+        )
+        self.assertEqual(b.status, Booking.Status.RESERVED)
+        self.assertEqual(self.sheet.available_qty(), Decimal("4"))
+        self.assertEqual(self.sheet.on_hand, Decimal("10"))  # ledger unchanged
+        with self.assertRaises(InsufficientStock) as ctx:
+            Booking.create_reserved(
+                party=self.customer,
+                lines=[{"product_id": self.sheet.pk, "qty": "5", "rate": "35"}],
+            )
+        self.assertEqual(ctx.exception.shortfalls[0]["code"], self.sheet.code)
+        self.assertEqual(Decimal(ctx.exception.shortfalls[0]["available"]), Decimal("4"))
+
+    def test_cancel_releases_hold(self):
+        from .models import Booking
+
+        b = Booking.create_reserved(
+            party=self.customer,
+            lines=[{"product_id": self.sheet.pk, "qty": "8", "rate": "40"}],
+        )
+        b.cancel_booking()
+        self.assertEqual(self.sheet.available_qty(), Decimal("10"))
+
+    def test_gate_fulfills_and_releases_overlay(self):
+        from .models import Booking
+
+        b = Booking.create_reserved(
+            party=self.customer,
+            lines=[{"product_id": self.sheet.pk, "qty": "3", "rate": "35"}],
+        )
+        slip = b.to_dispatch(user=self.user)
+        self.assertEqual(self.sheet.available_qty(), Decimal("7"))  # still reserved until gate
+        slip.gate_scan(user=self.user)
+        b.refresh_from_db()
+        self.assertEqual(b.status, Booking.Status.FULFILLED)
+        self.assertEqual(self.sheet.on_hand, Decimal("7"))
+        self.assertEqual(self.sheet.available_qty(), Decimal("7"))
+
+    def test_pages_and_api_shortfall(self):
+        from django.urls import reverse
+        from .models import Booking
+
+        self.client.force_login(self.user)
+        self.assertEqual(self.client.get(reverse("booking-new")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("booking-list")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("report-booking-pnl")).status_code, 200)
+
+        quote = self.client.get(reverse("booking-default-rate"), {"product_id": self.sheet.pk})
+        self.assertEqual(quote.status_code, 200)
+        self.assertTrue(quote.json()["ok"])
+        self.assertEqual(Decimal(quote.json()["available"]), Decimal("10"))
+
+        payload = {
+            "party_id": self.customer.pk,
+            "lines": [{"product_id": self.sheet.pk, "qty": "6", "rate": "35"}],
+        }
+        created = self.client.post(
+            reverse("booking-create"),
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+        self.assertEqual(created.status_code, 201, created.content)
+        body = created.json()
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["status"], Booking.Status.RESERVED)
+
+        conflict = self.client.post(
+            reverse("booking-create"),
+            data=json.dumps({
+                "party_id": self.customer.pk,
+                "lines": [{"product_id": self.sheet.pk, "qty": "5", "rate": "35"}],
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(conflict.status_code, 409)
+        self.assertTrue(conflict.json().get("shortfalls"))

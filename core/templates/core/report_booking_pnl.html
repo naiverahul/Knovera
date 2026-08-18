@@ -1,0 +1,47 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Booking profit / loss{% endblock %}
+{% block content %}
+<h1>Booking profit / loss</h1>
+<p style="color:var(--muted);margin:-6px 0 14px">
+  Booked rate (cost locked on the order) vs sold rate on the linked bill. Open reserved lines show no sold rate yet.
+</p>
+<form method="get" class="filters no-print">
+  <label>From <input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></label>
+  <label>To <input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></label>
+  <button class="btn small" type="submit">Show</button>
+  <a class="btn small secondary" href="?from={{ date_from|date:'Y-m-d' }}&to={{ date_to|date:'Y-m-d' }}&csv=1">Download CSV</a>
+</form>
+<table class="grid">
+<thead>
+<tr>
+  <th>Booking</th><th>Date</th><th>Party</th><th>Status</th><th>Product</th>
+  <th class="num">Qty</th><th class="num">Booked ₹</th><th class="num">Sold ₹</th>
+  <th>Bill</th><th class="num">Margin / u</th><th class="num">Margin ₹</th>
+</tr>
+</thead>
+<tbody>
+{% for r in rows %}
+<tr{% if r.margin_total != None and r.margin_total < 0 %} style="background:#fef2f2"{% endif %}>
+  <td><a href="{% url 'booking-detail' r.booking.pk %}">{{ r.booking.booking_no }}</a></td>
+  <td>{{ r.booking.booking_date|date:"d/m/Y" }}</td>
+  <td>{{ r.booking.party.name }}</td>
+  <td><span class="pill {{ r.status }}">{{ r.booking.get_status_display }}</span></td>
+  <td>{{ r.product.code }}</td>
+  <td class="num">{{ r.qty }}</td>
+  <td class="num">{{ r.booked_rate }}</td>
+  <td class="num">{% if r.sold_rate != None %}{{ r.sold_rate }}{% else %}—{% endif %}</td>
+  <td>{{ r.bill_no|default:"—" }}</td>
+  <td class="num">{% if r.margin_unit != None %}{{ r.margin_unit }}{% else %}—{% endif %}</td>
+  <td class="num"{% if r.margin_total != None and r.margin_total < 0 %} style="color:#b91c1c;font-weight:700"{% endif %}>
+    {% if r.margin_total != None %}{{ r.margin_total }}{% else %}—{% endif %}
+  </td>
+</tr>
+{% empty %}
+<tr><td colspan="11">No bookings in this range.</td></tr>
+{% endfor %}
+{% if rows %}
+<tr class="total"><td colspan="10">Total margin (billed lines)</td><td class="num">{{ total }}</td></tr>
+{% endif %}
+</tbody>
+</table>
+{% endblock %}

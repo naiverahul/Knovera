@@ -1,0 +1,37 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Cancel dispatch{% endblock %}
+{% block content %}
+<div class="panel" style="max-width:560px">
+  <h1>Cancel slip {{ dispatch.slip_no }}?</h1>
+  <p>Party: <b>{{ dispatch.party.name }}</b>
+    · {{ dispatch.publish_label }} · {{ dispatch.billing_label }}
+    {% if dispatch.gated_at %}· gated {{ dispatch.gated_at|date:"d/m/Y H:i" }}{% endif %}
+  </p>
+
+  {% if bill %}
+  <div style="background:#fef3c7;border:1px solid #fcd34d;border-radius:6px;padding:12px;margin:12px 0">
+    <p style="margin:0 0 8px"><b>This slip is billed</b> (invoice {{ bill.bill_no }}, ₹{{ bill.grand_total|floatformat:2 }}).</p>
+    <p style="margin:0;color:#92400e;font-size:13px">
+      Cancelling the slip requires deleting that bill first. Confirm below to delete the bill and cancel the slip in one step.
+    </p>
+  </div>
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="delete_bill" value="1">
+    <button class="btn" type="submit" style="background:var(--red,#b91c1c)">Delete bill {{ bill.bill_no }} &amp; cancel slip</button>
+    <a class="btn secondary" href="{% url 'report-dispatch' %}">Keep both</a>
+    <a class="btn secondary" href="{% url 'bill-delete' bill.pk %}?for_cancel=1&next={% url 'dispatch-cancel' dispatch.pk %}">Delete bill only…</a>
+  </form>
+  {% else %}
+  <p style="color:var(--muted)">
+    Unbilled slip. Cancelling marks it Cancelled
+    {% if dispatch.gated_at %}and restores stock that was reduced at the gate{% endif %}.
+  </p>
+  <form method="post">
+    {% csrf_token %}
+    <button class="btn" type="submit" style="background:var(--red,#b91c1c)">Cancel slip</button>
+    <a class="btn secondary" href="{% url 'report-dispatch' %}">Keep</a>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

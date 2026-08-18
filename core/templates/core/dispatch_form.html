@@ -1,8 +1,24 @@
 {% extends "core/base.html" %}
-{% block topbar_title %}Dispatch entry{% endblock %}
+{% block topbar_title %}{% if dispatch %}Edit dispatch{% else %}Dispatch entry{% endif %}{% endblock %}
+{% block head %}
+<style>
+.dline-del{display:none}
+.unit-chip{display:inline-block;min-width:2.6em;padding:2px 8px;margin-left:6px;border-radius:4px;
+  background:#ecfdf5;color:#0f766e;font-weight:700;font-size:12px;vertical-align:middle}
+.stock-hint{display:block;font-size:11px;color:var(--muted);margin-top:2px}
+.stock-hint.neg{color:#b91c1c;font-weight:600}
+</style>
+{% endblock %}
 {% block content %}
-<h1>New dispatch slip</h1>
-<form method="post" class="panel">{% csrf_token %}
+<h1>{% if dispatch %}Edit dispatch slip {{ dispatch.slip_no }}{% else %}New dispatch slip{% endif %}</h1>
+{% if dispatch %}
+<p style="color:var(--muted);margin-top:-6px">
+  Slip no stays <b>{{ dispatch.slip_no }}</b>
+  · {{ dispatch.publish_label }} · {{ dispatch.billing_label }}
+  {% if dispatch.gated_at %}· already gated (stock already reduced — line qty changes do not auto-adjust ledger){% endif %}
+</p>
+{% endif %}
+<form method="post" class="panel" id="dispatchForm">{% csrf_token %}
   {{ form.non_field_errors }}
   {% for field in form %}
   <div class="frow"><label>{{ field.label }}{% if field.name == 'vehicle_number' %} *{% endif %}</label>
@@ -11,21 +27,134 @@
 
   <h2>Lines</h2>
   {{ formset.management_form }}
-  <table class="grid">
-    <thead><tr><th>Product</th><th>Units</th><th>Weight kg (opt)</th><th>Rate ₹ (opt)</th></tr></thead>
-    <tbody>
+  <table class="grid" id="dispatchLines">
+    <thead><tr><th>Product</th><th>Qty (stock unit)</th><th>Weight kg (opt)</th><th></th></tr></thead>
+    <tbody id="dispatchBody">
     {% for f in formset %}
-      <tr><td>{{ f.id }}{{ f.product }}{{ f.product.errors }}</td>
-          <td>{{ f.units }}{{ f.units.errors }}</td>
-          <td>{{ f.weight_kg }}</td><td>{{ f.rate }}</td></tr>
+      <tr class="dline-row{% if f.instance.pk %} has-id{% endif %}">
+        <td>
+          {% for hidden in f.hidden_fields %}{{ hidden }}{% endfor %}
+          <span class="dline-del">{{ f.DELETE }}</span>
+          {{ f.product }}{{ f.product.errors }}
+          <span class="stock-hint dline-stock"></span>
+        </td>
+        <td>
+          {{ f.units }}{{ f.units.errors }}
+          <span class="unit-chip dline-unit">—</span>
+        </td>
+        <td>{{ f.weight_kg }}</td>
+        <td><button type="button" class="btn secondary small dline-remove">Remove</button></td>
+      </tr>
     {% endfor %}
     </tbody>
   </table>
+  <div style="margin-top:8px">
+    <button type="button" class="btn secondary" id="dlineAdd">+ Add line</button>
+  </div>
 
   <div style="margin-top:14px">
-    <button class="btn" type="submit">Save & print slip</button>
-    <a class="btn secondary" href="{% url 'dispatch-list' %}">Cancel</a>
+    <button class="btn" type="submit">{% if dispatch %}Save &amp; print{% else %}Save &amp; print slip{% endif %}</button>
+    <a class="btn secondary" href="{% url 'report-dispatch' %}">Cancel</a>
+    {% if dispatch %}
+    <a class="btn secondary" href="{% url 'dispatch-print' dispatch.pk %}">Print only</a>
+    {% endif %}
   </div>
 </form>
-<p style="color:var(--muted)">Vehicle number is checked against Indian formats (MH12AB1234 / 22BH1234AB). Stock is reduced only when the gate scans the slip QR.</p>
+<p style="color:var(--muted)">Qty is in the product’s stock unit (NOS / KG / …). Gate scans the slip QR, reviews lines, then marks dispatched — stock reduces then. Negative balances allowed (Reports → Negative Stock).</p>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  const META = {{ product_meta_json|safe }};
+  const body = document.getElementById("dispatchBody");
+  const addBtn = document.getElementById("dlineAdd");
+  const totalForms = document.getElementById("id_lines-TOTAL_FORMS")
+    || document.querySelector("[name$='-TOTAL_FORMS']");
+  if (!body || !addBtn || !totalForms) return;
+
+  const firstSel = body.querySelector("select[name$='-product']");
+  const prefixMatch = firstSel && firstSel.name.match(/^(.*)-\d+-product$/);
+  const prefix = prefixMatch ? prefixMatch[1] : "form";
+  const totalEl = document.getElementById(`id_${prefix}-TOTAL_FORMS`) || totalForms;
+
+  function syncProduct(row) {
+    const sel = row.querySelector("select[name$='-product']");
+    const chip = row.querySelector(".dline-unit");
+    const hint = row.querySelector(".dline-stock");
+    if (!sel || !chip) return;
+    const meta = META[sel.value];
+    if (!meta) {
+      chip.textContent = "—";
+      if (hint) { hint.textContent = ""; hint.classList.remove("neg"); }
+      return;
+    }
+    chip.textContent = meta.unit;
+    chip.title = meta.unit_name || meta.unit;
+    if (hint) {
+      const stock = meta.is_weight ? meta.stock_kg : meta.stock_units;
+      const label = meta.is_weight
+        ? `On hand: ${Number(stock).toFixed(1)} kg`
+        : `On hand: ${Number(stock).toFixed(0)} ${meta.unit}`;
+      hint.textContent = label;
+      hint.classList.toggle("neg", Number(stock) < 0);
+    }
+  }
+
+  function wireRow(row) {
+    const sel = row.querySelector("select[name$='-product']");
+    if (sel) {
+      sel.addEventListener("change", () => syncProduct(row));
+      syncProduct(row);
+    }
+    const rm = row.querySelector(".dline-remove");
+    if (!rm) return;
+    rm.addEventListener("click", () => {
+      const del = row.querySelector(`input[name$="-DELETE"]`);
+      if (del) del.checked = true;
+      row.style.display = "none";
+      row.querySelectorAll("select, input[type='number'], input[type='text']").forEach(el => {
+        if (el.name && el.name.endsWith("-DELETE")) return;
+        if (el.tagName === "SELECT") el.selectedIndex = 0;
+        else el.value = "";
+      });
+      syncProduct(row);
+    });
+  }
+
+  body.querySelectorAll(".dline-row").forEach(wireRow);
+
+  addBtn.addEventListener("click", () => {
+    const rows = [...body.querySelectorAll(".dline-row")];
+    const proto = rows[rows.length - 1];
+    if (!proto) return;
+    const idx = parseInt(totalEl.value, 10);
+    const re = new RegExp(`${prefix}-(\\d+)-`, "g");
+    const reId = new RegExp(`id_${prefix}-(\\d+)`, "g");
+    const html = proto.outerHTML
+      .replace(re, `${prefix}-${idx}-`)
+      .replace(reId, `id_${prefix}-${idx}`);
+    const wrap = document.createElement("tbody");
+    wrap.innerHTML = html.trim();
+    const neu = wrap.firstElementChild;
+    neu.classList.remove("has-id");
+    neu.style.display = "";
+    neu.querySelectorAll("input, select").forEach(el => {
+      if (el.type === "checkbox") el.checked = false;
+      else if (el.type === "hidden" && el.name && el.name.endsWith("-id")) el.value = "";
+      else if (el.tagName === "SELECT") el.selectedIndex = 0;
+      else if (el.name && el.name.endsWith("-DELETE")) { /* keep */ }
+      else el.value = "";
+    });
+    const chip = neu.querySelector(".dline-unit");
+    if (chip) chip.textContent = "—";
+    const hint = neu.querySelector(".dline-stock");
+    if (hint) { hint.textContent = ""; hint.classList.remove("neg"); }
+    body.appendChild(neu);
+    totalEl.value = idx + 1;
+    wireRow(neu);
+    const sel = neu.querySelector("select");
+    if (sel) sel.focus();
+  });
+})();
+</script>
 {% endblock %}

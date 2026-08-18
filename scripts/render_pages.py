@@ -24,6 +24,8 @@ PAGES = {
     "production": "/production/",
     "dispatch": "/dispatch/",
     "dispatch_form": "/dispatch/new/",
+    "booking": "/booking/",
+    "booking_form": "/booking/new/",
     "bills": "/bills/",
     "report_sales": "/reports/sales/",
     "report_stock": "/reports/stock/",
@@ -40,7 +42,7 @@ if party:
     PAGES["party_ledger"] = f"/parties/{party.pk}/ledger/"
 dispatch = Dispatch.objects.first()
 if dispatch:
-    PAGES["print_docs"] = f"/dispatch/{dispatch.pk}/print/both/"
+    PAGES["print_docs"] = f"/dispatch/{dispatch.pk}/print/"
 
 client = Client(HTTP_HOST="127.0.0.1")
 client.force_login(User.objects.get(username="admin"))

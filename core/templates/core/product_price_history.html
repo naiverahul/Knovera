@@ -1,0 +1,67 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Price history — {{ product.code }}{% endblock %}
+{% block content %}
+<h1>Price history — {{ product.code }}</h1>
+<p style="color:var(--muted);margin:-6px 0 14px">
+  {{ product.name }} · unit {{ product.unit.code|default:"—" }} ·
+  on hand <b>{{ product.on_hand }}</b>
+  · avg (filter) <b>₹{{ avg }}</b>
+  · avg (all) <b>₹{{ avg_all }}</b>
+  · unit cost <b>₹{{ unit_cost }}</b>
+  {% if bom_cost %}· BOM roll-up <b>₹{{ bom_cost }}</b>{% endif %}
+</p>
+
+<div class="actions no-print">
+  <a class="btn secondary" href="{% url 'product-edit' product.pk %}?mode=view">Back to product</a>
+  <a class="btn secondary" href="{% url 'report-cost-margin' %}">Cost &amp; margin report</a>
+</div>
+
+<div class="filters no-print">
+  <form method="get" style="display:contents">
+    <label>From <input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></label>
+    <label>To <input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></label>
+    <button class="btn small" type="submit">Filter</button>
+  </form>
+</div>
+
+<table class="grid">
+<thead>
+<tr>
+  <th>Date</th><th>Source</th><th class="num">Qty</th><th class="num">Rate ₹</th>
+  <th class="num">Amount ₹</th><th>Purchase</th><th>Note</th>
+</tr>
+</thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  <td>{{ r.effective_from|date:"d/m/Y" }}</td>
+  <td>{{ r.get_source_display }}</td>
+  <td class="num">{{ r.qty }}</td>
+  <td class="num">{{ r.rate }}</td>
+  <td class="num">{{ r.amount }}</td>
+  <td>{% if r.purchase_line %}<a href="{% url 'purchase-edit' r.purchase_line.purchase_id %}">{{ r.purchase_line.purchase.purchase_no }}</a>{% else %}—{% endif %}</td>
+  <td>{{ r.note }}</td>
+</tr>
+{% empty %}
+<tr><td colspan="7">No price rows in this range. Purchases write rows automatically; add a market rate below.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+
+<div class="panel" style="margin-top:18px">
+  <h2 style="margin-top:0">Add market / opening rate</h2>
+  <form method="post" action="{% url 'product-price-add' product.pk %}">{% csrf_token %}
+    <div class="frow"><label>Effective from</label><input type="date" name="effective_from" value="{{ date_to|date:'Y-m-d' }}"></div>
+    <div class="frow"><label>Qty</label><input type="number" name="qty" step="0.001" min="0.001" required placeholder="qty at this rate"></div>
+    <div class="frow"><label>Rate ₹</label><input type="number" name="rate" step="0.0001" min="0" required></div>
+    <div class="frow"><label>Source</label>
+      <select name="source">
+        <option value="market">Market</option>
+        <option value="opening">Opening</option>
+      </select>
+    </div>
+    <div class="frow"><label>Note</label><input type="text" name="note" maxlength="200"></div>
+    <div class="frow"><label></label><button class="btn" type="submit">Add price row</button></div>
+  </form>
+</div>
+{% endblock %}

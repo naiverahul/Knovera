@@ -9,7 +9,8 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from .models import BackupRun, Bill, Dispatch, EntryBatch, EntryMode, WeighLine
+from .models import BackupRun, Bill, Booking, Dispatch, EntryBatch, EntryMode, InsufficientStock, Party, Product, WeighLine
+from . import costing
 
 
 @api_view(["POST"])
@@ -57,30 +58,101 @@ def scale_print(request):
     )
 
 
+def _resolve_dispatch(request):
+    """Find dispatch by QR token (preferred) or typed slip_no. Returns (dispatch, method) or (None, "")."""
+    token = (request.data.get("qr_token") or request.query_params.get("qr_token") or "").strip()
+    slip_no = (request.data.get("slip_no") or request.query_params.get("slip_no") or "").strip().upper()
+
+    if token:
+        dispatch = Dispatch.objects.filter(qr_token=token).select_related("party").prefetch_related(
+            "lines__product__unit"
+        ).first()
+        if dispatch:
+            return dispatch, Dispatch.GateConfirm.QR
+
+    candidate = slip_no or token
+    if candidate:
+        dispatch = Dispatch.objects.filter(slip_no__iexact=candidate).select_related("party").prefetch_related(
+            "lines__product__unit"
+        ).first()
+        if dispatch:
+            return dispatch, Dispatch.GateConfirm.SLIP_NO
+
+    return None, ""
+
+
+def _dispatch_payload(dispatch: Dispatch, *, confirm_method: str = "") -> dict:
+    lines = [
+        {
+            "product": line.product.name,
+            "code": line.product.code,
+            "unit": line.product.unit.code if line.product.unit_id else "NOS",
+            "units": str(line.units),
+            "weight_kg": str(line.weight_kg) if line.weight_kg is not None else "",
+        }
+        for line in dispatch.lines.all()
+    ]
+    return {
+        "ok": True,
+        "id": dispatch.pk,
+        "slip_no": dispatch.slip_no,
+        "party": dispatch.party.name,
+        "transport": dispatch.transport_name,
+        "vehicle": dispatch.vehicle_number,
+        "status": dispatch.status,
+        "status_display": dispatch.get_status_display(),
+        "publish": dispatch.publish_label,
+        "billing": dispatch.billing_label,
+        "is_billed": dispatch.is_billed,
+        "gated": dispatch.gated_at is not None,
+        "gated_at": dispatch.gated_at.isoformat() if dispatch.gated_at else None,
+        "can_dispatch": dispatch.gated_at is None and dispatch.status != Dispatch.Status.CANCELLED,
+        "lines": lines,
+        "confirm_method": confirm_method or dispatch.gate_confirm_method,
+        "confirm_method_display": (
+            dict(Dispatch.GateConfirm.choices).get(confirm_method or dispatch.gate_confirm_method, "")
+        ),
+    }
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def gate_lookup(request):
+    """Fetch slip details from QR (or typed slip no) — does NOT reduce stock yet."""
+    dispatch, method = _resolve_dispatch(request)
+    if dispatch is None:
+        return Response(
+            {"ok": False, "error": "Unknown slip — scan the QR on the printout."},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+    return Response(_dispatch_payload(dispatch, confirm_method=method))
+
+
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def gate_scan(request):
-    """Gate app posts the QR token from a dispatch slip. Stock is reduced once."""
-    token = request.data.get("qr_token", "")
-    try:
-        dispatch = Dispatch.objects.get(qr_token=token)
-    except Dispatch.DoesNotExist:
-        return Response({"ok": False, "error": "Unknown slip QR."}, status=status.HTTP_404_NOT_FOUND)
+    """Mark material dispatched: reduce stock once for the scanned slip.
+
+    Body: {"qr_token": "<uuid>"} preferred; {"slip_no": "DS…"} as fallback.
+    Call gate_lookup first to preview, then this to confirm.
+    """
+    dispatch, confirm_method = _resolve_dispatch(request)
+    if dispatch is None:
+        return Response(
+            {"ok": False, "error": "Unknown slip — scan the QR on the printout."},
+            status=status.HTTP_404_NOT_FOUND,
+        )
 
     try:
-        reduced = dispatch.gate_scan(user=request.user)
+        reduced = dispatch.gate_scan(user=request.user, confirm_method=confirm_method)
     except ValidationError as exc:
         return Response({"ok": False, "error": exc.messages}, status=status.HTTP_409_CONFLICT)
 
-    return Response(
-        {
-            "ok": True,
-            "already_gated": not reduced,
-            "slip_no": dispatch.slip_no,
-            "party": dispatch.party.name,
-            "vehicle": dispatch.vehicle_number,
-        }
-    )
+    dispatch.refresh_from_db()
+    payload = _dispatch_payload(dispatch, confirm_method=dispatch.gate_confirm_method)
+    payload["already_gated"] = not reduced
+    payload["stock_reduced"] = reduced
+    return Response(payload)
 
 
 @api_view(["POST"])
@@ -110,3 +182,169 @@ def backup_report(request):
         detail=request.data.get("detail", ""),
     )
     return Response({"ok": True, "id": run.pk})
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def raw_material_price_history(request, product_code: str):
+    """Price timeline + weighted average for one product code."""
+    product = Product.objects.filter(code__iexact=product_code.strip()).first()
+    if product is None:
+        return Response({"ok": False, "error": "No such product."}, status=status.HTTP_404_NOT_FOUND)
+    as_of = request.query_params.get("as_of")
+    date_from = request.query_params.get("from")
+    try:
+        as_of_d = timezone.datetime.strptime(as_of, "%Y-%m-%d").date() if as_of else None
+        from_d = timezone.datetime.strptime(date_from, "%Y-%m-%d").date() if date_from else None
+    except ValueError:
+        return Response({"ok": False, "error": "Dates must be YYYY-MM-DD."}, status=status.HTTP_400_BAD_REQUEST)
+    qs = product.price_history.all()
+    if as_of_d:
+        qs = qs.filter(effective_from__lte=as_of_d)
+    if from_d:
+        qs = qs.filter(effective_from__gte=from_d)
+    history = [
+        {
+            "effective_from": r.effective_from.isoformat(),
+            "qty": str(r.qty),
+            "rate": str(r.rate),
+            "source": r.source,
+            "note": r.note,
+            "purchase_no": (
+                r.purchase_line.purchase.purchase_no
+                if r.purchase_line_id and r.purchase_line.purchase_id else ""
+            ),
+        }
+        for r in qs.select_related("purchase_line__purchase")[:500]
+    ]
+    return Response({
+        "ok": True,
+        "product_code": product.code,
+        "product_name": product.name,
+        "average_cost": str(costing.average_raw_cost(product, as_of=as_of_d, date_from=from_d)),
+        "bom_unit_cost": str(costing.bom_unit_cost(product, as_of=as_of_d)),
+        "unit_cost": str(costing.unit_cost(product, as_of=as_of_d)),
+        "history": history,
+    })
+
+
+def _dec(value) -> str:
+    if value is None:
+        return ""
+    return str(value)
+
+
+def _booking_payload(booking: Booking) -> dict:
+    return {
+        "ok": True,
+        "id": booking.pk,
+        "booking_no": booking.booking_no,
+        "status": booking.status,
+        "party_id": booking.party_id,
+        "party": booking.party.name,
+        "booking_date": booking.booking_date.isoformat(),
+        "notes": booking.notes,
+        "dispatch_id": booking.dispatch_id,
+        "lines": [
+            {
+                "product_id": ln.product_id,
+                "code": ln.product.code,
+                "name": ln.product.name,
+                "qty": _dec(ln.qty),
+                "booked_rate": _dec(ln.booked_rate),
+                "default_rate": _dec(ln.default_rate),
+                "unit_cost": _dec(ln.unit_cost),
+                "on_hand": _dec(ln.on_hand),
+                "available": _dec(ln.available),
+            }
+            for ln in booking.lines.select_related("product")
+        ],
+    }
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def booking_default_rate(request):
+    """Quote: on-hand, reserved, available, unit cost, rate-engine, default rate."""
+    pid = request.query_params.get("product_id") or request.query_params.get("product")
+    code = (request.query_params.get("product_code") or "").strip()
+    product = None
+    if pid:
+        product = Product.objects.filter(pk=pid, is_active=True).select_related("unit", "category").first()
+    elif code:
+        product = Product.objects.filter(code__iexact=code, is_active=True).select_related("unit", "category").first()
+    if product is None:
+        return Response({"ok": False, "error": "No such product."}, status=status.HTTP_404_NOT_FOUND)
+    q = costing.booking_quote(product)
+    return Response({
+        "ok": True,
+        "product_id": q["product_id"],
+        "code": q["code"],
+        "name": q["name"],
+        "unit": q["unit"],
+        "is_weight": q["is_weight"],
+        "on_hand": _dec(q["on_hand"]),
+        "reserved": _dec(q["reserved"]),
+        "available": _dec(q["available"]),
+        "average_raw_cost": _dec(q["average_raw_cost"]),
+        "unit_cost": _dec(q["unit_cost"]),
+        "sale_rate": _dec(q["sale_rate"]),
+        "rate_engine": _dec(q["rate_engine"]) if q["rate_engine"] is not None else None,
+        "default_rate": _dec(q["default_rate"]),
+    })
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def booking_create(request):
+    """Create a reserved booking. 409 + shortfalls when stock is not enough."""
+    try:
+        party_id = int(request.data.get("party_id") or 0)
+    except (TypeError, ValueError):
+        party_id = 0
+    party = Party.objects.filter(pk=party_id, is_active=True).first()
+    if party is None:
+        return Response({"ok": False, "error": "Customer / party required."}, status=status.HTTP_400_BAD_REQUEST)
+    lines = request.data.get("lines") or []
+    if isinstance(lines, str):
+        try:
+            import json as _json
+            lines = _json.loads(lines)
+        except ValueError:
+            return Response({"ok": False, "error": "lines must be a list."}, status=status.HTTP_400_BAD_REQUEST)
+    if not isinstance(lines, list):
+        return Response({"ok": False, "error": "lines must be a list."}, status=status.HTTP_400_BAD_REQUEST)
+    notes = (request.data.get("notes") or "")[:200]
+    try:
+        booking = Booking.create_reserved(
+            party=party, lines=lines, user=request.user, notes=notes,
+        )
+    except InsufficientStock as exc:
+        return Response(
+            {"ok": False, "error": str(exc), "shortfalls": exc.shortfalls},
+            status=status.HTTP_409_CONFLICT,
+        )
+    except ValidationError as exc:
+        return Response(
+            {"ok": False, "error": "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    booking = Booking.objects.select_related("party").prefetch_related("lines__product").get(pk=booking.pk)
+    return Response(_booking_payload(booking), status=status.HTTP_201_CREATED)
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def booking_reserve(request, pk: int):
+    """GET = retrieve. POST = reserve (already reserved on create; idempotent)."""
+    booking = Booking.objects.filter(pk=pk).select_related("party").prefetch_related("lines__product").first()
+    if booking is None:
+        return Response({"ok": False, "error": "No such booking."}, status=status.HTTP_404_NOT_FOUND)
+    if request.method == "GET":
+        return Response(_booking_payload(booking))
+    if booking.status == Booking.Status.RESERVED:
+        return Response(_booking_payload(booking))
+    return Response(
+        {"ok": False, "error": f"Cannot reserve a {booking.status} booking."},
+        status=status.HTTP_409_CONFLICT,
+    )

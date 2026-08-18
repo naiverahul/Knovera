@@ -1,5 +1,5 @@
 {% extends "core/base.html" %}
-{% block topbar_title %}Print{% endblock %}
+{% block topbar_title %}Print dispatch slip{% endblock %}
 {% block head %}
 <style>
 .doc{background:#fff;border:1px solid var(--line);max-width:800px;margin:0 auto 24px;padding:26px 30px;font-size:13px}
@@ -13,24 +13,17 @@
 .doc th,.doc td{border:1px solid #444;padding:4px 7px;font-size:12.5px}
 .doc th{background:#eee;text-align:left}
 .doc td.num,.doc th.num{text-align:right}
-.doc .words{font-style:italic;margin:6px 0}
 .sign{display:flex;justify-content:space-between;margin-top:44px;font-size:12px}
 .qrbox{text-align:right}
-@media print{.doc{border:none;page-break-after:always;margin:0;max-width:none}}
+@media print{.doc{border:none;margin:0;max-width:none}}
 </style>
 {% endblock %}
 {% block content %}
 <div class="actions no-print">
   <button class="btn" onclick="print()">Print (Ctrl+P)</button>
-  {% if dispatch %}
-  <a class="btn secondary" href="{% url 'dispatch-print' dispatch.pk 'slip' %}">Slip only</a>
-  <a class="btn secondary" href="{% url 'dispatch-print' dispatch.pk 'bill' %}">Bill only</a>
-  <a class="btn secondary" href="{% url 'dispatch-print' dispatch.pk 'both' %}">Bill + slip</a>
-  {% endif %}
-  <a class="btn secondary" href="{% url 'dispatch-list' %}">Back</a>
+  <a class="btn secondary" href="{% url 'report-dispatch' %}">Back</a>
 </div>
 
-{% if dispatch and doc != 'bill' %}
 <div class="doc">
   <h2>{{ company.name }}</h2>
   <div class="sub">{{ company.address }} {% if company.gstin %}· GSTIN: {{ company.gstin }}{% endif %} {% if company.phone %}· {{ company.phone }}{% endif %}</div>
@@ -47,14 +40,18 @@
       <b>Transport:</b> {{ dispatch.transport_name }}<br>
       <b>Vehicle No:</b> {{ dispatch.vehicle_number }}
     </div>
-    <div class="qrbox"><img src="{{ qr }}" alt="QR" width="110"><br><small>Scan at gate</small></div>
+    <div class="qrbox">
+      <img src="{{ qr }}" alt="QR" width="120"><br>
+      <small>Scan QR at gate<br>to fetch &amp; dispatch</small>
+    </div>
   </div>
   <table>
-    <thead><tr><th>#</th><th>Product</th><th class="num">Units</th><th class="num">Weight kg</th></tr></thead>
+    <thead><tr><th>#</th><th>Product</th><th>Unit</th><th class="num">Qty</th><th class="num">Weight kg</th></tr></thead>
     <tbody>
     {% for l in dispatch.lines.all %}
     <tr><td>{{ forloop.counter }}</td><td>{{ l.product.name }}</td>
-        <td class="num">{{ l.units|floatformat:0 }}</td>
+        <td>{% if l.product.unit %}{{ l.product.unit.code }}{% else %}NOS{% endif %}</td>
+        <td class="num">{{ l.units|floatformat:2 }}</td>
         <td class="num">{% if l.weight_kg %}{{ l.weight_kg|floatformat:1 }}{% endif %}</td></tr>
     {% endfor %}
     </tbody>
@@ -62,52 +59,4 @@
   {% if dispatch.notes %}<p><b>Notes:</b> {{ dispatch.notes }}</p>{% endif %}
   <div class="sign"><span>Prepared by</span><span>Driver signature</span><span>Gate / security</span></div>
 </div>
-{% endif %}
-
-{% if bill and doc != 'slip' %}
-<div class="doc">
-  <h2>{{ company.name }}</h2>
-  <div class="sub">{{ company.address }} {% if company.gstin %}· GSTIN: {{ company.gstin }}{% endif %} {% if company.phone %}· {{ company.phone }}{% endif %}</div>
-  <div class="doctype">TAX INVOICE</div>
-  <div class="meta">
-    <div>
-      <b>Bill To:</b> {{ bill.party.name }}<br>
-      {{ bill.party.address|linebreaksbr }}<br>
-      {% if bill.party.gstin %}GSTIN: {{ bill.party.gstin }}{% endif %}
-    </div>
-    <div>
-      <b>Invoice No:</b> {{ bill.bill_no }}<br>
-      <b>Date:</b> {{ bill.bill_date|date:"d/m/Y" }}<br>
-      {% if bill.dispatch %}<b>Against slip:</b> {{ bill.dispatch.slip_no }}<br>
-      <b>Vehicle:</b> {{ bill.dispatch.vehicle_number }}{% endif %}
-    </div>
-  </div>
-  <table>
-    <thead><tr><th>#</th><th>Description</th><th>HSN</th><th class="num">Qty</th>
-    <th class="num">Rate</th><th class="num">GST %</th><th class="num">Amount ₹</th></tr></thead>
-    <tbody>
-    {% for l in bill.lines.all %}
-    <tr><td>{{ forloop.counter }}</td><td>{{ l.description }}</td>
-        <td>{% if l.product %}{{ l.product.hsn_code }}{% endif %}</td>
-        <td class="num">{{ l.units|floatformat:0 }}</td>
-        <td class="num">{{ l.rate|floatformat:2 }}</td>
-        <td class="num">{{ l.gst_percent }}</td>
-        <td class="num">{{ l.amount|floatformat:2 }}</td></tr>
-    {% endfor %}
-    <tr><td colspan="6" class="num"><b>Taxable value</b></td><td class="num">{{ bill.sub_total|floatformat:2 }}</td></tr>
-    {% if bill.igst %}
-    <tr><td colspan="6" class="num">IGST</td><td class="num">{{ bill.igst|floatformat:2 }}</td></tr>
-    {% else %}
-    <tr><td colspan="6" class="num">CGST</td><td class="num">{{ bill.cgst|floatformat:2 }}</td></tr>
-    <tr><td colspan="6" class="num">SGST</td><td class="num">{{ bill.sgst|floatformat:2 }}</td></tr>
-    {% endif %}
-    {% if bill.round_off %}<tr><td colspan="6" class="num">Round off</td><td class="num">{{ bill.round_off|floatformat:2 }}</td></tr>{% endif %}
-    <tr><td colspan="6" class="num"><b>GRAND TOTAL</b></td><td class="num"><b>₹{{ bill.grand_total|floatformat:2 }}</b></td></tr>
-    </tbody>
-  </table>
-  <p class="words">{{ bill.amount_in_words }}</p>
-  {% if company.bank_details %}<p><b>Bank:</b> {{ company.bank_details|linebreaksbr }}</p>{% endif %}
-  <div class="sign"><span>Receiver's signature</span><span>For {{ company.name }}<br><br>Authorised signatory</span></div>
-</div>
-{% endif %}
 {% endblock %}

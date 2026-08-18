@@ -1,0 +1,60 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Fetch from Dispatch{% endblock %}
+{% block head %}
+<style>
+.fetch-win{background:#fff;border:1px solid #9ca3af;border-radius:6px;overflow:hidden;max-width:960px;margin:0 auto;
+  box-shadow:0 2px 12px rgba(15,23,42,.08)}
+.fetch-title{background:linear-gradient(180deg,#0d9488,#0f766e);color:#fff;padding:10px 16px;font-weight:700;
+  display:flex;justify-content:space-between;align-items:center;gap:10px}
+.fetch-body{padding:14px 16px 18px}
+.lines-mini{font-size:12px;color:#475569;max-width:320px}
+</style>
+{% endblock %}
+{% block content %}
+<div class="fetch-win">
+  <div class="fetch-title">
+    <span>Fetch from Dispatch slip</span>
+    <a class="btn secondary" style="background:#fff;color:#0f766e;border:0" href="{% url 'bill-new' %}">← Back</a>
+  </div>
+  <div class="fetch-body">
+    <p style="color:var(--muted);margin:0 0 12px">Unbilled slips only. Selecting one creates the sales bill from its item lines.</p>
+    <div class="actions" style="margin-bottom:10px">
+      <input class="filterbox" data-filter="#fetchGrid" placeholder="Search slip / party / vehicle… ( / )">
+    </div>
+    <table class="grid" id="fetchGrid">
+      <thead>
+        <tr>
+          <th>Slip</th><th>Date</th><th>Party</th><th>Vehicle</th><th>Publish</th>
+          <th>Lines</th><th></th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for d in slips %}
+      <tr>
+        <td><b>{{ d.slip_no }}</b></td>
+        <td>{{ d.created_at|date:"d/m/Y H:i" }}</td>
+        <td>{{ d.party.name }}</td>
+        <td>{{ d.vehicle_number|default:"—" }}</td>
+        <td><span class="pill {{ d.status }}">{{ d.publish_label }}</span></td>
+        <td class="lines-mini">
+          {% for l in d.lines.all %}
+            {{ l.product.name }} × {{ l.units|floatformat:2 }}{% if not forloop.last %}<br>{% endif %}
+          {% empty %}—{% endfor %}
+        </td>
+        <td><a class="btn small" href="{% url 'dispatch-make-bill' d.pk %}">Use this slip</a></td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="7">No unbilled dispatch slips.
+        <a href="{% url 'bill-new' %}?source=blank">Make new bill</a> instead,
+        or <a href="{% url 'dispatch-new' %}">create a slip</a> first.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script>
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") location.href = "{% url 'bill-new' %}";
+});
+</script>{% endblock %}

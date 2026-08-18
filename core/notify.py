@@ -1,7 +1,8 @@
-"""Push notifications via self-hosted ntfy.
+"""Push notifications: in-app feed + optional self-hosted ntfy.
 
-Fire-and-forget: a failed push must never block a weigh or a gate scan.
-Topics: <prefix>-entry, <prefix>-dispatch, <prefix>-backup.
+Fire-and-forget for ntfy: a failed push must never block a weigh or a gate scan.
+In-app rows always persist (even when NTFY_BASE_URL is empty).
+Topics: <prefix>-entry, <prefix>-dispatch, <prefix>-backup, <prefix>-stock.
 """
 
 import logging
@@ -24,8 +25,24 @@ def _post(topic: str, title: str, message: str, priority: str = "default") -> No
         log.warning("ntfy push failed for topic %s", topic, exc_info=True)
 
 
-def push(kind: str, title: str, message: str, priority: str = "default") -> None:
-    """kind: entry | dispatch | backup."""
+def _record(kind: str, title: str, message: str, priority: str, link: str) -> None:
+    from .models import AppNotification
+
+    try:
+        AppNotification.objects.create(
+            kind=kind,
+            title=title[:200],
+            message=message or "",
+            priority=priority if priority in AppNotification.Priority.values else AppNotification.Priority.DEFAULT,
+            link=(link or "")[:300],
+        )
+    except Exception:
+        log.warning("in-app notification save failed for kind %s", kind, exc_info=True)
+
+
+def push(kind: str, title: str, message: str, priority: str = "default", link: str = "") -> None:
+    """kind: entry | dispatch | backup | stock. Always writes AppNotification; ntfy if configured."""
+    _record(kind, title, message, priority, link)
     if not settings.NTFY_BASE_URL:
         return
     topic = f"{settings.NTFY_TOPIC_PREFIX}-{kind}"

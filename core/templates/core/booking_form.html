@@ -1,0 +1,181 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Book order{% endblock %}
+{% block head %}
+<style>
+.bline-del{display:none}
+.stock-ok{color:#0f766e;font-size:12px}
+.stock-bad{color:#b91c1c;font-weight:700;font-size:12px}
+#shortfallBox{display:none;background:#fef2f2;border:1px solid #fecaca;color:#7f1d1d;
+  padding:10px 12px;border-radius:6px;margin:0 0 12px;font-size:13px}
+</style>
+{% endblock %}
+{% block content %}
+<h1>Book order</h1>
+<p style="color:var(--muted);margin:-6px 0 14px">
+  Pick customer and products. Default rate is unit cost (BOM / purchase average); override if needed.
+  <b>Save &amp; reserve</b> holds available stock. Not enough? shortfall listed — nothing saved.
+</p>
+<div id="shortfallBox"></div>
+<form class="panel" id="bookingForm">
+  {% csrf_token %}
+  <div class="frow"><label>Customer</label>
+    <select id="party" required><option value="">— select —</option></select></div>
+  <div class="frow"><label>Notes</label><input type="text" id="notes" maxlength="200"></div>
+
+  <h2>Lines</h2>
+  <table class="grid" id="lineGrid">
+    <thead>
+      <tr>
+        <th>Product</th><th class="num">On hand</th><th class="num">Available</th>
+        <th class="num">Default ₹</th><th class="num">Rate ₹</th><th class="num">Qty</th><th></th>
+      </tr>
+    </thead>
+    <tbody id="lineBody"></tbody>
+  </table>
+  <div style="margin-top:8px">
+    <button type="button" class="btn secondary" id="btnAdd">+ Add line</button>
+  </div>
+  <div style="margin-top:14px">
+    <button class="btn" type="submit" id="btnSave">Save &amp; reserve stock</button>
+    <a class="btn secondary" href="{% url 'booking-list' %}">Cancel</a>
+  </div>
+</form>
+{% endblock %}
+{% block scripts %}
+<script>
+const CUSTOMERS = {{ customers_json|safe }};
+const PRODUCTS = {{ products_json|safe }};
+const PRESELECT = "{{ preselect|escapejs }}";
+const RATE_URL = "{{ default_rate_url }}";
+const CREATE_URL = "{{ create_url }}";
+const CSRF = document.querySelector("[name=csrfmiddlewaretoken]").value;
+
+const partySel = document.getElementById("party");
+CUSTOMERS.forEach(c => {
+  const o = document.createElement("option");
+  o.value = c.id;
+  o.textContent = `${c.name} (${c.code})`;
+  partySel.appendChild(o);
+});
+
+const body = document.getElementById("lineBody");
+const quotes = {};
+
+function productOptionHtml(selected){
+  return PRODUCTS.map(p =>
+    `<option value="${p.id}" ${String(p.id)===String(selected)?"selected":""}>${p.name} (${p.code})</option>`
+  ).join("");
+}
+
+function addRow(productId){
+  const tr = document.createElement("tr");
+  tr.innerHTML = `<td>
+      <select class="p-prod"><option value="">— product —</option>${productOptionHtml(productId||"")}</select>
+      <div class="p-hint" style="font-size:11px;color:var(--muted);margin-top:2px"></div>
+    </td>
+    <td class="num p-onhand">—</td>
+    <td class="num p-avail">—</td>
+    <td class="num p-def">—</td>
+    <td><input type="number" class="p-rate" step="0.01" min="0"></td>
+    <td><input type="number" class="p-qty" step="0.001" min="0.001"></td>
+    <td><button type="button" class="btn secondary small p-del">Remove</button></td>`;
+  body.appendChild(tr);
+  tr.querySelector(".p-del").addEventListener("click", () => tr.remove());
+  tr.querySelector(".p-prod").addEventListener("change", () => loadQuote(tr));
+  tr.querySelector(".p-qty").addEventListener("input", () => checkQty(tr));
+  if (productId) loadQuote(tr);
+}
+
+async function loadQuote(tr){
+  const pid = tr.querySelector(".p-prod").value;
+  const hint = tr.querySelector(".p-hint");
+  if (!pid){
+    tr.querySelector(".p-onhand").textContent = "—";
+    tr.querySelector(".p-avail").textContent = "—";
+    tr.querySelector(".p-def").textContent = "—";
+    hint.textContent = "";
+    return;
+  }
+  hint.textContent = "Loading…";
+  try {
+    const r = await fetch(`${RATE_URL}?product_id=${encodeURIComponent(pid)}`, {credentials:"same-origin"});
+    const d = await r.json();
+    if (!d.ok){ hint.textContent = d.error || "No quote"; return; }
+    quotes[pid] = d;
+    tr.querySelector(".p-onhand").textContent = d.on_hand;
+    tr.querySelector(".p-avail").textContent = d.available;
+    tr.querySelector(".p-def").textContent = d.default_rate;
+    const rateEl = tr.querySelector(".p-rate");
+    if (!rateEl.value) rateEl.value = d.default_rate;
+    const bits = [];
+    if (d.unit_cost && Number(d.unit_cost) > 0) bits.push(`unit cost ₹${d.unit_cost}`);
+    if (d.rate_engine) bits.push(`rate engine ₹${d.rate_engine}`);
+    bits.push(d.unit);
+    hint.textContent = bits.join(" · ");
+    checkQty(tr);
+  } catch (e) {
+    hint.textContent = "Could not load rate";
+  }
+}
+
+function checkQty(tr){
+  const pid = tr.querySelector(".p-prod").value;
+  const q = quotes[pid];
+  const qty = Number(tr.querySelector(".p-qty").value) || 0;
+  const cell = tr.querySelector(".p-avail");
+  cell.className = "num p-avail";
+  if (!q) return;
+  if (qty > Number(q.available)) cell.classList.add("stock-bad");
+  else cell.classList.add("stock-ok");
+}
+
+document.getElementById("btnAdd").addEventListener("click", () => addRow(""));
+addRow(PRESELECT || "");
+
+document.getElementById("bookingForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const box = document.getElementById("shortfallBox");
+  box.style.display = "none";
+  const party_id = partySel.value;
+  if (!party_id){ alert("Choose a customer."); return; }
+  const lines = [];
+  body.querySelectorAll("tr").forEach(tr => {
+    const product_id = tr.querySelector(".p-prod").value;
+    const qty = tr.querySelector(".p-qty").value;
+    const rate = tr.querySelector(".p-rate").value;
+    if (product_id && qty) lines.push({product_id, qty, rate: rate || "0"});
+  });
+  if (!lines.length){ alert("Add at least one line."); return; }
+  const btn = document.getElementById("btnSave");
+  btn.disabled = true;
+  try {
+    const r = await fetch(CREATE_URL, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {"Content-Type": "application/json", "X-CSRFToken": CSRF},
+      body: JSON.stringify({party_id, notes: document.getElementById("notes").value, lines}),
+    });
+    const d = await r.json();
+    if (r.status === 409 && d.shortfalls){
+      box.style.display = "block";
+      box.innerHTML = "<b>Not enough stock.</b> Nothing reserved.<ul style='margin:6px 0 0;padding-left:18px'>" +
+        d.shortfalls.map(s => `<li>${s.code}: need ${s.needed}, available ${s.available}, short ${s.shortfall}</li>`).join("") +
+        "</ul>";
+      btn.disabled = false;
+      return;
+    }
+    if (!d.ok){
+      box.style.display = "block";
+      box.textContent = d.error || "Save failed.";
+      btn.disabled = false;
+      return;
+    }
+    location.href = `/booking/${d.id}/`;
+  } catch (err) {
+    box.style.display = "block";
+    box.textContent = "Network error — booking not saved.";
+    btn.disabled = false;
+  }
+});
+</script>
+{% endblock %}

@@ -4,6 +4,7 @@
 <h1>Products</h1>
 <div class="actions no-print">
   <a class="btn" href="{% url 'product-new' %}">+ New product (F2)</a>
+  <a class="btn secondary" href="{% url 'booking-new' %}">+ Book order</a>
   <a class="btn secondary" href="{% url 'product-print' %}{% if type_filter %}?type={{ type_filter }}{% endif %}" target="_blank">Print list</a>
   <a class="btn {% if type_filter == '' %}{% else %}secondary{% endif %}" href="{% url 'product-list' %}">All</a>
   <a class="btn {% if type_filter == 'standard' %}{% else %}secondary{% endif %}" href="{% url 'product-list' %}?type=standard">Standard</a>
@@ -14,7 +15,7 @@
 <thead><tr>
   <th>Code</th><th>Type</th><th>Name</th><th>Unit</th><th>Linked party</th>
   <th>HSN</th><th class="num">GST %</th>
-  <th class="num">Stock units</th><th class="num">Stock kg</th>
+  <th class="num">Stock units</th><th class="num">Stock kg</th><th class="no-print"></th>
 </tr></thead>
 <tbody>
 {% for p in products %}
@@ -26,8 +27,9 @@
   <td>{% if p.party %}{{ p.party.code }} — {{ p.party.name }}{% else %}—{% endif %}</td>
   <td>{{ p.hsn_code }}</td><td class="num">{{ p.gst_percent }}</td>
   <td class="num">{{ p.stock_units|floatformat:0 }}</td><td class="num">{{ p.stock_kg|floatformat:1 }}</td>
+  <td class="no-print"><a href="{% url 'booking-new' %}?product={{ p.pk }}">Book</a></td>
 </tr>
-{% empty %}<tr><td colspan="9">No products yet.</td></tr>{% endfor %}
+{% empty %}<tr><td colspan="10">No products yet.</td></tr>{% endfor %}
 </tbody>
 </table>
 {% endblock %}

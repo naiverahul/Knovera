@@ -2,26 +2,39 @@
 {% block topbar_title %}Dispatch / Challan{% endblock %}
 {% block content %}
 <h1>Dispatch slips</h1>
+<p style="color:var(--muted);margin-top:-6px">
+  Day-to-day challans. Full filters &amp; history →
+  <a href="{% url 'report-dispatch' %}">Reports → Dispatch Report</a>.
+</p>
 <div class="actions">
   <a class="btn" href="{% url 'dispatch-new' %}">+ New dispatch slip (F2)</a>
+  <a class="btn secondary" href="{% url 'report-dispatch' %}">Dispatch report</a>
   <input class="filterbox" data-filter="#dGrid" placeholder="Search slip / party / vehicle… ( / )">
 </div>
 <table class="grid" id="dGrid">
-<thead><tr><th>Slip</th><th>Date</th><th>Party</th><th>Transport</th><th>Vehicle</th>
-<th>Status</th><th>Gated</th><th></th></tr></thead>
+<thead><tr><th>Slip</th><th>Date</th><th>Party</th><th>Vehicle</th>
+<th>Billing</th><th>Publish</th><th></th></tr></thead>
 <tbody>
 {% for d in dispatches %}
-<tr><td>{{ d.slip_no }}</td><td>{{ d.created_at|date:"d/m/Y" }}</td>
-    <td>{{ d.party.name }}</td><td>{{ d.transport_name }}</td><td>{{ d.vehicle_number }}</td>
-    <td><span class="pill {{ d.status }}">{{ d.get_status_display }}</span></td>
-    <td>{% if d.gated_at %}{{ d.gated_at|date:"d/m H:i" }}{% endif %}</td>
-    <td>
-      <a href="{% url 'dispatch-print' d.pk 'slip' %}">slip</a> ·
-      <a href="{% url 'dispatch-print' d.pk 'bill' %}">bill</a> ·
-      <a href="{% url 'dispatch-print' d.pk 'both' %}">both</a>
-      {% if d.status == 'gated' %} · <a href="{% url 'dispatch-make-bill' d.pk %}"><b>make bill</b></a>{% endif %}
-    </td></tr>
-{% empty %}<tr><td colspan="8">No dispatch slips yet.</td></tr>{% endfor %}
+<tr>
+  <td>{% if d.status != 'cancelled' %}<a href="{% url 'dispatch-edit' d.pk %}"><b>{{ d.slip_no }}</b></a>{% else %}{{ d.slip_no }}{% endif %}</td>
+  <td>{{ d.created_at|date:"d/m/Y" }}</td>
+  <td>{{ d.party.name }}</td>
+  <td>{{ d.vehicle_number|default:"—" }}</td>
+  <td>{% if d.is_billed %}<span class="pill gated">Billed</span>{% else %}<span class="pill draft">Unbilled</span>{% endif %}</td>
+  <td><span class="pill {{ d.status }}">{{ d.publish_label }}</span></td>
+  <td>
+    {% if d.status != 'cancelled' %}
+    <a href="{% url 'dispatch-edit' d.pk %}"><b>edit</b></a> ·
+    <a href="{% url 'dispatch-print' d.pk %}">print</a>
+    {% if not d.is_billed %} · <a href="{% url 'dispatch-make-bill' d.pk %}"><b>create bill</b></a>{% endif %}
+     · <a href="{% url 'dispatch-cancel' d.pk %}" style="color:#b91c1c">cancel</a>
+    {% else %}
+    <span class="pill cancelled">Cancelled</span>
+    {% endif %}
+  </td>
+</tr>
+{% empty %}<tr><td colspan="7">No dispatch slips yet.</td></tr>{% endfor %}
 </tbody>
 </table>
 {% endblock %}

@@ -93,7 +93,7 @@
     {{ form.non_field_errors }}
 
     <div class="intac-bar no-print">
-      <a class="ibar new" href="{% url 'bill-new' %}" title="F2 New"><span class="ii">📄</span>New</a>
+      <a class="ibar new" href="{% url 'bill-new' %}" title="F2 New — choose Fetch slip or Make new"><span class="ii">📄</span>New</a>
       {% if bill %}
       <a class="ibar edit" href="{% url 'bill-edit' bill.pk %}?mode=edit" title="F3 Modify"><span class="ii">✎</span>Modify</a>
       <a class="ibar del" href="{% url 'bill-delete' bill.pk %}" title="F4 Delete"><span class="ii">✕</span>Delete</a>
@@ -111,7 +111,13 @@
       <a class="ibar exit" href="{% url 'bill-list' %}" title="Esc Exit"><span class="ii">🚪</span>Exit</a>
     </div>
 
-    <div class="sal-body">
+      <div class="sal-body">
+      {% if from_blank %}
+      <p style="margin:0 0 10px;padding:8px 10px;background:#ecfdf5;border:1px solid #99f6e4;border-radius:4px;font-size:12.5px;color:#0f766e">
+        <b>Make new bill</b> — blank voucher. Saving will auto-create a dispatch slip and mark it dispatched.
+        Want a challan first? <a href="{% url 'bill-new' %}?source=dispatch">Fetch from Dispatch slip</a>.
+      </p>
+      {% endif %}
       {% if form.errors %}
       <ul class="errlist">{% for field, errs in form.errors.items %}{% for e in errs %}<li>{{ field }}: {{ e }}</li>{% endfor %}{% endfor %}</ul>
       {% endif %}
@@ -148,6 +154,7 @@
         <div><label>GST %</label><input type="number" id="eGst" step="0.01" value="0"></div>
       </div>
       <div id="lastRateHint" style="font-size:12px;color:#0f766e;font-weight:600;margin:3px 0 0"></div>
+      <div id="costMarginHint" style="font-size:12px;margin:2px 0 6px"></div>
 
       <div class="comp-box" id="compBox">
         <h4>Rate build-up (optional) — prints under the item, sum becomes the rate</h4>
@@ -329,6 +336,7 @@ function fillProductSelect(){
     o.dataset.gst = p.gst_percent || "0";
     o.dataset.rate = p.sale_rate || "";
     o.dataset.unit = p.unit__code || "";
+    o.dataset.unitCost = p.unit_cost || "0";
     sel.appendChild(o);
   });
 }
@@ -469,6 +477,27 @@ function syncEntryAmount(){
     document.getElementById("eRate")?.value,
     document.getElementById("eDisc")?.value,
   ));
+  updateCostMarginHint();
+}
+
+function updateCostMarginHint(){
+  const el = document.getElementById("costMarginHint");
+  const opt = document.getElementById("eProduct")?.selectedOptions?.[0];
+  if(!el) return;
+  if(!opt || !opt.value){ el.textContent = ""; return; }
+  const cost = Number(opt.dataset.unitCost)||0;
+  if(cost <= 0){ el.textContent = ""; el.style.color = ""; return; }
+  const rate = netRate(document.getElementById("eRate")?.value, document.getElementById("eDisc")?.value);
+  const margin = Math.round((rate - cost) * 100) / 100;
+  if(margin < 0){
+    el.style.color = "#b91c1c";
+    el.style.fontWeight = "700";
+    el.textContent = `Warning: rate below unit cost ₹${money(cost)} — loss ₹${money(-margin)} / unit (save still allowed).`;
+  } else {
+    el.style.color = "#0f766e";
+    el.style.fontWeight = "600";
+    el.textContent = `Unit cost ₹${money(cost)} · margin ₹${money(margin)} / unit`;
+  }
 }
 
 function renderDraftComps(){

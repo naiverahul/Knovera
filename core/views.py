@@ -50,12 +50,14 @@ from .forms import (
     VoucherForm,
 )
 from .models import (
+    AppNotification,
     BackupRun,
     BankAccount,
     Bill,
     BillFormat,
     BillFormatAsset,
     BillLine,
+    Booking,
     CompanyProfile,
     Dispatch,
     EntryBatch,
@@ -73,11 +75,12 @@ from .models import (
     RateCardEntry,
     RateFormula,
     RateVariable,
+    RawMaterialPrice,
     StockLedger,
     Unit,
     WeighLine,
 )
-from . import rate_engine
+from . import costing, rate_engine
 
 DEC0 = Value(Decimal("0"), output_field=DecimalField())
 
@@ -162,7 +165,38 @@ def dashboard(request):
         backup_age_h = int((timezone.now() - last_backup.started_at).total_seconds() // 3600)
 
     open_batches = EntryBatch.objects.filter(status=EntryBatch.Status.OPEN).select_related("product")
-    pending_slips = Dispatch.objects.filter(status=Dispatch.Status.GATED).count()
+    pending_slips = Dispatch.objects.filter(
+        status=Dispatch.Status.DRAFT, gated_at__isnull=True
+    ).count()
+
+    # Raw-material cost snapshot: products used as BOM inputs with price history.
+    raw_ids = set(
+        Product.objects.filter(used_in_boms__isnull=False, is_active=True)
+        .values_list("id", flat=True)
+    )
+    month_start = today.replace(day=1)
+    cost_rows = []
+    for p in (
+        Product.objects.filter(id__in=raw_ids, price_history__isnull=False)
+        .distinct()
+        .select_related("unit")
+        .prefetch_related("price_history")[:8]
+    ):
+        avg = costing.average_raw_cost(p)
+        month_avg = costing.average_raw_cost(p, date_from=month_start)
+        last = costing.latest_purchase_rate(p)
+        cost_rows.append({
+            "p": p, "avg": avg, "month_avg": month_avg, "last": last,
+            "on_hand": p.on_hand,
+        })
+    low_threshold = CompanyProfile.get().low_stock_threshold or Decimal("0")
+    low_stock = []
+    if low_threshold > 0:
+        for p in Product.objects.filter(is_active=True).select_related("unit")[:500]:
+            if p.on_hand < low_threshold:
+                low_stock.append({"p": p, "on_hand": p.on_hand})
+        low_stock.sort(key=lambda r: r["on_hand"])
+        low_stock = low_stock[:8]
 
     return render(request, "core/dashboard.html", {
         "prod_today": prod_today, "dispatches_today": dispatches_today,
@@ -170,6 +204,8 @@ def dashboard(request):
         "sales_chart": json.dumps(sales_chart), "top_customers": top_customers,
         "recent": recent, "backup_age_h": backup_age_h,
         "open_batches": open_batches, "pending_slips": pending_slips,
+        "cost_rows": cost_rows, "low_stock": low_stock, "low_threshold": low_threshold,
+        "pending_bookings": Booking.objects.filter(status=Booking.Status.RESERVED).count(),
     })
 
 
@@ -416,8 +452,66 @@ def product_form(request, pk=None):
         "rate_values_json": json.dumps(rate_values),
         "unit_form": UnitForm(),
         "uqc_choices": Unit.UQC_CHOICES,
+        "avg_cost": costing.average_raw_cost(product) if product else None,
+        "unit_cost": costing.unit_cost(product) if product else None,
     })
 
+
+@office
+def product_price_history(request, pk):
+    """Purchase-price book for one product (weighted-average cost source)."""
+    product = get_object_or_404(Product.objects.select_related("unit"), pk=pk)
+    date_from, date_to = _date_range(request, default_days=365)
+    rows = list(product.price_history.filter(
+        effective_from__gte=date_from, effective_from__lte=date_to,
+    ).select_related("purchase_line__purchase"))
+    for r in rows:
+        r.amount = (r.qty * r.rate).quantize(Decimal("0.01"))
+    avg = costing.average_raw_cost(product, as_of=date_to, date_from=date_from)
+    avg_all = costing.average_raw_cost(product)
+    return render(request, "core/product_price_history.html", {
+        "product": product,
+        "rows": rows,
+        "date_from": date_from,
+        "date_to": date_to,
+        "avg": avg,
+        "avg_all": avg_all,
+        "unit_cost": costing.unit_cost(product),
+        "bom_cost": costing.bom_unit_cost(product),
+    })
+
+
+@office
+def product_price_add(request, pk):
+    """Manual market / opening rate row (append-only)."""
+    product = get_object_or_404(Product, pk=pk)
+    if request.method != "POST":
+        return redirect("product-price-history", pk=pk)
+    try:
+        rate = Decimal(str(request.POST.get("rate") or "0"))
+        qty = Decimal(str(request.POST.get("qty") or "0"))
+    except Exception:
+        messages.error(request, "Bad rate or qty.")
+        return redirect("product-price-history", pk=pk)
+    if rate < 0 or qty <= 0:
+        messages.error(request, "Qty must be > 0 and rate ≥ 0.")
+        return redirect("product-price-history", pk=pk)
+    try:
+        effective = timezone.datetime.strptime(
+            request.POST.get("effective_from") or "", "%Y-%m-%d",
+        ).date()
+    except ValueError:
+        effective = timezone.localdate()
+    source = request.POST.get("source") or RawMaterialPrice.Source.MARKET
+    if source not in RawMaterialPrice.Source.values:
+        source = RawMaterialPrice.Source.MARKET
+    note = (request.POST.get("note") or "").strip()[:200]
+    RawMaterialPrice.objects.create(
+        product=product, effective_from=effective, qty=qty, rate=rate,
+        source=source, note=note,
+    )
+    messages.success(request, f"Price row added for {product.code}.")
+    return redirect("product-price-history", pk=pk)
 
 def _save_product_rate_values(product: Product, raw: str | None) -> None:
     """Upsert the product-scope variable values posted by the Rates tab."""
@@ -1022,26 +1116,72 @@ def batch_lines_json(request, pk):
 
 @office
 def dispatch_list(request):
-    dispatches = Dispatch.objects.select_related("party")[:300]
-    return render(request, "core/dispatch_list.html", {"dispatches": dispatches})
+    """Challan menu opens the single Dispatch report (no separate list)."""
+    return redirect("report-dispatch")
 
 
 @office
-def dispatch_form(request):
-    form = DispatchForm(request.POST or None)
-    formset = DispatchLineFormSet(request.POST or None)
+def dispatch_detail(request, pk):
+    """Full slip detail — including cancelled. Lines shown here, not on the report grid."""
+    dispatch = get_object_or_404(
+        Dispatch.objects.select_related("party", "bill", "gated_by", "created_by")
+        .prefetch_related("lines__product__unit"),
+        pk=pk,
+    )
+    return render(request, "core/dispatch_detail.html", {"dispatch": dispatch})
+
+
+@office
+def dispatch_form(request, pk=None):
+    """Create or edit a dispatch slip (cancelled slips are view-only via detail)."""
+    dispatch = None
+    if pk is not None:
+        dispatch = get_object_or_404(Dispatch.objects.prefetch_related("lines"), pk=pk)
+        if not dispatch.is_editable:
+            messages.info(request, f"Slip {dispatch.slip_no} is cancelled — view only.")
+            return redirect("dispatch-detail", pk=pk)
+
+    form = DispatchForm(request.POST or None, instance=dispatch)
+    formset = DispatchLineFormSet(request.POST or None, instance=dispatch)
     if request.method == "POST" and form.is_valid() and formset.is_valid():
         if not any(f.cleaned_data and not f.cleaned_data.get("DELETE") for f in formset.forms):
             messages.error(request, "Add at least one product line.")
         else:
-            dispatch = form.save(commit=False)
-            dispatch.created_by = request.user
-            dispatch.save()
-            formset.instance = dispatch
+            obj = form.save(commit=False)
+            if dispatch is None:
+                obj.created_by = request.user
+            obj.save()
+            formset.instance = obj
             formset.save()
-            messages.success(request, f"Dispatch slip {dispatch.slip_no} saved. Print it and scan at the gate.")
-            return redirect("dispatch-print", pk=dispatch.pk, doc="slip")
-    return render(request, "core/dispatch_form.html", {"form": form, "formset": formset})
+            messages.success(
+                request,
+                f"Dispatch slip {obj.slip_no} saved.",
+            )
+            return redirect("dispatch-print", pk=obj.pk)
+
+    # Unit + live stock for each active product (dispatch qty is in product's unit).
+    product_meta = {}
+    for p in (
+        Product.objects.filter(is_active=True)
+        .select_related("unit")
+        .annotate(
+            su=Coalesce(Sum("ledger_rows__delta_units"), DEC0),
+            sk=Coalesce(Sum("ledger_rows__delta_kg"), DEC0),
+        )
+    ):
+        unit_code = p.unit.code if p.unit_id else "NOS"
+        product_meta[str(p.pk)] = {
+            "unit": unit_code,
+            "unit_name": p.unit.name if p.unit_id else "Numbers",
+            "is_weight": bool(p.unit_id and p.unit.is_weight),
+            "stock_units": float(p.su),
+            "stock_kg": float(p.sk),
+        }
+
+    return render(request, "core/dispatch_form.html", {
+        "form": form, "formset": formset, "dispatch": dispatch,
+        "product_meta_json": json.dumps(product_meta),
+    })
 
 
 def _qr_data_uri(text: str) -> str:
@@ -1054,25 +1194,37 @@ def _qr_data_uri(text: str) -> str:
 
 
 @office
-def dispatch_print(request, pk, doc):
-    """doc: slip | bill | both — the three A4 print options."""
-    dispatch = get_object_or_404(Dispatch.objects.select_related("party"), pk=pk)
+def dispatch_print(request, pk, doc=None):
+    """Print dispatch slip only."""
+    dispatch = get_object_or_404(
+        Dispatch.objects.select_related("party").prefetch_related("lines__product__unit"),
+        pk=pk,
+    )
     company = CompanyProfile.get()
-    bill = getattr(dispatch, "bill", None)
-    if doc in ("bill", "both") and bill is None:
-        bill = Bill.from_dispatch(dispatch, user=request.user)
     qr = _qr_data_uri(dispatch.qr_token)
     return render(request, "core/print_docs.html", {
-        "dispatch": dispatch, "bill": bill, "company": company, "doc": doc, "qr": qr,
+        "dispatch": dispatch, "company": company, "qr": qr,
     })
 
 
 @office
 def dispatch_to_bill_ui(request, pk):
-    dispatch = get_object_or_404(Dispatch, pk=pk)
-    bill = Bill.from_dispatch(dispatch, user=request.user)
-    messages.success(request, f"Bill {bill.bill_no} created from slip {dispatch.slip_no}.")
-    return redirect("bill-print", pk=bill.pk)
+    """Create sales bill from dispatch slip lines (item nos + qty)."""
+    dispatch = get_object_or_404(
+        Dispatch.objects.select_related("party").prefetch_related("lines__product"),
+        pk=pk,
+    )
+    try:
+        bill = Bill.from_dispatch(dispatch, user=request.user)
+    except ValidationError as exc:
+        messages.error(request, "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc))
+        return redirect("report-dispatch")
+    messages.success(
+        request,
+        f"Bill {bill.bill_no} created from slip {dispatch.slip_no} "
+        f"({dispatch.lines.count()} line(s)).",
+    )
+    return redirect(f"{reverse('bill-edit', args=[bill.pk])}?mode=edit")
 
 
 # ---------------------------------------------------------------- billing
@@ -1087,11 +1239,26 @@ def bill_list(request):
 def bill_form(request, pk=None):
     """INTAC Sales Voucher: New / Modify / Delete / Save / Print / Exit.
 
-    Same shape as the purchase voucher — JS keeps lines and charges in memory
-    and writes them back into hidden formsets on submit.
+    New bill always starts with a choice:
+      * Fetch from Dispatch slip — pick an unbilled slip → bill from its lines
+      * Make new bill — blank voucher (auto-creates dispatched slip on save)
     """
     PurchaseChargeAccount.ensure_defaults()
     bill = get_object_or_404(Bill.objects.select_related("party", "dispatch"), pk=pk) if pk else None
+
+    # New bill: force a start choice before the voucher form.
+    if bill is None and request.method == "GET":
+        source = (request.GET.get("source") or "").strip()
+        if source not in ("blank", "dispatch"):
+            return render(request, "core/bill_new_choice.html")
+        if source == "dispatch":
+            slips = (
+                Dispatch.objects.filter(bill__isnull=True)
+                .exclude(status=Dispatch.Status.CANCELLED)
+                .select_related("party")
+                .prefetch_related("lines__product")[:200]
+            )
+            return render(request, "core/bill_fetch_dispatch.html", {"slips": slips})
 
     mode = request.GET.get("mode") or ("edit" if bill is None else "view")
     if bill and "mode" not in request.GET and request.method == "GET":
@@ -1107,6 +1274,19 @@ def bill_form(request, pk=None):
             obj = form.save(commit=False)
             if bill is None:
                 obj.created_by = request.user
+            # Bill.dispatch is required — attach existing or a stub before first save.
+            if not obj.dispatch_id:
+                from .models import normalize_vehicle_number as _nvn
+                stub = Dispatch(
+                    party=obj.party,
+                    transport_name=obj.transporter or "",
+                    vehicle_number=_nvn(obj.vehicle_number or ""),
+                    status=Dispatch.Status.DRAFT,
+                    notes="Stub for new bill",
+                    created_by=request.user,
+                )
+                stub.save()
+                obj.dispatch = stub
             obj.save()
             formset.instance = obj
             charge_formset.instance = obj
@@ -1115,6 +1295,22 @@ def bill_form(request, pk=None):
             tax_manual = request.POST.get("tax_manual") == "1"
             tax_posted = form.cleaned_data.get("tax_amount")
             obj.recompute_totals(tax_override=tax_posted if tax_manual else None)
+            # Blank-bill path: fill stub slip from lines and mark dispatched.
+            # Skip rewrite when bill was created from an existing challan (already has real lines).
+            was_stub = (obj.dispatch.notes or "").startswith("Stub for new bill")
+            if was_stub and obj.lines.filter(product__isnull=False).exists():
+                try:
+                    slip = obj.ensure_dispatch_slip(user=request.user)
+                    messages.info(
+                        request,
+                        f"Dispatch slip {slip.slip_no} created & marked dispatched from this bill.",
+                    )
+                except ValidationError as exc:
+                    messages.warning(
+                        request,
+                        "Bill saved but dispatch slip not finalized: "
+                        + ("; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)),
+                    )
             messages.success(request, f"Bill {obj.bill_no} saved: ₹{obj.grand_total}.")
             if request.POST.get("after_save") == "print":
                 return redirect("bill-print", pk=obj.pk)
@@ -1122,11 +1318,20 @@ def bill_form(request, pk=None):
 
     products = list(
         Product.objects.filter(is_active=True)
-        .values(
-            "id", "name", "code", "hsn_code", "gst_percent", "sale_rate",
-            "unit__code", "category_id", "party_id",
-        )
+        .select_related("unit")
+        .prefetch_related("bom_lines__raw_material__price_history", "price_history")
     )
+    costs = costing.unit_costs_for(products)
+    products_payload = [
+        {
+            "id": p.id, "name": p.name, "code": p.code, "hsn_code": p.hsn_code,
+            "gst_percent": p.gst_percent, "sale_rate": p.sale_rate,
+            "unit__code": p.unit.code if p.unit_id else "",
+            "category_id": p.category_id, "party_id": p.party_id,
+            "unit_cost": costs.get(p.pk) or Decimal("0"),
+        }
+        for p in products
+    ]
     charge_accounts = list(
         PurchaseChargeAccount.objects.filter(is_active=True).values(
             "id", "name", "percent", "before_after", "add_less", "is_tax",
@@ -1146,9 +1351,10 @@ def bill_form(request, pk=None):
         "readonly": readonly,
         "company": CompanyProfile.get(),
         "next_bill_no": Bill.next_bill_no(),
-        "products_json": json.dumps(products, default=str),
+        "products_json": json.dumps(products_payload, default=str),
         "charges_json": json.dumps(charge_accounts, default=str),
         "customers_json": json.dumps(customers, default=str),
+        "from_blank": bill is None,
     })
 
 
@@ -1199,17 +1405,191 @@ def bill_party_rates(request, party_id):
 
 @office
 def bill_delete(request, pk):
-    bill = get_object_or_404(Bill, pk=pk)
+    """Cancel/delete a sales bill. Linked dispatch stays (becomes Unbilled again)."""
+    bill = get_object_or_404(Bill.objects.select_related("dispatch"), pk=pk)
     if request.method == "POST":
         no = bill.bill_no
-        if bill.dispatch_id:
-            dispatch = bill.dispatch
-            dispatch.status = Dispatch.Status.GATED
-            dispatch.save(update_fields=["status"])
+        slip_no = bill.dispatch.slip_no if bill.dispatch_id else ""
+        dispatch = bill.dispatch
         bill.delete()
-        messages.success(request, f"Deleted bill {no}.")
+        if dispatch is not None:
+            if dispatch.gated_at:
+                dispatch.status = Dispatch.Status.PUBLISHED
+            else:
+                dispatch.status = Dispatch.Status.DRAFT
+            dispatch.save(update_fields=["status"])
+        messages.success(
+            request,
+            f"Deleted bill {no}."
+            + (f" Slip {slip_no} is now unbilled." if slip_no else ""),
+        )
+        next_url = request.POST.get("next") or ""
+        if next_url.startswith("/"):
+            return redirect(next_url)
         return redirect("bill-list")
-    return render(request, "core/bill_delete_confirm.html", {"bill": bill})
+    return render(request, "core/bill_delete_confirm.html", {
+        "bill": bill,
+        "next": request.GET.get("next") or "",
+        "for_dispatch_cancel": request.GET.get("for_cancel") == "1",
+    })
+
+
+@office
+def dispatch_cancel(request, pk):
+    """Cancel an unbilled slip. If billed, confirm deleting the linked bill first."""
+    dispatch = get_object_or_404(
+        Dispatch.objects.select_related("party", "bill"), pk=pk,
+    )
+    if dispatch.status == Dispatch.Status.CANCELLED:
+        messages.info(request, f"Slip {dispatch.slip_no} is already cancelled.")
+        return redirect("report-dispatch")
+
+    if request.method == "POST":
+        if request.POST.get("delete_bill") == "1" and dispatch.is_billed:
+            bill = dispatch.bill
+            bill_no = bill.bill_no
+            bill.delete()
+            messages.info(request, f"Deleted bill {bill_no}.")
+            dispatch.refresh_from_db()
+
+        try:
+            dispatch.cancel(user=request.user, reverse_stock=True)
+        except ValidationError as exc:
+            messages.error(
+                request,
+                "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc),
+            )
+            return redirect("dispatch-cancel", pk=pk)
+
+        messages.success(request, f"Cancelled dispatch slip {dispatch.slip_no}.")
+        return redirect("report-dispatch")
+
+    return render(request, "core/dispatch_cancel_confirm.html", {
+        "dispatch": dispatch,
+        "bill": dispatch.bill if dispatch.is_billed else None,
+    })
+
+
+# ---------------------------------------------------------------- booking
+
+@office
+def booking_list(request):
+    date_from, date_to = _date_range(request, default_days=30)
+    status_filter = (request.GET.get("status") or "").strip()
+    qs = (
+        Booking.objects.filter(booking_date__range=(date_from, date_to))
+        .select_related("party", "dispatch")
+        .prefetch_related("lines")
+    )
+    if status_filter in Booking.Status.values:
+        qs = qs.filter(status=status_filter)
+    return render(request, "core/booking_list.html", {
+        "bookings": qs[:500],
+        "date_from": date_from,
+        "date_to": date_to,
+        "status_filter": status_filter,
+        "statuses": Booking.Status.choices,
+    })
+
+
+@office
+def booking_form(request, pk=None):
+    """New booking only (reserved on save). Existing rows open as detail."""
+    if pk:
+        return redirect("booking-detail", pk=pk)
+    preselect = request.GET.get("product") or ""
+    customers = list(
+        Party.objects.filter(
+            party_type__in=[Party.Type.CUSTOMER, Party.Type.BOTH], is_active=True,
+        ).values("id", "name", "code")
+    )
+    products = list(
+        Product.objects.filter(is_active=True).select_related("unit").values(
+            "id", "name", "code", "unit__code",
+        )
+    )
+    return render(request, "core/booking_form.html", {
+        "customers_json": json.dumps(customers, default=str),
+        "products_json": json.dumps(products, default=str),
+        "preselect": preselect,
+        "default_rate_url": reverse("booking-default-rate"),
+        "create_url": reverse("booking-create"),
+    })
+
+
+@office
+def booking_detail(request, pk):
+    booking = get_object_or_404(
+        Booking.objects.select_related("party", "dispatch", "created_by")
+        .prefetch_related("lines__product__unit"),
+        pk=pk,
+    )
+    return render(request, "core/booking_detail.html", {"booking": booking})
+
+
+@office
+def booking_cancel(request, pk):
+    booking = get_object_or_404(Booking, pk=pk)
+    if request.method == "POST":
+        try:
+            booking.cancel_booking()
+            messages.success(request, f"Cancelled booking {booking.booking_no}; stock hold released.")
+        except ValidationError as exc:
+            messages.error(
+                request,
+                "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc),
+            )
+        return redirect("booking-detail", pk=pk)
+    return render(request, "core/booking_cancel_confirm.html", {"booking": booking})
+
+
+@office
+def booking_to_dispatch(request, pk):
+    booking = get_object_or_404(Booking.objects.select_related("party", "dispatch"), pk=pk)
+    if request.method != "POST":
+        return redirect("booking-detail", pk=pk)
+    try:
+        slip = booking.to_dispatch(user=request.user)
+        messages.success(
+            request,
+            f"Dispatch slip {slip.slip_no} created from {booking.booking_no}. "
+            "Stock stay reserved until the gate scan.",
+        )
+        return redirect("dispatch-detail", pk=slip.pk)
+    except ValidationError as exc:
+        messages.error(
+            request,
+            "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc),
+        )
+        return redirect("booking-detail", pk=pk)
+
+
+@office
+def report_booking_pnl(request):
+    date_from, date_to = _date_range(request, default_days=30)
+    rows = costing.booking_pnl_rows(date_from, date_to)
+    total = sum((r["margin_total"] or Decimal("0") for r in rows), Decimal("0"))
+    if request.GET.get("csv") == "1":
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow([
+            "booking_no", "date", "party", "status", "product", "qty",
+            "booked_rate", "sold_rate", "bill_no", "margin_unit", "margin_total",
+        ])
+        for r in rows:
+            writer.writerow([
+                r["booking"].booking_no, r["booking"].booking_date, r["booking"].party.name,
+                r["status"], r["product"].code, r["qty"], r["booked_rate"],
+                r["sold_rate"] if r["sold_rate"] is not None else "",
+                r["bill_no"], r["margin_unit"] if r["margin_unit"] is not None else "",
+                r["margin_total"] if r["margin_total"] is not None else "",
+            ])
+        resp = HttpResponse(buf.getvalue(), content_type="text/csv")
+        resp["Content-Disposition"] = f'attachment; filename="booking-pnl-{date_from}-to-{date_to}.csv"'
+        return resp
+    return render(request, "core/report_booking_pnl.html", {
+        "rows": rows, "date_from": date_from, "date_to": date_to, "total": total,
+    })
 
 
 def _format_payload(fmt: BillFormat, bill=None) -> dict:
@@ -1433,8 +1813,9 @@ def report_sales(request):
 
 @office
 def report_stock(request):
-    products = Product.objects.filter(is_active=True)
+    products = Product.objects.filter(is_active=True).select_related("unit")
     rows = []
+    neg_count = 0
     for p in products:
         machine_kg = p.ledger_rows.filter(
             reason=StockLedger.Reason.PRODUCTION, entry_mode=EntryMode.MACHINE
@@ -1442,12 +1823,42 @@ def report_stock(request):
         manual_kg = p.ledger_rows.filter(
             reason=StockLedger.Reason.PRODUCTION, entry_mode=EntryMode.MANUAL
         ).aggregate(w=Coalesce(Sum("delta_kg"), DEC0))["w"]
+        units = p.stock_units
+        kg = p.stock_kg
+        negative = units < 0 or kg < 0
+        if negative:
+            neg_count += 1
         rows.append({
-            "p": p, "units": p.stock_units, "kg": p.stock_kg,
+            "p": p, "units": units, "kg": kg,
+            "unit": p.unit.code if p.unit_id else "NOS",
             "machine_kg": machine_kg, "manual_kg": manual_kg,
-            "value": p.stock_units * p.sale_rate,
+            "value": units * p.sale_rate,
+            "negative": negative,
         })
-    return render(request, "core/report_stock.html", {"rows": rows})
+    return render(request, "core/report_stock.html", {
+        "rows": rows, "neg_count": neg_count,
+    })
+
+
+@office
+def report_negative_stock(request):
+    """Products whose ledger balance is below zero (dispatch may overdraw — allowed)."""
+    products = Product.objects.filter(is_active=True).select_related("unit")
+    rows = []
+    for p in products:
+        units = p.stock_units
+        kg = p.stock_kg
+        if units >= 0 and kg >= 0:
+            continue
+        rows.append({
+            "p": p,
+            "units": units,
+            "kg": kg,
+            "unit": p.unit.code if p.unit_id else "NOS",
+            "unit_name": p.unit.name if p.unit_id else "Numbers",
+        })
+    rows.sort(key=lambda r: (r["units"], r["kg"]))
+    return render(request, "core/report_negative_stock.html", {"rows": rows})
 
 
 @office
@@ -1491,6 +1902,31 @@ def report_loss(request):
 
 
 @office
+def report_cost_margin(request):
+    """Sale rate vs average / BOM unit cost — margin guard report."""
+    products = (
+        Product.objects.filter(is_active=True)
+        .select_related("unit")
+        .prefetch_related("bom_lines__raw_material__price_history", "price_history")
+        .order_by("code")
+    )
+    rows = []
+    for p in products:
+        uc = costing.unit_cost(p)
+        avg = costing.average_raw_cost(p)
+        bom = costing.bom_unit_cost(p)
+        sale = p.sale_rate or Decimal("0")
+        margin = (sale - uc).quantize(Decimal("0.01")) if uc or sale else Decimal("0")
+        if not (uc or avg or bom or sale or p.price_history.exists() or p.bom_lines.exists()):
+            continue
+        rows.append({
+            "p": p, "unit_cost": uc, "avg": avg, "bom": bom,
+            "sale": sale, "margin": margin, "on_hand": p.on_hand,
+        })
+    return render(request, "core/report_cost_margin.html", {"rows": rows})
+
+
+@office
 def report_gst(request):
     date_from, date_to = _date_range(request, default_days=30)
     bills = Bill.objects.filter(bill_date__range=(date_from, date_to))
@@ -1516,8 +1952,42 @@ def report_gst(request):
 
 @office
 def report_pending_slips(request):
-    slips = Dispatch.objects.filter(status=Dispatch.Status.GATED).select_related("party")
+    slips = (
+        Dispatch.objects.filter(status=Dispatch.Status.DRAFT, gated_at__isnull=True)
+        .select_related("party")
+    )
     return render(request, "core/report_pending_slips.html", {"slips": slips})
+
+
+@office
+def report_dispatch(request):
+    """Dispatch report: lines + Draft/Published + Billed/Unbilled + gate confirm."""
+    today = timezone.localdate()
+    date_from = request.GET.get("from") or (today - timedelta(days=30)).isoformat()
+    date_to = request.GET.get("to") or today.isoformat()
+    status_filter = request.GET.get("status") or ""
+    billing_filter = request.GET.get("billing") or ""
+
+    qs = (
+        Dispatch.objects.select_related("party", "gated_by", "created_by", "bill")
+        .prefetch_related("lines__product")
+        .filter(created_at__date__gte=date_from, created_at__date__lte=date_to)
+    )
+    if status_filter in {c.value for c in Dispatch.Status}:
+        qs = qs.filter(status=status_filter)
+    if billing_filter == "billed":
+        qs = qs.filter(bill__isnull=False)
+    elif billing_filter == "unbilled":
+        qs = qs.filter(bill__isnull=True)
+
+    return render(request, "core/report_dispatch.html", {
+        "dispatches": qs[:500],
+        "date_from": date_from,
+        "date_to": date_to,
+        "status_filter": status_filter,
+        "billing_filter": billing_filter,
+        "statuses": Dispatch.Status.choices,
+    })
 
 
 @office
@@ -1526,6 +1996,52 @@ def report_backups(request):
     last_ok = BackupRun.objects.filter(result=BackupRun.Result.SUCCESS).first()
     age_h = int((timezone.now() - last_ok.started_at).total_seconds() // 3600) if last_ok else None
     return render(request, "core/report_backups.html", {"runs": runs, "age_h": age_h})
+
+
+# ---------------------------------------------------------------- notifications
+
+@office
+def notification_list(request):
+    """In-app feed: production entry, gate dispatch, backup events."""
+    kind = (request.GET.get("kind") or "").strip()
+    unread_only = request.GET.get("unread") == "1"
+    qs = AppNotification.objects.all()
+    if kind in AppNotification.Kind.values:
+        qs = qs.filter(kind=kind)
+    if unread_only:
+        qs = qs.filter(is_read=False)
+    unread = AppNotification.objects.filter(is_read=False).count()
+    return render(request, "core/notification_list.html", {
+        "notifications": qs[:200],
+        "unread": unread,
+        "kind_filter": kind,
+        "unread_only": unread_only,
+        "kinds": AppNotification.Kind.choices,
+    })
+
+
+@office
+def notification_mark_read(request, pk):
+    if request.method != "POST":
+        return redirect("notifications")
+    note = get_object_or_404(AppNotification, pk=pk)
+    if not note.is_read:
+        note.is_read = True
+        note.save(update_fields=["is_read"])
+    next_url = request.POST.get("next") or request.GET.get("next") or ""
+    if note.link and next_url == "follow":
+        return redirect(note.link)
+    if next_url and next_url.startswith("/"):
+        return redirect(next_url)
+    return redirect("notifications")
+
+
+@office
+def notification_mark_all_read(request):
+    if request.method == "POST":
+        AppNotification.objects.filter(is_read=False).update(is_read=True)
+        messages.success(request, "All notifications marked read.")
+    return redirect("notifications")
 
 
 def _safe_einvoice_filename(bill_no: str) -> str:

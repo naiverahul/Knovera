@@ -1,0 +1,15 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Cancel booking{% endblock %}
+{% block content %}
+<h1>Cancel booking {{ booking.booking_no }}?</h1>
+<p>Party: <b>{{ booking.party.name }}</b>. Reserved qty will be released (available again). No ledger stock-out to reverse.</p>
+{% if booking.dispatch_id %}
+<p style="background:#fef3c7;border:1px solid #fcd34d;border-radius:6px;padding:10px;font-size:13px">
+  Linked slip {{ booking.dispatch.slip_no }} stays on file. Unlink happens on cancel — cancel the slip separately if needed.
+</p>
+{% endif %}
+<form method="post">{% csrf_token %}
+  <button class="btn danger" type="submit">Cancel booking</button>
+  <a class="btn secondary" href="{% url 'booking-detail' booking.pk %}">Back</a>
+</form>
+{% endblock %}

@@ -1,0 +1,57 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Sales Voucher{% endblock %}
+{% block head %}
+<style>
+.choice-wrap{max-width:720px;margin:24px auto}
+.choice-win{background:#fff;border:1px solid #9ca3af;border-radius:6px;overflow:hidden;
+  box-shadow:0 2px 12px rgba(15,23,42,.08)}
+.choice-title{background:linear-gradient(180deg,#0d9488,#0f766e);color:#fff;padding:10px 16px;
+  font-weight:700;font-size:14px}
+.choice-body{padding:22px 20px 26px}
+.choice-body h1{margin:0 0 6px;font-size:20px}
+.choice-body p{margin:0 0 18px;color:var(--muted);font-size:13.5px}
+.choice-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.choice-card{display:block;text-decoration:none;color:inherit;border:2px solid #d1d5db;border-radius:8px;
+  padding:22px 18px;background:#f9fafb;transition:.15s ease;min-height:140px}
+.choice-card:hover{border-color:#0d9488;background:#f0fdfa;text-decoration:none;color:inherit;
+  box-shadow:0 4px 14px rgba(13,148,136,.15)}
+.choice-card .ico{font-size:28px;margin-bottom:8px}
+.choice-card h2{margin:0 0 6px;font-size:16px;color:#0f766e}
+.choice-card p{margin:0;font-size:12.5px;color:#64748b;line-height:1.4}
+.choice-foot{margin-top:16px;text-align:center}
+@media (max-width:640px){.choice-grid{grid-template-columns:1fr}}
+</style>
+{% endblock %}
+{% block content %}
+<div class="choice-wrap">
+  <div class="choice-win">
+    <div class="choice-title">Sales Voucher — New</div>
+    <div class="choice-body">
+      <h1>How do you want to make this bill?</h1>
+      <p>Choose one. Dispatch slip and sales bill stay linked either way.</p>
+      <div class="choice-grid">
+        <a class="choice-card" href="{% url 'bill-new' %}?source=dispatch">
+          <div class="ico">📋</div>
+          <h2>Fetch from Dispatch slip</h2>
+          <p>Pick an unbilled challan. Customer + item lines (qty, unit) come from the slip. Edit rates, then save.</p>
+        </a>
+        <a class="choice-card" href="{% url 'bill-new' %}?source=blank">
+          <div class="ico">📄</div>
+          <h2>Make new bill</h2>
+          <p>Blank sales voucher. On save, a dispatch slip is created automatically and marked dispatched.</p>
+        </a>
+      </div>
+      <div class="choice-foot">
+        <a class="btn secondary" href="{% url 'bill-list' %}">Cancel</a>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script>
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") location.href = "{% url 'bill-list' %}";
+  if (e.key === "1") location.href = "{% url 'bill-new' %}?source=dispatch";
+  if (e.key === "2") location.href = "{% url 'bill-new' %}?source=blank";
+});
+</script>{% endblock %}

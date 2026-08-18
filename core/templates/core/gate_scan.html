@@ -2,70 +2,180 @@
 {% block topbar_title %}Gate scan{% endblock %}
 {% block head %}
 <style>
-.scanwrap{max-width:480px;margin:0 auto;text-align:center}
-#result{border-radius:12px;padding:26px 18px;margin-top:14px;font-size:19px;font-weight:700;display:none}
+.scanwrap{max-width:520px;margin:0 auto;text-align:center}
+#result{border-radius:12px;padding:18px;margin-top:14px;font-size:16px;display:none;text-align:left}
 #result.ok{background:#dcfce7;color:#14532d;display:block}
-#result.err{background:#fee2e2;color:#7f1d1d;display:block}
+#result.err{background:#fee2e2;color:#7f1d1d;display:block;font-weight:700;text-align:center}
+#result.preview{background:#f0fdfa;color:#134e4a;display:block;border:1px solid #99f6e4}
 #video{width:100%;border-radius:12px;background:#000}
 .bigin{font-size:20px;padding:12px;text-align:center}
+.hint{color:var(--muted);font-size:13px;margin-top:8px}
+.slip-head{font-size:20px;font-weight:800;margin-bottom:6px}
+.slip-meta{font-size:14px;line-height:1.45;margin-bottom:10px}
+.slip-lines{width:100%;border-collapse:collapse;font-size:13px;margin:8px 0 12px}
+.slip-lines th,.slip-lines td{border:1px solid #99f6e4;padding:4px 6px;text-align:left}
+.slip-lines th{background:#ccfbf1}
+.slip-lines td.num{text-align:right}
+#confirmBtn{display:none;width:100%;margin-top:8px;font-size:17px;padding:14px}
+#clearBtn{display:none;margin-top:8px}
 </style>
 {% endblock %}
 {% block content %}
 <div class="scanwrap">
   <h1>Gate scan</h1>
-  <p style="color:var(--muted)">Scan the QR on the dispatch slip. Stock is reduced once per slip.</p>
+  <p style="color:var(--muted)">1) Scan slip QR → fetch details · 2) Mark material dispatched (stock out)</p>
   <video id="video" playsinline hidden></video>
-  <input class="bigin" id="token" placeholder="…or type / scan slip QR here" autofocus>
+  <input class="bigin" id="token" placeholder="Scan QR or type slip no (DS26080001)" autofocus>
   <div style="margin-top:10px">
     <button class="btn" id="startCam" type="button">Start camera</button>
-    <button class="btn secondary" id="submitBtn" type="button">Submit</button>
+    <button class="btn secondary" id="lookupBtn" type="button">Fetch slip</button>
   </div>
+  <p class="hint">Camera reads QR only. Typed slip no works if QR unreadable.</p>
   <div id="result"></div>
+  <button class="btn" id="confirmBtn" type="button">Mark material dispatched</button>
+  <button class="btn secondary" id="clearBtn" type="button">Scan next</button>
 </div>
 {% endblock %}
 {% block scripts %}
 <script>
 const resultEl = document.getElementById("result");
-async function send(token) {
-  if (!token) return;
+const tokenEl = document.getElementById("token");
+const confirmBtn = document.getElementById("confirmBtn");
+const clearBtn = document.getElementById("clearBtn");
+let pending = null; // { body, slip }
+
+function looksLikeUuid(s) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+}
+
+function scanBody(raw) {
+  const value = (raw || "").trim();
+  if (!value) return null;
+  return looksLikeUuid(value)
+    ? { qr_token: value }
+    : { slip_no: value.toUpperCase() };
+}
+
+function showErr(msg) {
+  pending = null;
+  confirmBtn.style.display = "none";
+  clearBtn.style.display = "none";
+  resultEl.className = "err";
+  resultEl.textContent = msg || "Rejected";
+}
+
+function renderLines(lines) {
+  if (!lines || !lines.length) return "<p><i>No lines</i></p>";
+  let html = `<table class="slip-lines"><thead><tr><th>Product</th><th>Unit</th><th class="num">Qty</th></tr></thead><tbody>`;
+  for (const l of lines) {
+    html += `<tr><td>${l.product}</td><td>${l.unit}</td><td class="num">${l.units}</td></tr>`;
+  }
+  return html + "</tbody></table>";
+}
+
+function showPreview(d, body) {
+  pending = { body, slip: d };
+  resultEl.className = "preview";
+  let statusNote = "";
+  if (d.gated) {
+    statusNote = `<div style="margin:8px 0;font-weight:700;color:#b45309">Already gated — stock already reduced.</div>`;
+    confirmBtn.style.display = "none";
+  } else if (!d.can_dispatch) {
+    statusNote = `<div style="margin:8px 0;font-weight:700;color:#b91c1c">Cannot dispatch (${d.status_display}).</div>`;
+    confirmBtn.style.display = "none";
+  } else {
+    statusNote = `<div style="margin:8px 0;color:#0f766e">Review lines, then mark dispatched.</div>`;
+    confirmBtn.style.display = "inline-block";
+  }
+  clearBtn.style.display = "inline-block";
+  resultEl.innerHTML =
+    `<div class="slip-head">${d.slip_no}</div>` +
+    `<div class="slip-meta"><b>${d.party}</b><br>Transport: ${d.transport || "—"}<br>Vehicle: ${d.vehicle}<br>Status: ${d.status_display}</div>` +
+    renderLines(d.lines) +
+    statusNote;
+}
+
+async function fetchSlip(raw) {
+  const body = scanBody(raw);
+  if (!body) return;
   resultEl.className = ""; resultEl.style.display = "none";
+  confirmBtn.style.display = "none";
+  try {
+    const r = await fetch("{% url 'gate-lookup' %}", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRFToken": "{{ csrf_token }}" },
+      body: JSON.stringify(body)
+    });
+    const d = await r.json();
+    if (!d.ok) { showErr(d.error || "Not found"); return; }
+    showPreview(d, body);
+    if (navigator.vibrate) navigator.vibrate(80);
+  } catch (e) {
+    showErr("Network error — retry");
+  }
+  tokenEl.value = "";
+}
+
+async function confirmDispatch() {
+  if (!pending || !pending.body) return;
+  confirmBtn.disabled = true;
   try {
     const r = await fetch("{% url 'gate-scan' %}", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-CSRFToken": "{{ csrf_token }}" },
-      body: JSON.stringify({ qr_token: token.trim() })
+      body: JSON.stringify(pending.body)
     });
     const d = await r.json();
-    if (d.ok) {
-      resultEl.className = "ok";
-      resultEl.innerHTML = (d.already_gated ? "ALREADY GATED<br>" : "OK — STOCK REDUCED<br>") +
-        `${d.slip_no} · ${d.party}<br>Vehicle ${d.vehicle}`;
-      if (navigator.vibrate) navigator.vibrate(120);
-    } else {
-      resultEl.className = "err";
-      resultEl.textContent = d.error || "Rejected";
-    }
-  } catch (e) { resultEl.className = "err"; resultEl.textContent = "Network error — retry"; }
-  document.getElementById("token").value = "";
+    if (!d.ok) { showErr(d.error || "Rejected"); confirmBtn.disabled = false; return; }
+    pending = null;
+    confirmBtn.style.display = "none";
+    clearBtn.style.display = "inline-block";
+    resultEl.className = "ok";
+    resultEl.innerHTML =
+      `<div class="slip-head">${d.already_gated ? "ALREADY GATED" : "DISPATCHED — STOCK REDUCED"}</div>` +
+      `<div class="slip-meta">${d.slip_no} · ${d.party}<br>Vehicle ${d.vehicle}` +
+      (d.confirm_method_display ? `<br><small>${d.confirm_method_display}</small>` : "") +
+      `</div>` +
+      renderLines(d.lines);
+    if (navigator.vibrate) navigator.vibrate(140);
+  } catch (e) {
+    showErr("Network error — retry");
+  }
+  confirmBtn.disabled = false;
+  tokenEl.focus();
 }
-document.getElementById("submitBtn").onclick = () => send(document.getElementById("token").value);
-document.getElementById("token").addEventListener("keydown", e => {
-  if (e.key === "Enter") send(e.target.value);
+
+function clearPreview() {
+  pending = null;
+  resultEl.className = ""; resultEl.style.display = "none"; resultEl.innerHTML = "";
+  confirmBtn.style.display = "none";
+  clearBtn.style.display = "none";
+  tokenEl.focus();
+}
+
+document.getElementById("lookupBtn").onclick = () => fetchSlip(tokenEl.value);
+document.getElementById("confirmBtn").onclick = confirmDispatch;
+document.getElementById("clearBtn").onclick = clearPreview;
+tokenEl.addEventListener("keydown", e => {
+  if (e.key === "Enter") fetchSlip(e.target.value);
 });
-// Camera scan via BarcodeDetector (Chrome/Android). Fallback: type or HID scanner into the box.
+
 document.getElementById("startCam").onclick = async () => {
   const video = document.getElementById("video");
-  if (!("BarcodeDetector" in window)) { alert("Camera scanning not supported in this browser — use the input box."); return; }
+  if (!("BarcodeDetector" in window)) {
+    alert("Camera QR not supported in this browser — type slip no or use another phone.");
+    return;
+  }
   const detector = new BarcodeDetector({ formats: ["qr_code"] });
   const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
   video.srcObject = stream; video.hidden = false; await video.play();
   let busy = false;
   setInterval(async () => {
-    if (busy) return;
+    if (busy || pending) return;
     busy = true;
     try {
       const codes = await detector.detect(video);
-      if (codes.length) await send(codes[0].rawValue);
+      if (codes.length) await fetchSlip(codes[0].rawValue);
     } catch (e) {}
     busy = false;
   }, 700);

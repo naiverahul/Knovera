@@ -4,12 +4,18 @@
 <div class="panel" style="max-width:560px">
   <h1>Delete bill {{ bill.bill_no }}?</h1>
   <p>Customer: <b>{{ bill.party.name }}</b> · Total ₹{{ bill.grand_total|floatformat:2 }}</p>
-  <p style="color:var(--muted)">Internal id {{ bill.bill_uid }} is retired with the record and never reused for another bill.
-  {% if bill.dispatch %}Slip {{ bill.dispatch.slip_no }} goes back to “gated” so it can be billed again.{% endif %}</p>
+  <p style="color:var(--muted)">Internal id {{ bill.bill_uid }} is retired with the record and never reused.
+  {% if bill.dispatch %}Slip {{ bill.dispatch.slip_no }} stays on file and becomes <b>Unbilled</b>.{% endif %}</p>
+  {% if for_dispatch_cancel %}
+  <p style="background:#fef3c7;border:1px solid #fcd34d;border-radius:6px;padding:10px;font-size:13px">
+    After deleting the bill you can cancel the dispatch slip.
+  </p>
+  {% endif %}
   <form method="post">
     {% csrf_token %}
-    <button class="btn" type="submit" style="background:var(--red)">Delete</button>
-    <a class="btn secondary" href="{% url 'bill-edit' bill.pk %}">Cancel</a>
+    {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+    <button class="btn" type="submit" style="background:var(--red,#b91c1c)">Delete bill</button>
+    <a class="btn secondary" href="{% if bill %}{% url 'bill-edit' bill.pk %}{% else %}{% url 'bill-list' %}{% endif %}">Cancel</a>
   </form>
 </div>
 {% endblock %}

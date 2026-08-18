@@ -26,6 +26,8 @@ from .models import (
     PurchaseLine,
     Unit,
     WeighLine,
+    normalize_vehicle_number,
+    vehicle_number_validator,
 )
 
 
@@ -386,11 +388,40 @@ class DispatchForm(forms.ModelForm):
         self.fields["party"].queryset = Party.objects.filter(
             party_type__in=[Party.Type.CUSTOMER, Party.Type.BOTH], is_active=True
         )
+        # Manual challan entry still needs transport + Indian vehicle no.
+        self.fields["transport_name"].required = True
+        self.fields["vehicle_number"].required = True
+
+    def clean_vehicle_number(self):
+        raw = normalize_vehicle_number(self.cleaned_data.get("vehicle_number") or "")
+        if not raw:
+            raise forms.ValidationError("Vehicle number is required.")
+        vehicle_number_validator(raw)
+        return raw
+
+
+class DispatchLineForm(forms.ModelForm):
+    class Meta:
+        model = DispatchLine
+        fields = ["product", "units", "weight_kg"]
+        widgets = {
+            "units": forms.NumberInput(attrs={"step": "0.01", "min": "0.01"}),
+            "weight_kg": forms.NumberInput(attrs={"step": "0.001", "min": "0"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["product"].queryset = Product.objects.filter(is_active=True).order_by("name")
+        self.fields["product"].empty_label = "— Select product —"
+        self.fields["weight_kg"].required = False
 
 
 DispatchLineFormSet = inlineformset_factory(
     Dispatch, DispatchLine,
-    fields=["product", "units", "weight_kg", "rate"], extra=3, can_delete=False,
+    form=DispatchLineForm,
+    fields=["product", "units", "weight_kg"],
+    extra=1,
+    can_delete=True,
 )
 
 
@@ -509,6 +540,7 @@ class CompanyProfileForm(forms.ModelForm):
             "name", "legal_name", "gstin", "address", "address_line1", "address_line2",
             "city", "pin", "phone", "email", "state_code", "bank_details",
             "fy_start_month", "bill_number_digits", "bill_number_start",
+            "low_stock_threshold",
         ]
         widgets = {
             "address": forms.Textarea(attrs={"rows": 2}),

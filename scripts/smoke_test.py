@@ -3,14 +3,15 @@
 from decimal import Decimal
 
 from core.models import (
-    Bill, BomLine, CompanyProfile, Dispatch, DispatchLine, EntryBatch, Party,
-    PartyVoucher, Product, Purchase, PurchaseChargeLine, PurchaseLine,
-    StockLedger, Unit, WeighLine,
+    Bill, Booking, BookingLine, BomLine, CompanyProfile, Dispatch, DispatchLine,
+    EntryBatch, Party, PartyVoucher, Product, Purchase, PurchaseChargeLine,
+    PurchaseLine, StockLedger, Unit, WeighLine,
 )
 
 # Clean slate for repeat runs
-for m in (StockLedger, WeighLine, EntryBatch, Bill, DispatchLine, Dispatch,
-          PartyVoucher, PurchaseChargeLine, PurchaseLine, Purchase, BomLine, Product, Party):
+for m in (BookingLine, Booking, StockLedger, WeighLine, EntryBatch, Bill,
+          DispatchLine, Dispatch, PartyVoucher, PurchaseChargeLine, PurchaseLine,
+          Purchase, BomLine, Product, Party):
     m.objects.all().delete()
 CompanyProfile.objects.all().delete()
 Unit.ensure_standards()
@@ -103,6 +104,26 @@ assert resin.stock_kg == Decimal("500") - Decimal("57.5"), resin.stock_kg
 assert fiber.stock_kg == Decimal("300") - Decimal("27.6"), fiber.stock_kg
 print("ENTRY + BOM DEDUCTION OK:", sheet.stock_units, "units;", resin.stock_kg, "kg resin left")
 
+# Booking reserve is overlay — ledger stays put until gate
+bk = Booking.create_reserved(
+    party=party,
+    lines=[{"product_id": sheet.pk, "qty": "5", "rate": "35"}],
+)
+assert bk.status == Booking.Status.RESERVED, bk.status
+assert sheet.on_hand == Decimal("23"), sheet.on_hand
+assert sheet.available_qty() == Decimal("18"), sheet.available_qty()
+try:
+    Booking.create_reserved(
+        party=party,
+        lines=[{"product_id": sheet.pk, "qty": "20", "rate": "35"}],
+    )
+    raise SystemExit("FAIL: booking over available stock was accepted")
+except Exception as e:
+    print("BOOKING SHORTFALL OK:", type(e).__name__)
+bk.cancel_booking()
+assert sheet.available_qty() == Decimal("23"), sheet.available_qty()
+print("BOOKING RESERVE/CANCEL OK:", bk.booking_no)
+
 # Machine limit: >100 kg machine PRINT must be rejected
 b2 = EntryBatch.objects.create(product=sheet, station="weigh2")
 try:
@@ -128,9 +149,11 @@ d.save()
 DispatchLine.objects.create(dispatch=d, product=sheet, units=Decimal("20"), weight_kg=Decimal("80"), rate=Decimal("500"))
 before = sheet.stock_units
 assert before == Decimal("53")  # 23 + 30 manual
-d.gate_scan()
+d.gate_scan(confirm_method="qr")
 assert sheet.stock_units == before - Decimal("20"), sheet.stock_units
 assert d.gate_scan() is False  # idempotent
+d.refresh_from_db()
+assert d.gate_confirm_method == "qr", d.gate_confirm_method
 print("DISPATCH GATE SCAN OK: slip", d.slip_no, "vehicle", d.vehicle_number, "stock now", sheet.stock_units)
 
 # Slip → bill: same-state party ⇒ CGST + SGST
@@ -139,6 +162,8 @@ assert bill.sub_total == Decimal("10000.00"), bill.sub_total          # 20 * 500
 assert bill.cgst == Decimal("900.00") and bill.sgst == Decimal("900.00") and bill.igst == 0
 assert bill.grand_total == Decimal("11800.00"), bill.grand_total     # +18% GST
 assert "Eleven Thousand Eight Hundred" in bill.amount_in_words, bill.amount_in_words
+d.refresh_from_db()
+assert d.status == "published" and d.is_billed, (d.status, d.is_billed)
 print("BILL OK:", bill.bill_no, bill.grand_total, "| CGST", bill.cgst, "SGST", bill.sgst)
 print("IN WORDS:", bill.amount_in_words)
 
@@ -147,7 +172,7 @@ d2 = Dispatch(party=interstate_party, transport_name="Blue Dart", vehicle_number
 d2.save()
 DispatchLine.objects.create(dispatch=d2, product=sheet, units=Decimal("5"), rate=Decimal("500"))
 bill2 = Bill.from_dispatch(d2)
-assert d2.status == "billed"
+assert d2.status == "published" and d2.is_billed
 before2 = sheet.stock_units
 assert d2.gate_scan() is True, "billed slip must still gate"
 assert sheet.stock_units == before2 - Decimal("5"), sheet.stock_units

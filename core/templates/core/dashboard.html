@@ -27,11 +27,13 @@
   </div>
 
   <div class="actions">
+    <a class="btn" href="{% url 'booking-new' %}">+ Book order</a>
     <a class="btn" href="{% url 'dispatch-new' %}">+ Dispatch slip</a>
     <a class="btn" href="{% url 'bill-new' %}">+ Bill</a>
     <a class="btn secondary" href="{% url 'voucher-new' 'receipt' %}">+ Receipt</a>
     <a class="btn secondary" href="{% url 'batch-list' %}">Production batches</a>
-    {% if pending_slips %}<a class="btn secondary" href="{% url 'report-pending-slips' %}">{{ pending_slips }} slip(s) awaiting bill</a>{% endif %}
+    {% if pending_slips %}<a class="btn secondary" href="{% url 'report-pending-slips' %}">{{ pending_slips }} slip(s) awaiting gate</a>{% endif %}
+    {% if pending_bookings %}<a class="btn secondary" href="{% url 'booking-list' %}?status=reserved">{{ pending_bookings }} booking(s) reserved</a>{% endif %}
   </div>
 
   {% if open_batches %}
@@ -56,6 +58,39 @@
   {% for c in top_customers %}<tr><td>{{ c.party__name }}</td><td class="num">{{ c.total|floatformat:0 }}</td></tr>
   {% empty %}<tr><td colspan="2">No bills yet.</td></tr>{% endfor %}
   </tbody></table>
+
+  <h2>Raw-material cost &amp; stock alerts
+    <a href="{% url 'report-cost-margin' %}" style="font-size:12px;font-weight:500;margin-left:8px">full report</a>
+  </h2>
+  {% if low_threshold > 0 and low_stock %}
+  <div class="card bad" style="margin-bottom:12px">
+    <div class="label">Low stock (below {{ low_threshold }})</div>
+    <ul style="margin:6px 0 0;padding-left:18px;font-size:13px">
+      {% for r in low_stock %}
+      <li><a href="{% url 'product-price-history' r.p.pk %}">{{ r.p.code }}</a> — {{ r.on_hand }} on hand</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% elif low_threshold <= 0 %}
+  <p style="color:var(--muted);font-size:12.5px">Low-stock alerts off — set a threshold in
+    <a href="{% url 'company-settings' %}">Company Information</a>.</p>
+  {% endif %}
+  <table class="grid" style="max-width:720px">
+    <thead><tr><th>Raw / product</th><th class="num">Avg ₹</th><th class="num">This month ₹</th><th class="num">Last buy ₹</th><th class="num">On hand</th></tr></thead>
+    <tbody>
+    {% for r in cost_rows %}
+    <tr>
+      <td><a href="{% url 'product-price-history' r.p.pk %}">{{ r.p.code }}</a> {{ r.p.name }}</td>
+      <td class="num">{{ r.avg }}</td>
+      <td class="num">{{ r.month_avg }}</td>
+      <td class="num">{% if r.last != None %}{{ r.last }}{% else %}—{% endif %}</td>
+      <td class="num">{{ r.on_hand }}</td>
+    </tr>
+    {% empty %}
+    <tr><td colspan="5">No BOM raw materials with purchase prices yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
 </div>
 
 <aside class="dash-right" aria-label="Recent activity">

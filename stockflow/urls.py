@@ -27,6 +27,8 @@ urlpatterns = [
     path("products/new/", views.product_form, name="product-new"),
     path("products/<int:pk>/edit/", views.product_form, name="product-edit"),
     path("products/<int:pk>/delete/", views.product_delete, name="product-delete"),
+    path("products/<int:pk>/prices/", views.product_price_history, name="product-price-history"),
+    path("products/<int:pk>/prices/add/", views.product_price_add, name="product-price-add"),
     path("products/print/", views.product_print_list, name="product-print"),
     path("units/new/", views.unit_create, name="unit-new"),
 
@@ -65,8 +67,18 @@ urlpatterns = [
 
     path("dispatch/", views.dispatch_list, name="dispatch-list"),
     path("dispatch/new/", views.dispatch_form, name="dispatch-new"),
-    path("dispatch/<int:pk>/print/<str:doc>/", views.dispatch_print, name="dispatch-print"),
+    path("dispatch/<int:pk>/", views.dispatch_detail, name="dispatch-detail"),
+    path("dispatch/<int:pk>/edit/", views.dispatch_form, name="dispatch-edit"),
+    path("dispatch/<int:pk>/print/", views.dispatch_print, name="dispatch-print"),
+    path("dispatch/<int:pk>/print/<str:doc>/", views.dispatch_print),  # old URLs → slip only
     path("dispatch/<int:pk>/make-bill/", views.dispatch_to_bill_ui, name="dispatch-make-bill"),
+    path("dispatch/<int:pk>/cancel/", views.dispatch_cancel, name="dispatch-cancel"),
+
+    path("booking/", views.booking_list, name="booking-list"),
+    path("booking/new/", views.booking_form, name="booking-new"),
+    path("booking/<int:pk>/", views.booking_detail, name="booking-detail"),
+    path("booking/<int:pk>/cancel/", views.booking_cancel, name="booking-cancel"),
+    path("booking/<int:pk>/dispatch/", views.booking_to_dispatch, name="booking-to-dispatch"),
 
     path("bills/", views.bill_list, name="bill-list"),
     path("bills/new/", views.bill_form, name="bill-new"),
@@ -80,10 +92,18 @@ urlpatterns = [
     path("reports/sales/", views.report_sales, name="report-sales"),
     path("reports/stock/", views.report_stock, name="report-stock"),
     path("reports/stock-ledger/", views.report_stock_ledger, name="report-stock-ledger"),
+    path("reports/negative-stock/", views.report_negative_stock, name="report-negative-stock"),
     path("reports/loss/", views.report_loss, name="report-loss"),
+    path("reports/cost-margin/", views.report_cost_margin, name="report-cost-margin"),
     path("reports/gst/", views.report_gst, name="report-gst"),
     path("reports/pending-slips/", views.report_pending_slips, name="report-pending-slips"),
+    path("reports/dispatch/", views.report_dispatch, name="report-dispatch"),
+    path("reports/booking-pnl/", views.report_booking_pnl, name="report-booking-pnl"),
     path("reports/backups/", views.report_backups, name="report-backups"),
+
+    path("notifications/", views.notification_list, name="notifications"),
+    path("notifications/mark-all-read/", views.notification_mark_all_read, name="notifications-mark-all"),
+    path("notifications/<int:pk>/read/", views.notification_mark_read, name="notification-read"),
 
     path("settings/company/", views.company_settings, name="company-settings"),
     path("settings/pdf-formats/", views.bill_format_list, name="bill-format-list"),
@@ -98,9 +118,19 @@ urlpatterns = [
 
     # Machine APIs
     path("api/scale/print/", api.scale_print, name="scale-print"),
+    path("api/gate/lookup/", api.gate_lookup, name="gate-lookup"),
     path("api/gate/scan/", api.gate_scan, name="gate-scan"),
     path("api/dispatch/<int:dispatch_id>/bill/", api.dispatch_to_bill, name="dispatch-to-bill"),
     path("api/backup/report/", api.backup_report, name="backup-report"),
+    path(
+        "api/raw-material-price/<str:product_code>/history/",
+        api.raw_material_price_history,
+        name="raw-material-price-history",
+    ),
+    path("api/booking/default-rate/", api.booking_default_rate, name="booking-default-rate"),
+    path("api/booking/", api.booking_create, name="booking-create"),
+    path("api/booking/<int:pk>/", api.booking_reserve, name="booking-api-detail"),
+    path("api/booking/<int:pk>/reserve/", api.booking_reserve, name="booking-reserve"),
 ]
 
 if settings.DEBUG:

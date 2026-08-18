@@ -1,0 +1,82 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Dispatch report{% endblock %}
+{% block content %}
+<h1>Dispatch report</h1>
+<div class="actions" style="margin-bottom:10px">
+  <a class="btn" href="{% url 'dispatch-new' %}">+ New dispatch slip (F2)</a>
+</div>
+<form method="get" class="panel" style="margin-bottom:14px;display:flex;flex-wrap:wrap;gap:12px;align-items:end">
+  <div class="frow" style="margin:0"><label>From</label>
+    <input type="date" name="from" value="{{ date_from }}"></div>
+  <div class="frow" style="margin:0"><label>To</label>
+    <input type="date" name="to" value="{{ date_to }}"></div>
+  <div class="frow" style="margin:0"><label>Publish</label>
+    <select name="status">
+      <option value="">All</option>
+      {% for val, label in statuses %}
+      <option value="{{ val }}" {% if status_filter == val %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select></div>
+  <div class="frow" style="margin:0"><label>Billing</label>
+    <select name="billing">
+      <option value="" {% if not billing_filter %}selected{% endif %}>All</option>
+      <option value="unbilled" {% if billing_filter == 'unbilled' %}selected{% endif %}>Unbilled</option>
+      <option value="billed" {% if billing_filter == 'billed' %}selected{% endif %}>Billed</option>
+    </select></div>
+  <button class="btn" type="submit">Show</button>
+</form>
+
+<table class="grid" id="dispatchReport">
+<thead>
+<tr>
+  <th>Slip</th><th>Date</th><th>Party</th><th>Transport</th><th>Vehicle</th>
+  <th>Billing</th><th>Publish</th><th>Gate confirmed</th><th>Confirm by</th><th>Gated</th><th></th>
+</tr>
+</thead>
+<tbody>
+{% for d in dispatches %}
+<tr>
+  <td><a href="{% url 'dispatch-detail' d.pk %}"><b>{{ d.slip_no }}</b></a></td>
+  <td>{{ d.created_at|date:"d/m/Y H:i" }}</td>
+  <td>{{ d.party.name }}</td>
+  <td>{{ d.transport_name }}</td>
+  <td>{{ d.vehicle_number|default:"—" }}</td>
+  <td>
+    {% if d.is_billed %}
+      <span class="pill gated">Billed</span>
+      {% if d.bill %}<br><small><a href="{% url 'bill-edit' d.bill.pk %}">{{ d.bill.bill_no }}</a></small>{% endif %}
+    {% else %}
+      <span class="pill draft">Unbilled</span>
+    {% endif %}
+  </td>
+  <td><span class="pill {{ d.status }}">{{ d.publish_label }}</span></td>
+  <td>{% if d.gated_at %}<span class="pill gated">Yes</span>{% else %}<span class="pill draft">No</span>{% endif %}</td>
+  <td>
+    {% if d.gate_confirm_method %}
+      {{ d.get_gate_confirm_method_display }}
+    {% elif d.gated_at %}
+      —
+    {% else %}
+      Pending
+    {% endif %}
+  </td>
+  <td>{% if d.gated_at %}{{ d.gated_at|date:"d/m H:i" }}{% if d.gated_by %}<br><small>{{ d.gated_by.username }}</small>{% endif %}{% endif %}</td>
+  <td>
+    <a href="{% url 'dispatch-detail' d.pk %}">view</a>
+    {% if d.status != 'cancelled' %}
+     · <a href="{% url 'dispatch-edit' d.pk %}">edit</a>
+     · <a href="{% url 'dispatch-print' d.pk %}">print</a>
+    {% if not d.is_billed %} · <a href="{% url 'dispatch-make-bill' d.pk %}"><b>create bill</b></a>{% endif %}
+     · <a href="{% url 'dispatch-cancel' d.pk %}" style="color:#b91c1c">cancel</a>
+    {% endif %}
+  </td>
+</tr>
+{% empty %}
+<tr><td colspan="11">No dispatches in this date range.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endblock %}
+{% block scripts %}<script>
+document.addEventListener("keydown", e => { if (e.key === "F2") location.href = "{% url 'dispatch-new' %}"; });
+</script>{% endblock %}

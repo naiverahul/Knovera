@@ -25,6 +25,19 @@ a:hover{text-decoration:underline}
 .titlebar .spacer{flex:1}
 .titlebar .user{color:var(--muted);font-size:13px}
 .role-badge{background:var(--teal);color:#fff;border-radius:10px;padding:1px 9px;font-size:11px;margin-left:6px}
+.notif-bell-wrap{position:relative}
+.notif-bell{
+  appearance:none;background:transparent;border:1px solid var(--line);border-radius:8px;
+  width:34px;height:34px;display:inline-flex;align-items:center;justify-content:center;
+  cursor:pointer;color:var(--ink);position:relative;padding:0;
+}
+.notif-bell:hover,.notif-bell-wrap.open .notif-bell{background:var(--teal-light);border-color:#99f6e4;color:var(--teal-dark)}
+.notif-bell svg{width:18px;height:18px;display:block}
+.notif-bell .notif-badge{
+  position:absolute;top:-5px;right:-5px;margin:0;min-width:17px;line-height:17px;
+  box-shadow:0 0 0 2px #fff;
+}
+.notif-bell-wrap .menu-panel{left:auto;right:0;min-width:200px}
 
 /* Menu bar with dropdowns (Company / Masters / Vouchers / …) */
 .menubar{display:flex;align-items:stretch;gap:0;padding:0 8px;background:var(--menubar);border-bottom:1px solid var(--line);min-height:30px}
@@ -56,6 +69,7 @@ a:hover{text-decoration:underline}
 }
 .tbtn:hover{background:var(--teal-light);border-color:#99f6e4;text-decoration:none;color:var(--teal-dark)}
 .tbtn .ico{
+  position:relative;
   width:28px;height:28px;border-radius:7px;background:linear-gradient(160deg,#14b8a6,#0f766e);
   color:#fff;display:flex;align-items:center;justify-content:center;
   font-size:12px;font-weight:700;letter-spacing:.02em;margin-bottom:3px;
@@ -130,12 +144,26 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--teal-light);bord
 
 .pill{border-radius:10px;padding:1px 9px;font-size:11.5px;font-weight:600}
 .pill.open,.pill.draft{background:#fef3c7;color:#92400e}
-.pill.closed,.pill.gated{background:#ccfbf1;color:#0f766e}
+.pill.closed,.pill.gated,.pill.published{background:#ccfbf1;color:#0f766e}
 .pill.billed{background:#dcfce7;color:#14532d}
 .pill.cancelled,.pill.failure{background:#fee2e2;color:#7f1d1d}
 .pill.machine{background:#e0f2fe;color:#075985}
 .pill.manual{background:#fef3c7;color:#92400e}
 .pill.success{background:#dcfce7;color:#14532d}
+.pill.entry{background:#e0f2fe;color:#075985}
+.pill.dispatch{background:#ccfbf1;color:#0f766e}
+.pill.backup{background:#fef3c7;color:#92400e}
+.pill.stock{background:#fee2e2;color:#7f1d1d}
+.pill.reserved{background:#fef3c7;color:#92400e}
+.pill.fulfilled{background:#dcfce7;color:#14532d}
+.pill.no_pendrive{background:#fef3c7;color:#92400e}
+.notif-badge{
+  display:inline-block;min-width:16px;padding:0 5px;margin-left:4px;
+  border-radius:9px;background:var(--red);color:#fff;font-size:10.5px;font-weight:700;
+  line-height:16px;text-align:center;vertical-align:1px;
+}
+.grid tr.notif-unread td{background:#f0fdfa}
+.grid tr.notif-unread:hover td{background:var(--teal-light)}
 
 .filters{display:flex;gap:8px;align-items:end;margin-bottom:12px;flex-wrap:wrap}
 .filters label{display:block;font-size:11.5px;color:var(--muted)}
@@ -150,6 +178,24 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--teal-light);bord
     <a class="brand" href="{% url 'dashboard' %}" title="Go to dashboard">Stockflow<small>Orflax (India) Pvt. Ltd.</small></a>
     <span class="spacer"></span>
     {% if user.is_authenticated %}
+    <div class="menu notif-bell-wrap">
+      <button type="button" class="notif-bell" aria-label="Notifications{% if notif_unread %} ({{ notif_unread }} unread){% endif %}" title="Notifications">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+          <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+        </svg>
+        {% if notif_unread %}<span class="notif-badge">{{ notif_unread }}</span>{% endif %}
+      </button>
+      <div class="menu-panel">
+        <a href="{% url 'notifications' %}">All notifications{% if notif_unread %} ({{ notif_unread }} unread){% endif %}</a>
+        <a href="{% url 'notifications' %}?kind=entry">Production entry</a>
+        <a href="{% url 'notifications' %}?kind=dispatch">Dispatch / gate</a>
+        <a href="{% url 'notifications' %}?kind=backup">Backup</a>
+        <a href="{% url 'notifications' %}?kind=stock">Low stock</a>
+        <div class="sep"></div>
+        <a href="{% url 'notifications' %}?unread=1">Unread only</a>
+      </div>
+    </div>
     <span class="user">{{ user.username }}
       {% if user.is_superuser %}<span class="role-badge">Owner</span>
       {% else %}{% for g in user.groups.all %}<span class="role-badge">{{ g.name }}</span>{% endfor %}{% endif %}
@@ -213,12 +259,15 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--teal-light);bord
       <div class="menu-panel">
         <a href="{% url 'purchase-list' %}">Purchase</a>
         <a href="{% url 'bill-list' %}">Sales / Bill</a>
-        <a href="{% url 'dispatch-list' %}">Challan / Dispatch</a>
+        <a href="{% url 'report-dispatch' %}">Challan / Dispatch</a>
         <a href="{% url 'batch-list' %}">Production (Entry)</a>
         <div class="sep"></div>
         <a href="{% url 'purchase-new' %}">New Purchase</a>
         <a href="{% url 'bill-new' %}">New Bill</a>
         <a href="{% url 'dispatch-new' %}">New Dispatch Slip</a>
+        <a href="{% url 'booking-new' %}">Book Order</a>
+        <div class="sep"></div>
+        <a href="{% url 'booking-list' %}">Bookings</a>
       </div>
     </div>
 
@@ -232,10 +281,14 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--teal-light);bord
         <div class="hint">Analysis</div>
         <a href="{% url 'report-sales' %}">Sales Analysis</a>
         <a href="{% url 'report-stock' %}">Stock Report</a>
+        <a href="{% url 'report-negative-stock' %}">Negative Stock</a>
         <a href="{% url 'report-stock-ledger' %}">Stock Ledger</a>
         <a href="{% url 'report-loss' %}">Production Loss</a>
+        <a href="{% url 'report-cost-margin' %}">Cost &amp; Margin</a>
+        <a href="{% url 'report-booking-pnl' %}">Booking Profit / Loss</a>
         <div class="sep"></div>
-        <a href="{% url 'report-pending-slips' %}">Pending Challan Book</a>
+        <a href="{% url 'report-dispatch' %}">Dispatch Report</a>
+        <a href="{% url 'report-pending-slips' %}">Pending Gate Slips</a>
         <a href="{% url 'report-gst' %}">GST Summary</a>
         <a href="{% url 'report-backups' %}">Backup Health</a>
       </div>
@@ -262,6 +315,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--teal-light);bord
     <a class="tbtn" href="{% url 'voucher-new' 'receipt' %}"><span class="ico">RC</span><span class="lbl">Receipt</span></a>
     <a class="tbtn" href="{% url 'voucher-new' 'payment' %}"><span class="ico">PY</span><span class="lbl">Payment</span></a>
     <a class="tbtn" href="{% url 'dispatch-new' %}"><span class="ico">CH</span><span class="lbl">Challan</span></a>
+    <a class="tbtn" href="{% url 'booking-new' %}"><span class="ico">BK</span><span class="lbl">Book</span></a>
     <a class="tbtn" href="{% url 'batch-list' %}"><span class="ico">EN</span><span class="lbl">Entry</span></a>
     <a class="tbtn" href="{% url 'report-sales' %}"><span class="ico">RP</span><span class="lbl">Report</span></a>
     <a class="tbtn" href="{% url 'gate-scan-page' %}"><span class="ico">GT</span><span class="lbl">Gate</span></a>

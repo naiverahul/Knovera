@@ -58,6 +58,9 @@
 
     <button class="ibar save" type="submit" title="Save"{% if readonly %} disabled{% endif %}><span class="ii">💾</span>Save</button>
     <a class="ibar view" href="{% url 'product-list' %}" title="Back to list"><span class="ii">🔍</span>View</a>
+    {% if product %}
+    <a class="ibar" href="{% url 'product-price-history' product.pk %}" title="Purchase price history"><span class="ii">₹</span>Prices</a>
+    {% endif %}
     <a class="ibar exit" href="{% url 'dashboard' %}" title="Exit"><span class="ii">🚪</span>Exit</a>
   </div>
 

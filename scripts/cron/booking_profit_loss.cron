@@ -1,0 +1,2 @@
+# Weekly booking P&L CSV. Adjust paths. No Celery in this project.
+# 0 6 * * 1  cd /opt/stockflow && .venv/bin/python manage.py booking_profit_loss --period week --out /var/backups/stockflow/booking-pnl.csv
