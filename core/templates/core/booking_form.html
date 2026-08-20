@@ -1,12 +1,16 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block topbar_title %}Book order{% endblock %}
 {% block head %}
+<link rel="stylesheet" href="{% static 'core/lookup.css' %}">
 <style>
 .bline-del{display:none}
 .stock-ok{color:#0f766e;font-size:12px}
 .stock-bad{color:#b91c1c;font-weight:700;font-size:12px}
 #shortfallBox{display:none;background:#fef2f2;border:1px solid #fecaca;color:#7f1d1d;
   padding:10px 12px;border-radius:6px;margin:0 0 12px;font-size:13px}
+.frow .lk-field{max-width:560px}
+#lineGrid .lk-field{min-width:240px;max-width:420px;padding:4px 6px;font-size:13px}
 </style>
 {% endblock %}
 {% block content %}
@@ -19,7 +23,7 @@
 <form class="panel" id="bookingForm">
   {% csrf_token %}
   <div class="frow"><label>Customer</label>
-    <select id="party" required><option value="">— select —</option></select></div>
+    <select id="party" required><option value="">— select customer —</option></select></div>
   <div class="frow"><label>Notes</label><input type="text" id="notes" maxlength="200"></div>
 
   <h2>Lines</h2>
@@ -35,6 +39,9 @@
   <div style="margin-top:8px">
     <button type="button" class="btn secondary" id="btnAdd">+ Add line</button>
   </div>
+  <p style="color:var(--muted);font-size:12px;margin:10px 0 0">
+    Customer / Product open a search pane — type to filter, ↑↓ Enter to pick.
+  </p>
   <div style="margin-top:14px">
     <button class="btn" type="submit" id="btnSave">Save &amp; reserve stock</button>
     <a class="btn secondary" href="{% url 'booking-list' %}">Cancel</a>
@@ -42,6 +49,7 @@
 </form>
 {% endblock %}
 {% block scripts %}
+<script src="{% static 'core/lookup.js' %}"></script>
 <script>
 const CUSTOMERS = {{ customers_json|safe }};
 const PRODUCTS = {{ products_json|safe }};
@@ -49,6 +57,8 @@ const PRESELECT = "{{ preselect|escapejs }}";
 const RATE_URL = "{{ default_rate_url }}";
 const CREATE_URL = "{{ create_url }}";
 const CSRF = document.querySelector("[name=csrfmiddlewaretoken]").value;
+const CUST_MAP = Object.fromEntries(CUSTOMERS.map(c => [String(c.id), c]));
+const PROD_MAP = Object.fromEntries(PRODUCTS.map(p => [String(p.id), p]));
 
 const partySel = document.getElementById("party");
 CUSTOMERS.forEach(c => {
@@ -57,6 +67,29 @@ CUSTOMERS.forEach(c => {
   o.textContent = `${c.name} (${c.code})`;
   partySel.appendChild(o);
 });
+if (window.Lookup) {
+  Lookup.attach(partySel, {
+    title: "Customer",
+    placeholder: "— select customer —",
+    searchHint: "name / code / city / GSTIN",
+    columns: [
+      {key: "code", label: "Code", width: "130px"},
+      {key: "name", label: "Name"},
+      {key: "city", label: "City", width: "130px", cls: "muted"},
+      {key: "gstin", label: "GSTIN", width: "165px", cls: "muted"},
+    ],
+    rows: () => Array.from(partySel.options).filter(o => o.value).map(o => {
+      const c = CUST_MAP[o.value] || {};
+      return {
+        value: o.value,
+        code: c.code || "",
+        name: c.name || o.textContent.trim(),
+        city: c.city || "",
+        gstin: c.gstin || "",
+      };
+    }),
+  });
+}
 
 const body = document.getElementById("lineBody");
 const quotes = {};
@@ -65,6 +98,31 @@ function productOptionHtml(selected){
   return PRODUCTS.map(p =>
     `<option value="${p.id}" ${String(p.id)===String(selected)?"selected":""}>${p.name} (${p.code})</option>`
   ).join("");
+}
+
+function attachProductLookup(sel){
+  if (!window.Lookup) return;
+  Lookup.attach(sel, {
+    title: "Product",
+    placeholder: "— select product —",
+    searchHint: "name / code / HSN",
+    columns: [
+      {key: "code", label: "Code", width: "145px"},
+      {key: "name", label: "Product"},
+      {key: "unit", label: "Unit", width: "60px", cls: "muted"},
+      {key: "hsn", label: "HSN", width: "85px", cls: "muted"},
+    ],
+    rows: () => Array.from(sel.options).filter(o => o.value).map(o => {
+      const p = PROD_MAP[o.value] || {};
+      return {
+        value: o.value,
+        code: p.code || "",
+        name: p.name || o.textContent.trim(),
+        unit: p.unit__code || "",
+        hsn: p.hsn_code || "",
+      };
+    }),
+  });
 }
 
 function addRow(productId){
@@ -80,9 +138,11 @@ function addRow(productId){
     <td><input type="number" class="p-qty" step="0.001" min="0.001"></td>
     <td><button type="button" class="btn secondary small p-del">Remove</button></td>`;
   body.appendChild(tr);
+  const prodSel = tr.querySelector(".p-prod");
   tr.querySelector(".p-del").addEventListener("click", () => tr.remove());
-  tr.querySelector(".p-prod").addEventListener("change", () => loadQuote(tr));
+  prodSel.addEventListener("change", () => loadQuote(tr));
   tr.querySelector(".p-qty").addEventListener("input", () => checkQty(tr));
+  attachProductLookup(prodSel);
   if (productId) loadQuote(tr);
 }
 

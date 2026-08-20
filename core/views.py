@@ -1501,11 +1501,11 @@ def booking_form(request, pk=None):
     customers = list(
         Party.objects.filter(
             party_type__in=[Party.Type.CUSTOMER, Party.Type.BOTH], is_active=True,
-        ).values("id", "name", "code")
+        ).values("id", "name", "code", "city", "gstin")
     )
     products = list(
         Product.objects.filter(is_active=True).select_related("unit").values(
-            "id", "name", "code", "unit__code",
+            "id", "name", "code", "unit__code", "hsn_code",
         )
     )
     return render(request, "core/booking_form.html", {

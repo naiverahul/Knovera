@@ -2974,3 +2974,103 @@ class AppNotification(models.Model):
 
     def __str__(self):
         return f"{self.get_kind_display()}: {self.title}"
+
+
+# ------------------------------------------------------------------ security
+
+TRUSTED_DEVICE_DAYS = 30
+
+
+class TwoFactorDevice(models.Model):
+    """Google Authenticator (TOTP) secret for one user. Unconfirmed rows are
+    half-finished setups and never count as protection."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="two_factor"
+    )
+    secret = models.CharField(max_length=64)
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    # Highest TOTP counter already accepted — blocks replay of a stolen code.
+    last_counter = models.BigIntegerField(default=0)
+
+    def __str__(self):
+        state = "on" if self.confirmed_at else "pending"
+        return f"2FA {state} for {self.user}"
+
+    @property
+    def is_active(self) -> bool:
+        return self.confirmed_at is not None
+
+
+class RecoveryCode(models.Model):
+    """One-time code for when the phone with the Authenticator app is gone."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="recovery_codes"
+    )
+    code_hash = models.CharField(max_length=128)
+    created_at = models.DateTimeField(auto_now_add=True)
+    used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["created_at"]
+
+    def __str__(self):
+        return f"Recovery code for {self.user} ({'used' if self.used_at else 'unused'})"
+
+
+class TrustedDevice(models.Model):
+    """A computer the user ticked "remember this computer" on, so the
+    Authenticator code is not asked again until it expires or is revoked."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="trusted_devices"
+    )
+    token_hash = models.CharField(max_length=64, unique=True)
+    label = models.CharField(max_length=120, blank=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    user_agent = models.CharField(max_length=300, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_used_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-last_used_at"]
+
+    def __str__(self):
+        return f"{self.label or 'Device'} — {self.user}"
+
+    @property
+    def is_valid(self) -> bool:
+        return self.revoked_at is None and self.expires_at > timezone.now()
+
+    @classmethod
+    def default_expiry(cls):
+        return timezone.now() + timedelta(days=TRUSTED_DEVICE_DAYS)
+
+
+class UserSession(models.Model):
+    """Mirror of an active Django session so logins can be listed and revoked.
+    Deleting the row (or the session) kicks that browser out."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="active_sessions"
+    )
+    session_key = models.CharField(max_length=40, unique=True)
+    label = models.CharField(max_length=120, blank=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    user_agent = models.CharField(max_length=300, blank=True)
+    trusted_device = models.ForeignKey(
+        TrustedDevice, on_delete=models.SET_NULL, null=True, blank=True, related_name="sessions"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_seen_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ["-last_seen_at"]
+
+    def __str__(self):
+        return f"{self.user} on {self.label or 'unknown device'}"
