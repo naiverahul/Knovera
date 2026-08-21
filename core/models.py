@@ -2978,7 +2978,7 @@ class AppNotification(models.Model):
 
 # ------------------------------------------------------------------ security
 
-TRUSTED_DEVICE_DAYS = 30
+TRUSTED_DEVICE_DAYS = getattr(settings, "TRUSTED_DEVICE_DAYS", 30)
 
 
 class TwoFactorDevice(models.Model):
@@ -3074,3 +3074,15 @@ class UserSession(models.Model):
 
     def __str__(self):
         return f"{self.user} on {self.label or 'unknown device'}"
+
+
+class UserAccess(models.Model):
+    """Feature / report / notification keys granted to one staff user."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="access_profile",
+    )
+    keys = models.JSONField(default=list, blank=True)
+
+    def __str__(self):
+        return f"{self.user} ({len(self.keys)} grants)"

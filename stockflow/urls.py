@@ -4,15 +4,27 @@ from django.contrib.auth import views as auth_views
 from django.urls import path
 from django.views.generic import RedirectView
 
-from core import api, views
+from core import api, views, views_auth
 
 urlpatterns = [
     # Stockflow User Manager replaces Django's /admin/ screen
     path("admin/", RedirectView.as_view(pattern_name="user-list", permanent=False)),
 
     # Auth
-    path("login/", auth_views.LoginView.as_view(template_name="core/login.html"), name="login"),
+    path("login/", views_auth.StockflowLoginView.as_view(), name="login"),
     path("logout/", auth_views.LogoutView.as_view(next_page="login"), name="logout"),
+    path("login/2fa/", views_auth.two_factor_verify, name="two-factor-verify"),
+
+    # Security / devices
+    path("security/", views_auth.security_home, name="security-home"),
+    path("security/2fa/setup/", views_auth.two_factor_setup, name="two-factor-setup"),
+    path("security/2fa/disable/", views_auth.two_factor_disable, name="two-factor-disable"),
+    path("security/2fa/recovery-codes/", views_auth.recovery_codes_regenerate, name="recovery-codes"),
+    path("security/sessions/<int:pk>/revoke/", views_auth.session_revoke, name="session-revoke"),
+    path("security/sessions/revoke-others/", views_auth.session_revoke_others, name="session-revoke-others"),
+    path("security/trusted/<int:pk>/forget/", views_auth.trusted_device_revoke, name="trusted-device-forget"),
+    path("settings/devices/", views_auth.device_list, name="device-list"),
+    path("settings/users/<int:pk>/reset-2fa/", views_auth.user_two_factor_reset, name="user-2fa-reset"),
 
     # App
     path("", views.dashboard, name="dashboard"),

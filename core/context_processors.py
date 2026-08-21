@@ -1,10 +1,24 @@
-"""Template context shared across chrome (unread notification count)."""
+"""Template context shared across chrome (unread count + access keys)."""
 
 
 def notifications(request):
     if not getattr(request, "user", None) or not request.user.is_authenticated:
-        return {"notif_unread": 0}
-    # Gate users still see the count if they land on a page with chrome.
+        return {"notif_unread": 0, "notif_kinds": []}
+    from .access import notification_kinds
     from .models import AppNotification
 
-    return {"notif_unread": AppNotification.objects.filter(is_read=False).count()}
+    kinds = notification_kinds(request.user)
+    if not kinds:
+        return {"notif_unread": 0, "notif_kinds": []}
+    return {
+        "notif_unread": AppNotification.objects.filter(is_read=False, kind__in=kinds).count(),
+        "notif_kinds": kinds,
+    }
+
+
+def access(request):
+    if not getattr(request, "user", None) or not request.user.is_authenticated:
+        return {"access_keys": frozenset()}
+    from .access import granted_keys
+
+    return {"access_keys": granted_keys(request.user)}

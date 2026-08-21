@@ -1,0 +1,23 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Security — Recovery codes{% endblock %}
+{% block content %}
+<h1>Recovery codes</h1>
+<p style="color:var(--red);font-weight:600">
+  These are shown once. Print them and keep them in the office safe.
+</p>
+<p style="color:var(--muted);font-size:13.5px">
+  If the phone with Google Authenticator is lost, one of these codes signs you in.
+  Each code works a single time.
+</p>
+
+<div class="panel" style="max-width:420px">
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-family:ui-monospace,Menlo,monospace;font-size:15px">
+    {% for code in codes %}<div style="padding:6px 8px;background:#f1f5f9;border-radius:6px;text-align:center">{{ code }}</div>{% endfor %}
+  </div>
+</div>
+
+<div class="actions no-print" style="margin-top:16px">
+  <button class="btn secondary" type="button" onclick="window.print()">Print</button>
+  <a class="btn" href="{% url 'security-home' %}">I have saved them</a>
+</div>
+{% endblock %}

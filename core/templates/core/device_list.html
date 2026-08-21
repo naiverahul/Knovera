@@ -1,0 +1,88 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Signed-in Devices{% endblock %}
+{% block content %}
+<h1>Signed-in Devices</h1>
+<p style="color:var(--muted)">
+  Every browser currently signed in to the company account, across all users.
+  Sign out anything you do not recognise.
+</p>
+
+<h2>Active logins</h2>
+<input class="filterbox" data-filter="#sessionGrid" placeholder="Filter by user or device…">
+<table class="grid" id="sessionGrid" style="margin-top:8px">
+<thead><tr><th>User</th><th>Device</th><th>IP</th><th>Signed in</th><th>Last activity</th><th>Trusted</th><th></th></tr></thead>
+<tbody>
+{% for s in sessions %}
+<tr>
+  <td>{{ s.user.username }}</td>
+  <td>{{ s.label|default:"Unknown device" }}
+    {% if s.session_key == current_session_key %}<span class="pill billed">this device</span>{% endif %}</td>
+  <td>{{ s.ip_address|default:"—" }}</td>
+  <td>{{ s.created_at|date:"d M Y H:i" }}</td>
+  <td>{{ s.last_seen_at|date:"d M Y H:i" }}</td>
+  <td>{% if s.trusted_device_id %}<span class="pill closed">remembered</span>{% else %}—{% endif %}</td>
+  <td>
+    <form method="post" action="{% url 'session-revoke' s.pk %}" style="margin:0">{% csrf_token %}
+      <input type="hidden" name="back" value="{% url 'device-list' %}">
+      <button class="btn small danger" type="submit">Sign out</button>
+    </form>
+  </td>
+</tr>
+{% empty %}
+<tr><td colspan="7">Nobody is signed in right now.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+
+<h2>Remembered computers</h2>
+<p style="color:var(--muted);font-size:12.5px">
+  These computers skip the Google Authenticator code until they expire.
+</p>
+<table class="grid">
+<thead><tr><th>User</th><th>Computer</th><th>IP</th><th>Remembered</th><th>Last used</th><th>Expires</th><th></th></tr></thead>
+<tbody>
+{% for d in trusted_devices %}
+<tr>
+  <td>{{ d.user.username }}</td>
+  <td>{{ d.label|default:"Unknown device" }}</td>
+  <td>{{ d.ip_address|default:"—" }}</td>
+  <td>{{ d.created_at|date:"d M Y H:i" }}</td>
+  <td>{{ d.last_used_at|date:"d M Y H:i" }}</td>
+  <td>{{ d.expires_at|date:"d M Y" }}</td>
+  <td>
+    <form method="post" action="{% url 'trusted-device-forget' d.pk %}" style="margin:0">{% csrf_token %}
+      <input type="hidden" name="back" value="{% url 'device-list' %}">
+      <button class="btn small danger" type="submit">Forget</button>
+    </form>
+  </td>
+</tr>
+{% empty %}
+<tr><td colspan="7">No remembered computers.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+
+<h2>Two-factor status by user</h2>
+<table class="grid">
+<thead><tr><th>User</th><th>Google Authenticator</th><th>Since</th><th>Active logins</th><th></th></tr></thead>
+<tbody>
+{% for row in rows %}
+<tr>
+  <td>{{ row.user.username }}</td>
+  <td>{% if row.two_factor %}<span class="pill closed">ON</span>{% else %}<span class="pill cancelled">OFF</span>{% endif %}</td>
+  <td>{{ row.two_factor.confirmed_at|date:"d M Y"|default:"—" }}</td>
+  <td class="num">{{ row.sessions }}</td>
+  <td>
+    {% if row.two_factor %}
+    <form method="post" action="{% url 'user-2fa-reset' row.user.pk %}" style="margin:0"
+          onsubmit="return confirm('Reset 2FA for {{ row.user.username }}? They must scan a new QR code.')">
+      {% csrf_token %}
+      <button class="btn small secondary" type="submit">Reset 2FA</button>
+    </form>
+    {% endif %}
+  </td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% endblock %}

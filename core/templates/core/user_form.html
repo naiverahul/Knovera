@@ -1,19 +1,82 @@
 {% extends "core/base.html" %}
 {% block topbar_title %}User entry{% endblock %}
+{% block content_wrap_class %}content user-entry-wrap{% endblock %}
 {% block content %}
+<style>
+.user-entry-wrap{max-width:none}
+.user-split{display:flex;gap:16px;align-items:stretch;min-height:calc(100vh - 180px)}
+.user-split .panel.identity{flex:0 0 380px;max-width:380px}
+.user-split .panel.access-pane{flex:1;min-width:0;max-width:none;display:flex;flex-direction:column}
+.access-pane .access-search{width:100%;margin:0 0 10px}
+.access-scroll{overflow-y:auto;flex:1;min-height:240px;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.access-group{margin-bottom:14px}
+.access-group h2{margin:0 0 6px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.access-group h2 button{font-size:12px;font-weight:600}
+.access-item{display:flex;align-items:flex-start;gap:8px;padding:5px 4px;border-radius:6px}
+.access-item:hover{background:var(--teal-light)}
+.access-item input{margin-top:3px;width:auto}
+.access-item .meta{color:var(--muted);font-size:12px}
+.access-item.hidden{display:none}
+@media (max-width:860px){
+  .user-split{flex-direction:column}
+  .user-split .panel.identity{flex:none;max-width:none}
+}
+</style>
 <h1>{% if target %}Edit {{ target.username }}{% else %}New user{% endif %}</h1>
-<form method="post" class="panel">{% csrf_token %}
+<form method="post" class="user-split">{% csrf_token %}
   {{ form.non_field_errors }}
-  <div class="frow"><label>Username</label><div>{{ form.username }}{{ form.username.errors }}</div></div>
-  <div class="frow"><label>Password</label><div>{{ form.password }}{{ form.password.errors }}
-    {% if form.password.help_text %}<div style="color:var(--muted);font-size:12px;margin-top:3px">{{ form.password.help_text }}</div>{% endif %}
-  </div></div>
-  <div class="frow"><label>Name</label><div>{{ form.first_name }}{{ form.first_name.errors }}</div></div>
-  <div class="frow"><label>Role</label><div>{{ form.role }}{{ form.role.errors }}</div></div>
-  <div class="frow"><label>Active</label><div>{{ form.is_active }} Active account</div></div>
-  <div class="frow"><label></label><div>
-    <button class="btn" type="submit">Save</button>
-    <a class="btn secondary" href="{% url 'user-list' %}">Cancel</a>
-  </div></div>
+  {{ form.access.errors }}
+  <div class="panel identity">
+    <div class="frow"><label>Username</label><div>{{ form.username }}{{ form.username.errors }}</div></div>
+    <div class="frow"><label>Password</label><div>{{ form.password }}{{ form.password.errors }}
+      {% if form.password.help_text %}<div style="color:var(--muted);font-size:12px;margin-top:3px">{{ form.password.help_text }}</div>{% endif %}
+    </div></div>
+    <div class="frow"><label>Name</label><div>{{ form.first_name }}{{ form.first_name.errors }}</div></div>
+    <div class="frow"><label>Active</label><div>{{ form.is_active }} Active account</div></div>
+    {% if target and target.is_superuser %}
+    <p style="color:var(--muted);font-size:12.5px;margin:8px 0 0">This account is a company owner (full access). Grants below are stored but not applied until owner flag is removed in Django.</p>
+    {% endif %}
+    <div class="frow"><label></label><div>
+      <button class="btn" type="submit">Save</button>
+      <a class="btn secondary" href="{% url 'user-list' %}">Cancel</a>
+    </div></div>
+  </div>
+  <div class="panel access-pane">
+    <h2 style="margin-top:0">Access</h2>
+    <p style="color:var(--muted);font-size:13px;margin:-4px 0 10px">Tick screens this user may open. Search filters the list.</p>
+    <input class="access-search" type="search" id="accessSearch" placeholder="Search features, reports, notifications…" autocomplete="off">
+    <div class="access-scroll" id="accessList">
+      {% for kind, label, items in access_groups %}
+      <div class="access-group" data-group>
+        <h2>{{ label }} <button type="button" class="btn small secondary" data-toggle-group>All</button></h2>
+        {% for item in items %}
+        <label class="access-item" data-search="{{ item.label }} {{ item.hint }} {{ item.key }}">
+          <input type="checkbox" name="access" value="{{ item.key }}" {% if item.key in selected %}checked{% endif %}>
+          <span>{{ item.label }}{% if item.hint %} <span class="meta">{{ item.hint }}</span>{% endif %}</span>
+        </label>
+        {% endfor %}
+      </div>
+      {% endfor %}
+    </div>
+  </div>
 </form>
+<script>
+(function(){
+  const q = document.getElementById("accessSearch");
+  const list = document.getElementById("accessList");
+  q.addEventListener("input", () => {
+    const needle = q.value.trim().toLowerCase();
+    list.querySelectorAll(".access-item").forEach(row => {
+      row.classList.toggle("hidden", needle && !row.dataset.search.toLowerCase().includes(needle));
+    });
+  });
+  list.querySelectorAll("[data-toggle-group]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const boxes = [...btn.closest("[data-group]").querySelectorAll(".access-item:not(.hidden) input")];
+      const allOn = boxes.every(b => b.checked);
+      boxes.forEach(b => { b.checked = !allOn; });
+    });
+  });
+})();
+</script>
 {% endblock %}

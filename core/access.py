@@ -1,0 +1,316 @@
+"""Per-user feature / report / notification grants.
+
+Superusers skip the catalogue (full access). Everyone else needs a key on
+UserAccess.keys. Screens are gated by AccessMiddleware from the URL name.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from django.contrib import messages
+from django.http import JsonResponse
+from django.shortcuts import redirect
+from django.urls import reverse
+
+
+KIND_FEATURE = "feature"
+KIND_REPORT = "report"
+KIND_NOTIF = "notification"
+
+
+@dataclass(frozen=True)
+class AccessItem:
+    key: str
+    label: str
+    kind: str
+    hint: str = ""
+
+
+CATALOG: tuple[AccessItem, ...] = (
+    AccessItem("dashboard", "Dashboard", KIND_FEATURE, "home cards and charts"),
+    AccessItem("company", "Company information", KIND_FEATURE, "gstin address fy"),
+    AccessItem("customers", "Customers", KIND_FEATURE, "party master"),
+    AccessItem("suppliers", "Suppliers", KIND_FEATURE, "party master"),
+    AccessItem("products", "Products", KIND_FEATURE, "bom prices stock"),
+    AccessItem("units", "Units", KIND_FEATURE, "nos kg"),
+    AccessItem("categories", "Product categories", KIND_FEATURE, "rate sheet list"),
+    AccessItem("rate_card", "Rate card", KIND_FEATURE, "copper pvc global rates"),
+    AccessItem("rate_sheets", "Rate sheet designer", KIND_FEATURE, "formulas category"),
+    AccessItem("banks", "Banks", KIND_FEATURE, "accounts"),
+    AccessItem("purchase_accounts", "Purchase accounts", KIND_FEATURE, "pur a/c"),
+    AccessItem("purchase_charges", "Purchase other charges", KIND_FEATURE, "freight"),
+    AccessItem("receipts", "Receipts", KIND_FEATURE, "voucher customer"),
+    AccessItem("payments", "Payments", KIND_FEATURE, "voucher supplier"),
+    AccessItem("purchases", "Purchases", KIND_FEATURE, "raw stock"),
+    AccessItem("bills", "Sales / bills", KIND_FEATURE, "gst invoice"),
+    AccessItem("dispatch", "Dispatch / challan", KIND_FEATURE, "slip qr"),
+    AccessItem("production", "Production entry", KIND_FEATURE, "batch scale weigh"),
+    AccessItem("bookings", "Bookings", KIND_FEATURE, "order hold reserve"),
+    AccessItem("gate", "Gate scan", KIND_FEATURE, "qr stock out"),
+    AccessItem("bill_formats", "Bill PDF formats", KIND_FEATURE, "a4 designer"),
+    AccessItem("einvoice", "Bulk e-invoice JSON", KIND_FEATURE, "nic irp zip"),
+    AccessItem("users", "User manager", KIND_FEATURE, "staff access"),
+    AccessItem("devices", "Signed-in devices", KIND_FEATURE, "remote sign-out"),
+    AccessItem("report.customer_ledger", "Customer ledger", KIND_REPORT, "party dr cr"),
+    AccessItem("report.supplier_ledger", "Supplier ledger", KIND_REPORT, "party dr cr"),
+    AccessItem("report.sales", "Sales analysis", KIND_REPORT, "charts csv"),
+    AccessItem("report.stock", "Stock report", KIND_REPORT, "on hand"),
+    AccessItem("report.negative_stock", "Negative stock", KIND_REPORT, "overdraw"),
+    AccessItem("report.stock_ledger", "Stock ledger", KIND_REPORT, "movements"),
+    AccessItem("report.loss", "Production loss", KIND_REPORT, "bom yield"),
+    AccessItem("report.cost_margin", "Cost & margin", KIND_REPORT, "bom avg"),
+    AccessItem("report.booking_pnl", "Booking profit / loss", KIND_REPORT, "booked vs billed"),
+    AccessItem("report.dispatch", "Dispatch report", KIND_REPORT, "challan"),
+    AccessItem("report.pending_slips", "Pending gate slips", KIND_REPORT, "ungated"),
+    AccessItem("report.gst", "GST summary", KIND_REPORT, "tax rates"),
+    AccessItem("report.backups", "Backup health", KIND_REPORT, "dump s3"),
+    AccessItem("notif.entry", "Production entry alerts", KIND_NOTIF, "weigh line"),
+    AccessItem("notif.dispatch", "Dispatch / gate alerts", KIND_NOTIF, "first scan"),
+    AccessItem("notif.backup", "Backup alerts", KIND_NOTIF, "dump run"),
+    AccessItem("notif.stock", "Low stock alerts", KIND_NOTIF, "threshold"),
+)
+
+KIND_LABELS = {
+    KIND_FEATURE: "Features",
+    KIND_REPORT: "Reports",
+    KIND_NOTIF: "Notifications",
+}
+
+ALL_KEYS = frozenset(item.key for item in CATALOG)
+CATALOG_BY_KEY = {item.key: item for item in CATALOG}
+
+# Office used to get entry / billing / reports, not company-owner screens.
+OFFICE_KEYS = tuple(
+    item.key
+    for item in CATALOG
+    if item.key not in {"company", "users", "bill_formats", "rate_sheets", "devices"}
+)
+GATE_KEYS = ("gate", "notif.dispatch")
+
+OPEN_URLS = frozenset({
+    "login", "logout",
+    "two-factor-verify", "two-factor-setup", "two-factor-disable", "recovery-codes",
+    "security-home",
+    "session-revoke", "session-revoke-others", "trusted-device-forget",
+})
+
+# Static map: url_name → access key. Dynamic names are handled in resolve_feature.
+URL_FEATURES = {
+    "dashboard": "dashboard",
+    "product-list": "products",
+    "product-new": "products",
+    "product-edit": "products",
+    "product-delete": "products",
+    "product-price-history": "products",
+    "product-price-add": "products",
+    "product-print": "products",
+    "unit-new": "units",
+    "product-category-list": "categories",
+    "product-category-new": "rate_sheets",
+    "product-category-delete": "rate_sheets",
+    "rate-sheet-design": "rate_sheets",
+    "rate-sheet-save": "rate_sheets",
+    "rate-card": "rate_card",
+    "bank-list": "banks",
+    "bank-new": "banks",
+    "bank-edit": "banks",
+    "bank-delete": "banks",
+    "purchase-list": "purchases",
+    "purchase-new": "purchases",
+    "purchase-edit": "purchases",
+    "purchase-delete": "purchases",
+    "purchase-accounts": "purchase_accounts",
+    "purchase-charges": "purchase_charges",
+    "batch-list": "production",
+    "batch-open": "production",
+    "batch-detail": "production",
+    "batch-manual": "production",
+    "batch-close": "production",
+    "batch-lines-json": "production",
+    "dispatch-list": "dispatch",
+    "dispatch-new": "dispatch",
+    "dispatch-detail": "dispatch",
+    "dispatch-edit": "dispatch",
+    "dispatch-print": "dispatch",
+    "dispatch-cancel": "dispatch",
+    "dispatch-make-bill": "bills",
+    "booking-list": "bookings",
+    "booking-new": "bookings",
+    "booking-detail": "bookings",
+    "booking-cancel": "bookings",
+    "booking-to-dispatch": "bookings",
+    "bill-list": "bills",
+    "bill-new": "bills",
+    "bill-edit": "bills",
+    "bill-delete": "bills",
+    "bill-print": "bills",
+    "bill-party-rates": "bills",
+    "gate-scan-page": "gate",
+    "report-sales": "report.sales",
+    "report-stock": "report.stock",
+    "report-stock-ledger": "report.stock_ledger",
+    "report-negative-stock": "report.negative_stock",
+    "report-loss": "report.loss",
+    "report-cost-margin": "report.cost_margin",
+    "report-gst": "report.gst",
+    "report-pending-slips": "report.pending_slips",
+    "report-dispatch": "report.dispatch",
+    "report-booking-pnl": "report.booking_pnl",
+    "report-backups": "report.backups",
+    "company-settings": "company",
+    "bill-format-list": "bill_formats",
+    "bill-format-design": "bill_formats",
+    "bill-format-save": "bill_formats",
+    "bill-format-upload": "bill_formats",
+    "bill-format-action": "bill_formats",
+    "einvoice-bulk-json": "einvoice",
+    "user-list": "users",
+    "user-new": "users",
+    "user-edit": "users",
+    "user-2fa-reset": "users",
+    "device-list": "devices",
+    "scale-print": "production",
+    "gate-lookup": "gate",
+    "gate-scan": "gate",
+    "dispatch-to-bill": "bills",
+    "backup-report": "report.backups",
+    "raw-material-price-history": "products",
+    "booking-default-rate": "bookings",
+    "booking-create": "bookings",
+    "booking-api-detail": "bookings",
+    "booking-reserve": "bookings",
+}
+
+NOTIF_URLS = frozenset({"notifications", "notifications-mark-all", "notification-read"})
+NOTIF_KEYS = frozenset(item.key for item in CATALOG if item.kind == KIND_NOTIF)
+RATE_EVAL_KEYS = frozenset({"bills", "rate_card", "rate_sheets", "products"})
+
+
+def grouped_catalog() -> list[tuple[str, str, list[AccessItem]]]:
+    groups = []
+    for kind, label in KIND_LABELS.items():
+        items = [item for item in CATALOG if item.kind == kind]
+        groups.append((kind, label, items))
+    return groups
+
+
+def granted_keys(user) -> frozenset[str]:
+    cached = getattr(user, "_access_keys", None)
+    if cached is not None:
+        return cached
+    if not getattr(user, "is_authenticated", False):
+        return frozenset()
+    if user.is_superuser:
+        user._access_keys = ALL_KEYS
+        return ALL_KEYS
+    from .models import UserAccess
+
+    try:
+        keys = user.access_profile.keys or []
+    except UserAccess.DoesNotExist:
+        keys = []
+    result = frozenset(k for k in keys if k in ALL_KEYS)
+    user._access_keys = result
+    return result
+
+
+def has_access(user, key: str) -> bool:
+    if not user or not getattr(user, "is_authenticated", False):
+        return False
+    if user.is_superuser:
+        return True
+    keys = granted_keys(user)
+    if key == "notifications":
+        return bool(keys & NOTIF_KEYS)
+    return key in keys
+
+
+def has_any(user, *keys: str) -> bool:
+    return any(has_access(user, key) for key in keys)
+
+
+def notification_kinds(user) -> frozenset[str]:
+    """AppNotification.kind values this user may see."""
+    if not user or not getattr(user, "is_authenticated", False):
+        return frozenset()
+    if user.is_superuser:
+        return frozenset(k.split(".", 1)[1] for k in NOTIF_KEYS)
+    return frozenset(
+        key.split(".", 1)[1]
+        for key in granted_keys(user)
+        if key in NOTIF_KEYS
+    )
+
+
+def fallback_url_name(user) -> str:
+    if has_access(user, "dashboard"):
+        return "dashboard"
+    if has_access(user, "gate"):
+        return "gate-scan-page"
+    return "security-home"
+
+
+def _party_kind(request) -> str:
+    kind = (request.GET.get("type") or request.POST.get("party_type") or "").strip()
+    if kind in ("customer", "supplier"):
+        return kind
+    pk = (request.resolver_match.kwargs or {}).get("pk")
+    if pk:
+        from .models import Party
+
+        party = Party.objects.filter(pk=pk).only("party_type").first()
+        if party and party.party_type == "supplier":
+            return "supplier"
+    return "customer"
+
+
+def resolve_feature(request) -> str | None:
+    """Access key for this request, or None when the URL is open to any login."""
+    match = getattr(request, "resolver_match", None)
+    if match is None:
+        return None
+    name = match.url_name
+    if not name or name in OPEN_URLS:
+        return None
+    if name in NOTIF_URLS:
+        return "notifications"
+    if name == "rate-eval":
+        return "__rate_eval__"
+    if name in {
+        "party-list", "party-new", "party-edit", "party-delete",
+        "party-print", "party-check-code", "party-ledger",
+    }:
+        kind = _party_kind(request)
+        if name == "party-ledger":
+            return "report.supplier_ledger" if kind == "supplier" else "report.customer_ledger"
+        return "suppliers" if kind == "supplier" else "customers"
+    if name in {"voucher-list", "voucher-new", "voucher-edit", "voucher-delete", "voucher-print"}:
+        vtype = (match.kwargs or {}).get("vtype") or "receipt"
+        return "payments" if vtype == "payment" else "receipts"
+    if name == "receipt-party-bills":
+        return "receipts"
+    return URL_FEATURES.get(name, "__unknown__")
+
+
+def _allowed_for_request(user, feature: str) -> bool:
+    if feature is None:
+        return True
+    if feature == "__unknown__":
+        return user.is_superuser
+    if feature == "__rate_eval__":
+        return has_any(user, *RATE_EVAL_KEYS)
+    if feature in {"customers", "report.customer_ledger"}:
+        return has_any(user, "customers", "report.customer_ledger")
+    if feature in {"suppliers", "report.supplier_ledger"}:
+        return has_any(user, "suppliers", "report.supplier_ledger")
+    if feature in {"dispatch", "report.dispatch"}:
+        return has_any(user, "dispatch", "report.dispatch")
+    return has_access(user, feature)
+
+
+def deny_response(request):
+    if request.path.startswith("/api/"):
+        return JsonResponse({"detail": "You do not have access to that."}, status=403)
+    messages.error(request, "You do not have access to that screen.")
+    return redirect(reverse(fallback_url_name(request.user)))

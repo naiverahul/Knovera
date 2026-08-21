@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: stockflow
+          POSTGRES_PASSWORD: stockflow
+          POSTGRES_DB: stockflow
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U stockflow -d stockflow"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      STOCKFLOW_DB_NAME: stockflow
+      STOCKFLOW_DB_USER: stockflow
+      STOCKFLOW_DB_PASSWORD: stockflow
+      STOCKFLOW_DB_HOST: 127.0.0.1
+      STOCKFLOW_DB_PORT: "5432"
+      STOCKFLOW_SECRET_KEY: ci-not-secret
+      STOCKFLOW_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Django system check
+        run: python manage.py check
+
+      - name: Tests
+        run: python manage.py test --verbosity 2
+
+  security:
+    name: Security scans
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Deployment-shaped values so `check --deploy` sees the production posture.
+      STOCKFLOW_SECRET_KEY: ci-only-placeholder-key-with-enough-length-and-entropy-4821
+      STOCKFLOW_DEBUG: "0"
+      STOCKFLOW_HTTPS: "1"
+      STOCKFLOW_ALLOWED_HOSTS: stockflow.example
+      STOCKFLOW_EMAIL_BACKEND: django.core.mail.backends.smtp.EmailBackend
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt pip-audit bandit
+
+      - name: Dependency audit
+        run: pip-audit -r requirements.txt
+
+      - name: Bandit
+        run: bandit -q -r core stockflow -x core/tests.py --severity-level medium --confidence-level medium
+
+      - name: Django deployment check
+        run: python manage.py check --deploy --fail-level WARNING

@@ -7,7 +7,7 @@ from datetime import timedelta
 from decimal import Decimal
 import json
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from .einvoice import SCHEMA_VERSION, build_payload, preflight
@@ -278,6 +278,7 @@ class EinvoicePayloadTests(TestCase):
         self.assertFalse(self.bill.can_cancel_at_portal)
 
 
+@override_settings(REQUIRE_OWNER_2FA=False)
 class BulkEinvoiceJsonTests(TestCase):
     """Utility screen: ZIP of NIC INV-01 files for portal bulk upload."""
 
@@ -517,6 +518,7 @@ class RateEngineTests(TestCase):
         )
 
 
+@override_settings(REQUIRE_OWNER_2FA=False)
 class RateEngineViewTests(TestCase):
     def setUp(self):
         from django.contrib.auth.models import User
@@ -590,6 +592,7 @@ class RateEngineViewTests(TestCase):
         self.assertAlmostEqual(payload["rate"], 520.4612, places=4)
 
 
+@override_settings(REQUIRE_OWNER_2FA=False)
 class BillPartyRatesTests(TestCase):
     """Latest-billed-rate endpoint that feeds voucher rate defaults."""
 
@@ -662,6 +665,7 @@ class BillPartyRatesTests(TestCase):
         self.assertEqual(entry["show"], {"rod_rate": True})
 
 
+@override_settings(REQUIRE_OWNER_2FA=False)
 class RawMaterialPriceBookTests(TestCase):
     """Purchase lines write price history; weighted average + low-stock notify."""
 
@@ -741,6 +745,7 @@ class RawMaterialPriceBookTests(TestCase):
         self.assertEqual(AppNotification.objects.filter(kind=AppNotification.Kind.STOCK).count(), 1)
 
 
+@override_settings(REQUIRE_OWNER_2FA=False)
 class BookingReserveTests(TestCase):
     """Booking holds available stock without touching StockLedger until gate."""
 
@@ -842,3 +847,329 @@ class BookingReserveTests(TestCase):
         )
         self.assertEqual(conflict.status_code, 409)
         self.assertTrue(conflict.json().get("shortfalls"))
+
+
+class TwoFactorTests(TestCase):
+    """Google Authenticator login, remembered computers, device list."""
+
+    def setUp(self):
+        from django.contrib.auth.models import Group, User
+
+        from . import security, totp
+        from .models import TwoFactorDevice
+
+        self.totp = totp
+        self.security = security
+        Group.objects.get_or_create(name="Owner")
+        Group.objects.get_or_create(name="Office")
+        self.owner = User.objects.create_user("owner2fa", password="pw-secret-123")
+        self.owner.is_superuser = True
+        self.owner.save()
+        self.device = TwoFactorDevice.objects.create(
+            user=self.owner, secret=totp.random_secret(), confirmed_at=timezone.now()
+        )
+
+    def current_code(self):
+        return self.totp.code_at(self.device.secret, self.totp.current_counter())
+
+    def login_password(self):
+        return self.client.post(
+            "/login/", {"username": "owner2fa", "password": "pw-secret-123"}
+        )
+
+    def test_password_alone_does_not_sign_in(self):
+        r = self.login_password()
+        self.assertRedirects(r, "/login/2fa/", fetch_redirect_response=False)
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_code_completes_login_and_records_device(self):
+        from .models import UserSession
+
+        self.login_password()
+        r = self.client.post("/login/2fa/", {"code": self.current_code()})
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(int(self.client.session["_auth_user_id"]), self.owner.pk)
+        self.assertEqual(UserSession.objects.filter(user=self.owner).count(), 1)
+
+    def test_wrong_code_keeps_user_out(self):
+        self.login_password()
+        r = self.client.post("/login/2fa/", {"code": "000000"})
+        self.assertEqual(r.status_code, 200)
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_code_cannot_be_replayed(self):
+        code = self.current_code()
+        self.login_password()
+        self.client.post("/login/2fa/", {"code": code})
+        self.client.post("/logout/")
+        self.login_password()
+        r = self.client.post("/login/2fa/", {"code": code})
+        self.assertEqual(r.status_code, 200)
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_remember_computer_skips_code_next_time(self):
+        from .models import TrustedDevice
+
+        self.login_password()
+        self.client.post("/login/2fa/", {"code": self.current_code(), "remember": "1"})
+        self.assertEqual(TrustedDevice.objects.filter(user=self.owner).count(), 1)
+        self.assertIn(self.security.TRUST_COOKIE, self.client.cookies)
+
+        self.client.post("/logout/")
+        r = self.login_password()
+        self.assertRedirects(r, "/", fetch_redirect_response=False)
+        self.assertEqual(int(self.client.session["_auth_user_id"]), self.owner.pk)
+
+    def test_forgetting_computer_brings_the_code_back(self):
+        from .models import TrustedDevice
+
+        self.login_password()
+        self.client.post("/login/2fa/", {"code": self.current_code(), "remember": "1"})
+        trusted = TrustedDevice.objects.get(user=self.owner)
+        self.client.post(f"/security/trusted/{trusted.pk}/forget/")
+        self.client.post("/logout/")
+        r = self.login_password()
+        self.assertRedirects(r, "/login/2fa/", fetch_redirect_response=False)
+
+    def test_recovery_code_works_once(self):
+        codes = self.security.generate_recovery_codes(self.owner)
+        self.login_password()
+        r = self.client.post("/login/2fa/", {"code": codes[0]})
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(self.security.unused_recovery_count(self.owner), 9)
+
+        self.client.post("/logout/")
+        self.login_password()
+        r = self.client.post("/login/2fa/", {"code": codes[0]})
+        self.assertEqual(r.status_code, 200)
+
+    def test_owner_without_2fa_is_pushed_into_setup(self):
+        from django.contrib.auth.models import User
+
+        fresh = User.objects.create_user("owner-new", password="pw-secret-123")
+        fresh.is_superuser = True
+        fresh.save()
+        self.client.force_login(fresh)
+        r = self.client.get("/parties/")
+        self.assertRedirects(r, "/security/2fa/setup/", fetch_redirect_response=False)
+
+    def test_setup_confirms_and_issues_recovery_codes(self):
+        from django.contrib.auth.models import User
+
+        from .models import RecoveryCode, TwoFactorDevice
+
+        fresh = User.objects.create_user("office-user", password="pw-secret-123")
+        self.client.force_login(fresh)
+        self.assertEqual(self.client.get("/security/2fa/setup/").status_code, 200)
+        pending = TwoFactorDevice.objects.get(user=fresh)
+        code = self.totp.code_at(pending.secret, self.totp.current_counter())
+        r = self.client.post("/security/2fa/setup/", {"code": code})
+        self.assertEqual(r.status_code, 200)
+        pending.refresh_from_db()
+        self.assertIsNotNone(pending.confirmed_at)
+        self.assertEqual(RecoveryCode.objects.filter(user=fresh).count(), 10)
+
+    def test_owner_sees_all_company_devices_and_can_sign_them_out(self):
+        from django.contrib.auth.models import Group, User
+        from django.test import Client
+
+        from .models import UserSession
+
+        clerk = User.objects.create_user("clerk", password="pw-secret-123")
+        clerk.groups.add(Group.objects.get(name="Office"))
+        other = Client(HTTP_USER_AGENT="Mozilla/5.0 (Windows NT 10.0) Chrome/120")
+        other.post("/login/", {"username": "clerk", "password": "pw-secret-123"})
+        self.assertEqual(int(other.session["_auth_user_id"]), clerk.pk)
+
+        self.login_password()
+        self.client.post("/login/2fa/", {"code": self.current_code()})
+        page = self.client.get("/settings/devices/")
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "clerk")
+        self.assertContains(page, "Chrome on Windows")
+
+        record = UserSession.objects.get(user=clerk)
+        self.client.post(f"/security/sessions/{record.pk}/revoke/")
+        self.assertFalse(UserSession.objects.filter(pk=record.pk).exists())
+        self.assertNotIn("_auth_user_id", other.session)
+
+    def test_office_user_cannot_open_company_device_list(self):
+        from django.contrib.auth.models import Group, User
+
+        clerk = User.objects.create_user("clerk2", password="pw-secret-123")
+        clerk.groups.add(Group.objects.get(name="Office"))
+        self.client.force_login(clerk)
+        r = self.client.get("/settings/devices/")
+        self.assertEqual(r.status_code, 302)
+        self.assertNotEqual(r.url, "/settings/devices/")
+
+
+@override_settings(REQUIRE_OWNER_2FA=False)
+class UserAccessGrantTests(TestCase):
+    """User Manager grants features / reports / notifications instead of a role."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+
+        from .models import UserAccess
+
+        self.owner = User.objects.create_user("boss", password="x", is_superuser=True)
+        self.staff = User.objects.create_user("clerk3", password="x")
+        UserAccess.objects.create(
+            user=self.staff, keys=["customers", "report.stock", "notif.stock"],
+        )
+
+    def test_granted_feature_opens(self):
+        self.client.force_login(self.staff)
+        r = self.client.get("/parties/?type=customer")
+        self.assertEqual(r.status_code, 200)
+
+    def test_denied_feature_is_blocked(self):
+        self.client.force_login(self.staff)
+        r = self.client.get("/products/")
+        self.assertEqual(r.status_code, 302)
+
+    def test_report_grant_is_separate(self):
+        self.client.force_login(self.staff)
+        self.assertEqual(self.client.get("/reports/stock/").status_code, 200)
+        self.assertEqual(self.client.get("/reports/sales/").status_code, 302)
+
+    def test_notifications_only_show_granted_kinds(self):
+        from .models import AppNotification
+
+        AppNotification.objects.create(kind="stock", title="Low copper")
+        AppNotification.objects.create(kind="entry", title="Weigh line")
+        self.client.force_login(self.staff)
+        r = self.client.get("/notifications/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Low copper")
+        self.assertNotContains(r, "Weigh line")
+
+    def test_new_user_form_has_searchable_access_pane_not_role(self):
+        self.client.force_login(self.owner)
+        r = self.client.get("/settings/users/new/")
+        self.assertEqual(r.status_code, 200)
+        self.assertNotContains(r, ">Role</label>")
+        self.assertContains(r, "Search features, reports, notifications")
+        self.assertContains(r, "Customers")
+        self.assertContains(r, "Sales analysis")
+        self.assertContains(r, "Low stock alerts")
+
+    def test_save_writes_grants_not_superuser(self):
+        from django.contrib.auth.models import User
+
+        from .models import UserAccess
+
+        self.client.force_login(self.owner)
+        r = self.client.post("/settings/users/new/", {
+            "username": "gate1",
+            "password": "secret12",
+            "is_active": "on",
+            "access": ["gate", "notif.dispatch"],
+        })
+        self.assertRedirects(r, "/settings/users/")
+        created = User.objects.get(username="gate1")
+        self.assertFalse(created.is_superuser)
+        self.assertEqual(set(UserAccess.objects.get(user=created).keys), {"gate", "notif.dispatch"})
+
+
+class ApiAuthHardeningTests(TestCase):
+    """HTTP Basic must not open a CSRF-free path into the state-changing APIs."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+
+        self.user = User.objects.create_user("gate-bot", password="pw-secret-123", is_superuser=True)
+        Unit.ensure_standards()
+        self.party = Party.objects.create(name="Buyer", state_code="27")
+        self.product = Product.objects.create(name="Cable", unit=Unit.objects.get(code="NOS"))
+        from .models import Dispatch, DispatchLine
+
+        self.dispatch = Dispatch.objects.create(party=self.party)
+        DispatchLine.objects.create(dispatch=self.dispatch, product=self.product, units=Decimal("5"))
+
+    def _basic(self) -> str:
+        import base64
+
+        raw = base64.b64encode(b"gate-bot:pw-secret-123").decode()
+        return f"Basic {raw}"
+
+    def test_basic_auth_cannot_gate_a_slip(self):
+        r = self.client.post(
+            "/api/gate/scan/",
+            {"slip_no": self.dispatch.slip_no},
+            HTTP_AUTHORIZATION=self._basic(),
+        )
+        self.assertEqual(r.status_code, 403)
+        self.dispatch.refresh_from_db()
+        self.assertIsNone(self.dispatch.gated_at)
+
+    def test_basic_auth_cannot_read_a_slip(self):
+        r = self.client.get(
+            "/api/gate/lookup/",
+            {"slip_no": self.dispatch.slip_no},
+            HTTP_AUTHORIZATION=self._basic(),
+        )
+        self.assertEqual(r.status_code, 403)
+
+    def test_session_login_still_gates(self):
+        self.client.force_login(self.user)
+        r = self.client.post("/api/gate/scan/", {"slip_no": self.dispatch.slip_no})
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.json()["stock_reduced"])
+
+
+class SecurityHeaderTests(TestCase):
+    def test_login_page_carries_a_csp(self):
+        r = self.client.get("/login/")
+        self.assertIn("Content-Security-Policy", r.headers)
+        self.assertIn("default-src 'self'", r.headers["Content-Security-Policy"])
+        self.assertIn("frame-ancestors 'none'", r.headers["Content-Security-Policy"])
+
+
+@override_settings(
+    LOGIN_MAX_ATTEMPTS=3,
+    LOGIN_LOCKOUT_SECONDS=600,
+    CACHES={"default": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "login-throttle-tests",
+    }},
+)
+class LoginThrottleTests(TestCase):
+    def setUp(self):
+        from django.contrib.auth.models import User
+        from django.core.cache import cache
+
+        cache.clear()
+        User.objects.create_user("clerk9", password="pw-secret-123")
+
+    def _try(self, password):
+        return self.client.post("/login/", {"username": "clerk9", "password": password})
+
+    def test_repeated_misses_lock_the_account_out(self):
+        for _ in range(3):
+            self.assertEqual(self._try("wrong-one").status_code, 200)
+        locked = self._try("wrong-one")
+        self.assertEqual(locked.status_code, 429)
+        self.assertContains(locked, "Too many failed sign-ins", status_code=429)
+
+    def test_lockout_also_blocks_the_right_password(self):
+        for _ in range(3):
+            self._try("wrong-one")
+        r = self._try("pw-secret-123")
+        self.assertEqual(r.status_code, 429)
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_a_good_password_clears_the_counter(self):
+        self._try("wrong-one")
+        self._try("wrong-one")
+        self.assertEqual(self._try("pw-secret-123").status_code, 302)
+
+        from django.core.cache import cache
+        from django.test import RequestFactory
+
+        from . import security
+
+        request = RequestFactory().post("/login/")
+        self.assertIsNone(cache.get(security._login_attempt_key(request, "clerk9")))
+

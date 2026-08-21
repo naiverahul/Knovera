@@ -10,7 +10,7 @@ Replaces INTAC Accounting for daily work: masters, vouchers, billing, dispatch (
 | Accounting depth | Business level: bills, purchases, receipts, payments, party ledgers, GST summary. No journal/trial-balance/balance-sheet for now |
 | GST invoices | Full tax-invoice format from day 1 (GSTIN, HSN, CGST/SGST/IGST split, round-off, amount in words) |
 | INTAC data | Import masters + opening balances (INTAC stores Access `.mdb` files — see Import) |
-| Users | Roles: Owner (everything), Office (entry/billing), Gate (scan only) — mirrors INTAC User Manager (No Access/View/Entry/All) |
+| Users | Per-user feature / report / notification grants (User Manager). Superusers = full access |
 | Theme | Bright light UI, teal accent |
 
 ## Module map (INTAC → Stockflow)
@@ -30,7 +30,7 @@ Replaces INTAC Accounting for daily work: masters, vouchers, billing, dispatch (
 | Stock Reports | Stock on hand (units + kg, machine vs manual), stock ledger (every movement) |
 | GST Summary | Outward supplies grouped by GST rate for a period |
 | Company Information | Company profile: name, GSTIN, address, state code, bank details (printed on invoices) |
-| User Manager access-rights matrix | Django groups Owner / Office / Gate |
+| User Manager access-rights matrix | Tick list of features, reports, notifications (`UserAccess.keys`) |
 | — (new) | Production entry batches (scale PRINT, 10-unit default, remainder prompt), production loss report, backup health, ntfy push notifications |
 
 ## Screens
@@ -65,6 +65,12 @@ Replaces INTAC Accounting for daily work: masters, vouchers, billing, dispatch (
 
 ### Gate (mobile)
 - Full-screen camera QR scan → giant green OK (party, vehicle shown) or red error; idempotent.
+
+### Security (Company → My Security / Signed-in Devices)
+- **Google Authenticator (2FA)**: scan a QR code once, then login asks for the 6-digit code after the password. Mandatory for Owner (superuser) accounts, optional for everyone else.
+- **Recovery codes**: 10 one-time codes issued at setup (printable) for a lost phone. Owner can also reset any user's 2FA from the User Manager.
+- **Remember this computer**: ticking the box on the code screen trusts that browser for 30 days (`STOCKFLOW_TRUSTED_DEVICE_DAYS`), so office PCs are not asked every time. Any trusted computer can be forgotten again.
+- **Signed-in devices** (devices grant or Owner): every browser signed in to the company account — user, device, IP, last activity — with remote sign-out, plus each user's 2FA status. Users see their own list under My Security.
 
 ## UI design
 

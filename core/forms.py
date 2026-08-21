@@ -556,13 +556,7 @@ class CompanyProfileForm(forms.ModelForm):
 
 
 class UserManageForm(forms.Form):
-    """Create / edit staff users and assign Owner / Office / Gate role."""
-
-    ROLE_CHOICES = [
-        ("Owner", "Owner — full access"),
-        ("Office", "Office — entry, billing, reports"),
-        ("Gate", "Gate — scan only"),
-    ]
+    """Create / edit staff users and tick feature / report / notification grants."""
 
     username = forms.CharField(max_length=150)
     password = forms.CharField(
@@ -570,21 +564,26 @@ class UserManageForm(forms.Form):
         help_text="Leave blank when editing to keep the current password.",
     )
     first_name = forms.CharField(max_length=150, required=False)
-    role = forms.ChoiceField(choices=ROLE_CHOICES, initial="Office")
     is_active = forms.BooleanField(required=False, initial=True)
+    access = forms.MultipleChoiceField(required=False)
 
     def __init__(self, *args, user=None, **kwargs):
+        from .access import CATALOG
+        from .models import UserAccess
+
         super().__init__(*args, **kwargs)
         self.user = user
+        self.fields["access"].choices = [(item.key, item.label) for item in CATALOG]
         if user is not None:
             self.fields["username"].initial = user.username
             self.fields["first_name"].initial = user.first_name
             self.fields["is_active"].initial = user.is_active
-            role = user.groups.values_list("name", flat=True).first()
             if user.is_superuser:
-                role = "Owner"
-            if role in dict(self.ROLE_CHOICES):
-                self.fields["role"].initial = role
+                initial_keys = [item.key for item in CATALOG]
+            else:
+                profile = UserAccess.objects.filter(user=user).first()
+                initial_keys = list(profile.keys) if profile else []
+            self.fields["access"].initial = initial_keys
             self.fields["password"].required = False
         else:
             self.fields["password"].required = True
@@ -601,8 +600,15 @@ class UserManageForm(forms.Form):
             raise forms.ValidationError("That username is already taken.")
         return username
 
+    def clean_access(self):
+        from .access import ALL_KEYS
+
+        return [key for key in self.cleaned_data.get("access") or [] if key in ALL_KEYS]
+
     def save(self):
-        from django.contrib.auth.models import Group, User
+        from django.contrib.auth.models import User
+
+        from .models import UserAccess
 
         data = self.cleaned_data
         if self.user is None:
@@ -618,12 +624,10 @@ class UserManageForm(forms.Form):
             if data.get("password"):
                 user.set_password(data["password"])
         user.is_active = bool(data.get("is_active"))
-        role = data["role"]
-        user.is_staff = role == "Owner"
-        user.is_superuser = role == "Owner"
         user.save()
-        for name in ("Owner", "Office", "Gate"):
-            Group.objects.get_or_create(name=name)
-        user.groups.clear()
-        user.groups.add(Group.objects.get(name=role))
+        UserAccess.objects.update_or_create(
+            user=user, defaults={"keys": data.get("access") or []},
+        )
+        if hasattr(user, "_access_keys"):
+            del user._access_keys
         return user

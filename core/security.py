@@ -5,11 +5,13 @@ import secrets
 
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
+from django.core.cache import cache
 from django.utils import timezone
 
-from .models import RecoveryCode, TrustedDevice, TwoFactorDevice, UserSession, TRUSTED_DEVICE_DAYS
+from .models import RecoveryCode, TrustedDevice, TwoFactorDevice, UserSession
 
 TRUST_COOKIE = "stockflow_trusted_device"
+TRUSTED_DEVICE_DAYS = getattr(settings, "TRUSTED_DEVICE_DAYS", 30)
 TRUST_COOKIE_MAX_AGE = TRUSTED_DEVICE_DAYS * 24 * 3600
 RECOVERY_CODE_COUNT = 10
 RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no look-alike chars
@@ -47,6 +49,44 @@ def user_agent(request) -> str:
     return request.META.get("HTTP_USER_AGENT", "")[:300]
 
 
+# ---------------------------------------------------------------- login throttle
+
+def _max_attempts() -> int:
+    return getattr(settings, "LOGIN_MAX_ATTEMPTS", 8)
+
+
+def _lockout_seconds() -> int:
+    return getattr(settings, "LOGIN_LOCKOUT_SECONDS", 900)
+
+
+def _login_attempt_key(request, username: str) -> str:
+    who = (username or "").strip().lower()
+    where = client_ip(request) or "unknown"
+    return "login-fails:" + hashlib.sha256(f"{who}|{where}".encode()).hexdigest()
+
+
+def login_lockout_seconds(request, username: str) -> int:
+    """Seconds left before this username/IP pair may try a password again."""
+    entry = cache.get(_login_attempt_key(request, username))
+    if not entry or entry["count"] < _max_attempts():
+        return 0
+    left = int(entry["until"] - timezone.now().timestamp())
+    return max(left, 0)
+
+
+def note_login_failure(request, username: str) -> None:
+    key = _login_attempt_key(request, username)
+    window = _lockout_seconds()
+    entry = cache.get(key) or {"count": 0, "until": 0}
+    entry["count"] += 1
+    entry["until"] = timezone.now().timestamp() + window
+    cache.set(key, entry, window)
+
+
+def clear_login_failures(request, username: str) -> None:
+    cache.delete(_login_attempt_key(request, username))
+
+
 # ---------------------------------------------------------------- 2FA state
 
 def active_device(user) -> TwoFactorDevice | None:
@@ -64,7 +104,7 @@ def is_owner(user) -> bool:
 
 def two_factor_required(user) -> bool:
     """Owners must run Google Authenticator; other roles may opt in."""
-    return is_owner(user)
+    return getattr(settings, "REQUIRE_OWNER_2FA", True) and is_owner(user)
 
 
 # ---------------------------------------------------------------- recovery codes
@@ -130,7 +170,7 @@ def remember_device(request, response, user) -> TrustedDevice:
         token,
         max_age=TRUST_COOKIE_MAX_AGE,
         httponly=True,
-        secure=not settings.DEBUG,
+        secure=getattr(settings, "SECURE_COOKIES", False),
         samesite="Lax",
     )
     return device

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}Orflax Stockflow{% endblock %}</title>
+<title>{% block title %}Stockflow{% endblock %}</title>
 <style>
 :root{
   --teal:#0d9488; --teal-dark:#0f766e; --teal-light:#ccfbf1;
@@ -178,6 +178,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--teal-light);bord
     <a class="brand" href="{% url 'dashboard' %}" title="Go to dashboard">Stockflow<small>Orflax (India) Pvt. Ltd.</small></a>
     <span class="spacer"></span>
     {% if user.is_authenticated %}
+    {% if notif_kinds %}
     <div class="menu notif-bell-wrap">
       <button type="button" class="notif-bell" aria-label="Notifications{% if notif_unread %} ({{ notif_unread }} unread){% endif %}" title="Notifications">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -188,17 +189,17 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--teal-light);bord
       </button>
       <div class="menu-panel">
         <a href="{% url 'notifications' %}">All notifications{% if notif_unread %} ({{ notif_unread }} unread){% endif %}</a>
-        <a href="{% url 'notifications' %}?kind=entry">Production entry</a>
-        <a href="{% url 'notifications' %}?kind=dispatch">Dispatch / gate</a>
-        <a href="{% url 'notifications' %}?kind=backup">Backup</a>
-        <a href="{% url 'notifications' %}?kind=stock">Low stock</a>
+        {% if "entry" in notif_kinds %}<a href="{% url 'notifications' %}?kind=entry">Production entry</a>{% endif %}
+        {% if "dispatch" in notif_kinds %}<a href="{% url 'notifications' %}?kind=dispatch">Dispatch / gate</a>{% endif %}
+        {% if "backup" in notif_kinds %}<a href="{% url 'notifications' %}?kind=backup">Backup</a>{% endif %}
+        {% if "stock" in notif_kinds %}<a href="{% url 'notifications' %}?kind=stock">Low stock</a>{% endif %}
         <div class="sep"></div>
         <a href="{% url 'notifications' %}?unread=1">Unread only</a>
       </div>
     </div>
+    {% endif %}
     <span class="user">{{ user.username }}
-      {% if user.is_superuser %}<span class="role-badge">Owner</span>
-      {% else %}{% for g in user.groups.all %}<span class="role-badge">{{ g.name }}</span>{% endfor %}{% endif %}
+      {% if user.is_superuser %}<span class="role-badge">Owner</span>{% endif %}
     </span>
     <form method="post" action="{% url 'logout' %}" style="margin:0">{% csrf_token %}
       <button class="btn small secondary" type="submit">Logout</button>
@@ -210,11 +211,13 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--teal-light);bord
     <div class="menu">
       <button type="button">Company ▾</button>
       <div class="menu-panel">
-        <a href="{% url 'company-settings' %}">Company Information</a>
-        <a href="{% url 'bill-format-list' %}">Bill PDF Formats</a>
-        <a href="{% url 'user-list' %}">User Manager</a>
+        {% if "company" in access_keys %}<a href="{% url 'company-settings' %}">Company Information</a>{% endif %}
+        {% if "bill_formats" in access_keys %}<a href="{% url 'bill-format-list' %}">Bill PDF Formats</a>{% endif %}
+        {% if "users" in access_keys %}<a href="{% url 'user-list' %}">User Manager</a>{% endif %}
+        <a href="{% url 'security-home' %}">My Security (2FA)</a>
+        {% if "devices" in access_keys %}<a href="{% url 'device-list' %}">Signed-in Devices</a>{% endif %}
         <div class="sep"></div>
-        <a href="{% url 'dashboard' %}">Dashboard</a>
+        {% if "dashboard" in access_keys %}<a href="{% url 'dashboard' %}">Dashboard</a>{% endif %}
         {% if user.is_authenticated %}
         <form method="post" action="{% url 'logout' %}" style="margin:0">{% csrf_token %}
           <button type="submit" style="all:unset;display:block;width:100%;padding:7px 14px;cursor:pointer;box-sizing:border-box">Exit / Logout</button>
@@ -226,48 +229,48 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--teal-light);bord
     <div class="menu">
       <button type="button">Masters ▾</button>
       <div class="menu-panel">
-        <a href="{% url 'party-list' %}?type=customer">Customer</a>
-        <a href="{% url 'party-list' %}?type=supplier">Supplier</a>
-        <a href="{% url 'product-list' %}">Product</a>
-        <a href="{% url 'product-category-list' %}">Product Categories</a>
-        <a href="{% url 'rate-card' %}">Rate Card</a>
-        <a href="{% url 'unit-new' %}">Add Unit</a>
-        <a href="{% url 'purchase-charges' %}">Purchase Other Charges</a>
-        <a href="{% url 'purchase-accounts' %}">Purchase Accounts (PUR A/c)</a>
-        <a href="{% url 'bank-list' %}">Bank</a>
+        {% if "customers" in access_keys or "report.customer_ledger" in access_keys %}<a href="{% url 'party-list' %}?type=customer">Customer</a>{% endif %}
+        {% if "suppliers" in access_keys or "report.supplier_ledger" in access_keys %}<a href="{% url 'party-list' %}?type=supplier">Supplier</a>{% endif %}
+        {% if "products" in access_keys %}<a href="{% url 'product-list' %}">Product</a>{% endif %}
+        {% if "categories" in access_keys %}<a href="{% url 'product-category-list' %}">Product Categories</a>{% endif %}
+        {% if "rate_card" in access_keys %}<a href="{% url 'rate-card' %}">Rate Card</a>{% endif %}
+        {% if "units" in access_keys %}<a href="{% url 'unit-new' %}">Add Unit</a>{% endif %}
+        {% if "purchase_charges" in access_keys %}<a href="{% url 'purchase-charges' %}">Purchase Other Charges</a>{% endif %}
+        {% if "purchase_accounts" in access_keys %}<a href="{% url 'purchase-accounts' %}">Purchase Accounts (PUR A/c)</a>{% endif %}
+        {% if "banks" in access_keys %}<a href="{% url 'bank-list' %}">Bank</a>{% endif %}
         <div class="sep"></div>
-        <a href="{% url 'party-new' %}?type=customer">New Customer (F2)</a>
-        <a href="{% url 'party-new' %}?type=supplier">New Supplier</a>
-        <a href="{% url 'product-new' %}">New Product</a>
-        <a href="{% url 'bank-new' %}">New Bank</a>
+        {% if "customers" in access_keys %}<a href="{% url 'party-new' %}?type=customer">New Customer (F2)</a>{% endif %}
+        {% if "suppliers" in access_keys %}<a href="{% url 'party-new' %}?type=supplier">New Supplier</a>{% endif %}
+        {% if "products" in access_keys %}<a href="{% url 'product-new' %}">New Product</a>{% endif %}
+        {% if "banks" in access_keys %}<a href="{% url 'bank-new' %}">New Bank</a>{% endif %}
       </div>
     </div>
 
     <div class="menu">
       <button type="button">Vouchers ▾</button>
       <div class="menu-panel">
-        <a href="{% url 'voucher-list' 'receipt' %}">Receipt</a>
-        <a href="{% url 'voucher-list' 'payment' %}">Payment</a>
+        {% if "receipts" in access_keys %}<a href="{% url 'voucher-list' 'receipt' %}">Receipt</a>{% endif %}
+        {% if "payments" in access_keys %}<a href="{% url 'voucher-list' 'payment' %}">Payment</a>{% endif %}
         <div class="sep"></div>
-        <a href="{% url 'voucher-new' 'receipt' %}">New Receipt</a>
-        <a href="{% url 'voucher-new' 'payment' %}">New Payment</a>
+        {% if "receipts" in access_keys %}<a href="{% url 'voucher-new' 'receipt' %}">New Receipt</a>{% endif %}
+        {% if "payments" in access_keys %}<a href="{% url 'voucher-new' 'payment' %}">New Payment</a>{% endif %}
       </div>
     </div>
 
     <div class="menu">
       <button type="button">Transactions ▾</button>
       <div class="menu-panel">
-        <a href="{% url 'purchase-list' %}">Purchase</a>
-        <a href="{% url 'bill-list' %}">Sales / Bill</a>
-        <a href="{% url 'report-dispatch' %}">Challan / Dispatch</a>
-        <a href="{% url 'batch-list' %}">Production (Entry)</a>
+        {% if "purchases" in access_keys %}<a href="{% url 'purchase-list' %}">Purchase</a>{% endif %}
+        {% if "bills" in access_keys %}<a href="{% url 'bill-list' %}">Sales / Bill</a>{% endif %}
+        {% if "dispatch" in access_keys or "report.dispatch" in access_keys %}<a href="{% url 'report-dispatch' %}">Challan / Dispatch</a>{% endif %}
+        {% if "production" in access_keys %}<a href="{% url 'batch-list' %}">Production (Entry)</a>{% endif %}
         <div class="sep"></div>
-        <a href="{% url 'purchase-new' %}">New Purchase</a>
-        <a href="{% url 'bill-new' %}">New Bill</a>
-        <a href="{% url 'dispatch-new' %}">New Dispatch Slip</a>
-        <a href="{% url 'booking-new' %}">Book Order</a>
+        {% if "purchases" in access_keys %}<a href="{% url 'purchase-new' %}">New Purchase</a>{% endif %}
+        {% if "bills" in access_keys %}<a href="{% url 'bill-new' %}">New Bill</a>{% endif %}
+        {% if "dispatch" in access_keys %}<a href="{% url 'dispatch-new' %}">New Dispatch Slip</a>{% endif %}
+        {% if "bookings" in access_keys %}<a href="{% url 'booking-new' %}">Book Order</a>{% endif %}
         <div class="sep"></div>
-        <a href="{% url 'booking-list' %}">Bookings</a>
+        {% if "bookings" in access_keys %}<a href="{% url 'booking-list' %}">Bookings</a>{% endif %}
       </div>
     </div>
 
@@ -275,50 +278,52 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--teal-light);bord
       <button type="button">Reports ▾</button>
       <div class="menu-panel">
         <div class="hint">Accounts</div>
-        <a href="{% url 'party-list' %}?type=customer">Customer Ledger</a>
-        <a href="{% url 'party-list' %}?type=supplier">Supplier Ledger</a>
+        {% if "report.customer_ledger" in access_keys or "customers" in access_keys %}<a href="{% url 'party-list' %}?type=customer">Customer Ledger</a>{% endif %}
+        {% if "report.supplier_ledger" in access_keys or "suppliers" in access_keys %}<a href="{% url 'party-list' %}?type=supplier">Supplier Ledger</a>{% endif %}
         <div class="sep"></div>
         <div class="hint">Analysis</div>
-        <a href="{% url 'report-sales' %}">Sales Analysis</a>
-        <a href="{% url 'report-stock' %}">Stock Report</a>
-        <a href="{% url 'report-negative-stock' %}">Negative Stock</a>
-        <a href="{% url 'report-stock-ledger' %}">Stock Ledger</a>
-        <a href="{% url 'report-loss' %}">Production Loss</a>
-        <a href="{% url 'report-cost-margin' %}">Cost &amp; Margin</a>
-        <a href="{% url 'report-booking-pnl' %}">Booking Profit / Loss</a>
+        {% if "report.sales" in access_keys %}<a href="{% url 'report-sales' %}">Sales Analysis</a>{% endif %}
+        {% if "report.stock" in access_keys %}<a href="{% url 'report-stock' %}">Stock Report</a>{% endif %}
+        {% if "report.negative_stock" in access_keys %}<a href="{% url 'report-negative-stock' %}">Negative Stock</a>{% endif %}
+        {% if "report.stock_ledger" in access_keys %}<a href="{% url 'report-stock-ledger' %}">Stock Ledger</a>{% endif %}
+        {% if "report.loss" in access_keys %}<a href="{% url 'report-loss' %}">Production Loss</a>{% endif %}
+        {% if "report.cost_margin" in access_keys %}<a href="{% url 'report-cost-margin' %}">Cost &amp; Margin</a>{% endif %}
+        {% if "report.booking_pnl" in access_keys %}<a href="{% url 'report-booking-pnl' %}">Booking Profit / Loss</a>{% endif %}
         <div class="sep"></div>
-        <a href="{% url 'report-dispatch' %}">Dispatch Report</a>
-        <a href="{% url 'report-pending-slips' %}">Pending Gate Slips</a>
-        <a href="{% url 'report-gst' %}">GST Summary</a>
-        <a href="{% url 'report-backups' %}">Backup Health</a>
+        {% if "report.dispatch" in access_keys or "dispatch" in access_keys %}<a href="{% url 'report-dispatch' %}">Dispatch Report</a>{% endif %}
+        {% if "report.pending_slips" in access_keys %}<a href="{% url 'report-pending-slips' %}">Pending Gate Slips</a>{% endif %}
+        {% if "report.gst" in access_keys %}<a href="{% url 'report-gst' %}">GST Summary</a>{% endif %}
+        {% if "report.backups" in access_keys %}<a href="{% url 'report-backups' %}">Backup Health</a>{% endif %}
       </div>
     </div>
 
     <div class="menu">
       <button type="button">Utility ▾</button>
       <div class="menu-panel">
-        <a href="{% url 'gate-scan-page' %}">Gate Scan</a>
-        <a href="{% url 'company-settings' %}">Company Settings</a>
-        <a href="{% url 'bill-format-list' %}">Bill PDF Formats</a>
-        <a href="{% url 'einvoice-bulk-json' %}">Bulk e-invoice JSON</a>
-        <a href="{% url 'user-list' %}">User Manager</a>
+        {% if "gate" in access_keys %}<a href="{% url 'gate-scan-page' %}">Gate Scan</a>{% endif %}
+        {% if "company" in access_keys %}<a href="{% url 'company-settings' %}">Company Settings</a>{% endif %}
+        {% if "bill_formats" in access_keys %}<a href="{% url 'bill-format-list' %}">Bill PDF Formats</a>{% endif %}
+        {% if "einvoice" in access_keys %}<a href="{% url 'einvoice-bulk-json' %}">Bulk e-invoice JSON</a>{% endif %}
+        {% if "users" in access_keys %}<a href="{% url 'user-list' %}">User Manager</a>{% endif %}
+        <a href="{% url 'security-home' %}">My Security (2FA)</a>
+        {% if "devices" in access_keys %}<a href="{% url 'device-list' %}">Signed-in Devices</a>{% endif %}
       </div>
     </div>
   </nav>
 
   <div class="toolbar" aria-label="Quick buttons">
-    <a class="tbtn" href="{% url 'party-list' %}?type=customer"><span class="ico">CU</span><span class="lbl">Customer</span></a>
-    <a class="tbtn" href="{% url 'party-list' %}?type=supplier"><span class="ico">SU</span><span class="lbl">Supplier</span></a>
-    <a class="tbtn" href="{% url 'product-list' %}"><span class="ico">PR</span><span class="lbl">Product</span></a>
-    <a class="tbtn" href="{% url 'purchase-new' %}"><span class="ico">PU</span><span class="lbl">Purchase</span></a>
-    <a class="tbtn" href="{% url 'bill-new' %}"><span class="ico">SA</span><span class="lbl">Sales</span></a>
-    <a class="tbtn" href="{% url 'voucher-new' 'receipt' %}"><span class="ico">RC</span><span class="lbl">Receipt</span></a>
-    <a class="tbtn" href="{% url 'voucher-new' 'payment' %}"><span class="ico">PY</span><span class="lbl">Payment</span></a>
-    <a class="tbtn" href="{% url 'dispatch-new' %}"><span class="ico">CH</span><span class="lbl">Challan</span></a>
-    <a class="tbtn" href="{% url 'booking-new' %}"><span class="ico">BK</span><span class="lbl">Book</span></a>
-    <a class="tbtn" href="{% url 'batch-list' %}"><span class="ico">EN</span><span class="lbl">Entry</span></a>
-    <a class="tbtn" href="{% url 'report-sales' %}"><span class="ico">RP</span><span class="lbl">Report</span></a>
-    <a class="tbtn" href="{% url 'gate-scan-page' %}"><span class="ico">GT</span><span class="lbl">Gate</span></a>
+    {% if "customers" in access_keys or "report.customer_ledger" in access_keys %}<a class="tbtn" href="{% url 'party-list' %}?type=customer"><span class="ico">CU</span><span class="lbl">Customer</span></a>{% endif %}
+    {% if "suppliers" in access_keys or "report.supplier_ledger" in access_keys %}<a class="tbtn" href="{% url 'party-list' %}?type=supplier"><span class="ico">SU</span><span class="lbl">Supplier</span></a>{% endif %}
+    {% if "products" in access_keys %}<a class="tbtn" href="{% url 'product-list' %}"><span class="ico">PR</span><span class="lbl">Product</span></a>{% endif %}
+    {% if "purchases" in access_keys %}<a class="tbtn" href="{% url 'purchase-new' %}"><span class="ico">PU</span><span class="lbl">Purchase</span></a>{% endif %}
+    {% if "bills" in access_keys %}<a class="tbtn" href="{% url 'bill-new' %}"><span class="ico">SA</span><span class="lbl">Sales</span></a>{% endif %}
+    {% if "receipts" in access_keys %}<a class="tbtn" href="{% url 'voucher-new' 'receipt' %}"><span class="ico">RC</span><span class="lbl">Receipt</span></a>{% endif %}
+    {% if "payments" in access_keys %}<a class="tbtn" href="{% url 'voucher-new' 'payment' %}"><span class="ico">PY</span><span class="lbl">Payment</span></a>{% endif %}
+    {% if "dispatch" in access_keys %}<a class="tbtn" href="{% url 'dispatch-new' %}"><span class="ico">CH</span><span class="lbl">Challan</span></a>{% endif %}
+    {% if "bookings" in access_keys %}<a class="tbtn" href="{% url 'booking-new' %}"><span class="ico">BK</span><span class="lbl">Book</span></a>{% endif %}
+    {% if "production" in access_keys %}<a class="tbtn" href="{% url 'batch-list' %}"><span class="ico">EN</span><span class="lbl">Entry</span></a>{% endif %}
+    {% if "report.sales" in access_keys %}<a class="tbtn" href="{% url 'report-sales' %}"><span class="ico">RP</span><span class="lbl">Report</span></a>{% endif %}
+    {% if "gate" in access_keys %}<a class="tbtn" href="{% url 'gate-scan-page' %}"><span class="ico">GT</span><span class="lbl">Gate</span></a>{% endif %}
     {% if user.is_authenticated %}
     <form method="post" action="{% url 'logout' %}" style="margin:0">{% csrf_token %}
       <button class="tbtn exit" type="submit"><span class="ico">EX</span><span class="lbl">Exit</span></button>

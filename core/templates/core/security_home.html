@@ -1,0 +1,90 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}My Security{% endblock %}
+{% block content %}
+<h1>My Security</h1>
+
+<h2>Two-factor authentication</h2>
+<div class="panel" style="max-width:640px">
+  {% if device and device.confirmed_at %}
+    <p style="margin-top:0">
+      <span class="pill closed">ON</span>
+      Google Authenticator since {{ device.confirmed_at|date:"d M Y H:i" }}.
+      Recovery codes left: <b>{{ recovery_left }}</b>.
+    </p>
+    <div style="display:flex;gap:20px;flex-wrap:wrap">
+      <form method="post" action="{% url 'recovery-codes' %}" style="flex:1;min-width:230px">{% csrf_token %}
+        <label>New recovery codes — enter a code from the app</label>
+        <input name="code" inputmode="numeric" placeholder="123456">
+        <button class="btn small secondary" type="submit" style="margin-top:8px">Generate new codes</button>
+      </form>
+      {% if not mandatory %}
+      <form method="post" action="{% url 'two-factor-disable' %}" style="flex:1;min-width:230px">{% csrf_token %}
+        <label>Switch 2FA off — enter a code from the app</label>
+        <input name="code" inputmode="numeric" placeholder="123456">
+        <button class="btn small danger" type="submit" style="margin-top:8px">Turn off 2FA</button>
+      </form>
+      {% endif %}
+    </div>
+  {% else %}
+    <p style="margin-top:0"><span class="pill cancelled">OFF</span>
+      {% if mandatory %}Owner accounts must switch this on.{% else %}Protect this account with Google Authenticator.{% endif %}
+    </p>
+    <a class="btn" href="{% url 'two-factor-setup' %}">Set up Google Authenticator</a>
+  {% endif %}
+</div>
+
+<h2>Remembered computers</h2>
+<p style="color:var(--muted);font-size:12.5px">
+  These skip the Authenticator code for {{ trust_days }} days. Forget any computer you no longer use.
+</p>
+<table class="grid">
+<thead><tr><th>Computer</th><th>IP</th><th>Remembered</th><th>Last used</th><th>Expires</th><th></th></tr></thead>
+<tbody>
+{% for d in trusted_devices %}
+<tr>
+  <td>{{ d.label|default:"Unknown device" }}</td>
+  <td>{{ d.ip_address|default:"—" }}</td>
+  <td>{{ d.created_at|date:"d M Y H:i" }}</td>
+  <td>{{ d.last_used_at|date:"d M Y H:i" }}</td>
+  <td>{{ d.expires_at|date:"d M Y" }}</td>
+  <td>
+    <form method="post" action="{% url 'trusted-device-forget' d.pk %}" style="margin:0">{% csrf_token %}
+      <button class="btn small danger" type="submit">Forget</button>
+    </form>
+  </td>
+</tr>
+{% empty %}
+<tr><td colspan="6">No remembered computers.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+
+<h2>Where I am signed in</h2>
+<table class="grid">
+<thead><tr><th>Device</th><th>IP</th><th>Signed in</th><th>Last activity</th><th></th></tr></thead>
+<tbody>
+{% for s in sessions %}
+<tr>
+  <td>{{ s.label|default:"Unknown device" }}
+    {% if s.session_key == current_session_key %}<span class="pill billed">this device</span>{% endif %}</td>
+  <td>{{ s.ip_address|default:"—" }}</td>
+  <td>{{ s.created_at|date:"d M Y H:i" }}</td>
+  <td>{{ s.last_seen_at|date:"d M Y H:i" }}</td>
+  <td>
+    <form method="post" action="{% url 'session-revoke' s.pk %}" style="margin:0">{% csrf_token %}
+      <button class="btn small danger" type="submit">
+        {% if s.session_key == current_session_key %}Sign out{% else %}Sign out remotely{% endif %}
+      </button>
+    </form>
+  </td>
+</tr>
+{% empty %}
+<tr><td colspan="5">No active sessions recorded.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+
+<form method="post" action="{% url 'session-revoke-others' %}" style="margin-top:12px">{% csrf_token %}
+  <button class="btn secondary" type="submit">Sign out all my other devices</button>
+</form>
+{% endblock %}

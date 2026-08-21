@@ -1,5 +1,5 @@
-"""Web UI views. Role rules: Owner = everything, Office = entry/billing/reports,
-Gate = scan page only. Superusers count as Owner."""
+"""Web UI views. Access is per feature / report / notification grant.
+Superusers see everything. See core.access."""
 
 import base64
 import csv
@@ -9,7 +9,6 @@ import re
 import zipfile
 from datetime import timedelta
 from decimal import Decimal
-from functools import wraps
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -77,6 +76,7 @@ from .models import (
     RateVariable,
     RawMaterialPrice,
     StockLedger,
+    TwoFactorDevice,
     Unit,
     WeighLine,
 )
@@ -85,27 +85,9 @@ from . import costing, rate_engine
 DEC0 = Value(Decimal("0"), output_field=DecimalField())
 
 
-def in_role(user, *groups) -> bool:
-    return user.is_superuser or user.groups.filter(name__in=groups).exists()
-
-
-def role_required(*groups):
-    def deco(view):
-        @wraps(view)
-        @login_required
-        def wrapped(request, *args, **kwargs):
-            if not in_role(request.user, *groups):
-                messages.error(request, "You do not have access to that screen.")
-                return redirect("gate-scan-page" if in_role(request.user, "Gate") else "dashboard")
-            return view(request, *args, **kwargs)
-
-        return wrapped
-
-    return deco
-
-
-office = role_required("Owner", "Office")
-owner = role_required("Owner")
+# Login gate only — feature keys are enforced in AccessControlMiddleware.
+office = login_required
+owner = login_required
 
 
 def _date_range(request, default_days=30):
@@ -2003,28 +1985,34 @@ def report_backups(request):
 @office
 def notification_list(request):
     """In-app feed: production entry, gate dispatch, backup events."""
+    from .access import notification_kinds
+
+    allowed = notification_kinds(request.user)
     kind = (request.GET.get("kind") or "").strip()
     unread_only = request.GET.get("unread") == "1"
-    qs = AppNotification.objects.all()
-    if kind in AppNotification.Kind.values:
+    qs = AppNotification.objects.filter(kind__in=allowed)
+    if kind in allowed:
         qs = qs.filter(kind=kind)
     if unread_only:
         qs = qs.filter(is_read=False)
-    unread = AppNotification.objects.filter(is_read=False).count()
+    unread = AppNotification.objects.filter(is_read=False, kind__in=allowed).count()
+    kinds = [(val, label) for val, label in AppNotification.Kind.choices if val in allowed]
     return render(request, "core/notification_list.html", {
         "notifications": qs[:200],
         "unread": unread,
-        "kind_filter": kind,
+        "kind_filter": kind if kind in allowed else "",
         "unread_only": unread_only,
-        "kinds": AppNotification.Kind.choices,
+        "kinds": kinds,
     })
 
 
 @office
 def notification_mark_read(request, pk):
+    from .access import notification_kinds
+
     if request.method != "POST":
         return redirect("notifications")
-    note = get_object_or_404(AppNotification, pk=pk)
+    note = get_object_or_404(AppNotification, pk=pk, kind__in=notification_kinds(request.user))
     if not note.is_read:
         note.is_read = True
         note.save(update_fields=["is_read"])
@@ -2038,8 +2026,12 @@ def notification_mark_read(request, pk):
 
 @office
 def notification_mark_all_read(request):
+    from .access import notification_kinds
+
     if request.method == "POST":
-        AppNotification.objects.filter(is_read=False).update(is_read=True)
+        AppNotification.objects.filter(
+            is_read=False, kind__in=notification_kinds(request.user),
+        ).update(is_read=True)
         messages.success(request, "All notifications marked read.")
     return redirect("notifications")
 
@@ -2154,11 +2146,20 @@ def company_settings(request):
 def user_list(request):
     from django.contrib.auth.models import User
 
-    users = User.objects.prefetch_related("groups").order_by("username")
+    from .access import granted_keys
+
+    users = User.objects.prefetch_related("groups", "access_profile").order_by("username")
+    two_fa = set(
+        TwoFactorDevice.objects.filter(confirmed_at__isnull=False).values_list("user_id", flat=True)
+    )
     rows = []
     for u in users:
-        role = "Owner" if u.is_superuser else (u.groups.values_list("name", flat=True).first() or "—")
-        rows.append({"user": u, "role": role})
+        if u.is_superuser:
+            summary = "Full access"
+        else:
+            n = len(granted_keys(u))
+            summary = f"{n} grant{'s' if n != 1 else ''}"
+        rows.append({"user": u, "access": summary, "two_factor": u.pk in two_fa})
     return render(request, "core/user_list.html", {"rows": rows})
 
 
@@ -2166,13 +2167,20 @@ def user_list(request):
 def user_form(request, pk=None):
     from django.contrib.auth.models import User
 
+    from .access import grouped_catalog
+
     target = get_object_or_404(User, pk=pk) if pk else None
     form = UserManageForm(request.POST or None, user=target)
     if request.method == "POST" and form.is_valid():
         saved = form.save()
-        messages.success(request, f"User {saved.username} saved ({form.cleaned_data['role']}).")
+        n = len(form.cleaned_data.get("access") or [])
+        extra = "full access" if saved.is_superuser else f"{n} grants"
+        messages.success(request, f"User {saved.username} saved ({extra}).")
         return redirect("user-list")
-    return render(request, "core/user_form.html", {"form": form, "target": target})
+    return render(request, "core/user_form.html", {
+        "form": form, "target": target, "access_groups": grouped_catalog(),
+        "selected": set(form["access"].value() or []),
+    })
 
 
 # ---------------------------------------------------------------- rate engine

@@ -13,6 +13,8 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 import os
 from pathlib import Path
 
+from django.utils.csp import CSP
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -47,12 +49,16 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'django.middleware.csp.ContentSecurityPolicyMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'core.middleware.ActiveSessionMiddleware',
+    'core.middleware.AccessControlMiddleware',
+    'core.middleware.TwoFactorSetupMiddleware',
 ]
 
 ROOT_URLCONF = 'stockflow.urls'
@@ -68,6 +74,7 @@ TEMPLATES = [
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
                 'core.context_processors.notifications',
+                'core.context_processors.access',
             ],
         },
     },
@@ -138,7 +145,9 @@ MEDIA_ROOT = Path(os.environ.get("STOCKFLOW_MEDIA_ROOT", BASE_DIR / "media"))
 
 MAILERS = {
     'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
+        'BACKEND': os.environ.get(
+            "STOCKFLOW_EMAIL_BACKEND", 'django.core.mail.backends.console.EmailBackend',
+        ),
     },
 }
 
@@ -147,6 +156,61 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 LOGIN_URL = 'login'
 LOGIN_REDIRECT_URL = 'dashboard'
 LOGOUT_REDIRECT_URL = 'login'
+
+# Set to 1 only when the site is served over HTTPS — the factory LAN box runs
+# plain HTTP, and secure cookies would lock everyone out there.
+SECURE_COOKIES = os.environ.get("STOCKFLOW_HTTPS", "0") == "1"
+
+# Sessions: idle timeout so an unattended factory PC does not stay signed in.
+SESSION_COOKIE_AGE = int(os.environ.get("STOCKFLOW_SESSION_HOURS", "12")) * 3600
+SESSION_SAVE_EVERY_REQUEST = True
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = 'Lax'
+SESSION_COOKIE_SECURE = SECURE_COOKIES
+CSRF_COOKIE_SECURE = SECURE_COOKIES
+SECURE_SSL_REDIRECT = SECURE_COOKIES
+SECURE_HSTS_SECONDS = 31536000 if SECURE_COOKIES else 0
+SECURE_HSTS_INCLUDE_SUBDOMAINS = SECURE_COOKIES
+SECURE_HSTS_PRELOAD = SECURE_COOKIES
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = "same-origin"
+X_FRAME_OPTIONS = "DENY"
+
+# Baseline CSP. Screens still carry inline <script>/style= blocks, so scripts and
+# styles need 'unsafe-inline' until those are moved to nonce'd or static files.
+SECURE_CSP = {
+    "default-src": [CSP.SELF],
+    "script-src": [CSP.SELF, CSP.UNSAFE_INLINE],
+    "style-src": [CSP.SELF, CSP.UNSAFE_INLINE],
+    "img-src": [CSP.SELF, "data:"],
+    "font-src": [CSP.SELF, "data:"],
+    "connect-src": [CSP.SELF],
+    "object-src": [CSP.NONE],
+    "base-uri": [CSP.SELF],
+    "form-action": [CSP.SELF],
+    "frame-ancestors": [CSP.NONE],
+}
+
+# Browser-facing APIs only: session auth runs the CSRF check, HTTP Basic does not.
+# Non-browser clients (scale agent, backup.sh) log in through the session endpoint.
+REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework.authentication.SessionAuthentication",
+    ],
+}
+
+# Failed-login throttle (OBS-2): lock an account/IP pair out after repeated misses.
+# Counters live in the cache, so a multi-worker deploy needs a shared CACHES
+# backend (Redis / DB) for the limit to be global rather than per worker.
+LOGIN_MAX_ATTEMPTS = int(os.environ.get("STOCKFLOW_LOGIN_MAX_ATTEMPTS", "8"))
+LOGIN_LOCKOUT_SECONDS = int(os.environ.get("STOCKFLOW_LOGIN_LOCKOUT_MINUTES", "15")) * 60
+
+# "Remember this computer" — skip the Authenticator code for this many days.
+TRUSTED_DEVICE_DAYS = int(os.environ.get("STOCKFLOW_TRUSTED_DEVICE_DAYS", "30"))
+
+# Owner accounts hold every screen in the company, so they must run Google
+# Authenticator. Staff with feature grants may switch it on themselves.
+REQUIRE_OWNER_2FA = os.environ.get("STOCKFLOW_REQUIRE_OWNER_2FA", "1") == "1"
 
 # ntfy push notifications (self-hosted on AWS). Empty base URL disables push.
 NTFY_BASE_URL = os.environ.get("STOCKFLOW_NTFY_URL", "")  # e.g. https://ntfy.orflax.example

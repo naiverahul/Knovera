@@ -1,14 +1,12 @@
 from django.contrib.auth.models import Group
 from django.core.management.base import BaseCommand
 
-ROLES = ["Owner", "Office", "Gate"]
-
 
 class Command(BaseCommand):
-    help = "Create the Owner / Office / Gate groups."
+    help = "Legacy Owner / Office / Gate groups (migration 0030 copies them into UserAccess)."
 
     def handle(self, *args, **options):
-        for name in ROLES:
+        for name in ("Owner", "Office", "Gate"):
             group, created = Group.objects.get_or_create(name=name)
             self.stdout.write(f"{name}: {'created' if created else 'exists'}")
-        self.stdout.write("Assign users to groups in Admin → Users. Superusers count as Owner.")
+        self.stdout.write("New grants are set in Company → User Manager (features / reports / notifications).")

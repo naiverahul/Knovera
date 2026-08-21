@@ -2,27 +2,38 @@
 {% block topbar_title %}User Manager{% endblock %}
 {% block content %}
 <h1>User Manager</h1>
-<p style="color:var(--muted)">Assign Owner / Office / Gate roles. Same idea as INTAC User Manager — without the Django admin screen.</p>
+<p style="color:var(--muted)">Grant each person the features, reports, and notifications they may use.</p>
 <div class="actions">
   <a class="btn" href="{% url 'user-new' %}">+ New user</a>
+  <a class="btn secondary" href="{% url 'device-list' %}">Signed-in devices</a>
 </div>
 <table class="grid" id="userGrid">
-<thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Active</th><th></th></tr></thead>
+<thead><tr><th>Username</th><th>Name</th><th>Access</th><th>Active</th><th>2FA</th><th></th></tr></thead>
 <tbody>
 {% for row in rows %}
 <tr>
   <td>{{ row.user.username }}</td>
   <td>{{ row.user.first_name }}</td>
-  <td><span class="role-badge">{{ row.role }}</span></td>
+  <td>{{ row.access }}</td>
   <td>{% if row.user.is_active %}Yes{% else %}No{% endif %}</td>
-  <td><a href="{% url 'user-edit' row.user.pk %}">edit</a></td>
+  <td>
+    {% if row.two_factor %}<span class="pill closed">ON</span>{% else %}<span class="pill cancelled">OFF</span>{% endif %}
+  </td>
+  <td>
+    <a href="{% url 'user-edit' row.user.pk %}">edit</a>
+    {% if row.two_factor %}
+    &nbsp;·&nbsp;
+    <form method="post" action="{% url 'user-2fa-reset' row.user.pk %}" style="display:inline"
+          onsubmit="return confirm('Reset 2FA for {{ row.user.username }}? They must scan a new QR code.')">
+      {% csrf_token %}
+      <button class="btn small secondary" type="submit">reset 2FA</button>
+    </form>
+    {% endif %}
+  </td>
 </tr>
 {% empty %}
-<tr><td colspan="5">No users yet.</td></tr>
+<tr><td colspan="6">No users yet.</td></tr>
 {% endfor %}
 </tbody>
 </table>
-<p style="color:var(--muted);margin-top:14px;font-size:12.5px">
-  <b>Owner</b> — everything · <b>Office</b> — masters, vouchers, billing, reports · <b>Gate</b> — QR scan only
-</p>
 {% endblock %}

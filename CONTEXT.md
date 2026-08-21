@@ -93,15 +93,11 @@ Stack: Python 3.12, Django 5, DRF, PostgreSQL 16, Chart.js, `qrcode`, `pyserial`
 - Auto-generated, immutable after create: `CUST000001…` customers, `SUP000001…` suppliers (prefix + 6 digits, always incremental via `Party.next_code` / `ensure_code`).
 - Delete blocked if non-zero ledger balance or draft ungated dispatch slips (`Party.delete_blockers`).
 
-## Roles
+## Access
 
-| Group | Access |
-| --- | --- |
-| Owner | Everything (superusers treated as Owner) |
-| Office | Entry, billing, masters |
-| Gate | Gate scan only |
+Company → User Manager. No Owner / Office / Gate dropdown.
 
-Bootstrap: `manage.py bootstrap_roles`.
+Tick **features** (screens), **reports**, and **notifications** per user. Search filters the list. Superusers (`createsuperuser`) keep full access and mandatory 2FA. Existing Office / Gate groups are copied into grants by migration `0030`.
 
 ## Key code map
 
@@ -175,7 +171,7 @@ Migrations through **`0028`** (`0022`–`0025` dispatch/billing link, `0026` in-
 
 ## Env / run
 
-`STOCKFLOW_DB_*`, `STOCKFLOW_NTFY_URL`, `STOCKFLOW_NTFY_TOPIC_PREFIX`, `STOCKFLOW_NTFY_TOKEN`. Dev: venv → migrate → createsuperuser → `bootstrap_roles` → `runserver`. DB user/db: `stockflow`.
+`STOCKFLOW_DB_*`, `STOCKFLOW_NTFY_URL`, `STOCKFLOW_NTFY_TOPIC_PREFIX`, `STOCKFLOW_NTFY_TOKEN`. Dev: venv → migrate → createsuperuser → `runserver`. DB user/db: `stockflow`. User grants: Company → User Manager.
 
 ## Hardware intent
 
@@ -185,4 +181,4 @@ RS-232 heavy-duty scale (~150 kg) + A4 printer + mini PC + UPS; gate phone for Q
 
 Built and in-repo: masters (parties with INTAC fields + immutable codes), products/BOM, purchases, vouchers, production batches, **dispatch report + detail + gate two-step QR**, **bill↔dispatch 1:1**, sales voucher with fetch-slip / blank-bill paths, FY bill numbers + bill PDF formats, rate engine, **raw-material price book** (`RawMaterialPrice` from purchases → weighted avg / BOM unit cost), cost & margin report, low-stock alerts (`CompanyProfile.low_stock_threshold`), **booking / reserve overlay** (`Booking` + available stock check), booking P&amp;L, negative stock report, reports/charts, company profile, user manager, horizontal menu UI, dashboard split panes, backup pipeline + ntfy hooks, smoke tests.
 
-Still typical next work: real RS-232 scale agent at the station, warehouse pilot, INTAC `.mdb` master/opening import, harden roles on every view, production polish from live use.
+Still typical next work: real RS-232 scale agent at the station, warehouse pilot, INTAC `.mdb` master/opening import, production polish from live use.

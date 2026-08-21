@@ -1,9 +1,18 @@
+from django.contrib.auth.signals import user_logged_out
 from django.db.models.signals import post_save, pre_save
 from django.dispatch import receiver
 from django.urls import reverse
 
-from .models import BackupRun, Dispatch, StockLedger, WeighLine
+from .models import BackupRun, Dispatch, StockLedger, UserSession, WeighLine
 from .notify import push
+
+
+@receiver(user_logged_out)
+def drop_session_record(sender, request, user, **kwargs):
+    """Keep the Devices screen honest when someone logs out normally."""
+    if not user or not request or not request.session.session_key:
+        return
+    UserSession.objects.filter(session_key=request.session.session_key).delete()
 
 
 @receiver(post_save, sender=WeighLine)

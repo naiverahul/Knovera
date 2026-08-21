@@ -1,0 +1,40 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Security — Google Authenticator{% endblock %}
+{% block content %}
+<h1>Set up Google Authenticator</h1>
+{% if mandatory %}
+<p style="color:var(--amber)">Owner accounts must keep two-factor authentication switched on.</p>
+{% endif %}
+
+<div class="panel" style="max-width:640px">
+  <ol style="margin:0 0 16px;padding-left:20px;color:var(--muted);font-size:13.5px">
+    <li>Install <b>Google Authenticator</b> on the phone (Android / iPhone).</li>
+    <li>Tap <b>+</b> → <b>Scan a QR code</b> and point it at the square below.</li>
+    <li>Type the 6-digit code the app shows, to confirm it works.</li>
+  </ol>
+
+  <div style="display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start">
+    <img src="{{ qr }}" alt="Authenticator QR code" width="200" height="200"
+         style="border:1px solid var(--line);border-radius:8px;padding:6px;background:#fff">
+    <div style="flex:1;min-width:220px">
+      <p style="font-size:13px;color:var(--muted);margin-top:0">
+        Cannot scan? Enter this key in the app manually (type: time-based):
+      </p>
+      <code style="display:block;word-break:break-all;background:#f1f5f9;border:1px solid var(--line);
+                   border-radius:6px;padding:8px;font-size:13px">{{ secret }}</code>
+
+      {% if error %}<p style="color:var(--red)">{{ error }}</p>{% endif %}
+      <form method="post" style="margin-top:14px">{% csrf_token %}
+        <label>Code from the app</label>
+        <input name="code" inputmode="numeric" autocomplete="one-time-code" autofocus
+               placeholder="123456" style="letter-spacing:.3em;text-align:center;font-size:18px">
+        <button class="btn" type="submit" style="width:100%;margin-top:10px">Turn on 2FA</button>
+      </form>
+      <form method="post" style="margin-top:8px">{% csrf_token %}
+        <input type="hidden" name="regenerate" value="1">
+        <button class="btn small secondary" type="submit">Start over with a new key</button>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

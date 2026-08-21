@@ -31,7 +31,10 @@ def owner_required(view):
     @wraps(view)
     @login_required
     def wrapped(request, *args, **kwargs):
-        if not security.is_owner(request.user):
+        from .access import has_access
+
+        need = "devices" if request.resolver_match and request.resolver_match.url_name == "device-list" else "users"
+        if not has_access(request.user, need):
             messages.error(request, "You do not have access to that screen.")
             return redirect("dashboard")
         return view(request, *args, **kwargs)
@@ -45,7 +48,7 @@ def _clear_pending(session):
 
 
 def _issuer() -> str:
-    return CompanyProfile.get().name or "Orflax Stockflow"
+    return CompanyProfile.get().name or "Stockflow"
 
 
 # ---------------------------------------------------------------- login
@@ -56,17 +59,34 @@ class StockflowLoginView(auth_views.LoginView):
 
     template_name = "core/login.html"
 
+    def post(self, request, *args, **kwargs):
+        left = security.login_lockout_seconds(request, request.POST.get("username", ""))
+        if left:
+            # Do not even check the password while locked out.
+            context = self.get_context_data(form=self.get_form_class()(request))
+            context["lockout_message"] = (
+                f"Too many failed sign-ins. Try again in {max(left // 60, 1)} minute(s)."
+            )
+            return self.render_to_response(context, status=429)
+        return super().post(request, *args, **kwargs)
+
+    def form_invalid(self, form):
+        username = self.request.POST.get("username", "")
+        if not security.login_lockout_seconds(self.request, username):
+            security.note_login_failure(self.request, username)
+        return super().form_invalid(form)
+
     def form_valid(self, form):
         user = form.get_user()
-        device = security.active_device(user)
-        if device and not security.find_trusted_device(self.request, user):
+        security.clear_login_failures(self.request, user.get_username())
+        trusted = security.find_trusted_device(self.request, user)
+        if security.active_device(user) and not trusted:
             self.request.session[PENDING_USER_KEY] = user.pk
             self.request.session[PENDING_AT_KEY] = timezone.now().isoformat()
             self.request.session[PENDING_FAILS_KEY] = 0
             self.request.session[PENDING_NEXT_KEY] = self.get_success_url()
             return redirect("two-factor-verify")
 
-        trusted = security.find_trusted_device(self.request, user)
         auth_login(self.request, user)
         if trusted:
             security.touch_trusted_device(trusted)
