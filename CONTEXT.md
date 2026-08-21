@@ -4,12 +4,13 @@ Short handoff doc for humans and agents. Detail lives in [SPEC.md](SPEC.md), [FE
 
 ## What it is
 
-Custom Django monolith replacing **INTAC Accounting** for Orflax (India) Pvt. Ltd.: masters, vouchers, GST billing, purchases, party ledgers, factory production weigh-in, dispatch slips with gate-QR, stock, reports, verified backups, ntfy push. One PostgreSQL. No microservices. Not Odoo/ERPNext (rejected — flows too custom).
+Custom Django monolith replacing **INTAC Accounting** for Orflax (India) Pvt. Ltd.: masters, vouchers, GST billing, purchases, party ledgers, factory production weigh-in, dispatch slips with gate-QR, stock, reports, Aurora dumps + ntfy push. One PostgreSQL (Aurora Writer = source of truth). Bill PDFs not stored (regenerate from Bill + BillFormat). No microservices. Not Odoo/ERPNext (rejected — flows too custom).
 
 ## Architecture (locked)
 
 ```
-Factory Linux box: PostgreSQL + Django (web + DRF API) + scale agent + backup.sh
+Factory Linux / ECS: Django → Aurora Writer; `backup.sh` dumps hourly (2h overnight) onto instance volume
+Scale agent + gate API on the same app.
 AWS: ntfy server + S3 encrypted dumps
 Phones: gate QR scan page + ntfy app
 ```
@@ -110,7 +111,7 @@ Tick **features** (screens), **reports**, and **notifications** per user. Search
 | Costing / booking quote | `core/costing.py` |
 | URLs | `stockflow/urls.py` |
 | Push | `core/notify.py` |
-| Backup script | `scripts/backup.sh` + systemd units |
+| Backup / DR | `scripts/backup.sh`, `bootstrap_instance.sh`, `restore_dump.sh`, `db_check.py` + systemd/cron |
 | Smoke test | `scripts/smoke_test.py` |
 
 **Dispatch templates:** `report_dispatch.html` (grid), `dispatch_detail.html` (lines), `dispatch_form.html` (entry/edit), `dispatch_cancel_confirm.html`, `gate_scan.html`, `print_docs.html` (slip only).
