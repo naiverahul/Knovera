@@ -1,6 +1,7 @@
 [Unit]
-Description=Orflax Stockflow verified backup
-After=postgresql.service
+Description=Orflax Stockflow Aurora dump + verify
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=oneshot

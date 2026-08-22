@@ -1,0 +1,6 @@
+# Hourly trigger; scripts/backup.sh skips non-01/03/05/07 hours between 01–07.
+# Install: sudo cp scripts/cron/stockflow-backup.cron /etc/cron.d/stockflow-backup
+#          sudo chmod 644 /etc/cron.d/stockflow-backup
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+0 * * * * stockflow . /etc/stockflow/backup.env && /opt/stockflow/scripts/backup.sh >> /var/log/stockflow-backup.log 2>&1

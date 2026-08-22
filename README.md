@@ -1,6 +1,6 @@
 # Orflax Stockflow
 
-Accounting + factory system replacing INTAC: masters, receipts/payments, purchases, GST billing, dispatch slips with gate-QR, production weigh-in, stock, reports with graphs. One Django monolith, one PostgreSQL. Push notifications via self-hosted ntfy. Verified backups to pen drive + S3.
+Accounting + factory system replacing INTAC: masters, receipts/payments, purchases, GST billing, dispatch slips with gate-QR, production weigh-in, stock, reports with graphs. One Django monolith, one PostgreSQL (Aurora Writer = source of truth). Push notifications via self-hosted ntfy. Verified dumps to instance volume (+ optional pen drive / S3). Bill PDFs are not stored — Print regenerates from bill + format rows.
 
 - Session / handoff summary: [CONTEXT.md](CONTEXT.md)
 - Product rules: [SPEC.md](SPEC.md)
@@ -62,9 +62,21 @@ switch it on from **Company → My Security**. Accounts with the devices grant s
 | `POST /api/dispatch/<id>/bill/` | Web | Convert dispatch slip to bill |
 | `POST /api/backup/report/` | backup.sh | Record run; triggers ntfy success/failure/reminder push |
 
-## Backups
+## Backups (Aurora + instance volume)
 
-`scripts/backup.sh` (systemd timer at 22:30): pg_dump → archive check → **restore test into a scratch db with row-count comparison** → SHA-256 → pen drive (label `STOCKBAK`) copy with re-read verification → S3 encrypted upload → report to the app, which pushes ntfy: success / FAILED / "insert pen drive". The admin shows every `BackupRun`.
+**Live data:** Django `STOCKFLOW_DB_*` → Aurora Writer. Bill / `BillFormat` JSON live in the DB; do not archive invoice PDFs.
+
+**Dumps:** `scripts/backup.sh` (hourly systemd/cron; night **01–07** runs only at **01/03/05/07**):
+`pg_dump` from Aurora → archive check → daily restore-test (default hour 03) → SHA-256 → optional pen drive / S3 → `POST /api/backup/report/`.
+
+| Script | Purpose |
+| --- | --- |
+| `scripts/db_check.py` | Connectivity smoke test |
+| `scripts/bootstrap_instance.sh` | New ECS/EC2: check DB → `migrate` → ready |
+| `scripts/restore_dump.sh` | Load a `.dump` into a target DB (DR) |
+| `scripts/env/backup.env.example` | Host env template → `/etc/stockflow/backup.env` |
+
+Install timer: copy `scripts/systemd/stockflow-backup.*` and enable `stockflow-backup.timer`, or use `scripts/cron/stockflow-backup.cron`.
 
 ## Notifications
 

@@ -1,9 +1,10 @@
 [Unit]
-Description=Nightly Orflax Stockflow backup at 22:30
+Description=Hourly Orflax Stockflow Aurora dump (script throttles 01–07 to every 2h)
 
 [Timer]
-OnCalendar=*-*-* 22:30:00
+OnCalendar=hourly
 Persistent=true
+AccuracySec=1min
 
 [Install]
 WantedBy=timers.target

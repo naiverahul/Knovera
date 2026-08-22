@@ -2214,6 +2214,21 @@ class Bill(models.Model):
             self.bill_no = self.next_bill_no(self.bill_date)
         self.bill_no = self.bill_no.strip()
         self.fy_label = self.fy_label_for(self.bill_date)
+        # Bill.dispatch is required (1:1). Blank-bill / tests may omit it —
+        # create the same stub slip the voucher form attaches before first save.
+        if not self.dispatch_id:
+            if not self.party_id:
+                raise ValidationError("Party is required before saving a bill.")
+            stub = Dispatch(
+                party_id=self.party_id,
+                transport_name=self.transporter or "",
+                vehicle_number=normalize_vehicle_number(self.vehicle_number or ""),
+                status=Dispatch.Status.DRAFT,
+                notes="Stub for new bill",
+                created_by_id=self.created_by_id,
+            )
+            stub.save()
+            self.dispatch = stub
         super().save(*args, **kwargs)
 
     # ---------------------------------------------------------- totals
