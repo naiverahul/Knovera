@@ -4,14 +4,15 @@ Short handoff doc for humans and agents. Detail lives in [SPEC.md](SPEC.md), [FE
 
 ## What it is
 
-Custom Django monolith replacing **INTAC Accounting** for Orflax (India) Pvt. Ltd.: masters, vouchers, GST billing, purchases, party ledgers, factory production weigh-in, dispatch slips with gate-QR, stock, reports, Aurora dumps + ntfy push. One PostgreSQL (Aurora Writer = source of truth). Bill PDFs not stored (regenerate from Bill + BillFormat). No microservices. Not Odoo/ERPNext (rejected — flows too custom).
+Custom Django monolith replacing **INTAC Accounting** for Orflax (India) Pvt. Ltd.: masters, vouchers, GST billing, purchases, party ledgers, factory production weigh-in, dispatch slips with gate-QR, stock, reports, local Postgres + Aurora backup dumps + ntfy push. **Live DB = Postgres on the ECS/EC2 100 GB disk.** Aurora RDS is **backup/DR only** (hourly dump day, 2-hourly 01:00–07:00). Bill PDFs not stored (regenerate from Bill + BillFormat). No microservices. Not Odoo/ERPNext (rejected — flows too custom). Deploy / merge: [deploy.md](deploy.md).
 
 ## Architecture (locked)
 
 ```
-Factory Linux / ECS: Django → Aurora Writer; `backup.sh` dumps hourly (2h overnight) onto instance volume
+Factory Linux / ECS (100 GB): Django → local Postgres :5432  (live)
+                 backup.sh  → dump local → Aurora RDS (DR copy)
 Scale agent + gate API on the same app.
-AWS: ntfy server + S3 encrypted dumps
+AWS: Aurora (private) + ntfy + optional S3 dumps
 Phones: gate QR scan page + ntfy app
 ```
 
@@ -111,7 +112,7 @@ Tick **features** (screens), **reports**, and **notifications** per user. Search
 | Costing / booking quote | `core/costing.py` |
 | URLs | `stockflow/urls.py` |
 | Push | `core/notify.py` |
-| Backup / DR | `scripts/backup.sh`, `bootstrap_instance.sh`, `restore_dump.sh`, `db_check.py` + systemd/cron |
+| Backup / DR | `scripts/backup.sh` (local → Aurora), `restore_dump.sh`, `db_check.py` + systemd/cron — see [deploy.md](deploy.md) |
 | Smoke test | `scripts/smoke_test.py` |
 
 **Dispatch templates:** `report_dispatch.html` (grid), `dispatch_detail.html` (lines), `dispatch_form.html` (entry/edit), `dispatch_cancel_confirm.html`, `gate_scan.html`, `print_docs.html` (slip only).
@@ -172,7 +173,7 @@ Migrations through **`0028`** (`0022`–`0025` dispatch/billing link, `0026` in-
 
 ## Env / run
 
-`STOCKFLOW_DB_*`, `STOCKFLOW_NTFY_URL`, `STOCKFLOW_NTFY_TOPIC_PREFIX`, `STOCKFLOW_NTFY_TOKEN`. Dev: venv → migrate → createsuperuser → `runserver`. DB user/db: `stockflow`. User grants: Company → User Manager.
+`STOCKFLOW_DB_*` on the factory box → **127.0.0.1** (local Postgres). Aurora credentials are for `backup.sh` / restore only — GitHub CI never writes them. `STOCKFLOW_NTFY_*`. Dev laptop: venv → migrate → createsuperuser → `runserver`. Merge `dev` → `main` via PR so CI runs; then pull `main` on ECS and `migrate` there. User grants: Company → User Manager. Full steps: [deploy.md](deploy.md).
 
 ## Hardware intent
 
