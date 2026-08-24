@@ -100,4 +100,4 @@ RS-232 heavy-duty scale (~150 kg) + A4 printer + mini PC + UPS; gate phone for Q
 
 Built and in-repo: masters (parties with INTAC fields + immutable codes), products/BOM, purchases, vouchers, production batches, **dispatch report + detail + gate two-step QR**, **bill↔dispatch 1:1**, sales voucher with fetch-slip / blank-bill paths, FY bill numbers + bill PDF formats, rate engine, **raw-material price book** (`RawMaterialPrice` from purchases → weighted avg / BOM unit cost), cost & margin report, low-stock alerts (`CompanyProfile.low_stock_threshold`), **booking / reserve overlay** (`Booking` + available stock check), booking P&amp;L, negative stock report, reports/charts, company profile, user manager, horizontal menu UI, dashboard split panes, backup pipeline + ntfy hooks, smoke tests.
 
-Still typical next work: real RS-232 scale agent at the station, warehouse pilot, production polish from live use. INTAC `.mdb` import is `manage.py import_intac`.
+Still typical next work: real RS-232 scale agent at the station, warehouse pilot, production polish from live use.
