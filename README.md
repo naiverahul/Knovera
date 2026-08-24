@@ -51,6 +51,7 @@ switch it on from **Company → My Security**. Accounts with the devices grant s
 | `STOCKFLOW_HTTPS` | `1` when served over HTTPS — turns on secure cookies | `0` |
 | `STOCKFLOW_SESSION_HOURS` | Idle sign-out for an unattended PC | `12` |
 | `STOCKFLOW_TRUSTED_DEVICE_DAYS` | How long "remember this computer" lasts | `30` |
+| `STOCKFLOW_TWO_FACTOR_ENABLED` | `0` turns off Google Authenticator entirely | `1` |
 | `STOCKFLOW_REQUIRE_OWNER_2FA` | `0` lifts the Owner 2FA requirement | `1` |
 
 ## API

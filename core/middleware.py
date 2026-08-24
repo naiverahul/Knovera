@@ -4,7 +4,7 @@ from django.contrib import messages
 from django.shortcuts import redirect
 from django.utils import timezone
 
-from . import access, security
+from . import access, security, two_factor_policy
 from .models import UserSession
 
 TOUCH_SECONDS = 120  # how often a browsing session refreshes its "last seen"
@@ -82,7 +82,7 @@ class TwoFactorSetupMiddleware:
             or request.path.startswith(("/static/", "/media/", "/api/"))
         ):
             return None
-        if not security.two_factor_required(user) or security.active_device(user):
+        if not two_factor_policy.setup_mandatory(user) or security.active_device(user):
             return None
         messages.warning(
             request,

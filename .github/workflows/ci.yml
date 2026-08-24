@@ -57,6 +57,10 @@ jobs:
       - name: Tests
         run: python manage.py test --verbosity 2
 
+      - name: 2FA merge guard (PR to main)
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        run: bash scripts/check_2fa_merge.sh
+
   security:
     name: Security scans
     runs-on: ubuntu-latest

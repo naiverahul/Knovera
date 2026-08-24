@@ -16,8 +16,8 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from . import security, totp
-from .models import CompanyProfile, TrustedDevice, TwoFactorDevice, UserSession
+from . import security, totp, two_factor_policy
+from .models import TrustedDevice, TwoFactorDevice, UserSession
 
 PENDING_USER_KEY = "pending_2fa_user"
 PENDING_AT_KEY = "pending_2fa_started"
@@ -48,7 +48,7 @@ def _clear_pending(session):
 
 
 def _issuer() -> str:
-    return CompanyProfile.get().name or "Stockflow"
+    return "Stockflow"
 
 
 # ---------------------------------------------------------------- login
@@ -80,7 +80,7 @@ class StockflowLoginView(auth_views.LoginView):
         user = form.get_user()
         security.clear_login_failures(self.request, user.get_username())
         trusted = security.find_trusted_device(self.request, user)
-        if security.active_device(user) and not trusted:
+        if two_factor_policy.login_needs_verification(user) and not trusted:
             self.request.session[PENDING_USER_KEY] = user.pk
             self.request.session[PENDING_AT_KEY] = timezone.now().isoformat()
             self.request.session[PENDING_FAILS_KEY] = 0
@@ -96,6 +96,9 @@ class StockflowLoginView(auth_views.LoginView):
 
 def two_factor_verify(request):
     """Second login step: 6-digit Authenticator code or a recovery code."""
+    if not two_factor_policy.is_enabled():
+        return redirect("login")
+
     user_id = request.session.get(PENDING_USER_KEY)
     started = request.session.get(PENDING_AT_KEY)
     if not user_id or not started:
@@ -167,6 +170,10 @@ def two_factor_setup(request):
     """Show the QR code, then confirm it with a code from the phone."""
     from .views import _qr_data_uri
 
+    if not two_factor_policy.is_enabled():
+        messages.info(request, "Google Authenticator is off in this environment.")
+        return redirect("security-home")
+
     device = TwoFactorDevice.objects.filter(user=request.user).first()
     if device and device.is_active:
         return redirect("security-home")
@@ -197,7 +204,7 @@ def two_factor_setup(request):
         "secret": device.secret,
         "qr": _qr_data_uri(uri),
         "error": error,
-        "mandatory": security.two_factor_required(request.user),
+        "mandatory": two_factor_policy.owner_mandatory(request.user),
     })
 
 
@@ -207,7 +214,7 @@ def two_factor_disable(request):
     device = security.active_device(request.user)
     if not device:
         return redirect("security-home")
-    if security.two_factor_required(request.user):
+    if two_factor_policy.owner_mandatory(request.user):
         messages.error(request, "Owner accounts must keep Google Authenticator switched on.")
         return redirect("security-home")
     if totp.verify(device.secret, request.POST.get("code", ""), after_counter=device.last_counter) is None:
@@ -252,8 +259,9 @@ def security_home(request):
         "sessions": sessions,
         "current_session_key": request.session.session_key,
         "recovery_left": security.unused_recovery_count(request.user),
-        "mandatory": security.two_factor_required(request.user),
+        "mandatory": two_factor_policy.owner_mandatory(request.user),
         "trust_days": security.TRUSTED_DEVICE_DAYS,
+        "two_factor_enabled": two_factor_policy.is_enabled(),
     })
 
 

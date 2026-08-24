@@ -104,6 +104,8 @@ def is_owner(user) -> bool:
 
 def two_factor_required(user) -> bool:
     """Owners must run Google Authenticator; other roles may opt in."""
+    if not getattr(settings, "TWO_FACTOR_ENABLED", True):
+        return False
     return getattr(settings, "REQUIRE_OWNER_2FA", True) and is_owner(user)
 
 

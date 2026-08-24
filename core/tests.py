@@ -849,6 +849,7 @@ class BookingReserveTests(TestCase):
         self.assertTrue(conflict.json().get("shortfalls"))
 
 
+@override_settings(TWO_FACTOR_ENABLED=True, REQUIRE_OWNER_2FA=True)
 class TwoFactorTests(TestCase):
     """Google Authenticator login, remembered computers, device list."""
 
