@@ -1,10 +1,10 @@
 # Orflax Stockflow
 
-Accounting + factory system replacing INTAC: masters, receipts/payments, purchases, GST billing, dispatch slips with gate-QR, production weigh-in, stock, reports with graphs. One Django monolith, one PostgreSQL (Aurora Writer = source of truth). Push notifications via self-hosted ntfy. Verified dumps to instance volume (+ optional pen drive / S3). Bill PDFs are not stored — Print regenerates from bill + format rows.
+Accounting + factory system: masters, receipts/payments, purchases, GST billing, dispatch slips with gate-QR, production weigh-in, booking/reserve, stock, reports with graphs. One Django monolith, one PostgreSQL (Aurora Writer = source of truth). Push notifications via self-hosted ntfy. Verified dumps to instance volume (+ optional pen drive / S3). Bill PDFs are not stored — Print regenerates from bill + format rows.
 
 - Session / handoff summary: [CONTEXT.md](CONTEXT.md)
 - Product rules: [SPEC.md](SPEC.md)
-- Features + UI spec (from the INTAC recordings): [FEATURES.md](FEATURES.md)
+- Features + UI spec: [FEATURES.md](FEATURES.md)
 - Architecture and decisions: [PLAN.md](PLAN.md)
 - Hardware: [BUY.md](BUY.md)
 
@@ -12,10 +12,10 @@ Accounting + factory system replacing INTAC: masters, receipts/payments, purchas
 
 Login at `/` (bright teal theme, keyboard-first: `F2` new entry, `/` search, `Ctrl+P` print).
 
-- **Masters**: customers, suppliers (opening balance, credit days), products with composition (BOM) and live stock.
+- **Masters**: customers, suppliers (immutable codes, opening balance, credit days), products with BOM, customised SKUs, rate card/sheets, raw-material prices.
 - **Vouchers**: receipt & payment entry (cash / cheque / UPI / NEFT, "against bill nos.").
-- **Transactions**: purchases (raw stock in), production batches (scale PRINTs stream in live), dispatch slips (vehicle-number check, A4 print with QR: slip / bill / both), GST bills (CGST+SGST vs IGST automatic, amount in words).
-- **Reports**: sales analysis with chart + CSV, stock report (machine vs manual), stock ledger, customer/supplier ledgers (Dr/Cr running balance), production loss, pending challan, GST summary, backup health.
+- **Transactions**: purchases (raw stock in), production batches (scale PRINTs stream in live), dispatch slips (vehicle-number check, A4 print with QR), bookings (order hold / reserve), GST bills (rate engine, CGST+SGST vs IGST, amount in words).
+- **Reports**: sales analysis, stock / negative stock / stock ledger, cost & margin, production loss, booking P&L, dispatch, pending gate slips, customer/supplier ledgers, GST summary, backup health.
 - **Gate**: `/gate/` full-screen QR scan for the gate phone.
 - **Access**: Company → User Manager. Tick features, reports, and notifications per user. Superusers are full-access owners.
 

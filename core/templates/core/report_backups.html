@@ -3,7 +3,7 @@
 {% block content %}
 <h1>Backup health</h1>
 <div class="cards">
-  <div class="card {% if age_h == None or age_h > 36 %}bad{% else %}teal{% endif %}">
+  <div class="card {% if age_h == None or age_h > 36 %}bad{% endif %}">
     <div class="label">Last verified backup</div>
     <div class="value">{% if age_h != None %}{{ age_h }} h ago{% else %}never{% endif %}</div>
   </div>

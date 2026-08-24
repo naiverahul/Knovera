@@ -5,49 +5,49 @@
 <link rel="stylesheet" href="{% static 'core/lookup.css' %}">
 <style>
 .content{max-width:1180px}
-.intac-win{background:#e8e8e8;border:1px solid #9ca3af;border-radius:4px;box-shadow:0 2px 10px rgba(15,23,42,.08)}
-.intac-win-title{background:linear-gradient(180deg,#0d9488,#0f766e);color:#fff;padding:6px 12px;font-weight:700;font-size:13.5px}
-.intac-bar{display:flex;align-items:center;gap:4px;padding:8px 10px;background:#f3f4f6;border-bottom:1px solid #d1d5db;flex-wrap:wrap}
+.intac-win{background:var(--border-soft);border:1px solid var(--border);border-radius:4px;box-shadow:0 2px 10px rgba(15,23,42,.08)}
+.intac-win-title{background:var(--table-head-bg);color:var(--table-head-text);padding:6px 12px;font-weight:400;font-size:13.5px}
+.intac-bar{display:flex;align-items:center;gap:4px;padding:8px 10px;background:var(--surface-warm);border-bottom:1px solid var(--border);flex-wrap:wrap}
 .ibar{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:52px;padding:4px 6px;border:1px solid transparent;border-radius:4px;background:transparent;color:#111;font-size:11px;font-weight:600;text-decoration:none;cursor:pointer}
-.ibar:hover{background:#ccfbf1;border-color:#99f6e4;text-decoration:none;color:#0f766e}
-.ibar .ii{width:26px;height:26px;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:12px;margin-bottom:2px;background:#fff;border:1px solid #cbd5e1}
+.ibar:hover{background:var(--table-hover);border-color:var(--border);text-decoration:none;color:var(--cr)}
+.ibar .ii{width:26px;height:26px;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:12px;margin-bottom:2px;background:#fff;border:1px solid var(--border)}
 .ibar.new .ii{background:#dbeafe;border-color:#93c5fd}
-.ibar.edit .ii{background:#fef3c7;border-color:#fcd34d}
-.ibar.del .ii{background:#fee2e2;border-color:#fca5a5;color:#b91c1c;font-weight:800}
-.ibar.save .ii{background:#dcfce7;border-color:#86efac}
+.ibar.edit .ii{background:var(--warn-bg);border-color:#fcd34d}
+.ibar.del .ii{background:var(--danger-bg);border-color:#fca5a5;color:#b91c1c;font-weight:800}
+.ibar.save .ii{background:var(--success-bg);border-color:#86efac}
 .ibar.exit .ii{background:#fecaca;border-color:#f87171}
 .ibar.det .ii{background:#e0e7ff;border-color:#a5b4fc}
-.ibar.det.active{background:#ccfbf1;border-color:#99f6e4;color:#0f766e}
+.ibar.det.active{background:var(--table-hover);border-color:var(--border);color:var(--cr)}
 .ibar:disabled,.ibar.disabled{opacity:.45;pointer-events:none}
-.pur-body{padding:10px 12px 14px;background:#f9fafb}
+.pur-body{padding:10px 12px 14px;background:var(--bg)}
 .pur-head{display:grid;grid-template-columns:1.4fr 1fr auto;gap:10px 16px;align-items:start;margin-bottom:10px}
-.pur-head label{display:inline-block;min-width:72px;font-size:12.5px;color:#374151}
+.pur-head label{display:inline-block;min-width:72px;font-size:12.5px;color:var(--muted)}
 .pur-row{display:flex;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap}
 .pur-row input,.pur-row select{flex:1;min-width:0;padding:4px 6px;font-size:13px}
 .pur-flags{display:flex;flex-direction:column;gap:4px;font-size:12.5px;padding-top:2px}
 .pur-flags label{display:flex;align-items:center;gap:6px;min-width:0}
-.entry-strip{display:grid;grid-template-columns:2.2fr 70px 70px 70px 90px auto;gap:6px;align-items:end;background:#fff;border:1px solid #d1d5db;border-radius:4px;padding:8px;margin-bottom:8px}
-.entry-strip label{display:block;font-size:11px;color:#64748b;margin-bottom:2px}
+.entry-strip{display:grid;grid-template-columns:2.2fr 70px 70px 70px 90px auto;gap:6px;align-items:end;background:#fff;border:1px solid var(--border);border-radius:4px;padding:8px;margin-bottom:8px}
+.entry-strip label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}
 .entry-strip input,.entry-strip select{width:100%;padding:4px 6px;font-size:13px}
 .entry-meta{display:grid;grid-template-columns:1fr 120px;gap:8px;margin:0 0 8px;padding:0 2px}
-.entry-meta label{font-size:11px;color:#64748b}
+.entry-meta label{font-size:11px;color:var(--muted)}
 .entry-meta input,.entry-meta textarea{width:100%;padding:4px 6px;font-size:13px}
 .lines-grid,.chg-grid{width:100%;border-collapse:collapse;background:#fff;font-size:12.5px}
-.lines-grid th,.chg-grid th{background:#0d9488;color:#fff;padding:5px 8px;text-align:left;font-weight:600}
+.lines-grid th,.chg-grid th{background:var(--table-head-bg);color:var(--table-head-text);padding:5px 8px;text-align:left;font-weight:400}
 .lines-grid td,.chg-grid td{border-bottom:1px solid #e5e7eb;padding:4px 8px}
 .lines-grid .num,.chg-grid .num{text-align:right;font-variant-numeric:tabular-nums}
-.lines-grid tr:hover,.chg-grid tr:hover{background:#f0fdfa}
+.lines-grid tr:hover,.chg-grid tr:hover{background:var(--surface-warm)}
 .lines-grid .row-del,.chg-grid .row-del{color:#b91c1c;cursor:pointer;border:0;background:transparent;font-weight:700}
 .pur-lower{display:grid;grid-template-columns:1.35fr 320px;gap:12px;margin-top:10px}
-.chg-box{background:#fff;border:1px solid #d1d5db;border-radius:4px;padding:8px}
-.chg-box h3{margin:0 0 6px;font-size:12.5px;color:#0f766e}
+.chg-box{background:#fff;border:1px solid var(--border);border-radius:4px;padding:8px}
+.chg-box h3{margin:0 0 6px;font-size:12.5px;color:var(--cr)}
 .chg-entry{display:grid;grid-template-columns:1.4fr 70px 100px 80px 90px auto;gap:5px;align-items:end;margin-bottom:8px}
-.chg-entry label{display:block;font-size:10.5px;color:#64748b;margin-bottom:1px}
+.chg-entry label{display:block;font-size:10.5px;color:var(--muted);margin-bottom:1px}
 .chg-entry input,.chg-entry select{width:100%;padding:3px 5px;font-size:12.5px}
-.summary{background:#fff;border:1px solid #d1d5db;border-radius:4px;padding:10px 12px}
-.summary h3{margin:0 0 8px;font-size:13px;color:#0f766e}
+.summary{background:#fff;border:1px solid var(--border);border-radius:4px;padding:10px 12px}
+.summary h3{margin:0 0 8px;font-size:13px;color:var(--cr)}
 .summary .srow{display:flex;justify-content:space-between;gap:10px;padding:3px 0;font-size:13px;border-bottom:1px dotted #e5e7eb}
-.summary .srow.total{font-weight:700;border-bottom:0;border-top:2px solid #0d9488;margin-top:6px;padding-top:8px;font-size:14px}
+.summary .srow.total{font-weight:700;border-bottom:0;border-top:2px solid var(--table-head-bg);margin-top:6px;padding-top:8px;font-size:14px}
 .summary .srow input[type=number]{width:110px;padding:3px 6px;font-size:13px;text-align:right}
 .pur-row #id_gst_percent{max-width:90px;flex:0 0 90px}
 .pur-row #id_purchase_account{flex:1;min-width:160px}
@@ -58,12 +58,12 @@
 }
 .details-overlay.open{display:flex}
 .details-panel{
-  display:block;background:#f9fafb;border:1px solid #9ca3af;border-radius:6px;
+  display:block;background:var(--bg);border:1px solid var(--border);border-radius:6px;
   box-shadow:0 16px 40px rgba(15,23,42,.25);max-width:820px;width:100%;max-height:90vh;overflow:auto;
 }
 .details-panel-title{
   display:flex;align-items:center;justify-content:space-between;gap:10px;
-  background:linear-gradient(180deg,#0d9488,#0f766e);color:#fff;padding:8px 12px;font-weight:700;font-size:13.5px;
+  background:var(--table-head-bg);color:var(--table-head-text);padding:8px 12px;font-weight:400;font-size:13.5px;
 }
 .details-panel-title button{
   appearance:none;border:1px solid rgba(255,255,255,.45);background:rgba(255,255,255,.15);
@@ -73,15 +73,15 @@
 .details-panel-body{padding:14px 16px 16px}
 .details-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 16px}
 .details-grid .drow{display:flex;align-items:center;gap:6px}
-.details-grid label{min-width:110px;font-size:12.5px;color:#374151;flex-shrink:0}
+.details-grid label{min-width:110px;font-size:12.5px;color:var(--muted);flex-shrink:0}
 .details-grid input,.details-grid select,.details-grid textarea{flex:1;padding:4px 6px;font-size:13px;min-width:0}
 .details-grid .pair{display:flex;gap:6px;flex:1;min-width:0}
 .details-grid .pair input[type=date]{flex:0 0 140px}
-.hint-bar{font-size:12px;color:#64748b;padding:8px 12px 10px;border-top:1px solid #d1d5db;background:#f3f4f6}
+.hint-bar{font-size:12px;color:var(--muted);padding:8px 12px 10px;border-top:1px solid var(--border);background:var(--surface-warm)}
 .hidden-forms{display:none}
-.btn-mini{padding:4px 10px;font-size:12px;border:1px solid #99f6e4;background:#ccfbf1;border-radius:4px;cursor:pointer;font-weight:600;color:#0f766e}
-.btn-mini:hover{background:#99f6e4}
-.supplier-hint{font-size:11.5px;color:#64748b;margin-top:-2px;margin-bottom:6px}
+.btn-mini{padding:4px 10px;font-size:12px;border:1px solid var(--border);background:var(--table-hover);border-radius:4px;cursor:pointer;font-weight:600;color:var(--cr)}
+.btn-mini:hover{background:var(--border)}
+.supplier-hint{font-size:11.5px;color:var(--muted);margin-top:-2px;margin-bottom:6px}
 @media (max-width:900px){
   .pur-head,.pur-lower,.details-grid,.entry-strip,.chg-entry{grid-template-columns:1fr}
 }
@@ -118,7 +118,7 @@
             <a href="{% url 'purchase-accounts' %}" title="Manage PUR A/c" style="font-size:11px;white-space:nowrap">+ add</a>
           </div>
           <div class="pur-row"><label>GST %</label>{{ form.gst_percent }}
-            <span id="purAcHint" style="font-size:11px;color:#64748b"></span>
+            <span id="purAcHint" style="font-size:11px;color:var(--muted)"></span>
           </div>
         </div>
         <div>
@@ -158,7 +158,7 @@
         </thead>
         <tbody id="linesBody"></tbody>
       </table>
-      <div style="text-align:right;font-size:12.5px;margin:4px 0 0;color:#64748b">T.QTY <b id="tQty">0</b></div>
+      <div style="text-align:right;font-size:12.5px;margin:4px 0 0;color:var(--muted)">T.QTY <b id="tQty">0</b></div>
 
       <div class="pur-lower">
         <div class="chg-box">
@@ -437,7 +437,7 @@ function renderLines(){
     const p = PRODUCTS.find(x => String(x.id) === String(ln.product)) || {};
     const tr = document.createElement("tr");
     tr.innerHTML = `<td>${i+1}</td>
-      <td>${p.name || ln.product} <span style="color:#94a3b8;font-size:11px">${p.code||""}</span></td>
+      <td>${p.name || ln.product} <span style="color:var(--meta);font-size:11px">${p.code||""}</span></td>
       <td class="num">${Number(ln.qty).toFixed(2)}</td>
       <td class="num">${money(ln.rate)}</td>
       <td class="num">${money(ln.discount_percent)}</td>

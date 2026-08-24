@@ -5,77 +5,77 @@
 <link rel="stylesheet" href="{% static 'core/lookup.css' %}">
 <style>
 .content{max-width:1180px}
-.intac-win{background:#e8e8e8;border:1px solid #9ca3af;border-radius:4px;box-shadow:0 2px 10px rgba(15,23,42,.08)}
-.intac-win-title{background:linear-gradient(180deg,#0d9488,#0f766e);color:#fff;padding:6px 12px;font-weight:700;font-size:13.5px;
+.intac-win{background:var(--border-soft);border:1px solid var(--border);border-radius:4px;box-shadow:0 2px 10px rgba(15,23,42,.08)}
+.intac-win-title{background:var(--table-head-bg);color:var(--table-head-text);padding:6px 12px;font-weight:400;font-size:13.5px;
   display:flex;justify-content:space-between;gap:10px}
 .intac-win-title small{font-weight:500;opacity:.85}
-.intac-bar{display:flex;align-items:center;gap:4px;padding:8px 10px;background:#f3f4f6;border-bottom:1px solid #d1d5db;flex-wrap:wrap}
+.intac-bar{display:flex;align-items:center;gap:4px;padding:8px 10px;background:var(--surface-warm);border-bottom:1px solid var(--border);flex-wrap:wrap}
 .ibar{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:52px;padding:4px 6px;border:1px solid transparent;border-radius:4px;background:transparent;color:#111;font-size:11px;font-weight:600;text-decoration:none;cursor:pointer}
-.ibar:hover{background:#ccfbf1;border-color:#99f6e4;text-decoration:none;color:#0f766e}
-.ibar .ii{width:26px;height:26px;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:12px;margin-bottom:2px;background:#fff;border:1px solid #cbd5e1}
+.ibar:hover{background:var(--table-hover);border-color:var(--border);text-decoration:none;color:var(--cr)}
+.ibar .ii{width:26px;height:26px;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:12px;margin-bottom:2px;background:#fff;border:1px solid var(--border)}
 .ibar.new .ii{background:#dbeafe;border-color:#93c5fd}
-.ibar.edit .ii{background:#fef3c7;border-color:#fcd34d}
-.ibar.del .ii{background:#fee2e2;border-color:#fca5a5;color:#b91c1c;font-weight:800}
-.ibar.save .ii{background:#dcfce7;border-color:#86efac}
+.ibar.edit .ii{background:var(--warn-bg);border-color:#fcd34d}
+.ibar.del .ii{background:var(--danger-bg);border-color:#fca5a5;color:#b91c1c;font-weight:800}
+.ibar.save .ii{background:var(--success-bg);border-color:#86efac}
 .ibar.print .ii{background:#ede9fe;border-color:#c4b5fd}
 .ibar.exit .ii{background:#fecaca;border-color:#f87171}
 .ibar.det .ii{background:#e0e7ff;border-color:#a5b4fc}
-.ibar.det.active{background:#ccfbf1;border-color:#99f6e4;color:#0f766e}
+.ibar.det.active{background:var(--table-hover);border-color:var(--border);color:var(--cr)}
 .ibar:disabled,.ibar.disabled{opacity:.45;pointer-events:none}
-.sal-body{padding:10px 12px 14px;background:#f9fafb}
+.sal-body{padding:10px 12px 14px;background:var(--bg)}
 .sal-head{display:grid;grid-template-columns:1.4fr 1fr;gap:10px 16px;align-items:start;margin-bottom:10px}
 .sal-row{display:flex;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap}
-.sal-row label{display:inline-block;min-width:78px;font-size:12.5px;color:#374151}
+.sal-row label{display:inline-block;min-width:78px;font-size:12.5px;color:var(--muted)}
 .sal-row input,.sal-row select{flex:1;min-width:0;padding:4px 6px;font-size:13px}
-.party-hint{font-size:11.5px;color:#64748b;margin:-2px 0 6px 84px}
-.no-hint{font-size:11px;color:#64748b;margin:-2px 0 6px 84px}
-.entry-strip{display:grid;grid-template-columns:1.8fr 64px 60px 74px 60px 84px auto;gap:6px;align-items:end;background:#fff;border:1px solid #d1d5db;border-radius:4px;padding:8px;margin-bottom:6px}
-.entry-strip label{display:block;font-size:11px;color:#64748b;margin-bottom:2px}
+.party-hint{font-size:11.5px;color:var(--muted);margin:-2px 0 6px 84px}
+.no-hint{font-size:11px;color:var(--muted);margin:-2px 0 6px 84px}
+.entry-strip{display:grid;grid-template-columns:1.8fr 64px 60px 74px 60px 84px auto;gap:6px;align-items:end;background:#fff;border:1px solid var(--border);border-radius:4px;padding:8px;margin-bottom:6px}
+.entry-strip label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}
 .entry-strip input,.entry-strip select{width:100%;padding:4px 6px;font-size:13px}
 .entry-meta{display:grid;grid-template-columns:1fr 110px 90px;gap:8px;margin:0 0 8px;padding:0 2px}
-.entry-meta label{font-size:11px;color:#64748b}
+.entry-meta label{font-size:11px;color:var(--muted)}
 .entry-meta input{width:100%;padding:4px 6px;font-size:13px}
-.comp-box{background:#fff;border:1px dashed #cbd5e1;border-radius:4px;padding:7px 8px;margin-bottom:8px}
-.comp-box h4{margin:0 0 5px;font-size:11.5px;color:#0f766e;font-weight:700}
+.comp-box{background:#fff;border:1px dashed var(--border);border-radius:4px;padding:7px 8px;margin-bottom:8px}
+.comp-box h4{margin:0 0 5px;font-size:11.5px;color:var(--cr);font-weight:700}
 .comp-entry{display:grid;grid-template-columns:90px 14px 90px 14px 100px auto 1fr;gap:5px;align-items:center;font-size:12px}
 .comp-entry input{padding:3px 5px;font-size:12.5px}
 .comp-list{margin-top:5px;font-size:11.5px;color:#334155}
 .comp-list .crow{display:flex;gap:8px;align-items:center;padding:1px 0}
 .comp-list .crow b{font-variant-numeric:tabular-nums}
 .lines-grid,.chg-grid{width:100%;border-collapse:collapse;background:#fff;font-size:12.5px}
-.lines-grid th,.chg-grid th{background:#0d9488;color:#fff;padding:5px 8px;text-align:left;font-weight:600}
+.lines-grid th,.chg-grid th{background:var(--table-head-bg);color:var(--table-head-text);padding:5px 8px;text-align:left;font-weight:400}
 .lines-grid td,.chg-grid td{border-bottom:1px solid #e5e7eb;padding:4px 8px;vertical-align:top}
 .lines-grid .num,.chg-grid .num{text-align:right;font-variant-numeric:tabular-nums}
-.lines-grid tr:hover,.chg-grid tr:hover{background:#f0fdfa}
+.lines-grid tr:hover,.chg-grid tr:hover{background:var(--surface-warm)}
 .lines-grid .row-del,.chg-grid .row-del{color:#b91c1c;cursor:pointer;border:0;background:transparent;font-weight:700}
-.lines-grid .row-edit{color:#0f766e;cursor:pointer;border:0;background:transparent;font-weight:700}
+.lines-grid .row-edit{color:var(--cr);cursor:pointer;border:0;background:transparent;font-weight:700}
 .lines-grid .sub{font-size:11px;color:#475569}
 .sal-lower{display:grid;grid-template-columns:1.35fr 340px;gap:12px;margin-top:10px}
-.chg-box{background:#fff;border:1px solid #d1d5db;border-radius:4px;padding:8px}
-.chg-box h3{margin:0 0 6px;font-size:12.5px;color:#0f766e}
+.chg-box{background:#fff;border:1px solid var(--border);border-radius:4px;padding:8px}
+.chg-box h3{margin:0 0 6px;font-size:12.5px;color:var(--cr)}
 .chg-entry{display:grid;grid-template-columns:1.4fr 62px 96px 76px 88px auto;gap:5px;align-items:end;margin-bottom:8px}
-.chg-entry label{display:block;font-size:10.5px;color:#64748b;margin-bottom:1px}
+.chg-entry label{display:block;font-size:10.5px;color:var(--muted);margin-bottom:1px}
 .chg-entry input,.chg-entry select{width:100%;padding:3px 5px;font-size:12.5px}
-.summary{background:#fff;border:1px solid #d1d5db;border-radius:4px;padding:10px 12px}
-.summary h3{margin:0 0 8px;font-size:13px;color:#0f766e}
+.summary{background:#fff;border:1px solid var(--border);border-radius:4px;padding:10px 12px}
+.summary h3{margin:0 0 8px;font-size:13px;color:var(--cr)}
 .summary .srow{display:flex;justify-content:space-between;gap:10px;padding:3px 0;font-size:13px;border-bottom:1px dotted #e5e7eb}
-.summary .srow.total{font-weight:700;border-bottom:0;border-top:2px solid #0d9488;margin-top:6px;padding-top:8px;font-size:14px}
+.summary .srow.total{font-weight:700;border-bottom:0;border-top:2px solid var(--table-head-bg);margin-top:6px;padding-top:8px;font-size:14px}
 .summary .srow input[type=number]{width:110px;padding:3px 6px;font-size:13px;text-align:right}
-.summary .gsthint{font-size:11px;color:#64748b;padding-top:4px}
+.summary .gsthint{font-size:11px;color:var(--muted);padding-top:4px}
 .details-overlay{display:none;position:fixed;inset:0;z-index:80;background:rgba(15,23,42,.35);align-items:center;justify-content:center;padding:16px}
 .details-overlay.open{display:flex}
-.details-panel{display:block;background:#f9fafb;border:1px solid #9ca3af;border-radius:6px;box-shadow:0 16px 40px rgba(15,23,42,.25);max-width:820px;width:100%;max-height:90vh;overflow:auto}
-.details-panel-title{display:flex;align-items:center;justify-content:space-between;gap:10px;background:linear-gradient(180deg,#0d9488,#0f766e);color:#fff;padding:8px 12px;font-weight:700;font-size:13.5px}
+.details-panel{display:block;background:var(--bg);border:1px solid var(--border);border-radius:6px;box-shadow:0 16px 40px rgba(15,23,42,.25);max-width:820px;width:100%;max-height:90vh;overflow:auto}
+.details-panel-title{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--table-head-bg);color:var(--table-head-text);padding:8px 12px;font-weight:400;font-size:13.5px}
 .details-panel-title button{appearance:none;border:1px solid rgba(255,255,255,.45);background:rgba(255,255,255,.15);color:#fff;border-radius:4px;padding:4px 10px;font-size:12px;font-weight:600;cursor:pointer}
 .details-panel-body{padding:14px 16px 16px}
 .details-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 16px}
 .details-grid .drow{display:flex;align-items:flex-start;gap:6px;margin-bottom:7px}
-.details-grid label{min-width:110px;font-size:12.5px;color:#374151;flex-shrink:0;padding-top:5px}
+.details-grid label{min-width:110px;font-size:12.5px;color:var(--muted);flex-shrink:0;padding-top:5px}
 .details-grid input,.details-grid textarea{flex:1;padding:4px 6px;font-size:13px;min-width:0}
-.hint-bar{font-size:12px;color:#64748b;padding:8px 12px 10px;border-top:1px solid #d1d5db;background:#f3f4f6}
+.hint-bar{font-size:12px;color:var(--muted);padding:8px 12px 10px;border-top:1px solid var(--border);background:var(--surface-warm)}
 .hidden-forms{display:none}
-.btn-mini{padding:4px 10px;font-size:12px;border:1px solid #99f6e4;background:#ccfbf1;border-radius:4px;cursor:pointer;font-weight:600;color:#0f766e}
-.btn-mini:hover{background:#99f6e4}
+.btn-mini{padding:4px 10px;font-size:12px;border:1px solid var(--border);background:var(--table-hover);border-radius:4px;cursor:pointer;font-weight:600;color:var(--cr)}
+.btn-mini:hover{background:var(--border)}
 .errlist{color:#b91c1c;font-size:12px;margin:0 0 8px}
 @media (max-width:900px){.sal-head,.sal-lower,.details-grid,.entry-strip,.chg-entry,.comp-entry{grid-template-columns:1fr}}
 </style>
@@ -113,7 +113,7 @@
 
       <div class="sal-body">
       {% if from_blank %}
-      <p style="margin:0 0 10px;padding:8px 10px;background:#ecfdf5;border:1px solid #99f6e4;border-radius:4px;font-size:12.5px;color:#0f766e">
+      <p style="margin:0 0 10px;padding:8px 10px;background:var(--cr-bg);border:1px solid var(--border);border-radius:4px;font-size:12.5px;color:var(--cr)">
         <b>Make new bill</b> — blank voucher. Saving will auto-create a dispatch slip and mark it dispatched.
         Want a challan first? <a href="{% url 'bill-new' %}?source=dispatch">Fetch from Dispatch slip</a>.
       </p>
@@ -153,7 +153,7 @@
         <div><label>HSN</label><input type="text" id="eHsn"></div>
         <div><label>GST %</label><input type="number" id="eGst" step="0.01" value="0"></div>
       </div>
-      <div id="lastRateHint" style="font-size:12px;color:#0f766e;font-weight:600;margin:3px 0 0"></div>
+      <div id="lastRateHint" style="font-size:12px;color:var(--cr);font-weight:600;margin:3px 0 0"></div>
       <div id="costMarginHint" style="font-size:12px;margin:2px 0 6px"></div>
 
       <div class="comp-box" id="compBox">
@@ -165,22 +165,22 @@
           <span style="text-align:center">=</span>
           <input type="number" id="cAmount" step="0.01" placeholder="743.74" readonly tabindex="-1">
           <button type="button" class="btn-mini" id="btnAddComp">Add part</button>
-          <span id="compTotal" style="color:#0f766e;font-weight:600"></span>
+          <span id="compTotal" style="color:var(--cr);font-weight:600"></span>
         </div>
         <div class="comp-list" id="compList"></div>
       </div>
 
       <div class="comp-box" id="ratePanel" style="display:none">
         <h4>Rate calculation — <span id="rpCatName"></span>
-          <span style="font-weight:500;color:#64748b">(edit values for this bill; Print = show row on the invoice)</span></h4>
+          <span style="font-weight:500;color:var(--muted)">(edit values for this bill; Print = show row on the invoice)</span></h4>
         <table style="width:100%;border-collapse:collapse;font-size:12.5px" id="rpTable">
-          <thead><tr style="color:#64748b;font-size:11px;text-align:left">
+          <thead><tr style="color:var(--muted);font-size:11px;text-align:left">
             <th style="width:40px">Print</th><th>Row</th><th style="width:140px;text-align:right">Value</th><th style="width:70px">Unit</th>
           </tr></thead>
           <tbody id="rpBody"></tbody>
         </table>
         <div style="margin-top:6px;display:flex;gap:10px;align-items:center">
-          <span id="rpRate" style="color:#0f766e;font-weight:700"></span>
+          <span id="rpRate" style="color:var(--cr);font-weight:700"></span>
           <span id="rpErr" style="color:#b91c1c;font-size:12px"></span>
         </div>
       </div>
@@ -197,7 +197,7 @@
         </thead>
         <tbody id="linesBody"></tbody>
       </table>
-      <div style="text-align:right;font-size:12.5px;margin:4px 0 0;color:#64748b">T.QTY <b id="tQty">0</b></div>
+      <div style="text-align:right;font-size:12.5px;margin:4px 0 0;color:var(--muted)">T.QTY <b id="tQty">0</b></div>
 
       <div class="sal-lower">
         <div class="chg-box">
@@ -490,11 +490,11 @@ function updateCostMarginHint(){
   const rate = netRate(document.getElementById("eRate")?.value, document.getElementById("eDisc")?.value);
   const margin = Math.round((rate - cost) * 100) / 100;
   if(margin < 0){
-    el.style.color = "#b91c1c";
+    el.style.color = "#c41c1c";
     el.style.fontWeight = "700";
     el.textContent = `Warning: rate below unit cost ₹${money(cost)} — loss ₹${money(-margin)} / unit (save still allowed).`;
   } else {
-    el.style.color = "#0f766e";
+    el.style.color = "#0a6b52";
     el.style.fontWeight = "600";
     el.textContent = `Unit cost ₹${money(cost)} · margin ₹${money(margin)} / unit`;
   }
@@ -781,12 +781,12 @@ function renderRatePanel(){
            style="width:100%;text-align:right;padding:3px 5px;font-size:12.5px">`
       : `<span style="font-weight:600" data-res="${r.code}">${rpFormat(r.value)}</span>`;
     const tr = document.createElement("tr");
-    if(r.is_rate) tr.style.background = "#fef9c3";
+    if(r.is_rate) tr.style.background = "var(--table-total-bg)";
     tr.innerHTML = `
       <td style="text-align:center"><input type="checkbox" class="rp-show" data-code="${r.code}"${shown ? " checked" : ""}></td>
-      <td>${r.name}${r.is_rate ? ' <b style="color:#0f766e">(rate)</b>' : ""}${isInput ? "" : ' <small style="color:#94a3b8">ƒ</small>'}</td>
+      <td>${r.name}${r.is_rate ? ' <b style="color:var(--cr)">(rate)</b>' : ""}${isInput ? "" : ' <small style="color:var(--meta)">ƒ</small>'}</td>
       <td style="text-align:right">${valCell}</td>
-      <td style="color:#64748b">${r.unit || ""}</td>`;
+      <td style="color:var(--muted)">${r.unit || ""}</td>`;
     body.appendChild(tr);
   });
   rpStatus();

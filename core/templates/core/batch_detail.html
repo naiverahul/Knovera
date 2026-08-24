@@ -5,8 +5,8 @@
   <span class="pill {{ batch.status }}">{{ batch.get_status_display }}</span></h1>
 
 <div class="cards">
-  <div class="card teal"><div class="label">Units</div><div class="value" id="tUnits">{{ batch.total_units }}</div></div>
-  <div class="card teal"><div class="label">Total kg</div><div class="value" id="tKg">{{ batch.total_kg }}</div></div>
+  <div class="card"><div class="label">Units</div><div class="value" id="tUnits">{{ batch.total_units }}</div></div>
+  <div class="card"><div class="label">Total kg</div><div class="value" id="tKg">{{ batch.total_kg }}</div></div>
   <div class="card"><div class="label">Default units / PRINT</div><div class="value">{{ batch.default_units_per_print }}</div></div>
   <div class="card"><div class="label">Station</div><div class="value">{{ batch.station|default:"—" }}</div></div>
 </div>

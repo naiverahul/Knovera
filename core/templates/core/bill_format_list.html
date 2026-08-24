@@ -45,7 +45,7 @@
   {% for field in form %}
   <div class="frow">
     <label for="{{ field.id_for_label }}">{{ field.label }}</label>
-    <div>{{ field }}{% if field.errors %}<div style="color:var(--red);font-size:12px">{{ field.errors.0 }}</div>{% endif %}</div>
+    <div>{{ field }}{% if field.errors %}<div style="color:var(--danger);font-size:12px">{{ field.errors.0 }}</div>{% endif %}</div>
   </div>
   {% endfor %}
   <button class="btn" type="submit">Create and design</button>
