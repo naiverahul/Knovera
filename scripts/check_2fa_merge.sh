@@ -3,20 +3,16 @@
 set -euo pipefail
 
 BASE="${GITHUB_BASE_REF:-main}"
-HEAD="${GITHUB_HEAD_REF:-HEAD}"
 
-if ! git rev-parse --verify "origin/${BASE}" >/dev/null 2>&1; then
-  BASE_REF="main"
+if [[ -n "${GITHUB_BASE_SHA:-}" && -n "${GITHUB_SHA:-}" ]]; then
+  CHANGED="$(git diff --name-only "${GITHUB_BASE_SHA}...${GITHUB_SHA}")"
+elif git rev-parse --verify "origin/${BASE}" >/dev/null 2>&1; then
+  CHANGED="$(git diff --name-only "origin/${BASE}...HEAD")"
 else
-  BASE_REF="origin/${BASE}"
+  echo "ERROR: cannot resolve base branch for 2FA merge check."
+  echo "       Set GITHUB_BASE_SHA/GITHUB_SHA (CI) or fetch origin/${BASE} (local)."
+  exit 1
 fi
-
-if ! git merge-base --is-ancestor "${BASE_REF}" HEAD 2>/dev/null; then
-  git fetch origin "${BASE}" --depth=1 2>/dev/null || true
-fi
-
-MERGE_BASE="$(git merge-base "${BASE_REF}" HEAD 2>/dev/null || echo "${BASE_REF}")"
-CHANGED="$(git diff --name-only "${MERGE_BASE}...HEAD" 2>/dev/null || git diff --name-only "${BASE_REF}...HEAD")"
 
 fail=0
 
