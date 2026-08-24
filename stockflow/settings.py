@@ -18,6 +18,9 @@ from django.utils.csp import CSP
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+# Shown in chrome, login, 2FA issuer label, etc.
+APP_DISPLAY_NAME = os.environ.get("STOCKFLOW_APP_NAME", "Knovera")
+
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
@@ -75,6 +78,7 @@ TEMPLATES = [
                 'django.contrib.messages.context_processors.messages',
                 'core.context_processors.notifications',
                 'core.context_processors.access',
+                'core.context_processors.branding',
             ],
         },
     },
