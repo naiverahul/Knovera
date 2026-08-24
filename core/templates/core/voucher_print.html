@@ -7,14 +7,14 @@
   body { background:#fff; }
   .content { max-width:none; margin:0; padding:0; }
 }
-.print-sheet{background:#fff;border:1px solid #cbd5e1;padding:24px 28px;max-width:720px;margin:0 auto;font-size:13px}
-.print-sheet h1{margin:0 0 4px;font-size:18px;color:#0f766e}
-.print-sheet .meta{color:#64748b;margin-bottom:16px}
+.print-sheet{background:#fff;border:1px solid var(--border);padding:24px 28px;max-width:720px;margin:0 auto;font-size:13px}
+.print-sheet h1{margin:0 0 4px;font-size:18px;color:var(--cr)}
+.print-sheet .meta{color:var(--muted);margin-bottom:16px}
 .print-sheet table{width:100%;border-collapse:collapse;margin-top:12px}
 .print-sheet th,.print-sheet td{border-bottom:1px solid #e5e7eb;padding:6px 8px;text-align:left}
-.print-sheet th{background:#f0fdfa;color:#0f766e}
+.print-sheet th{background:var(--surface-warm);color:var(--cr)}
 .print-sheet .num{text-align:right;font-variant-numeric:tabular-nums}
-.print-sheet .total{font-weight:700;border-top:2px solid #0d9488}
+.print-sheet .total{font-weight:700;border-top:2px solid var(--table-head-bg)}
 </style>
 {% endblock %}
 {% block content %}
@@ -61,7 +61,7 @@
   </table>
 
   {% if voucher.bill_adjusts.exists %}
-  <h3 style="margin:18px 0 6px;font-size:14px;color:#0f766e">Against bills</h3>
+  <h3 style="margin:18px 0 6px;font-size:14px;color:var(--cr)">Against bills</h3>
   <table>
     <thead><tr><th>Bill No</th><th>Date</th><th class="num">Bill Amt</th><th class="num">Adjust</th><th>Through</th></tr></thead>
     <tbody>

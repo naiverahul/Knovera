@@ -4,17 +4,17 @@
 <style>
 .scanwrap{max-width:520px;margin:0 auto;text-align:center}
 #result{border-radius:12px;padding:18px;margin-top:14px;font-size:16px;display:none;text-align:left}
-#result.ok{background:#dcfce7;color:#14532d;display:block}
-#result.err{background:#fee2e2;color:#7f1d1d;display:block;font-weight:700;text-align:center}
-#result.preview{background:#f0fdfa;color:#134e4a;display:block;border:1px solid #99f6e4}
+#result.ok{background:var(--success-bg);color:var(--cr);display:block}
+#result.err{background:var(--danger-bg);color:var(--danger);display:block;font-weight:700;text-align:center}
+#result.preview{background:var(--surface-warm);color:var(--fg-2);display:block;border:1px solid var(--border)}
 #video{width:100%;border-radius:12px;background:#000}
 .bigin{font-size:20px;padding:12px;text-align:center}
 .hint{color:var(--muted);font-size:13px;margin-top:8px}
 .slip-head{font-size:20px;font-weight:800;margin-bottom:6px}
 .slip-meta{font-size:14px;line-height:1.45;margin-bottom:10px}
 .slip-lines{width:100%;border-collapse:collapse;font-size:13px;margin:8px 0 12px}
-.slip-lines th,.slip-lines td{border:1px solid #99f6e4;padding:4px 6px;text-align:left}
-.slip-lines th{background:#ccfbf1}
+.slip-lines th,.slip-lines td{border:1px solid var(--border);padding:4px 6px;text-align:left}
+.slip-lines th{background:var(--table-hover)}
 .slip-lines td.num{text-align:right}
 #confirmBtn{display:none;width:100%;margin-top:8px;font-size:17px;padding:14px}
 #clearBtn{display:none;margin-top:8px}
@@ -84,7 +84,7 @@ function showPreview(d, body) {
     statusNote = `<div style="margin:8px 0;font-weight:700;color:#b91c1c">Cannot dispatch (${d.status_display}).</div>`;
     confirmBtn.style.display = "none";
   } else {
-    statusNote = `<div style="margin:8px 0;color:#0f766e">Review lines, then mark dispatched.</div>`;
+    statusNote = `<div style="margin:8px 0;color:var(--cr)">Review lines, then mark dispatched.</div>`;
     confirmBtn.style.display = "inline-block";
   }
   clearBtn.style.display = "inline-block";

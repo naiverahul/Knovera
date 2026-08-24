@@ -36,7 +36,7 @@ Tick **features** (screens), **reports**, and **notifications** per user. Search
 
 **Booking templates:** `booking_list.html`, `booking_form.html`, `booking_detail.html`, `booking_cancel_confirm.html`, `report_booking_pnl.html`.
 
-Migrations through **`0028`** (`0022`–`0025` dispatch/billing link, `0026` in-app `AppNotification`, `0027` `RawMaterialPrice`, `0028` `Booking` / `BookingLine`). Interim filing: **Utility → Bulk e-invoice JSON** downloads NIC INV-01 ZIP for portal bulk upload; live GSTZen IRN comes later (`EINVOICE_PLAN.md`).
+Migrations through **`0030`** (`0022`–`0025` dispatch/billing link, `0026` in-app `AppNotification`, `0027` `RawMaterialPrice`, `0028` `Booking` / `BookingLine`, `0029` two-factor + devices, `0030` user access grants). Interim filing: **Utility → Bulk e-invoice JSON** downloads NIC INV-01 ZIP for portal bulk upload; live GSTZen IRN comes later (`EINVOICE_PLAN.md`).
 
 ## Notifications (in-app + ntfy)
 
@@ -98,6 +98,6 @@ RS-232 heavy-duty scale (~150 kg) + A4 printer + mini PC + UPS; gate phone for Q
 
 ## Status snapshot (Aug 2026)
 
-Built and in-repo: masters (parties with INTAC fields + immutable codes), products/BOM, purchases, vouchers, production batches, **dispatch report + detail + gate two-step QR**, **bill↔dispatch 1:1**, sales voucher with fetch-slip / blank-bill paths, FY bill numbers + bill PDF formats, rate engine, **raw-material price book** (`RawMaterialPrice` from purchases → weighted avg / BOM unit cost), cost & margin report, low-stock alerts (`CompanyProfile.low_stock_threshold`), **booking / reserve overlay** (`Booking` + available stock check), booking P&amp;L, negative stock report, reports/charts, company profile, user manager, horizontal menu UI, dashboard split panes, backup pipeline + ntfy hooks, smoke tests.
+Built and in-repo: masters (parties with immutable codes, GSTIN, transport, bank), products/BOM/customised SKUs, purchases, vouchers, production batches, **dispatch report + detail + gate two-step QR**, **bill↔dispatch 1:1**, sales voucher with fetch-slip / blank-bill paths, FY bill numbers + bill PDF formats, rate engine, **raw-material price book** (`RawMaterialPrice` from purchases → weighted avg / BOM unit cost), cost & margin report, low-stock alerts (`CompanyProfile.low_stock_threshold`), **booking / reserve overlay** (`Booking` + available stock check), booking P&amp;L, negative stock report, reports/charts, company profile, user manager, 2FA + signed-in devices, horizontal menu UI, dashboard split panes, in-app + ntfy notifications, backup pipeline, smoke tests.
 
 Still typical next work: real RS-232 scale agent at the station, warehouse pilot, production polish from live use.

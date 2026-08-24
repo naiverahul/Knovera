@@ -15,7 +15,7 @@
 {% for r in rows %}
 <tr><td>{{ r.p.name }}</td><td class="num">{{ r.units|floatformat:0 }}</td>
     <td class="num">{{ r.kg|floatformat:1 }}</td><td class="num">{{ r.raw_used|floatformat:1 }}</td>
-    <td class="num" {% if r.loss > 0 %}style="color:var(--red);font-weight:600"{% endif %}>{{ r.loss|floatformat:1 }}</td>
+    <td class="num" {% if r.loss > 0 %}style="color:var(--danger);font-weight:600"{% endif %}>{{ r.loss|floatformat:1 }}</td>
     <td class="num">{% if r.yield_pct != None %}{{ r.yield_pct|floatformat:1 }}{% else %}—{% endif %}</td></tr>
 {% empty %}<tr><td colspan="6">No production in this period (or no BOM set on products).</td></tr>{% endfor %}
 </tbody>

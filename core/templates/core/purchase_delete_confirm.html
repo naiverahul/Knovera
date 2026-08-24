@@ -7,7 +7,7 @@
   <p style="color:var(--muted)">Stock for all lines will be reversed (append-only ledger). Supplier ledger credit removed with the voucher.</p>
   <form method="post">
     {% csrf_token %}
-    <button class="btn" type="submit" style="background:var(--red)">Delete</button>
+    <button class="btn" type="submit" style="background:var(--danger)">Delete</button>
     <a class="btn secondary" href="{% url 'purchase-edit' purchase.pk %}">Cancel</a>
   </form>
 </div>
