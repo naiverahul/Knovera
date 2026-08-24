@@ -83,11 +83,24 @@ Replaces INTAC Accounting for daily work: masters, vouchers, billing, dispatch (
 
 ## INTAC import
 
-INTAC keeps company data in Access `.mdb` files (seen in the recording: `ORFLAX-23-24` folder). Import path:
-1. Copy the company folder to this machine.
-2. `mdb-export` (mdbtools) or INTAC's own export-to-Excel for: customer list, supplier list, product list, closing balances.
-3. Management command `import_intac` loads masters + sets `opening_balance` per party.
-4. Verify: total receivables/payables must match INTAC's figure to the rupee before go-live.
+INTAC keeps company data in Access `.mdb` files (`Ledger1.mdb` / `ORFLAX-23-24` folder). The file has **no** dispatch slips, customised products, or bill PDF layouts — Stockflow seeds those as empty / default.
+
+**In:** sundry debtors + creditors (`ACCMST` groups BA025 / BL023), product master + BOM (`Products` / `PRODDETS`), ledger closing as opening balance (`ldgr` Dr−Cr), company phone + Delhi state 07, sales series (`series` `26-27/0025`).
+
+**Out (on purpose):** historical SALE / PURC / RECEIPT / PAYMENTS vouchers (archive stays in the `.mdb`), GL accounts (cash, VAT, purchase, sales), INTAC users/passwords, `Stkval` stock unless `--stock-machine` is set (that table mixes other PCs).
+
+```bash
+./.venv/bin/python manage.py import_intac /path/to/Ledger1.mdb --dry-run
+./.venv/bin/python manage.py import_intac /path/to/Ledger1.mdb
+# optional, after a physical count:
+./.venv/bin/python manage.py import_intac /path/to/Ledger1.mdb --stock-machine NTC-PC
+```
+
+1. Copy the `.mdb` onto this machine. Do not commit it.
+2. `import_intac --dry-run` — check customer/supplier counts and ₹ receivables / payables.
+3. Live import (idempotent via `Party.intac_accid` / `Product.intac_prodid`).
+4. Before go-live: party ledger totals must match INTAC to the rupee. Fill GSTIN / HSN (INTAC left them blank). Set company GSTIN in Company Information. Count stock or pass `--stock-machine`.
+5. First new bill continues the INTAC series (`26-27/0025` with 4-digit width). Dispatch, bookings, customised SKUs start empty.
 
 ## Numbering series
 
