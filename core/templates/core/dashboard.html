@@ -93,6 +93,9 @@
   </table>
 </div>
 
+<div class="dash-splitter" role="separator" aria-orientation="vertical"
+     aria-label="Resize activity panel" aria-valuemin="280" tabindex="0"></div>
+
 <aside class="dash-right" aria-label="Recent activity">
   <h2>Recent stock activity</h2>
   <table class="grid">
@@ -123,5 +126,74 @@ if (sales.labels.length) {
       scales: { y: { title: { display: true, text: "₹" } } } }
   });
 }
+</script>
+<script>
+(function () {
+  const shell = document.querySelector(".dash-shell");
+  const right = document.querySelector(".dash-right");
+  const splitter = document.querySelector(".dash-splitter");
+  if (!shell || !right || !splitter) return;
+
+  const KEY = "stockflow-dash-right-w";
+  const MIN = 280;
+  const MAX_RATIO = 0.72;
+  let dragging = false;
+
+  function clamp(w) {
+    const max = Math.max(MIN, shell.clientWidth * MAX_RATIO);
+    return Math.min(max, Math.max(MIN, w));
+  }
+
+  function syncTitleHeight() {
+    const h2 = right.querySelector("h2");
+    if (h2) right.style.setProperty("--dash-activity-title-h", h2.offsetHeight + "px");
+  }
+
+  function setWidth(px) {
+    const w = clamp(px);
+    right.style.width = w + "px";
+    right.style.setProperty("--dash-right-w", w + "px");
+    splitter.setAttribute("aria-valuenow", String(Math.round(w)));
+    splitter.setAttribute("aria-valuemax", String(Math.round(shell.clientWidth * MAX_RATIO)));
+    try { localStorage.setItem(KEY, String(w)); } catch (_) {}
+  }
+
+  const saved = (() => { try { return localStorage.getItem(KEY); } catch (_) { return null; } })();
+  if (saved) setWidth(Number(saved));
+  else setWidth(right.offsetWidth || 420);
+
+  syncTitleHeight();
+  window.addEventListener("resize", () => { setWidth(right.offsetWidth); syncTitleHeight(); });
+
+  splitter.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    dragging = true;
+    splitter.classList.add("is-dragging");
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+  });
+
+  document.addEventListener("mousemove", (e) => {
+    if (!dragging) return;
+    setWidth(shell.getBoundingClientRect().right - e.clientX);
+  });
+
+  document.addEventListener("mouseup", () => {
+    if (!dragging) return;
+    dragging = false;
+    splitter.classList.remove("is-dragging");
+    document.body.style.cursor = "";
+    document.body.style.userSelect = "";
+    syncTitleHeight();
+  });
+
+  splitter.addEventListener("keydown", (e) => {
+    const step = e.shiftKey ? 48 : 12;
+    const w = right.offsetWidth;
+    if (e.key === "ArrowLeft") { e.preventDefault(); setWidth(w + step); }
+    if (e.key === "ArrowRight") { e.preventDefault(); setWidth(w - step); }
+  });
+})();
 </script>
 {% endblock %}
