@@ -76,15 +76,6 @@ class EntryMode(models.TextChoices):
     MANUAL = "manual", "Manual entry"
 
 
-# Every record carried in from an older accounting package keeps the key it had
-# there, so a re-run updates the same row instead of duplicating it. Written by
-# the data-migration importer only; nothing in the UI reads or edits it.
-SOURCE_REF_HELP = (
-    "Key this record had in the accounting package it was migrated from. "
-    "Set by the migration importer; never typed in the UI."
-)
-
-
 class Unit(models.Model):
     """Unit of measure for products / BOM / stock. Standards seeded; users can add more.
 
@@ -190,10 +181,6 @@ class Product(models.Model):
         max_length=16, unique=True,
         help_text="Unique immutable code. Auto SPRO00000001 / CPRO00000001 — never changed after create.",
     )
-    source_ref = models.CharField(
-        max_length=32, unique=True, null=True, blank=True, editable=False,
-        help_text=SOURCE_REF_HELP,
-    )
     product_type = models.CharField(
         max_length=12, choices=ProductType.choices, default=ProductType.STANDARD,
     )
@@ -286,8 +273,6 @@ class Product(models.Model):
             self.party = None
         if not self.unit_id:
             self.unit = Unit.get_nos()
-        if not self.source_ref:
-            self.source_ref = None
         self.ensure_code()
         super().save(*args, **kwargs)
 
@@ -461,10 +446,6 @@ class Party(models.Model):
         max_length=32, unique=True,
         help_text="Unique immutable code. Auto CUST000001 / SUP000001 — never changed after create.",
     )
-    source_ref = models.CharField(
-        max_length=32, unique=True, null=True, blank=True, editable=False,
-        help_text=SOURCE_REF_HELP,
-    )
     party_type = models.CharField(max_length=10, choices=Type.choices, default=Type.CUSTOMER)
 
     address_line1 = models.CharField(max_length=120, blank=True)
@@ -565,8 +546,6 @@ class Party(models.Model):
     def save(self, *args, **kwargs):
         self.ensure_code()
         self.sync_address_and_opening()
-        if not self.source_ref:
-            self.source_ref = None
         if not self.state_code and len(self.gstin) == 15:
             self.state_code = self.gstin[:2]
         super().save(*args, **kwargs)
@@ -729,10 +708,6 @@ class StockLedger(models.Model):
     delta_units = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
     delta_kg = models.DecimalField(max_digits=12, decimal_places=3, default=Decimal("0"))
     reason = models.CharField(max_length=20, choices=Reason.choices)
-    source_ref = models.CharField(
-        max_length=32, blank=True, default="", editable=False, db_index=True,
-        help_text=SOURCE_REF_HELP,
-    )
     entry_mode = models.CharField(max_length=10, choices=EntryMode.choices, default=EntryMode.MACHINE)
     weigh_line = models.ForeignKey("WeighLine", null=True, blank=True, on_delete=models.SET_NULL)
     dispatch = models.ForeignKey("Dispatch", null=True, blank=True, on_delete=models.SET_NULL)
@@ -1386,10 +1361,6 @@ class PartyVoucher(models.Model):
 
     voucher_type = models.CharField(max_length=8, choices=Type.choices)
     voucher_no = models.CharField(max_length=20, unique=True, blank=True)
-    source_ref = models.CharField(
-        max_length=32, unique=True, null=True, blank=True, editable=False,
-        help_text=SOURCE_REF_HELP,
-    )
     party = models.ForeignKey(
         Party, null=True, blank=True, on_delete=models.PROTECT, related_name="vouchers",
         help_text="Primary party (first party line). Null if only ledger lines.",
@@ -1437,8 +1408,6 @@ class PartyVoucher(models.Model):
 
     def save(self, *args, **kwargs):
         self.sync_mode_from_deposit()
-        if not self.source_ref:
-            self.source_ref = None
         if not self.voucher_no:
             prefix = "RCT" if self.voucher_type == self.Type.RECEIPT else "PMT"
             today = timezone.localdate()
@@ -1680,10 +1649,6 @@ class Purchase(models.Model):
     """INTAC-style purchase voucher: stock in + supplier ledger credit."""
 
     purchase_no = models.CharField(max_length=20, unique=True, blank=True)
-    source_ref = models.CharField(
-        max_length=32, unique=True, null=True, blank=True, editable=False,
-        help_text=SOURCE_REF_HELP,
-    )
     party = models.ForeignKey(Party, on_delete=models.PROTECT, related_name="purchases")
     purchase_date = models.DateField(default=timezone.localdate)
     supplier_bill_no = models.CharField(max_length=40, blank=True, verbose_name="Invoice #")
@@ -1746,8 +1711,6 @@ class Purchase(models.Model):
         return f"Purchase {self.purchase_no} ← {self.party.name}"
 
     def save(self, *args, **kwargs):
-        if not self.source_ref:
-            self.source_ref = None
         if not self.purchase_no:
             today = timezone.localdate()
             series = f"PUR{today:%y%m}"
@@ -2064,10 +2027,6 @@ class Bill(models.Model):
         max_length=24, unique=True, blank=True, verbose_name="Invoice No.",
         help_text="Printed number, FY series 26-27/000001. Editable.",
     )
-    source_ref = models.CharField(
-        max_length=32, unique=True, null=True, blank=True, editable=False,
-        help_text=SOURCE_REF_HELP,
-    )
     fy_label = models.CharField(max_length=7, blank=True, editable=False)
     party = models.ForeignKey(Party, on_delete=models.PROTECT, related_name="bills")
     # Every bill owns exactly one dispatch slip. Slip may exist without a bill
@@ -2254,8 +2213,6 @@ class Bill(models.Model):
         if not self.bill_no:
             self.bill_no = self.next_bill_no(self.bill_date)
         self.bill_no = self.bill_no.strip()
-        if not self.source_ref:
-            self.source_ref = None
         self.fy_label = self.fy_label_for(self.bill_date)
         # Bill.dispatch is required (1:1). Blank-bill / tests may omit it —
         # create the same stub slip the voucher form attaches before first save.
