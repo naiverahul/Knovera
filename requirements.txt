@@ -6,3 +6,4 @@ psycopg-binary==3.3.4
 qrcode==8.2
 requests==2.34.2
 simpleeval==1.0.5
+access-parser==0.0.6

@@ -181,6 +181,10 @@ class Product(models.Model):
         max_length=16, unique=True,
         help_text="Unique immutable code. Auto SPRO00000001 / CPRO00000001 — never changed after create.",
     )
+    intac_prodid = models.CharField(
+        max_length=32, unique=True, null=True, blank=True, editable=False,
+        help_text="INTAC Products ProdId. Set by import_intac; never typed in the UI.",
+    )
     product_type = models.CharField(
         max_length=12, choices=ProductType.choices, default=ProductType.STANDARD,
     )
@@ -273,6 +277,8 @@ class Product(models.Model):
             self.party = None
         if not self.unit_id:
             self.unit = Unit.get_nos()
+        if not self.intac_prodid:
+            self.intac_prodid = None
         self.ensure_code()
         super().save(*args, **kwargs)
 
@@ -446,6 +452,10 @@ class Party(models.Model):
         max_length=32, unique=True,
         help_text="Unique immutable code. Auto CUST000001 / SUP000001 — never changed after create.",
     )
+    intac_accid = models.CharField(
+        max_length=32, unique=True, null=True, blank=True, editable=False,
+        help_text="INTAC ACCMST Accid. Set by import_intac; never typed in the UI.",
+    )
     party_type = models.CharField(max_length=10, choices=Type.choices, default=Type.CUSTOMER)
 
     address_line1 = models.CharField(max_length=120, blank=True)
@@ -546,6 +556,8 @@ class Party(models.Model):
     def save(self, *args, **kwargs):
         self.ensure_code()
         self.sync_address_and_opening()
+        if not self.intac_accid:
+            self.intac_accid = None
         if not self.state_code and len(self.gstin) == 15:
             self.state_code = self.gstin[:2]
         super().save(*args, **kwargs)

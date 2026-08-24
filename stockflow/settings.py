@@ -208,9 +208,20 @@ LOGIN_LOCKOUT_SECONDS = int(os.environ.get("STOCKFLOW_LOGIN_LOCKOUT_MINUTES", "1
 # "Remember this computer" — skip the Authenticator code for this many days.
 TRUSTED_DEVICE_DAYS = int(os.environ.get("STOCKFLOW_TRUSTED_DEVICE_DAYS", "30"))
 
+# Google Authenticator master switch. Default on; dev branch loads dev/local_settings.py
+# to turn off. Env override: STOCKFLOW_TWO_FACTOR_ENABLED=0
+TWO_FACTOR_ENABLED = os.environ.get("STOCKFLOW_TWO_FACTOR_ENABLED", "1") == "1"
+
 # Owner accounts hold every screen in the company, so they must run Google
 # Authenticator. Staff with feature grants may switch it on themselves.
 REQUIRE_OWNER_2FA = os.environ.get("STOCKFLOW_REQUIRE_OWNER_2FA", "1") == "1"
+
+# Dev-branch override — file absent on main, so dev→main merges keep production 2FA.
+_dev_local = BASE_DIR / "dev" / "local_settings.py"
+if _dev_local.is_file():
+    from dev.local_settings import apply as _apply_dev_settings
+
+    _apply_dev_settings(globals())
 
 # ntfy push notifications (self-hosted on AWS). Empty base URL disables push.
 NTFY_BASE_URL = os.environ.get("STOCKFLOW_NTFY_URL", "")  # e.g. https://ntfy.orflax.example
