@@ -48,7 +48,9 @@ def _clear_pending(session):
 
 
 def _issuer() -> str:
-    return "Stockflow"
+    from django.conf import settings
+
+    return getattr(settings, "APP_DISPLAY_NAME", "Knovera")
 
 
 # ---------------------------------------------------------------- login

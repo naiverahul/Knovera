@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}Stockflow{% endblock %}</title>
+<title>{% block title %}{{ app_name }}{% endblock %}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&display=swap" rel="stylesheet">
@@ -129,10 +129,12 @@ a:hover{color:var(--accent-fin);text-decoration:underline}
   text-decoration:none;
 }
 .titlebar .brand:hover{color:var(--fg);text-decoration:none}
-.titlebar .brand small{
-  font-weight:400;color:var(--muted);margin-left:var(--space-2);
-  font-size:var(--text-xs);
+.brand-wrap{display:flex;align-items:baseline;gap:var(--space-2);flex-shrink:0}
+.titlebar .brand-co{
+  font-weight:400;color:var(--muted);font-size:var(--text-xs);
+  text-decoration:none;
 }
+.titlebar a.brand-co:hover{color:var(--accent-fin);text-decoration:none}
 .titlebar .spacer{flex:1}
 .titlebar .user{color:var(--muted);font-size:var(--text-sm)}
 .role-badge{
@@ -490,7 +492,16 @@ input:focus,select:focus,textarea:focus{
 <body class="{% block body_class %}{% endblock %}">
 <header class="app-chrome no-print">
   <div class="titlebar">
-    <a class="brand" href="{% url 'dashboard' %}" title="Go to dashboard">Stockflow<small>Orflax (India) Pvt. Ltd.</small></a>
+    <div class="brand-wrap">
+      <a class="brand" href="{% url 'dashboard' %}" title="Go to dashboard">{{ app_name }}</a>
+      {% if company_name %}
+        {% if user.is_authenticated and "company" in access_keys %}
+        <a class="brand-co" href="{% url 'company-settings' %}" title="Company profile">{{ company_name }}</a>
+        {% else %}
+        <span class="brand-co">{{ company_name }}</span>
+        {% endif %}
+      {% endif %}
+    </div>
     <span class="spacer"></span>
     {% if user.is_authenticated %}
     {% if notif_kinds %}

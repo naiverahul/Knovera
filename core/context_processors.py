@@ -22,3 +22,16 @@ def access(request):
     from .access import granted_keys
 
     return {"access_keys": granted_keys(request.user)}
+
+
+def branding(request):
+    from django.conf import settings
+
+    from .models import CompanyProfile
+
+    company = CompanyProfile.get()
+    name = (company.name or "").strip()
+    return {
+        "app_name": getattr(settings, "APP_DISPLAY_NAME", "Knovera"),
+        "company_name": name,
+    }
