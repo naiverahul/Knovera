@@ -177,6 +177,7 @@ URL_FEATURES = {
     "backup-report": "report.backups",
     "raw-material-price-history": "products",
     "booking-default-rate": "bookings",
+    "booking-standing": "bookings",
     "booking-create": "bookings",
     "booking-api-detail": "bookings",
     "booking-reserve": "bookings",
@@ -184,7 +185,7 @@ URL_FEATURES = {
 
 NOTIF_URLS = frozenset({"notifications", "notifications-mark-all", "notification-read"})
 NOTIF_KEYS = frozenset(item.key for item in CATALOG if item.kind == KIND_NOTIF)
-RATE_EVAL_KEYS = frozenset({"bills", "rate_card", "rate_sheets", "products"})
+RATE_EVAL_KEYS = frozenset({"bills", "purchases", "rate_card", "rate_sheets", "products"})
 
 
 def grouped_catalog() -> list[tuple[str, str, list[AccessItem]]]:

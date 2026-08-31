@@ -298,9 +298,8 @@ class Product(models.Model):
         return self.stock_units
 
     def reserved_qty(self) -> Decimal:
-        """Qty held by reserved bookings (not yet gated). Overlay — not ledger."""
-        agg = self.booking_lines.filter(booking__status="reserved").aggregate(q=models.Sum("qty"))
-        return agg["q"] or Decimal("0")
+        """Qty still held by reserved *sale* bookings (booked − billed). Overlay — not ledger."""
+        return Booking.reserved_qty_map([self.pk]).get(self.pk, Decimal("0"))
 
     def available_qty(self) -> Decimal:
         """On-hand minus active booking holds. Booking refuses qty above this."""
@@ -1028,11 +1027,13 @@ class InsufficientStock(ValidationError):
 
 
 class Booking(models.Model):
-    """Customer order hold. Separate from Dispatch/Bill.
+    """Standing order: customer sale hold, or supplier purchase order.
 
-    Reserved qty is an overlay on available stock (not a StockLedger row).
-    Creating a slip from a booking copies lines; the hold releases when that
-    slip is gated (physical stock-out happens then, once).
+    Sale: reserved remaining qty is an overlay on available stock (not a
+    StockLedger row). Remaining = booked − billed. Creating a slip copies
+    remaining lines; the hold also releases when that slip is gated.
+
+    Purchase: no stock overlay. Remaining = booked − purchased.
     """
 
     class Status(models.TextChoices):
@@ -1040,8 +1041,13 @@ class Booking(models.Model):
         FULFILLED = "fulfilled", "Fulfilled"
         CANCELLED = "cancelled", "Cancelled"
 
+    class Kind(models.TextChoices):
+        SALE = "sale", "Customer (sale)"
+        PURCHASE = "purchase", "Supplier (purchase)"
+
     booking_no = models.CharField(max_length=20, unique=True, blank=True)
     party = models.ForeignKey(Party, on_delete=models.PROTECT, related_name="bookings")
+    kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.SALE)
     booking_date = models.DateField(default=timezone.localdate)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.RESERVED)
     notes = models.CharField(max_length=200, blank=True)
@@ -1057,7 +1063,7 @@ class Booking(models.Model):
         ordering = ["-created_at"]
 
     def __str__(self):
-        return f"Booking {self.booking_no} → {self.party.name} [{self.status}]"
+        return f"Booking {self.booking_no} → {self.party.name} [{self.kind}/{self.status}]"
 
     def save(self, *args, **kwargs):
         if not self.booking_no:
@@ -1073,21 +1079,157 @@ class Booking(models.Model):
 
     @classmethod
     def reserved_qty_map(cls, product_ids) -> dict:
-        rows = (
-            BookingLine.objects.filter(
-                product_id__in=product_ids, booking__status=cls.Status.RESERVED,
+        """Remaining reserved *sale* qty per product. Two queries so billed
+        draws don't multiply booked qty on the join."""
+        pids = list(product_ids)
+        if not pids:
+            return {}
+        booked = {
+            r["product_id"]: r["q"] or Decimal("0")
+            for r in BookingLine.objects.filter(
+                product_id__in=pids,
+                booking__status=cls.Status.RESERVED,
+                booking__kind=cls.Kind.SALE,
+            ).values("product_id").annotate(q=models.Sum("qty"))
+        }
+        drawn = {
+            r["booking_line__product_id"]: r["q"] or Decimal("0")
+            for r in BillLine.objects.filter(
+                booking_line__product_id__in=pids,
+                booking_line__booking__status=cls.Status.RESERVED,
+                booking_line__booking__kind=cls.Kind.SALE,
+            ).values("booking_line__product_id").annotate(q=models.Sum("units"))
+        }
+        out = {}
+        for pid, qty in booked.items():
+            rem = qty - drawn.get(pid, Decimal("0"))
+            if rem > 0:
+                out[pid] = rem
+        return out
+
+    @classmethod
+    def standing_for(cls, party_id, kind, *, exclude_bill_id=None, exclude_purchase_id=None):
+        """Reserved bookings for this party still having remaining qty."""
+        bookings = (
+            cls.objects.filter(
+                party_id=party_id, kind=kind, status=cls.Status.RESERVED,
             )
-            .values("product_id")
-            .annotate(q=models.Sum("qty"))
+            .select_related("party")
+            .prefetch_related("lines__product")
+            .order_by("booking_date", "booking_no")
         )
-        return {r["product_id"]: r["q"] or Decimal("0") for r in rows}
+        rows = []
+        for booking in bookings:
+            lines = []
+            for ln in booking.lines.all():
+                rem = ln.remaining_qty(
+                    exclude_bill_id=exclude_bill_id,
+                    exclude_purchase_id=exclude_purchase_id,
+                )
+                if rem <= 0:
+                    continue
+                lines.append({
+                    "id": ln.pk,
+                    "product_id": ln.product_id,
+                    "code": ln.product.code,
+                    "name": ln.product.name,
+                    "qty": ln.qty,
+                    "drawn": ln.qty - rem,
+                    "remaining": rem,
+                    "booked_rate": ln.booked_rate,
+                })
+            if lines:
+                rows.append({
+                    "id": booking.pk,
+                    "booking_no": booking.booking_no,
+                    "booking_date": booking.booking_date,
+                    "notes": booking.notes,
+                    "lines": lines,
+                })
+        return rows
+
+    @classmethod
+    def validate_draws(cls, *, party, kind, items, exclude_bill_id=None, exclude_purchase_id=None):
+        """``items`` = [(booking_line, product, qty), …]. Returns touched booking ids."""
+        needed = {}
+        for bl, product, qty in items:
+            if not bl:
+                continue
+            try:
+                qty = Decimal(str(qty or "0"))
+            except Exception as exc:
+                raise ValidationError("Booking draw qty is not a number.") from exc
+            if qty <= 0:
+                continue
+            pid = product.pk if getattr(product, "pk", None) else int(product or 0)
+            rec = needed.get(bl.pk)
+            if rec:
+                rec["qty"] += qty
+            else:
+                needed[bl.pk] = {"line": bl, "product_id": pid, "qty": qty}
+        touched = []
+        for rec in needed.values():
+            bl = rec["line"]
+            if bl.booking.party_id != party.pk:
+                raise ValidationError(f"Booking {bl.booking.booking_no} is not for this party.")
+            if bl.booking.kind != kind:
+                raise ValidationError(f"Booking {bl.booking.booking_no} does not match this voucher.")
+            if bl.booking.status == cls.Status.CANCELLED:
+                raise ValidationError(f"Booking {bl.booking.booking_no} is cancelled.")
+            if bl.product_id != rec["product_id"]:
+                raise ValidationError(
+                    f"Product does not match standing line on {bl.booking.booking_no}."
+                )
+            rem = bl.remaining_qty(
+                exclude_bill_id=exclude_bill_id,
+                exclude_purchase_id=exclude_purchase_id,
+            )
+            if rec["qty"] > rem:
+                q3 = Decimal("0.001")
+                raise ValidationError(
+                    f"{bl.product.code}: {rec['qty'].quantize(q3)} exceeds remaining "
+                    f"{rem.quantize(q3)} on {bl.booking.booking_no}."
+                )
+            touched.append(bl.booking_id)
+        return touched
+
+    @classmethod
+    def refresh_status_ids(cls, booking_ids):
+        ids = {i for i in booking_ids if i}
+        if not ids:
+            return
+        now = timezone.now()
+        for booking in cls.objects.filter(pk__in=ids).select_related("dispatch").prefetch_related("lines"):
+            if booking.status == cls.Status.CANCELLED:
+                continue
+            leftover = any(ln.remaining_qty() > 0 for ln in booking.lines.all())
+            if leftover:
+                gated = booking.dispatch_id and booking.dispatch and booking.dispatch.gated_at
+                if booking.status == cls.Status.FULFILLED and not gated:
+                    booking.status = cls.Status.RESERVED
+                    booking.fulfilled_at = None
+                    booking.save(update_fields=["status", "fulfilled_at"])
+            elif booking.status == cls.Status.RESERVED:
+                booking.status = cls.Status.FULFILLED
+                booking.fulfilled_at = now
+                booking.save(update_fields=["status", "fulfilled_at"])
 
     @classmethod
     @transaction.atomic
-    def create_reserved(cls, *, party, lines, user=None, notes="", booking_date=None):
-        """Create header + lines and hold stock. ``lines`` = [{product_id, qty, rate}, …]."""
+    def create_reserved(cls, *, party, lines, user=None, notes="", booking_date=None, kind=None):
+        """Create header + lines. Sale holds stock; purchase is standing only.
+
+        ``lines`` = [{product_id, qty, rate}, …].
+        """
         if not lines:
             raise ValidationError("Add at least one product line.")
+        kind = kind or cls.Kind.SALE
+        if kind not in cls.Kind.values:
+            raise ValidationError("Kind must be sale or purchase.")
+        if kind == cls.Kind.SALE and not party.is_customer:
+            raise ValidationError("Customer booking needs a customer (or both) party.")
+        if kind == cls.Kind.PURCHASE and not party.is_supplier:
+            raise ValidationError("Supplier booking needs a supplier (or both) party.")
         parsed = []
         needed = {}
         for raw in lines:
@@ -1111,7 +1253,7 @@ class Booking(models.Model):
         }
         from .costing import booking_quote
 
-        already = cls.reserved_qty_map(pids)
+        already = cls.reserved_qty_map(pids) if kind == cls.Kind.SALE else {}
         shortfalls = []
         quotes = {}
         for pid, qty in needed.items():
@@ -1120,21 +1262,23 @@ class Booking(models.Model):
                 raise ValidationError(f"Unknown or inactive product id {pid}.")
             q = booking_quote(product, reserved_override=already.get(pid, Decimal("0")))
             quotes[pid] = q
-            avail = q["available"]
-            if qty > avail:
-                q3 = Decimal("0.001")
-                shortfalls.append({
-                    "product_id": pid,
-                    "code": product.code,
-                    "needed": str(qty.quantize(q3)),
-                    "available": str(avail.quantize(q3)),
-                    "shortfall": str((qty - avail).quantize(q3)),
-                })
+            if kind == cls.Kind.SALE:
+                avail = q["available"]
+                if qty > avail:
+                    q3 = Decimal("0.001")
+                    shortfalls.append({
+                        "product_id": pid,
+                        "code": product.code,
+                        "needed": str(qty.quantize(q3)),
+                        "available": str(avail.quantize(q3)),
+                        "shortfall": str((qty - avail).quantize(q3)),
+                    })
         if shortfalls:
             raise InsufficientStock(shortfalls)
 
         booking = cls(
             party=party,
+            kind=kind,
             notes=notes or "",
             booking_date=booking_date or timezone.localdate(),
             status=cls.Status.RESERVED,
@@ -1181,6 +1325,8 @@ class Booking(models.Model):
 
     @transaction.atomic
     def to_dispatch(self, user=None) -> "Dispatch":
+        if self.kind != self.Kind.SALE:
+            raise ValidationError("Only a customer booking can become a dispatch slip.")
         if self.status != self.Status.RESERVED:
             raise ValidationError("Only a reserved booking can become a dispatch slip.")
         if self.dispatch_id:
@@ -1192,12 +1338,15 @@ class Booking(models.Model):
         )
         dispatch.save()
         for line in self.lines.select_related("product"):
-            units = line.qty.quantize(Decimal("0.01"))
+            units = line.remaining_qty().quantize(Decimal("0.01"))
             if units < Decimal("0.01"):
-                units = Decimal("0.01")
+                continue
             DispatchLine.objects.create(
                 dispatch=dispatch, product=line.product, units=units,
             )
+        if not dispatch.lines.exists():
+            dispatch.delete()
+            raise ValidationError("Nothing left to dispatch — remaining qty is 0.")
         self.dispatch = dispatch
         self.save(update_fields=["dispatch"])
         return dispatch
@@ -1223,6 +1372,21 @@ class BookingLine(models.Model):
 
     def __str__(self):
         return f"{self.product.code} × {self.qty} @ {self.booked_rate}"
+
+    def drawn_qty(self, *, exclude_bill_id=None, exclude_purchase_id=None) -> Decimal:
+        bills = self.bill_draws.all()
+        if exclude_bill_id:
+            bills = bills.exclude(bill_id=exclude_bill_id)
+        purchases = self.purchase_draws.all()
+        if exclude_purchase_id:
+            purchases = purchases.exclude(purchase_id=exclude_purchase_id)
+        sold = bills.aggregate(q=models.Sum("units"))["q"] or Decimal("0")
+        bought = purchases.aggregate(q=models.Sum("qty"))["q"] or Decimal("0")
+        return sold + bought
+
+    def remaining_qty(self, **kwargs) -> Decimal:
+        rem = self.qty - self.drawn_qty(**kwargs)
+        return rem if rem > 0 else Decimal("0")
 
 
 class BankAccount(models.Model):
@@ -1798,8 +1962,13 @@ class Purchase(models.Model):
 
     @transaction.atomic
     def delete(self, *args, **kwargs):
+        booking_ids = list(
+            self.lines.filter(booking_line_id__isnull=False)
+            .values_list("booking_line__booking_id", flat=True)
+        )
         self.reverse_stock()
         super().delete(*args, **kwargs)
+        Booking.refresh_status_ids(booking_ids)
 
 
 class PurchaseLine(models.Model):
@@ -1815,6 +1984,14 @@ class PurchaseLine(models.Model):
     hsn_code = models.CharField(max_length=10, blank=True)
     gst_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0"))
     stock_posted = models.BooleanField(default=False)
+    booking_line = models.ForeignKey(
+        "BookingLine", null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="purchase_draws",
+    )
+    # Same snapshot shape as BillLine.rate_calc. Optional: only posted when
+    # the voucher used the category rate panel. Purchase does not write
+    # product-scope values back to the master (buy rate ≠ sale rate).
+    rate_calc = models.JSONField(null=True, blank=True)
 
     @property
     def amount(self) -> Decimal:
@@ -1875,6 +2052,10 @@ class PurchaseLine(models.Model):
         posting = kwargs.pop("post_stock", True)
         if not self.hsn_code and self.product_id:
             self.hsn_code = self.product.hsn_code or ""
+        if (self.rate_calc or {}).get("inputs") is not None:
+            from .rate_engine import snapshot_bill_line
+
+            snapshot_bill_line(self, write_back=False)
         was_posted = False
         old_product_id = old_qty = None
         if self.pk:
@@ -2448,6 +2629,15 @@ class Bill(models.Model):
             )
         return dispatch
 
+    @transaction.atomic
+    def delete(self, *args, **kwargs):
+        booking_ids = list(
+            self.lines.filter(booking_line_id__isnull=False)
+            .values_list("booking_line__booking_id", flat=True)
+        )
+        super().delete(*args, **kwargs)
+        Booking.refresh_status_ids(booking_ids)
+
 
 class BillLine(models.Model):
     """One invoice row. ``components`` holds the INTAC rate build-up shown under
@@ -2473,6 +2663,10 @@ class BillLine(models.Model):
     # server-side on save so the stored breakdown always matches the rate.
     rate_calc = models.JSONField(null=True, blank=True)
     sort_order = models.PositiveSmallIntegerField(default=0)
+    booking_line = models.ForeignKey(
+        "BookingLine", null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="bill_draws",
+    )
 
     # Written by Bill.recompute_totals(). Stored rather than derived because the
     # e-invoice portal validates every line and reconciles them against the
@@ -2860,7 +3054,7 @@ class RateVariable(models.Model):
         CONSTANT = "constant", "Constant (category)"
         GLOBAL = "global", "Rate card (global)"
         PRODUCT = "product", "Per product"
-        LINE = "line", "Per bill line"
+        LINE = "line", "Per voucher line"
 
     category = models.ForeignKey(
         ProductCategory, on_delete=models.CASCADE, related_name="variables",

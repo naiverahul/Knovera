@@ -103,6 +103,19 @@ def _date_range(request, default_days=30):
     return date_from, date_to
 
 
+def _booking_draw_items(formset, qty_field):
+    items = []
+    for f in formset.forms:
+        cd = getattr(f, "cleaned_data", None) or {}
+        if not cd or cd.get("DELETE"):
+            continue
+        bl = cd.get("booking_line")
+        if not bl:
+            continue
+        items.append((bl, cd.get("product"), cd.get(qty_field)))
+    return items
+
+
 # ---------------------------------------------------------------- dashboard
 
 @office
@@ -896,28 +909,54 @@ def purchase_form(request, pk=None):
 
     if request.method == "POST" and not readonly:
         if form.is_valid() and formset.is_valid() and charge_formset.is_valid():
-            obj = form.save(commit=False)
-            if purchase is None:
-                obj.created_by = request.user
-            # If PUR A/c chosen and gst_percent left blank/0 with account having %, copy it
-            if obj.purchase_account_id and not request.POST.get("gst_percent"):
-                obj.gst_percent = obj.purchase_account.gst_percent
-            obj.save()
-            formset.instance = obj
-            charge_formset.instance = obj
-            formset.save()
-            charge_formset.save()
-            # Keep manually entered Tax if user typed one (editable field)
-            tax_posted = form.cleaned_data.get("tax_amount")
-            tax_manual = request.POST.get("tax_manual") == "1"
-            obj.recompute_totals(tax_override=tax_posted if tax_manual else None)
-            messages.success(request, f"Purchase {obj.purchase_no} saved; stock updated.")
-            return redirect(f"{reverse('purchase-edit', args=[obj.pk])}?mode=view")
+            prev_ids = []
+            if purchase is not None:
+                prev_ids = list(
+                    purchase.lines.filter(booking_line_id__isnull=False)
+                    .values_list("booking_line__booking_id", flat=True)
+                )
+            try:
+                touched = Booking.validate_draws(
+                    party=form.cleaned_data["party"], kind=Booking.Kind.PURCHASE,
+                    items=_booking_draw_items(formset, "qty"),
+                    exclude_purchase_id=purchase.pk if purchase else None,
+                )
+            except ValidationError as exc:
+                form.add_error(
+                    None,
+                    "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc),
+                )
+            else:
+                obj = form.save(commit=False)
+                if purchase is None:
+                    obj.created_by = request.user
+                # If PUR A/c chosen and gst_percent left blank/0 with account having %, copy it
+                if obj.purchase_account_id and not request.POST.get("gst_percent"):
+                    obj.gst_percent = obj.purchase_account.gst_percent
+                obj.save()
+                formset.instance = obj
+                charge_formset.instance = obj
+                formset.save()
+                charge_formset.save()
+                # Keep manually entered Tax if user typed one (editable field)
+                tax_posted = form.cleaned_data.get("tax_amount")
+                tax_manual = request.POST.get("tax_manual") == "1"
+                obj.recompute_totals(tax_override=tax_posted if tax_manual else None)
+                Booking.refresh_status_ids(set(prev_ids) | set(touched))
+                messages.success(request, f"Purchase {obj.purchase_no} saved; stock updated.")
+                return redirect(f"{reverse('purchase-edit', args=[obj.pk])}?mode=view")
 
     products = list(
         Product.objects.filter(is_active=True)
-        .select_related("unit")
-        .values("id", "name", "code", "hsn_code", "gst_percent", "unit_weight_kg", "unit__code", "unit__is_weight")
+        .select_related("unit", "category")
+        .values(
+            "id", "name", "code", "hsn_code", "gst_percent",
+            "unit_weight_kg", "unit__code", "unit__is_weight",
+            "category_id", "category__name",
+        )
+    )
+    categories = list(
+        ProductCategory.objects.filter(is_active=True).values("id", "name", "code")
     )
     charge_accounts = list(
         PurchaseChargeAccount.objects.filter(is_active=True).values(
@@ -943,9 +982,11 @@ def purchase_form(request, pk=None):
         "mode": mode,
         "readonly": readonly,
         "products_json": json.dumps(products, default=str),
+        "categories_json": json.dumps(categories, default=str),
         "charges_json": json.dumps(charge_accounts, default=str),
         "pur_accounts_json": json.dumps(pur_accounts, default=str),
         "suppliers_json": json.dumps(suppliers, default=str),
+        "standing_url": reverse("booking-standing"),
     })
 
 
@@ -1253,50 +1294,69 @@ def bill_form(request, pk=None):
 
     if request.method == "POST" and not readonly:
         if form.is_valid() and formset.is_valid() and charge_formset.is_valid():
-            obj = form.save(commit=False)
-            if bill is None:
-                obj.created_by = request.user
-            # Bill.dispatch is required — attach existing or a stub before first save.
-            if not obj.dispatch_id:
-                from .models import normalize_vehicle_number as _nvn
-                stub = Dispatch(
-                    party=obj.party,
-                    transport_name=obj.transporter or "",
-                    vehicle_number=_nvn(obj.vehicle_number or ""),
-                    status=Dispatch.Status.DRAFT,
-                    notes="Stub for new bill",
-                    created_by=request.user,
+            prev_ids = []
+            if bill is not None:
+                prev_ids = list(
+                    bill.lines.filter(booking_line_id__isnull=False)
+                    .values_list("booking_line__booking_id", flat=True)
                 )
-                stub.save()
-                obj.dispatch = stub
-            obj.save()
-            formset.instance = obj
-            charge_formset.instance = obj
-            formset.save()
-            charge_formset.save()
-            tax_manual = request.POST.get("tax_manual") == "1"
-            tax_posted = form.cleaned_data.get("tax_amount")
-            obj.recompute_totals(tax_override=tax_posted if tax_manual else None)
-            # Blank-bill path: fill stub slip from lines and mark dispatched.
-            # Skip rewrite when bill was created from an existing challan (already has real lines).
-            was_stub = (obj.dispatch.notes or "").startswith("Stub for new bill")
-            if was_stub and obj.lines.filter(product__isnull=False).exists():
-                try:
-                    slip = obj.ensure_dispatch_slip(user=request.user)
-                    messages.info(
-                        request,
-                        f"Dispatch slip {slip.slip_no} created & marked dispatched from this bill.",
+            try:
+                touched = Booking.validate_draws(
+                    party=form.cleaned_data["party"], kind=Booking.Kind.SALE,
+                    items=_booking_draw_items(formset, "units"),
+                    exclude_bill_id=bill.pk if bill else None,
+                )
+            except ValidationError as exc:
+                form.add_error(
+                    None,
+                    "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc),
+                )
+            else:
+                obj = form.save(commit=False)
+                if bill is None:
+                    obj.created_by = request.user
+                # Bill.dispatch is required — attach existing or a stub before first save.
+                if not obj.dispatch_id:
+                    from .models import normalize_vehicle_number as _nvn
+                    stub = Dispatch(
+                        party=obj.party,
+                        transport_name=obj.transporter or "",
+                        vehicle_number=_nvn(obj.vehicle_number or ""),
+                        status=Dispatch.Status.DRAFT,
+                        notes="Stub for new bill",
+                        created_by=request.user,
                     )
-                except ValidationError as exc:
-                    messages.warning(
-                        request,
-                        "Bill saved but dispatch slip not finalized: "
-                        + ("; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)),
-                    )
-            messages.success(request, f"Bill {obj.bill_no} saved: ₹{obj.grand_total}.")
-            if request.POST.get("after_save") == "print":
-                return redirect("bill-print", pk=obj.pk)
-            return redirect(f"{reverse('bill-edit', args=[obj.pk])}?mode=view")
+                    stub.save()
+                    obj.dispatch = stub
+                obj.save()
+                formset.instance = obj
+                charge_formset.instance = obj
+                formset.save()
+                charge_formset.save()
+                tax_manual = request.POST.get("tax_manual") == "1"
+                tax_posted = form.cleaned_data.get("tax_amount")
+                obj.recompute_totals(tax_override=tax_posted if tax_manual else None)
+                Booking.refresh_status_ids(set(prev_ids) | set(touched))
+                # Blank-bill path: fill stub slip from lines and mark dispatched.
+                # Skip rewrite when bill was created from an existing challan (already has real lines).
+                was_stub = (obj.dispatch.notes or "").startswith("Stub for new bill")
+                if was_stub and obj.lines.filter(product__isnull=False).exists():
+                    try:
+                        slip = obj.ensure_dispatch_slip(user=request.user)
+                        messages.info(
+                            request,
+                            f"Dispatch slip {slip.slip_no} created & marked dispatched from this bill.",
+                        )
+                    except ValidationError as exc:
+                        messages.warning(
+                            request,
+                            "Bill saved but dispatch slip not finalized: "
+                            + ("; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)),
+                        )
+                messages.success(request, f"Bill {obj.bill_no} saved: ₹{obj.grand_total}.")
+                if request.POST.get("after_save") == "print":
+                    return redirect("bill-print", pk=obj.pk)
+                return redirect(f"{reverse('bill-edit', args=[obj.pk])}?mode=view")
 
     products = list(
         Product.objects.filter(is_active=True)
@@ -1337,6 +1397,7 @@ def bill_form(request, pk=None):
         "charges_json": json.dumps(charge_accounts, default=str),
         "customers_json": json.dumps(customers, default=str),
         "from_blank": bill is None,
+        "standing_url": reverse("booking-standing"),
     })
 
 
@@ -1458,6 +1519,7 @@ def dispatch_cancel(request, pk):
 def booking_list(request):
     date_from, date_to = _date_range(request, default_days=30)
     status_filter = (request.GET.get("status") or "").strip()
+    kind_filter = (request.GET.get("kind") or "").strip()
     qs = (
         Booking.objects.filter(booking_date__range=(date_from, date_to))
         .select_related("party", "dispatch")
@@ -1465,12 +1527,16 @@ def booking_list(request):
     )
     if status_filter in Booking.Status.values:
         qs = qs.filter(status=status_filter)
+    if kind_filter in Booking.Kind.values:
+        qs = qs.filter(kind=kind_filter)
     return render(request, "core/booking_list.html", {
         "bookings": qs[:500],
         "date_from": date_from,
         "date_to": date_to,
         "status_filter": status_filter,
+        "kind_filter": kind_filter,
         "statuses": Booking.Status.choices,
+        "kinds": Booking.Kind.choices,
     })
 
 
@@ -1480,10 +1546,10 @@ def booking_form(request, pk=None):
     if pk:
         return redirect("booking-detail", pk=pk)
     preselect = request.GET.get("product") or ""
-    customers = list(
-        Party.objects.filter(
-            party_type__in=[Party.Type.CUSTOMER, Party.Type.BOTH], is_active=True,
-        ).values("id", "name", "code", "city", "gstin")
+    parties = list(
+        Party.objects.filter(is_active=True).values(
+            "id", "name", "code", "city", "gstin", "party_type",
+        )
     )
     products = list(
         Product.objects.filter(is_active=True).select_related("unit").values(
@@ -1491,7 +1557,7 @@ def booking_form(request, pk=None):
         )
     )
     return render(request, "core/booking_form.html", {
-        "customers_json": json.dumps(customers, default=str),
+        "parties_json": json.dumps(parties, default=str),
         "products_json": json.dumps(products, default=str),
         "preselect": preselect,
         "default_rate_url": reverse("booking-default-rate"),

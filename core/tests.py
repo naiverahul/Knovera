@@ -14,7 +14,8 @@ from .einvoice import SCHEMA_VERSION, build_payload, preflight
 from . import rate_engine
 from .models import (
     Bill, BillChargeLine, BillLine, BomLine, CompanyProfile, EntryMode, Party, Product,
-    ProductCategory, ProductRateValue, PurchaseChargeAccount, RateCardEntry,
+    ProductCategory, ProductRateValue, Purchase, PurchaseChargeAccount, PurchaseLine,
+    RateCardEntry,
     RateFormula, RateVariable, StockLedger, Unit,
 )
 
@@ -385,6 +386,10 @@ class RateEngineTests(TestCase):
         self.assertAlmostEqual(by_code["net_weight"], 72.550, places=3)
         self.assertEqual(by_code["rate"], 1410.0)
         self.assertAlmostEqual(by_code["net_weight"] * by_code["rate"], 102295.5, places=2)
+        self.assertEqual(
+            {r["code"]: r["expression"] for r in results}["rate"],
+            "rod_rate + drawing",
+        )
 
     def test_global_scope_reads_rate_card(self):
         RateCardEntry.objects.filter(code="rod_rate").update(value=Decimal("1500"))
@@ -480,6 +485,30 @@ class RateEngineTests(TestCase):
         line.refresh_from_db()
         self.assertEqual(line.rate, Decimal("1410.00"))
 
+    def test_purchase_line_snapshot_sets_rate_without_writing_product(self):
+        supplier = Party.objects.create(name="Rod Co", party_type="supplier", state_code="27")
+        product = Product.objects.create(name="8.3 Wire P", category=self.cat)
+        var = self.cat.variables.get(code="drawing")
+        ProductRateValue.objects.create(product=product, variable=var, value=Decimal("26"))
+        pur = Purchase.objects.create(party=supplier)
+        line = PurchaseLine.objects.create(
+            purchase=pur, product=product, qty=Decimal("10"), rate=Decimal("0"),
+            rate_calc={
+                "category": self.cat.pk,
+                "inputs": {"gross_weight": 75.1, "reels_sr": 17, "drawing": 31},
+            },
+        )
+        line.refresh_from_db()
+        self.assertEqual(line.rate, Decimal("1413.00"))  # 1382 + vendor drawing 31
+        codes = {r["code"] for r in line.rate_calc["results"]}
+        self.assertIn("net_weight", codes)
+        # Vendor drawing override applies to this buy only — sale sheet stays 26.
+        pv = ProductRateValue.objects.get(product=product, variable=var)
+        self.assertEqual(pv.value, Decimal("26"))
+        RateCardEntry.objects.filter(code="rod_rate").update(value=Decimal("9999"))
+        line.refresh_from_db()
+        self.assertEqual(line.rate, Decimal("1413.00"))
+
     def test_legacy_components_still_drive_rate(self):
         party = Party.objects.create(name="Buyer2", state_code="27")
         bill = Bill.objects.create(party=party)
@@ -540,6 +569,87 @@ class RateEngineViewTests(TestCase):
         by_code = {x["code"]: x["value"] for x in data["results"]}
         self.assertAlmostEqual(by_code["net_weight"], 75.0, places=3)
         self.assertEqual(data["rate"], 1410.0)
+        self.assertEqual(
+            {x["code"]: x["expression"] for x in data["results"]}["net_weight"],
+            "gross_weight - reels_weight",
+        )
+
+    def test_product_and_bill_forms_show_formula_column(self):
+        r = self.client.get("/products/new/")
+        self.assertContains(r, ">Formula</th>")
+        r = self.client.get("/bills/new/?source=blank")
+        self.assertContains(r, ">Formula</th>")
+
+    def test_purchase_form_shows_optional_category_and_vendor_inputs(self):
+        r = self.client.get("/purchases/new/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Category (optional)")
+        self.assertContains(r, ">From</th>")
+        self.assertContains(r, "Vendor = type from this invoice")
+        self.assertContains(r, ">Formula</th>")
+
+    def test_purchase_form_posts_rate_calc_snapshot(self):
+        from .models import PurchaseLine
+
+        supplier = Party.objects.create(name="Vendor", party_type="supplier", state_code="27")
+        product = Product.objects.create(name="Wire P", category=self.cat)
+        r = self.client.post("/purchases/new/", {
+            "party": supplier.pk,
+            "purchase_date": "2026-08-30",
+            "gst_percent": "0",
+            "tax_amount": "0",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-product": str(product.pk),
+            "lines-0-qty": "10",
+            "lines-0-rate": "0",
+            "lines-0-discount_percent": "0",
+            "lines-0-gst_percent": "0",
+            "lines-0-rate_calc": json.dumps({
+                "category": self.cat.pk,
+                "inputs": {"gross_weight": 75.1, "reels_sr": 17},
+            }),
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+        })
+        self.assertEqual(r.status_code, 302, r.content[:500])
+        line = PurchaseLine.objects.get()
+        self.assertEqual(line.rate, Decimal("1410.00"))
+        self.assertEqual(line.rate_calc["inputs"]["gross_weight"], 75.1)
+
+    def test_purchase_form_still_saves_plain_line_without_rate_sheet(self):
+        from .models import PurchaseLine
+
+        supplier = Party.objects.create(name="Vendor2", party_type="supplier", state_code="27")
+        product = Product.objects.create(name="Resin bag")
+        r = self.client.post("/purchases/new/", {
+            "party": supplier.pk,
+            "purchase_date": "2026-08-30",
+            "gst_percent": "0",
+            "tax_amount": "0",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-product": str(product.pk),
+            "lines-0-qty": "5",
+            "lines-0-rate": "12.50",
+            "lines-0-discount_percent": "0",
+            "lines-0-gst_percent": "0",
+            "lines-0-rate_calc": "",
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+        })
+        self.assertEqual(r.status_code, 302, r.content[:500])
+        line = PurchaseLine.objects.get()
+        self.assertEqual(line.rate, Decimal("12.50"))
+        self.assertIsNone(line.rate_calc)
 
     def test_eval_endpoint_with_draft_definition(self):
         r = self.client.post("/rate/eval/", json.dumps({
@@ -847,6 +957,114 @@ class BookingReserveTests(TestCase):
         )
         self.assertEqual(conflict.status_code, 409)
         self.assertTrue(conflict.json().get("shortfalls"))
+
+    def test_supplier_booking_skips_stock_hold(self):
+        from django.core.exceptions import ValidationError
+        from .models import Booking
+
+        supplier = Party.objects.create(
+            name="Mill", party_type="supplier", state_code="27", gstin="27FFFFF5555F1Z5",
+        )
+        b = Booking.create_reserved(
+            party=supplier, kind=Booking.Kind.PURCHASE,
+            lines=[{"product_id": self.sheet.pk, "qty": "50", "rate": "12"}],
+        )
+        self.assertEqual(b.kind, Booking.Kind.PURCHASE)
+        self.assertEqual(self.sheet.available_qty(), Decimal("10"))  # overlay unchanged
+        line = b.lines.get()
+        self.assertEqual(line.remaining_qty(), Decimal("50"))
+        with self.assertRaises(ValidationError):
+            b.to_dispatch(user=self.user)
+
+    def test_sale_draw_down_and_standing_api(self):
+        from django.core.exceptions import ValidationError
+        from django.urls import reverse
+        from .models import Booking, Bill, BillLine
+
+        b = Booking.create_reserved(
+            party=self.customer,
+            lines=[{"product_id": self.sheet.pk, "qty": "6", "rate": "35"}],
+        )
+        bl = b.lines.get()
+        self.assertEqual(self.sheet.available_qty(), Decimal("4"))
+
+        bill = Bill.objects.create(party=self.customer)
+        BillLine.objects.create(
+            bill=bill, product=self.sheet, description="Sheet",
+            units=Decimal("2"), rate=Decimal("40"), booking_line=bl,
+        )
+        Booking.refresh_status_ids([b.pk])
+        b.refresh_from_db()
+        self.assertEqual(bl.remaining_qty(), Decimal("4"))
+        self.assertEqual(self.sheet.available_qty(), Decimal("6"))  # overlay dropped by 2
+        self.assertEqual(b.status, Booking.Status.RESERVED)
+
+        with self.assertRaises(ValidationError):
+            Booking.validate_draws(
+                party=self.customer, kind=Booking.Kind.SALE,
+                items=[(bl, self.sheet, Decimal("5"))],
+                exclude_bill_id=None,
+            )
+        Booking.validate_draws(
+            party=self.customer, kind=Booking.Kind.SALE,
+            items=[(bl, self.sheet, Decimal("4"))],
+            exclude_bill_id=None,
+        )
+
+        BillLine.objects.create(
+            bill=Bill.objects.create(party=self.customer),
+            product=self.sheet, description="Sheet",
+            units=Decimal("4"), rate=Decimal("40"), booking_line=bl,
+        )
+        Booking.refresh_status_ids([b.pk])
+        b.refresh_from_db()
+        self.assertEqual(bl.remaining_qty(), Decimal("0"))
+        self.assertEqual(b.status, Booking.Status.FULFILLED)
+        self.assertEqual(self.sheet.available_qty(), Decimal("10"))
+
+        self.client.force_login(self.user)
+        standing = self.client.get(
+            reverse("booking-standing"),
+            {"party_id": self.customer.pk, "kind": "sale"},
+        )
+        self.assertEqual(standing.status_code, 200)
+        self.assertEqual(standing.json()["bookings"], [])
+
+    def test_purchase_draw_down_remaining(self):
+        from django.urls import reverse
+        from .models import Booking, Purchase, PurchaseLine
+
+        supplier = Party.objects.create(
+            name="Mill", party_type="supplier", state_code="27", gstin="27GGGGG6666G1Z5",
+        )
+        b = Booking.create_reserved(
+            party=supplier, kind=Booking.Kind.PURCHASE,
+            lines=[{"product_id": self.sheet.pk, "qty": "20", "rate": "12"}],
+        )
+        bl = b.lines.get()
+        pur = Purchase.objects.create(party=supplier)
+        PurchaseLine.objects.create(
+            purchase=pur, product=self.sheet, qty=Decimal("8"), rate=Decimal("12"),
+            booking_line=bl,
+        )
+        Booking.refresh_status_ids([b.pk])
+        self.assertEqual(bl.remaining_qty(), Decimal("12"))
+        self.assertEqual(b.status, Booking.Status.RESERVED)
+
+        self.client.force_login(self.user)
+        standing = self.client.get(
+            reverse("booking-standing"),
+            {"party_id": supplier.pk, "kind": "purchase"},
+        )
+        self.assertEqual(standing.status_code, 200)
+        rows = standing.json()["bookings"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(Decimal(rows[0]["lines"][0]["remaining"]), Decimal("12"))
+
+        pur.delete()
+        b.refresh_from_db()
+        self.assertEqual(bl.remaining_qty(), Decimal("20"))
+        self.assertEqual(b.status, Booking.Status.RESERVED)
 
 
 @override_settings(TWO_FACTOR_ENABLED=True, REQUIRE_OWNER_2FA=True)

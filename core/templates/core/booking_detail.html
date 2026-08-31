@@ -4,9 +4,11 @@
 <div class="actions">
   <a class="btn secondary" href="{% url 'booking-list' %}">← Bookings</a>
   {% if booking.status == 'reserved' %}
+  {% if booking.kind == 'sale' %}
   <form method="post" action="{% url 'booking-to-dispatch' booking.pk %}" style="margin:0">{% csrf_token %}
     <button class="btn" type="submit">Create dispatch slip</button>
   </form>
+  {% endif %}
   <a class="btn secondary" href="{% url 'booking-cancel' booking.pk %}" style="color:#b91c1c">Cancel booking</a>
   {% endif %}
   {% if booking.dispatch_id %}
@@ -19,17 +21,20 @@
     <span class="pill {{ booking.status }}">{{ booking.get_status_display }}</span>
   </h1>
   <p style="margin:4px 0"><b>Party:</b> {{ booking.party.name }} ({{ booking.party.code }})</p>
+  <p style="margin:4px 0"><b>Kind:</b> {{ booking.get_kind_display }}</p>
   <p style="margin:4px 0"><b>Date:</b> {{ booking.booking_date|date:"d/m/Y" }}</p>
   {% if booking.notes %}<p style="margin:4px 0"><b>Notes:</b> {{ booking.notes }}</p>{% endif %}
   <p style="color:var(--muted);font-size:13px;margin:8px 0 0">
-    Reserved = hold on available qty. Physical stock leaves only when the linked slip is gated.
+    Remaining = booked − {% if booking.kind == 'purchase' %}purchased{% else %}billed{% endif %}.
+    {% if booking.kind == 'sale' %}Sale hold is overlay on available qty until remaining hits 0 or the linked slip is gated.{% endif %}
   </p>
 </div>
 
 <table class="grid" style="margin-top:16px">
 <thead>
 <tr>
-  <th>Product</th><th>Unit</th><th class="num">Qty</th>
+  <th>Product</th><th>Unit</th>
+  <th class="num">Booked</th><th class="num">Drawn</th><th class="num">Remaining</th>
   <th class="num">Booked ₹</th><th class="num">Default ₹</th>
   <th class="num">Unit cost ₹</th><th class="num">On hand (then)</th><th class="num">Available (then)</th>
 </tr>
@@ -40,6 +45,8 @@
   <td>{{ ln.product.code }} — {{ ln.product.name }}</td>
   <td>{% if ln.product.unit %}{{ ln.product.unit.code }}{% else %}—{% endif %}</td>
   <td class="num">{{ ln.qty }}</td>
+  <td class="num">{{ ln.drawn_qty }}</td>
+  <td class="num"><b>{{ ln.remaining_qty }}</b></td>
   <td class="num">{{ ln.booked_rate }}</td>
   <td class="num">{{ ln.default_rate }}</td>
   <td class="num">{{ ln.unit_cost }}</td>

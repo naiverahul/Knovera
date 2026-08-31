@@ -16,14 +16,22 @@
 {% block content %}
 <h1>Book order</h1>
 <p style="color:var(--muted);margin:-6px 0 14px">
-  Pick customer and products. Default rate is unit cost (BOM / purchase average); override if needed.
-  <b>Save &amp; reserve</b> holds available stock. Not enough? shortfall listed — nothing saved.
+  Customer order holds available stock. Supplier order is a standing purchase — no stock hold.
+  Remaining = booked − billed / purchased. Not enough sale stock? shortfall listed — nothing saved.
 </p>
 <div id="shortfallBox"></div>
 <form class="panel" id="bookingForm">
   {% csrf_token %}
-  <div class="frow"><label>Customer</label>
-    <select id="party" required><option value="">— select customer —</option></select></div>
+  <div class="frow"><label>Kind</label>
+    <label style="display:inline-flex;align-items:center;gap:6px;margin-right:16px;font-weight:500">
+      <input type="radio" name="kind" value="sale" checked> Customer (sale)
+    </label>
+    <label style="display:inline-flex;align-items:center;gap:6px;font-weight:500">
+      <input type="radio" name="kind" value="purchase"> Supplier (purchase)
+    </label>
+  </div>
+  <div class="frow"><label id="partyLabel">Customer</label>
+    <select id="party" required><option value="">— select —</option></select></div>
   <div class="frow"><label>Notes</label><input type="text" id="notes" maxlength="200"></div>
 
   <h2>Lines</h2>
@@ -40,7 +48,7 @@
     <button type="button" class="btn secondary" id="btnAdd">+ Add line</button>
   </div>
   <p style="color:var(--muted);font-size:12px;margin:10px 0 0">
-    Customer / Product open a search pane — type to filter, ↑↓ Enter to pick.
+    Party / Product open a search pane — type to filter, ↑↓ Enter to pick.
   </p>
   <div style="margin-top:14px">
     <button class="btn" type="submit" id="btnSave">Save &amp; reserve stock</button>
@@ -51,26 +59,42 @@
 {% block scripts %}
 <script src="{% static 'core/lookup.js' %}"></script>
 <script>
-const CUSTOMERS = {{ customers_json|safe }};
+const PARTIES = {{ parties_json|safe }};
 const PRODUCTS = {{ products_json|safe }};
 const PRESELECT = "{{ preselect|escapejs }}";
 const RATE_URL = "{{ default_rate_url }}";
 const CREATE_URL = "{{ create_url }}";
 const CSRF = document.querySelector("[name=csrfmiddlewaretoken]").value;
-const CUST_MAP = Object.fromEntries(CUSTOMERS.map(c => [String(c.id), c]));
+const PARTY_MAP = Object.fromEntries(PARTIES.map(c => [String(c.id), c]));
 const PROD_MAP = Object.fromEntries(PRODUCTS.map(p => [String(p.id), p]));
 
+function currentKind(){
+  return document.querySelector("input[name=kind]:checked")?.value || "sale";
+}
+function partyMatches(p){
+  if(currentKind() === "purchase") return p.party_type === "supplier" || p.party_type === "both";
+  return p.party_type === "customer" || p.party_type === "both";
+}
+
 const partySel = document.getElementById("party");
-CUSTOMERS.forEach(c => {
-  const o = document.createElement("option");
-  o.value = c.id;
-  o.textContent = `${c.name} (${c.code})`;
-  partySel.appendChild(o);
-});
+function fillParties(){
+  const keep = partySel.value;
+  partySel.innerHTML = '<option value="">— select —</option>';
+  PARTIES.filter(partyMatches).forEach(c => {
+    const o = document.createElement("option");
+    o.value = c.id;
+    o.textContent = `${c.name} (${c.code})`;
+    partySel.appendChild(o);
+  });
+  if(keep && Array.from(partySel.options).some(o => o.value === keep)) partySel.value = keep;
+  else partySel.value = "";
+  if(window.Lookup) Lookup.sync(partySel);
+}
+fillParties();
 if (window.Lookup) {
   Lookup.attach(partySel, {
-    title: "Customer",
-    placeholder: "— select customer —",
+    title: "Party",
+    placeholder: "— select —",
     searchHint: "name / code / city / GSTIN",
     columns: [
       {key: "code", label: "Code", width: "130px"},
@@ -79,7 +103,7 @@ if (window.Lookup) {
       {key: "gstin", label: "GSTIN", width: "165px", cls: "muted"},
     ],
     rows: () => Array.from(partySel.options).filter(o => o.value).map(o => {
-      const c = CUST_MAP[o.value] || {};
+      const c = PARTY_MAP[o.value] || {};
       return {
         value: o.value,
         code: c.code || "",
@@ -90,6 +114,16 @@ if (window.Lookup) {
     }),
   });
 }
+
+function syncKindChrome(){
+  const sale = currentKind() === "sale";
+  document.getElementById("partyLabel").textContent = sale ? "Customer" : "Supplier";
+  document.getElementById("btnSave").textContent = sale ? "Save & reserve stock" : "Save booking";
+  fillParties();
+}
+document.querySelectorAll("input[name=kind]").forEach(el => {
+  el.addEventListener("change", syncKindChrome);
+});
 
 const body = document.getElementById("lineBody");
 const quotes = {};
@@ -185,6 +219,7 @@ function checkQty(tr){
   const cell = tr.querySelector(".p-avail");
   cell.className = "num p-avail";
   if (!q) return;
+  if (currentKind() !== "sale") return;
   if (qty > Number(q.available)) cell.classList.add("stock-bad");
   else cell.classList.add("stock-ok");
 }
@@ -197,7 +232,8 @@ document.getElementById("bookingForm").addEventListener("submit", async (e) => {
   const box = document.getElementById("shortfallBox");
   box.style.display = "none";
   const party_id = partySel.value;
-  if (!party_id){ alert("Choose a customer."); return; }
+  if (!party_id){ alert("Choose a party."); return; }
+  const kind = currentKind();
   const lines = [];
   body.querySelectorAll("tr").forEach(tr => {
     const product_id = tr.querySelector(".p-prod").value;
@@ -213,7 +249,7 @@ document.getElementById("bookingForm").addEventListener("submit", async (e) => {
       method: "POST",
       credentials: "same-origin",
       headers: {"Content-Type": "application/json", "X-CSRFToken": CSRF},
-      body: JSON.stringify({party_id, notes: document.getElementById("notes").value, lines}),
+      body: JSON.stringify({party_id, kind, notes: document.getElementById("notes").value, lines}),
     });
     const d = await r.json();
     if (r.status === 409 && d.shortfalls){

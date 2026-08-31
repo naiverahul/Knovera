@@ -34,7 +34,36 @@ SECRET_KEY = os.environ.get(
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.environ.get("STOCKFLOW_DEBUG", "1") == "1"
 
-ALLOWED_HOSTS = os.environ.get("STOCKFLOW_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
+ALLOWED_HOSTS = [
+    h.strip()
+    for h in os.environ.get("STOCKFLOW_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
+    if h.strip()
+]
+
+
+def _csrf_trusted_origins():
+    extra = [
+        o.strip()
+        for o in os.environ.get("STOCKFLOW_CSRF_TRUSTED_ORIGINS", "").split(",")
+        if o.strip()
+    ]
+    if extra:
+        return extra
+    origins = []
+    for h in ALLOWED_HOSTS:
+        if not h or h.startswith(".") or h == "*":
+            continue
+        # IPs / loopback: HTTP only (direct LAN). Public names: both schemes
+        # so Cloudflare Flexible (browser HTTPS, origin HTTP) can POST.
+        if h in ("localhost", "127.0.0.1") or h.replace(".", "").isdigit():
+            origins.append(f"http://{h}")
+            continue
+        origins.append(f"https://{h}")
+        origins.append(f"http://{h}")
+    return origins
+
+
+CSRF_TRUSTED_ORIGINS = _csrf_trusted_origins()
 
 
 # Application definition
@@ -164,6 +193,8 @@ LOGOUT_REDIRECT_URL = 'login'
 # Set to 1 only when the site is served over HTTPS — the factory LAN box runs
 # plain HTTP, and secure cookies would lock everyone out there.
 SECURE_COOKIES = os.environ.get("STOCKFLOW_HTTPS", "0") == "1"
+# Cloudflare / nginx: trust X-Forwarded-Proto so request.scheme matches the browser.
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 # Sessions: idle timeout so an unattended factory PC does not stay signed in.
 SESSION_COOKIE_AGE = int(os.environ.get("STOCKFLOW_SESSION_HOURS", "12")) * 3600

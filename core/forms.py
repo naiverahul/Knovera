@@ -323,7 +323,7 @@ class PurchaseForm(forms.ModelForm):
 
 PurchaseLineFormSet = inlineformset_factory(
     Purchase, PurchaseLine,
-    fields=["product", "qty", "rate", "discount_percent", "description", "hsn_code", "gst_percent"],
+    fields=["product", "qty", "rate", "discount_percent", "description", "hsn_code", "gst_percent", "rate_calc", "booking_line"],
     extra=0, can_delete=True,
 )
 
@@ -480,7 +480,7 @@ BillLineFormSet = inlineformset_factory(
     fields=[
         "product", "description", "units", "unit_label", "rate",
         "discount_percent", "hsn_code", "gst_percent", "components", "rate_calc",
-        "sort_order",
+        "sort_order", "booking_line",
     ],
     extra=0, can_delete=True,
 )

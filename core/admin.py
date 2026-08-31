@@ -223,8 +223,8 @@ class BookingLineInline(admin.TabularInline):
 
 @admin.register(Booking)
 class BookingAdmin(admin.ModelAdmin):
-    list_display = ("booking_no", "booking_date", "party", "status", "dispatch")
-    list_filter = ("status", "booking_date")
+    list_display = ("booking_no", "booking_date", "party", "kind", "status", "dispatch")
+    list_filter = ("kind", "status", "booking_date")
     search_fields = ("booking_no", "party__name", "party__code")
     inlines = [BookingLineInline]
     readonly_fields = ("booking_no", "reserved_at", "fulfilled_at", "created_at")

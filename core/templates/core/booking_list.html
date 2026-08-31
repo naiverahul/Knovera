@@ -3,7 +3,7 @@
 {% block content %}
 <h1>Bookings</h1>
 <p style="color:var(--muted);margin:-6px 0 14px">
-  Order holds next to dispatch — reserved qty is overlay (not a stock-out). Gate of the linked slip releases the hold.
+  Customer order holds stock (remaining = booked − billed). Supplier order is standing purchase (remaining = booked − purchased).
 </p>
 <div class="actions no-print">
   <a class="btn" href="{% url 'booking-new' %}">+ Book order (F2)</a>
@@ -14,6 +14,13 @@
     <input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
   <div class="frow" style="margin:0"><label>To</label>
     <input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
+  <div class="frow" style="margin:0"><label>Kind</label>
+    <select name="kind">
+      <option value="">All</option>
+      {% for val, label in kinds %}
+      <option value="{{ val }}" {% if kind_filter == val %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select></div>
   <div class="frow" style="margin:0"><label>Status</label>
     <select name="status">
       <option value="">All</option>
@@ -26,7 +33,7 @@
 <table class="grid">
 <thead>
 <tr>
-  <th>Booking</th><th>Date</th><th>Party</th><th>Status</th><th>Dispatch</th><th class="num">Lines</th>
+  <th>Booking</th><th>Date</th><th>Kind</th><th>Party</th><th>Status</th><th>Dispatch</th><th class="num">Lines</th>
 </tr>
 </thead>
 <tbody>
@@ -34,13 +41,14 @@
 <tr>
   <td><a href="{% url 'booking-detail' b.pk %}"><b>{{ b.booking_no }}</b></a></td>
   <td>{{ b.booking_date|date:"d/m/Y" }}</td>
+  <td>{{ b.get_kind_display }}</td>
   <td>{{ b.party.name }}</td>
   <td><span class="pill {{ b.status }}">{{ b.get_status_display }}</span></td>
   <td>{% if b.dispatch_id %}<a href="{% url 'dispatch-detail' b.dispatch_id %}">{{ b.dispatch.slip_no }}</a>{% else %}—{% endif %}</td>
   <td class="num">{{ b.lines.all|length }}</td>
 </tr>
 {% empty %}
-<tr><td colspan="6">No bookings in this range.</td></tr>
+<tr><td colspan="7">No bookings in this range.</td></tr>
 {% endfor %}
 </tbody>
 </table>

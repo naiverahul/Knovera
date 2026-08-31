@@ -35,7 +35,8 @@
 .unit-modal{display:none;position:fixed;inset:0;background:rgba(15,23,42,.35);z-index:50;align-items:center;justify-content:center}
 .unit-modal.open{display:flex}
 .unit-modal .box{background:#fff;padding:16px;border-radius:6px;width:min(360px,92vw);box-shadow:0 8px 30px rgba(0,0,0,.15)}
-.btn.small{padding:6px 12px;font-size:12.5px}</style>
+.btn.small{padding:6px 12px;font-size:12.5px}
+.rate-formula{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--muted);white-space:nowrap}</style>
 {% endblock %}
 {% block content %}
 <div class="intac-win">
@@ -145,17 +146,18 @@
       <p class="hint">
         Values of this product for its category's rate sheet (strand, gauge, drawing cost…).
         The preview below runs the category's formulas with today's Rate Card.
+        Add or change formulas on the category <b>Rate Sheet</b>.
       </p>
       <input type="hidden" name="rate_values" id="rateValuesInput" value="">
       <div id="rateNoCat" class="hint" style="display:none">Pick a <b>Category</b> on the Description tab first.</div>
-      <table class="grid" id="rateVarsTable" style="max-width:560px;display:none">
+      <table class="grid" id="rateVarsTable" style="max-width:720px;display:none">
         <thead><tr><th>Input</th><th>Code</th><th class="num">Value</th><th>Unit</th></tr></thead>
         <tbody id="rateVarsBody"></tbody>
       </table>
       <h2 style="margin-top:16px">Rate preview</h2>
-      <table class="grid" id="ratePreviewTable" style="max-width:560px">
-        <thead><tr><th>Row</th><th class="num">Value</th><th>Unit</th></tr></thead>
-        <tbody id="ratePreviewBody"><tr><td colspan="3" style="color:var(--muted)">—</td></tr></tbody>
+      <table class="grid" id="ratePreviewTable" style="max-width:720px">
+        <thead><tr><th>Row</th><th>Formula</th><th class="num">Value</th><th>Unit</th></tr></thead>
+        <tbody id="ratePreviewBody"><tr><td colspan="4" style="color:var(--muted)">—</td></tr></tbody>
       </table>
     </div>
 
@@ -344,7 +346,7 @@
 
   function renderRateVars() {
     const cat = currentCat();
-    if (!cat) { varsTable.style.display = "none"; noCat.style.display = ""; prevBody.innerHTML = '<tr><td colspan="3" style="color:var(--muted)">—</td></tr>'; return; }
+    if (!cat) { varsTable.style.display = "none"; noCat.style.display = ""; prevBody.innerHTML = '<tr><td colspan="4" style="color:var(--muted)">—</td></tr>'; return; }
     noCat.style.display = "none";
     varsTable.style.display = "";
     varsBody.innerHTML = "";
@@ -385,13 +387,14 @@
       data = await resp.json();
       if (!resp.ok) throw new Error(data.error || "eval failed");
     } catch (e) {
-      prevBody.innerHTML = `<tr><td colspan="3" style="color:var(--danger)">${esc(e.message)}</td></tr>`;
+      prevBody.innerHTML = `<tr><td colspan="4" style="color:var(--danger)">${esc(e.message)}</td></tr>`;
       return;
     }
     prevBody.innerHTML = "";
     (data.inputs || []).filter(r => r.scope !== "product").forEach(r => {
       const tr = document.createElement("tr");
       tr.innerHTML = `<td style="color:var(--muted)">${esc(r.name)} <small>(${esc(r.scope)})</small></td>
+        <td class="rate-formula">—</td>
         <td class="num">${r.value === null ? "—" : Number(r.value).toLocaleString("en-IN", {maximumFractionDigits: 4})}</td>
         <td>${esc(r.unit || "")}</td>`;
       prevBody.appendChild(tr);
@@ -400,6 +403,7 @@
       const tr = document.createElement("tr");
       if (r.is_rate) tr.className = "total";
       tr.innerHTML = `<td>${esc(r.name)}${r.is_rate ? " (bill rate)" : ""}</td>
+        <td class="rate-formula">${esc(r.expression || "—")}</td>
         <td class="num">${r.value === null ? "err" : Number(r.value).toLocaleString("en-IN", {maximumFractionDigits: 4})}</td>
         <td>${esc(r.unit || "")}</td>`;
       prevBody.appendChild(tr);
