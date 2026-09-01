@@ -48,6 +48,8 @@ button.ibar{font-family:inherit}
 .lines-grid td,.chg-grid td,#rpTable td{border:1px solid #c5c0b8;padding:4px 8px;vertical-align:middle}
 #rpTable .rp-val{width:100%;border:0;background:transparent;padding:2px 4px;font-size:12.5px;text-align:right;border-radius:0;box-shadow:none}
 #rpTable .rp-val:focus{outline:none;border:0;box-shadow:inset 0 0 0 2px var(--accent);background:#fff}
+#rpTable th.rp-print label{display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0;font:inherit;color:inherit}
+#rpTable .rp-show,#rpShowAll{cursor:pointer;vertical-align:middle}
 .lines-grid .num,.chg-grid .num{text-align:right;font-variant-numeric:tabular-nums}
 .lines-grid tr:hover,.chg-grid tr:hover{background:var(--surface-warm)}
 .lines-grid .row-del,.chg-grid .row-del{color:#b91c1c;cursor:pointer;border:0;background:transparent;font-weight:700}
@@ -187,7 +189,7 @@ button.ibar{font-family:inherit}
           <span style="font-weight:500;color:var(--muted)">(edit values for this bill; Print = show row on the invoice)</span></h4>
         <table id="rpTable">
           <thead><tr>
-            <th style="width:40px">Print</th><th>Row</th><th>Formula</th><th style="width:140px;text-align:right">Value</th><th style="width:70px">Unit</th>
+            <th class="rp-print" style="width:78px"><label title="Print all rows on the invoice"><input type="checkbox" id="rpShowAll"> Print</label></th><th>Row</th><th>Formula</th><th style="width:140px;text-align:right">Value</th><th style="width:70px">Unit</th>
           </tr></thead>
           <tbody id="rpBody"></tbody>
         </table>
@@ -697,6 +699,10 @@ function editLine(i){
     const rateRow = rp.rows.find(r => r.is_rate);
     rp.rate = rateRow ? rateRow.value : null;
     renderRatePanel();
+  } else if(ln.product){
+    // Dispatch-born lines used to land with qty only. Load the product's
+    // default rate sheet so the office can edit it without re-picking SKU.
+    loadRatePanel(ln.product);
   } else {
     hideRatePanel();
   }
@@ -839,6 +845,40 @@ function rpFormat(v){
   return v === null || v === undefined ? "err" : Number(v).toLocaleString("en-IN", {maximumFractionDigits: 4});
 }
 
+function rpShowBoxes(){
+  return document.querySelectorAll("#rpBody .rp-show");
+}
+
+function syncRpShowAll(){
+  const all = document.getElementById("rpShowAll");
+  if(!all) return;
+  const boxes = rpShowBoxes();
+  if(!boxes.length){
+    all.checked = false;
+    all.indeterminate = false;
+    return;
+  }
+  let n = 0;
+  boxes.forEach(cb => { if(cb.checked) n++; });
+  all.checked = n === boxes.length;
+  all.indeterminate = n > 0 && n < boxes.length;
+}
+
+function setAllRpShow(on){
+  rpShowBoxes().forEach(cb => {
+    cb.checked = on;
+    if(rp) rp.show[cb.dataset.code] = on;
+  });
+  const all = document.getElementById("rpShowAll");
+  if(all){ all.checked = on; all.indeterminate = false; }
+}
+
+function rpCollectShow(){
+  const show = Object.assign({}, (rp && rp.show) || {});
+  rpShowBoxes().forEach(cb => { show[cb.dataset.code] = cb.checked; });
+  return show;
+}
+
 /* Update computed cells in place — no DOM rebuild, typing keeps focus. */
 function updateRatePanel(){
   const body = document.getElementById("rpBody");
@@ -859,7 +899,8 @@ function renderRatePanel(){
   if(box) box.style.display = "none";
   body.innerHTML = "";
   rp.rows.forEach(r => {
-    const shown = rp.show[r.code] !== undefined ? rp.show[r.code] : r.show_on_bill;
+    const shown = rp.show[r.code] !== undefined ? rp.show[r.code] : !!r.show_on_bill;
+    rp.show[r.code] = shown;
     const isInput = r.kind === "input";
     const editable = isInput && r.editable;
     const valCell = editable
@@ -893,8 +934,12 @@ function renderRatePanel(){
     });
   });
   body.querySelectorAll(".rp-show").forEach(cb => {
-    cb.addEventListener("change", () => { rp.show[cb.dataset.code] = cb.checked; });
+    cb.addEventListener("change", () => {
+      rp.show[cb.dataset.code] = cb.checked;
+      syncRpShowAll();
+    });
   });
+  syncRpShowAll();
 }
 
 async function loadRatePanel(productId){
@@ -913,6 +958,33 @@ async function loadRatePanel(productId){
   } catch(e) {
     hideRatePanel();
   }
+}
+
+async function seedMissingRateCalcs(){
+  const pending = lines.filter(ln => {
+    if(ln.DELETE) return false;
+    if(Number(ln.rate)) return false;
+    if(ln.rate_calc && ln.rate_calc.results && ln.rate_calc.results.length) return false;
+    const p = PRODUCTS.find(x => String(x.id) === String(ln.product));
+    return p && p.category_id;
+  });
+  if(!pending.length) return;
+  await PARTY_RATES_READY;
+  for(const ln of pending){
+    const p = PRODUCTS.find(x => String(x.id) === String(ln.product));
+    const last = PARTY_RATES[String(p.id)] || {};
+    try {
+      const data = await rpEval(p.id, last.inputs || {});
+      ln.rate_calc = {
+        category: p.category_id,
+        inputs: Object.assign({}, last.inputs || {}),
+        show: Object.assign({}, last.show || {}),
+        results: (data.inputs || []).concat(data.results || []),
+      };
+      if(data.rate !== null && data.rate !== undefined) ln.rate = money(data.rate);
+    } catch(e) {}
+  }
+  renderLines(); recompute();
 }
 
 function loadFromHidden(){
@@ -1012,6 +1084,11 @@ document.addEventListener("DOMContentLoaded", () => {
   renderCharges();
   recompute();
   loadStanding();
+  if(!READONLY) seedMissingRateCalcs();
+
+  document.getElementById("rpShowAll")?.addEventListener("change", e => {
+    setAllRpShow(e.target.checked);
+  });
 
   ["eQty","eRate","eDisc"].forEach(id => {
     document.getElementById(id)?.addEventListener("input", syncEntryAmount);
@@ -1078,7 +1155,7 @@ document.addEventListener("DOMContentLoaded", () => {
       rate_calc: usingEngine ? {
         category: rp.category,
         inputs: Object.assign({}, rp.values),
-        show: Object.assign({}, rp.show),
+        show: rpCollectShow(),
         results: rp.rows.slice(),
       } : null,
       booking_line: (editIdx !== null && String(lines[editIdx].product) === String(product))

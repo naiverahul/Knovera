@@ -1,12 +1,15 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block topbar_title %}{% if dispatch %}Edit dispatch{% else %}Dispatch entry{% endif %}{% endblock %}
 {% block head %}
+<link rel="stylesheet" href="{% static 'core/lookup.css' %}">
 <style>
 .dline-del{display:none}
 .unit-chip{display:inline-block;min-width:2.6em;padding:2px 8px;margin-left:6px;border-radius:4px;
   background:var(--cr-bg);color:var(--cr);font-weight:700;font-size:12px;vertical-align:middle}
 .stock-hint{display:block;font-size:11px;color:var(--muted);margin-top:2px}
 .stock-hint.neg{color:#b91c1c;font-weight:600}
+#dispatchLines .lk-field{min-width:240px;max-width:480px;padding:4px 6px;font-size:13px}
 </style>
 {% endblock %}
 {% block content %}
@@ -51,6 +54,9 @@
   <div style="margin-top:8px">
     <button type="button" class="btn secondary" id="dlineAdd">+ Add line</button>
   </div>
+  <p style="color:var(--muted);font-size:12px;margin:10px 0 0">
+    Product opens a search pane — type name or code, ↑↓ Enter to pick.
+  </p>
 
   <div style="margin-top:14px">
     <button class="btn" type="submit">{% if dispatch %}Save &amp; print{% else %}Save &amp; print slip{% endif %}</button>
@@ -63,6 +69,7 @@
 <p style="color:var(--muted)">Qty is in the product’s stock unit (NOS / KG / …). Gate scans the slip QR, reviews lines, then marks dispatched — stock reduces then. Negative balances allowed (Reports → Negative Stock).</p>
 {% endblock %}
 {% block scripts %}
+<script src="{% static 'core/lookup.js' %}"></script>
 <script>
 (function () {
   const META = {{ product_meta_json|safe }};
@@ -76,6 +83,41 @@
   const prefixMatch = firstSel && firstSel.name.match(/^(.*)-\d+-product$/);
   const prefix = prefixMatch ? prefixMatch[1] : "form";
   const totalEl = document.getElementById(`id_${prefix}-TOTAL_FORMS`) || totalForms;
+
+  function stockLabel(meta) {
+    if (!meta || meta.stock_units == null) return "";
+    const stock = meta.is_weight ? meta.stock_kg : meta.stock_units;
+    return meta.is_weight
+      ? `${Number(stock).toFixed(1)} kg`
+      : `${Number(stock).toFixed(0)} ${meta.unit}`;
+  }
+
+  function attachProductLookup(sel) {
+    if (!window.Lookup || !sel) return;
+    Lookup.attach(sel, {
+      title: "Product",
+      placeholder: "— Select product —",
+      searchHint: "name / code / HSN",
+      columns: [
+        {key: "code", label: "Code", width: "145px"},
+        {key: "name", label: "Product"},
+        {key: "unit", label: "Unit", width: "60px", cls: "muted"},
+        {key: "hsn", label: "HSN", width: "85px", cls: "muted"},
+        {key: "stock", label: "On hand", width: "90px", cls: "num muted"},
+      ],
+      rows: () => Array.from(sel.options).filter(o => o.value).map(o => {
+        const p = META[o.value] || {};
+        return {
+          value: o.value,
+          code: p.code || "",
+          name: p.name || o.textContent.trim(),
+          unit: p.unit || "",
+          hsn: p.hsn || "",
+          stock: stockLabel(p),
+        };
+      }),
+    });
+  }
 
   function syncProduct(row) {
     const sel = row.querySelector("select[name$='-product']");
@@ -92,10 +134,7 @@
     chip.title = meta.unit_name || meta.unit;
     if (hint) {
       const stock = meta.is_weight ? meta.stock_kg : meta.stock_units;
-      const label = meta.is_weight
-        ? `On hand: ${Number(stock).toFixed(1)} kg`
-        : `On hand: ${Number(stock).toFixed(0)} ${meta.unit}`;
-      hint.textContent = label;
+      hint.textContent = "On hand: " + stockLabel(meta);
       hint.classList.toggle("neg", Number(stock) < 0);
     }
   }
@@ -103,6 +142,7 @@
   function wireRow(row) {
     const sel = row.querySelector("select[name$='-product']");
     if (sel) {
+      attachProductLookup(sel);
       sel.addEventListener("change", () => syncProduct(row));
       syncProduct(row);
     }
@@ -118,6 +158,7 @@
         else el.value = "";
       });
       syncProduct(row);
+      if (sel && window.Lookup) Lookup.sync(sel);
     });
   }
 
@@ -138,10 +179,14 @@
     const neu = wrap.firstElementChild;
     neu.classList.remove("has-id");
     neu.style.display = "";
+    neu.querySelectorAll(".lk-field").forEach(el => el.remove());
     neu.querySelectorAll("input, select").forEach(el => {
       if (el.type === "checkbox") el.checked = false;
       else if (el.type === "hidden" && el.name && el.name.endsWith("-id")) el.value = "";
-      else if (el.tagName === "SELECT") el.selectedIndex = 0;
+      else if (el.tagName === "SELECT") {
+        el.classList.remove("lk-hidden");
+        el.selectedIndex = 0;
+      }
       else if (el.name && el.name.endsWith("-DELETE")) { /* keep */ }
       else el.value = "";
     });
@@ -152,8 +197,9 @@
     body.appendChild(neu);
     totalEl.value = idx + 1;
     wireRow(neu);
-    const sel = neu.querySelector("select");
-    if (sel) sel.focus();
+    const sel = neu.querySelector("select[name$='-product']");
+    if (sel && window.Lookup) Lookup.focus(sel);
+    else if (sel) sel.focus();
   });
 })();
 </script>

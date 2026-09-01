@@ -424,10 +424,15 @@ def product_form(request, pk=None):
     else:
         display_code = Product.next_code(Product.ProductType.STANDARD)
 
-    # Map product id → unit code for composition UI
+    # Map product id → unit code for composition UI; JSON feeds the search pane.
+    raw_products = list(
+        Product.objects.filter(is_active=True).select_related("unit").values(
+            "id", "name", "code", "hsn_code", "product_type", "unit__code",
+        )
+    )
     unit_map = {
-        str(p.pk): (p.unit.code if p.unit_id else "NOS")
-        for p in Product.objects.filter(is_active=True).select_related("unit")
+        str(p["id"]): (p["unit__code"] or "NOS")
+        for p in raw_products
     }
 
     # Rate-engine: per-category product-scope variables for the Rates tab.
@@ -462,6 +467,7 @@ def product_form(request, pk=None):
         "blockers": product.delete_blockers() if product else [],
         "window_title": "Products",
         "unit_map_json": json.dumps(unit_map),
+        "products_json": json.dumps(raw_products, default=str),
         "categories_json": json.dumps(categories_json),
         "rate_values_json": json.dumps(rate_values),
         "unit_form": UnitForm(),
@@ -1216,6 +1222,9 @@ def dispatch_form(request, pk=None):
     ):
         unit_code = p.unit.code if p.unit_id else "NOS"
         product_meta[str(p.pk)] = {
+            "name": p.name,
+            "code": p.code or "",
+            "hsn": p.hsn_code or "",
             "unit": unit_code,
             "unit_name": p.unit.name if p.unit_id else "Numbers",
             "is_weight": bool(p.unit_id and p.unit.is_weight),
