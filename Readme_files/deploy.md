@@ -80,42 +80,134 @@ Work stays on `dev` until a release slice is ready.
 5. **If Check fails:** fix on `dev`, push, PR updates. Do **not** merge red tests. Do **not** “fix” by pointing CI at Aurora.
 6. **If Security fails** (`check --deploy`): usually `DEBUG`, `SECRET_KEY`, `ALLOWED_HOSTS`, or email backend — those env vars are already set in the workflow. Do not add a migrate step to silence it.
 7. **Merge** the PR (merge commit or squash — match existing `main` history).
-8. **Deploy is not automatic.** After merge, SSH the instance and pull `main` (or `dev` if you still track `dev` on the box — then switch the clone to `main` for production).
+8. **Deploy is not automatic.** GitHub CI never SSHs the box. After merge, follow **Redeploy after GitHub changes** below.
 
-First production track: prefer **`main` on the instance** after this merge so factory code matches GitHub default branch.
+First production track: **`main` on the instance** so factory code matches GitHub default branch.
 
 ---
 
-## Deploy on the instance (after merge)
+## Redeploy after GitHub changes
 
-SSH as `ubuntu`, key `Stockflow.pem`.
+Do this every time `main` moves. **Pull + migrate + restart. Do not drop the database.** `migrate` only adds/changes schema; bills, parties, and users stay.
+
+### Box facts (current factory instance)
+
+| Item | Value |
+| --- | --- |
+| SSH | `ssh -i /Users/admin/Stockflow.pem ubuntu@13.233.158.116` |
+| App dir | `~/orflax-stockflow` |
+| Branch | `main` (track `origin/main`) |
+| Env file | `/etc/stockflow/app.env` — Django reads this; do not type passwords in the shell |
+| Process | `python manage.py runserver 0.0.0.0:8000 --insecure` (nohup, not systemd) |
+| Log | `/tmp/stockflow.log` |
+| Front door | nginx → `:8000`. Hosts: `13.233.158.116`, `app.voltxresources.com`, `stockflow.voltxresources.com` |
+| Live DB | local Postgres `stockflow` on `127.0.0.1` |
+
+### A. On the laptop (before SSH)
+
+1. Finish work on `dev`, push, open PR `dev` → `main`.
+2. Wait until GitHub **Check** + **Security scans** are green.
+3. Merge the PR.
+4. Confirm GitHub has the commit:
+
+```bash
+git fetch origin
+git log -1 --oneline origin/main
+```
+
+Nothing is live yet. The factory still runs the old `main` until you pull on the box.
+
+### B. SSH and pull
+
+```bash
+ssh -i /Users/admin/Stockflow.pem ubuntu@13.233.158.116
+```
+
+On the instance:
 
 ```bash
 cd ~/orflax-stockflow
+git status -sb
+```
+
+- Clean (`## main...origin/main` and no `M` files): continue.
+- Dirty (local edits on the box, often leftover `settings.py`): **look at the diff**. If it is already in GitHub (CSRF/hosts now come from `STOCKFLOW_ALLOWED_HOSTS` / `app.env`), discard with `git checkout -- .` then continue. Do not discard unknown factory patches.
+
+```bash
+pkill -f "manage.py runserver" || true
+
 git fetch origin
 git checkout main
 git pull --ff-only origin main
+git log -1 --oneline    # must match origin/main from the laptop
+```
 
+If `pull --ff-only` refuses, stop. Do not `reset --hard` unless you intend to throw away box-only commits.
+
+### C. Install, migrate, restart
+
+```bash
+set -a
+. /etc/stockflow/app.env
+set +a
 source .venv/bin/activate
 pip install -r requirements.txt
 
-# Live DB = local Postgres
-export STOCKFLOW_DB_HOST=127.0.0.1
-export STOCKFLOW_DB_NAME=stockflow
-export STOCKFLOW_DB_USER=stockflow
-export STOCKFLOW_DB_PASSWORD='…'
-export STOCKFLOW_ALLOWED_HOSTS='localhost,127.0.0.1,13.233.158.116'
-
 python manage.py check
 python manage.py migrate --noinput
-python manage.py test core --verbosity 1   # uses a throwaway test_* DB on the SAME local server
+
+nohup python manage.py runserver 0.0.0.0:8000 --insecure > /tmp/stockflow.log 2>&1 &
+sleep 2
+pgrep -af "manage.py runserver"
+tail -20 /tmp/stockflow.log
 ```
 
-Local Postgres must already exist (`CREATE USER` / `CREATE DATABASE` from [README.md](README.md)). **`migrate` writes schema only on this host.** Aurora is updated by `backup.sh`, not by GitHub.
+`migrate` is **schema only**. It does not delete data. Do **not** run `flush`, `dropdb`, or recreate `stockflow` unless you are deliberately wiping the factory (that is a separate, irreversible action).
 
-Then start the app (`runserver` for a trial; systemd/gunicorn for stay-up). Recreate superuser if this is an empty local DB: `python manage.py createsuperuser`.
+### D. Verify
 
-Passwords are hashed — list users and `changepassword` via `manage.py` (see factory notes). Owner 2FA still required for superusers unless `STOCKFLOW_REQUIRE_OWNER_2FA=0`.
+From the laptop:
+
+```bash
+curl -sI http://13.233.158.116/login/ | head -5
+curl -sI https://app.voltxresources.com/login/ | head -5
+```
+
+Expect `HTTP/1.1 200`. Open `/login/` in the browser and sign in. If a new migration added columns, smoke the screen that uses them (bill, purchase, user manager).
+
+### If something fails
+
+| Symptom | What to do |
+| --- | --- |
+| `DisallowedHost` | `STOCKFLOW_ALLOWED_HOSTS` in `/etc/stockflow/app.env` must include the hostname you typed (IP and/or `app.voltxresources.com`) |
+| Login 500 after pull | `tail -50 /tmp/stockflow.log`. Usually a missing `pip install` or migrate not run |
+| `pull` conflict / not ff | `git status`; do not force. Fix or discard box-only files, then pull again |
+| Port 8000 already in use | `pkill -f "manage.py runserver"` then start again |
+| Empty users / missing bills after deploy | You wiped the DB. Restore `/home/ubuntu/stockflow-pre-wipe-*.dump` — this path is **not** a normal redeploy |
+
+### First boot of an empty DB only
+
+Skip on a normal redeploy. Only after a deliberate wipe or a brand-new local Postgres:
+
+```bash
+python manage.py createsuperuser
+```
+
+Owner 2FA is required on `main` unless `STOCKFLOW_REQUIRE_OWNER_2FA=0` in `app.env`. Passwords are hashed — to reset one: `python manage.py changepassword <username>`.
+
+---
+
+## Deploy on the instance (first time / notes)
+
+Same SSH and `app.env` as above. Local Postgres must already exist (`CREATE USER` / `CREATE DATABASE` from [README.md](README.md)). **`migrate` writes schema only on this host.** Aurora is updated by `backup.sh`, not by GitHub.
+
+Optional extra check (creates a throwaway `test_*` database on the **same** local Postgres — safe, not the live `stockflow` data):
+
+```bash
+python manage.py test core --verbosity 1
+```
+
+`runserver --insecure` is the current stay-up process. systemd/gunicorn is not wired yet; if you add it, keep `/etc/stockflow/app.env` as the env source.
 
 ---
 
@@ -144,9 +236,11 @@ First dump: `STOCKFLOW_BACKUP_FORCE=1 ./scripts/backup.sh` after env is correct.
 ## Checklist (release)
 
 - [ ] PR `dev` → `main` green (`Check` + `Security`)
-- [ ] Instance on `main`, `pip install -r requirements.txt`
-- [ ] Django env = **localhost** Postgres, not cluster endpoint
-- [ ] `STOCKFLOW_ALLOWED_HOSTS` includes public IP
-- [ ] `migrate` run **on the instance only**
+- [ ] Merged; laptop `git log -1 origin/main` is the commit you want
+- [ ] Instance pulled `main` (SSH recipe above), `pip install -r requirements.txt`
+- [ ] `migrate --noinput` on the instance only (schema; **no** `dropdb`)
+- [ ] `runserver` restarted; `/login/` returns 200 on IP and `app.voltxresources.com`
+- [ ] Django env = **localhost** Postgres via `/etc/stockflow/app.env`, not Aurora
+- [ ] `STOCKFLOW_ALLOWED_HOSTS` includes public IP and the voltx hostnames
 - [ ] `backup.sh` dumps local → Aurora on schedule
 - [ ] No CI job has Aurora credentials

@@ -523,12 +523,14 @@ class RateEngineTests(TestCase):
             },
         )
         html = render_to_string("core/_bill_body.html", {"bill": bill})
-        self.assertIn('class="bbreak"', html)
+        self.assertIn('class="rp-row"', html)
         self.assertIn("Rod Rate", html)
         self.assertIn("Net Weight", html)
         self.assertNotIn("Drawing Cost", html)
         self.assertNotIn("Reels Weight", html)
-        self.assertIn("Particulars", html)
+        # Weights sit in Qty; rates sit in Rate — same columns as the item line.
+        self.assertRegex(html, r'colq">72\.55')
+        self.assertRegex(html, r'colr">1382\.00')
 
     def test_purchase_line_snapshot_sets_rate_without_writing_product(self):
         supplier = Party.objects.create(name="Rod Co", party_type="supplier", state_code="27")
