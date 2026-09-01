@@ -306,7 +306,11 @@ class Product(models.Model):
         return self.on_hand - self.reserved_qty()
 
     def delete_blockers(self) -> list[str]:
-        """Cannot delete if stock ledger is not clear, or used as raw material elsewhere."""
+        """Cannot delete if stock/history still points here (PROTECT FKs).
+
+        Net-zero stock is not enough — leftover ledger rows, slips, purchases,
+        batches, or BOM use will 500 on product.delete().
+        """
         blockers = []
         units = self.stock_units
         kg = self.stock_kg
@@ -322,6 +326,18 @@ class Product(models.Model):
             names = ", ".join(f"{c} ({n})" for c, n in used_in[:8])
             more = f" (+{len(used_in) - 8} more)" if len(used_in) > 8 else ""
             blockers.append(f"Used as raw material in: {names}{more}.")
+
+        def _n(qs, singular, plural=None):
+            n = qs.count()
+            if n:
+                blockers.append(f"{n} {singular if n == 1 else (plural or singular + 's')}.")
+
+        _n(self.ledger_rows.all(), "stock movement", "stock movements")
+        _n(self.entry_batches.all(), "production batch", "production batches")
+        _n(self.dispatchline_set.all(), "dispatch line")
+        _n(self.booking_lines.all(), "booking line")
+        _n(self.purchaseline_set.all(), "purchase line")
+        _n(self.price_history.all(), "purchase price history row")
         return blockers
 
     def can_delete(self) -> bool:
@@ -2636,6 +2652,12 @@ class Bill(models.Model):
                 confirm_method=Dispatch.GateConfirm.BILL,
             )
         return dispatch
+
+    def delete_blockers(self) -> list[str]:
+        n = self.credit_debit_notes.count()
+        if n:
+            return [f"{n} credit/debit note(s) still point at this bill."]
+        return []
 
     @transaction.atomic
     def delete(self, *args, **kwargs):

@@ -19,6 +19,7 @@
 .ibar.det .ii{background:#e0e7ff;border-color:#a5b4fc}
 .ibar.det.active{background:var(--table-hover);border-color:var(--border);color:var(--cr)}
 .ibar:disabled,.ibar.disabled{opacity:.45;pointer-events:none}
+button.ibar{font-family:inherit}
 .pur-body{padding:10px 12px 14px;background:var(--bg)}
 .pur-head{display:grid;grid-template-columns:1.4fr 1fr auto;gap:10px 16px;align-items:start;margin-bottom:10px}
 .pur-head label{display:inline-block;min-width:72px;font-size:12.5px;color:var(--muted)}
@@ -110,7 +111,8 @@
       <a class="ibar new" href="{% url 'purchase-new' %}" title="F2 New"><span class="ii">📄</span>New</a>
       {% if purchase %}
       <a class="ibar edit" href="{% url 'purchase-edit' purchase.pk %}?mode=edit" title="F3 Modify"><span class="ii">✎</span>Modify</a>
-      <a class="ibar del" href="{% url 'purchase-delete' purchase.pk %}" title="F4 Delete"><span class="ii">✕</span>Delete</a>
+      <button class="ibar del" type="submit" form="purchaseDeleteForm" title="F4 Delete"
+              onclick="return confirm('Delete purchase {{ purchase.purchase_no|escapejs }}? Stock will reverse.');"><span class="ii">✕</span>Delete</button>
       {% else %}
       <span class="ibar edit disabled"><span class="ii">✎</span>Modify</span>
       <span class="ibar del disabled"><span class="ii">✕</span>Delete</span>
@@ -302,6 +304,9 @@
       · Saving increases stock + credits supplier ledger
     </div>
   </form>
+  {% if purchase %}
+  <form method="post" action="{% url 'purchase-delete' purchase.pk %}" id="purchaseDeleteForm">{% csrf_token %}</form>
+  {% endif %}
 </div>
 {% endblock %}
 
@@ -1131,7 +1136,11 @@ document.addEventListener("DOMContentLoaded", () => {
     if(e.key === "F2"){ e.preventDefault(); location.href = "{% url 'purchase-new' %}"; }
     {% if purchase %}
     if(e.key === "F3"){ e.preventDefault(); location.href = "{% url 'purchase-edit' purchase.pk %}?mode=edit"; }
-    if(e.key === "F4"){ e.preventDefault(); location.href = "{% url 'purchase-delete' purchase.pk %}"; }
+    if(e.key === "F4"){
+      e.preventDefault();
+      const f = document.getElementById("purchaseDeleteForm");
+      if(f && confirm("Delete purchase {{ purchase.purchase_no|escapejs }}? Stock will reverse.")) f.requestSubmit();
+    }
     {% endif %}
     if(e.key === "F5" && !READONLY){
       e.preventDefault();

@@ -104,6 +104,26 @@ def _date_range(request, default_days=30):
     return date_from, date_to
 
 
+def _safe_delete(request, obj, *, blockers, fail_url, ok_url, ok_message, label=""):
+    """POST-only delete. GET redirects to the edit screen. Never 500 on ProtectedError."""
+    if request.method != "POST":
+        return redirect(fail_url)
+    if blockers:
+        messages.error(request, "Cannot delete: " + " ".join(blockers))
+        return redirect(fail_url)
+    shown = label or str(obj)
+    try:
+        obj.delete()
+    except ProtectedError:
+        messages.error(
+            request,
+            f"Cannot delete {shown}: other records still point at it.",
+        )
+        return redirect(fail_url)
+    messages.success(request, ok_message)
+    return redirect(ok_url)
+
+
 def _booking_draw_items(formset, qty_field):
     items = []
     for f in formset.forms:
@@ -289,27 +309,18 @@ def party_form(request, pk=None):
 
 @office
 def party_delete(request, pk):
-    """POST-only. GET is not a page — visiting /parties/<id>/delete/ goes back to edit."""
+    """POST-only. GET /parties/<id>/delete/ is not a page — goes back to edit."""
     party = get_object_or_404(Party, pk=pk)
     kind = party.party_type if party.party_type != "both" else "customer"
-    edit_url = f"{reverse('party-edit', args=[pk])}?type={kind}&mode=view"
-    if request.method != "POST":
-        return redirect(edit_url)
-    blockers = party.delete_blockers()
-    if blockers:
-        messages.error(request, "Cannot delete: " + " ".join(blockers))
-        return redirect(edit_url)
     name = party.name
-    try:
-        party.delete()
-    except ProtectedError:
-        messages.error(
-            request,
-            f"Cannot delete {name}: other records still point at this party.",
-        )
-        return redirect(edit_url)
-    messages.success(request, f"Deleted {name}.")
-    return redirect(f"{reverse('party-list')}?type={kind}")
+    return _safe_delete(
+        request, party,
+        blockers=party.delete_blockers(),
+        fail_url=f"{reverse('party-edit', args=[pk])}?type={kind}&mode=view",
+        ok_url=f"{reverse('party-list')}?type={kind}",
+        ok_message=f"Deleted {name}.",
+        label=name,
+    )
 
 
 @office
@@ -541,18 +552,15 @@ def _save_product_rate_values(product: Product, raw: str | None) -> None:
 @office
 def product_delete(request, pk):
     product = get_object_or_404(Product, pk=pk)
-    blockers = product.delete_blockers()
-    if request.method == "POST":
-        if blockers:
-            messages.error(request, "Cannot delete: " + " ".join(blockers))
-            return redirect(f"{reverse('product-edit', args=[pk])}?mode=view")
-        name, code = product.name, product.code
-        product.delete()
-        messages.success(request, f"Deleted {name} ({code}).")
-        return redirect("product-list")
-    return render(request, "core/product_delete_confirm.html", {
-        "product": product, "blockers": blockers,
-    })
+    name, code = product.name, product.code
+    return _safe_delete(
+        request, product,
+        blockers=product.delete_blockers(),
+        fail_url=f"{reverse('product-edit', args=[pk])}?mode=view",
+        ok_url="product-list",
+        ok_message=f"Deleted {name} ({code}).",
+        label=f"{name} ({code})",
+    )
 
 
 @office
@@ -779,12 +787,15 @@ def voucher_form(request, vtype, pk=None):
 @office
 def voucher_delete(request, vtype, pk):
     voucher = get_object_or_404(PartyVoucher, pk=pk, voucher_type=vtype)
-    if request.method == "POST":
-        no = voucher.voucher_no
-        voucher.delete()
-        messages.success(request, f"{vtype.title()} {no} deleted.")
-        return redirect("voucher-list", vtype=vtype)
-    return render(request, "core/voucher_delete_confirm.html", {"voucher": voucher, "vtype": vtype})
+    no = voucher.voucher_no
+    return _safe_delete(
+        request, voucher,
+        blockers=[],
+        fail_url=reverse("voucher-edit", args=[vtype, pk]),
+        ok_url=reverse("voucher-list", args=[vtype]),
+        ok_message=f"{vtype.title()} {no} deleted.",
+        label=f"{vtype} {no}",
+    )
 
 
 @office
@@ -837,22 +848,22 @@ def bank_form(request, pk=None):
     return render(request, "core/bank_form.html", {
         "form": form, "bank": bank, "mode": mode, "readonly": readonly,
         "display_code": bank.code if bank else BankAccount.next_code(),
+        "blockers": bank.delete_blockers() if bank else [],
     })
 
 
 @office
 def bank_delete(request, pk):
     bank = get_object_or_404(BankAccount, pk=pk)
-    blockers = bank.delete_blockers()
-    if request.method == "POST":
-        if blockers:
-            messages.error(request, "Cannot delete: " + " ".join(blockers))
-            return redirect("bank-edit", pk=pk)
-        code = bank.code
-        bank.delete()
-        messages.success(request, f"Bank {code} deleted.")
-        return redirect("bank-list")
-    return render(request, "core/bank_delete_confirm.html", {"bank": bank, "blockers": blockers})
+    code = bank.code
+    return _safe_delete(
+        request, bank,
+        blockers=bank.delete_blockers(),
+        fail_url=reverse("bank-edit", args=[pk]),
+        ok_url="bank-list",
+        ok_message=f"Bank {code} deleted.",
+        label=f"bank {code}",
+    )
 
 
 @office
@@ -1001,12 +1012,15 @@ def purchase_form(request, pk=None):
 @office
 def purchase_delete(request, pk):
     purchase = get_object_or_404(Purchase, pk=pk)
-    if request.method == "POST":
-        no = purchase.purchase_no
-        purchase.delete()  # reverses stock
-        messages.success(request, f"Deleted purchase {no}; stock reversed.")
-        return redirect("purchase-list")
-    return render(request, "core/purchase_delete_confirm.html", {"purchase": purchase})
+    no = purchase.purchase_no
+    return _safe_delete(
+        request, purchase,
+        blockers=[],
+        fail_url=reverse("purchase-edit", args=[pk]),
+        ok_url="purchase-list",
+        ok_message=f"Deleted purchase {no}; stock reversed.",
+        label=f"purchase {no}",
+    )
 
 
 @office
@@ -1406,6 +1420,7 @@ def bill_form(request, pk=None):
         "customers_json": json.dumps(customers, default=str),
         "from_blank": bill is None,
         "standing_url": reverse("booking-standing"),
+        "blockers": bill.delete_blockers() if bill else [],
     })
 
 
@@ -1458,31 +1473,39 @@ def bill_party_rates(request, party_id):
 def bill_delete(request, pk):
     """Cancel/delete a sales bill. Linked dispatch stays (becomes Unbilled again)."""
     bill = get_object_or_404(Bill.objects.select_related("dispatch"), pk=pk)
-    if request.method == "POST":
-        no = bill.bill_no
-        slip_no = bill.dispatch.slip_no if bill.dispatch_id else ""
-        dispatch = bill.dispatch
+    edit_url = reverse("bill-edit", args=[pk])
+    if request.method != "POST":
+        return redirect(edit_url)
+    blockers = bill.delete_blockers()
+    if blockers:
+        messages.error(request, "Cannot delete: " + " ".join(blockers))
+        return redirect(edit_url)
+    no = bill.bill_no
+    slip_no = bill.dispatch.slip_no if bill.dispatch_id else ""
+    dispatch = bill.dispatch
+    try:
         bill.delete()
-        if dispatch is not None:
-            if dispatch.gated_at:
-                dispatch.status = Dispatch.Status.PUBLISHED
-            else:
-                dispatch.status = Dispatch.Status.DRAFT
-            dispatch.save(update_fields=["status"])
-        messages.success(
+    except ProtectedError:
+        messages.error(
             request,
-            f"Deleted bill {no}."
-            + (f" Slip {slip_no} is now unbilled." if slip_no else ""),
+            f"Cannot delete bill {no}: other records still point at it.",
         )
-        next_url = request.POST.get("next") or ""
-        if next_url.startswith("/"):
-            return redirect(next_url)
-        return redirect("bill-list")
-    return render(request, "core/bill_delete_confirm.html", {
-        "bill": bill,
-        "next": request.GET.get("next") or "",
-        "for_dispatch_cancel": request.GET.get("for_cancel") == "1",
-    })
+        return redirect(edit_url)
+    if dispatch is not None:
+        if dispatch.gated_at:
+            dispatch.status = Dispatch.Status.PUBLISHED
+        else:
+            dispatch.status = Dispatch.Status.DRAFT
+        dispatch.save(update_fields=["status"])
+    messages.success(
+        request,
+        f"Deleted bill {no}."
+        + (f" Slip {slip_no} is now unbilled." if slip_no else ""),
+    )
+    next_url = request.POST.get("next") or ""
+    if next_url.startswith("/"):
+        return redirect(next_url)
+    return redirect("bill-list")
 
 
 @office
@@ -1499,7 +1522,18 @@ def dispatch_cancel(request, pk):
         if request.POST.get("delete_bill") == "1" and dispatch.is_billed:
             bill = dispatch.bill
             bill_no = bill.bill_no
-            bill.delete()
+            blockers = bill.delete_blockers()
+            if blockers:
+                messages.error(request, "Cannot delete bill: " + " ".join(blockers))
+                return redirect("dispatch-cancel", pk=pk)
+            try:
+                bill.delete()
+            except ProtectedError:
+                messages.error(
+                    request,
+                    f"Cannot delete bill {bill_no}: other records still point at it.",
+                )
+                return redirect("dispatch-cancel", pk=pk)
             messages.info(request, f"Deleted bill {bill_no}.")
             dispatch.refresh_from_db()
 
@@ -2274,7 +2308,14 @@ def user_delete(request, pk):
         return redirect("user-list")
     name = target.username
     security.end_all_sessions(target)
-    target.delete()
+    try:
+        target.delete()
+    except ProtectedError:
+        messages.error(
+            request,
+            f"Cannot delete user {name}: other records still point at this account.",
+        )
+        return redirect("user-list")
     messages.success(request, f"Deleted user {name}.")
     return redirect("user-list")
 
@@ -2317,13 +2358,22 @@ def category_new(request):
 @owner
 def category_delete(request, pk):
     cat = get_object_or_404(ProductCategory, pk=pk)
-    if request.method == "POST":
-        blockers = cat.delete_blockers()
-        if blockers:
-            messages.error(request, " ".join(blockers))
-        else:
-            cat.delete()
-            messages.success(request, f"Category {cat.name} deleted.")
+    if request.method != "POST":
+        return redirect("product-category-list")
+    blockers = cat.delete_blockers()
+    if blockers:
+        messages.error(request, " ".join(blockers))
+        return redirect("product-category-list")
+    name = cat.name
+    try:
+        cat.delete()
+    except ProtectedError:
+        messages.error(
+            request,
+            f"Cannot delete category {name}: other records still point at it.",
+        )
+        return redirect("product-category-list")
+    messages.success(request, f"Category {name} deleted.")
     return redirect("product-category-list")
 
 

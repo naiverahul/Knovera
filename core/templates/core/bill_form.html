@@ -22,6 +22,7 @@
 .ibar.det .ii{background:#e0e7ff;border-color:#a5b4fc}
 .ibar.det.active{background:var(--table-hover);border-color:var(--border);color:var(--cr)}
 .ibar:disabled,.ibar.disabled{opacity:.45;pointer-events:none}
+button.ibar{font-family:inherit}
 .sal-body{padding:10px 12px 14px;background:var(--bg)}
 .sal-head{display:grid;grid-template-columns:1.4fr 1fr;gap:10px 16px;align-items:start;margin-bottom:10px}
 .sal-row{display:flex;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap}
@@ -98,7 +99,12 @@
       <a class="ibar new" href="{% url 'bill-new' %}" title="F2 New — choose Fetch slip or Make new"><span class="ii">📄</span>New</a>
       {% if bill %}
       <a class="ibar edit" href="{% url 'bill-edit' bill.pk %}?mode=edit" title="F3 Modify"><span class="ii">✎</span>Modify</a>
-      <a class="ibar del" href="{% url 'bill-delete' bill.pk %}" title="F4 Delete"><span class="ii">✕</span>Delete</a>
+      {% if blockers %}
+      <span class="ibar del disabled" title="{{ blockers|join:' ' }}"><span class="ii">✕</span>Delete</span>
+      {% else %}
+      <button class="ibar del" type="submit" form="billDeleteForm" title="F4 Delete"
+              onclick="return confirm('Delete bill {{ bill.bill_no|escapejs }}?');"><span class="ii">✕</span>Delete</button>
+      {% endif %}
       {% else %}
       <span class="ibar edit disabled"><span class="ii">✎</span>Modify</span>
       <span class="ibar del disabled"><span class="ii">✕</span>Delete</span>
@@ -303,8 +309,12 @@
       · Invoice No. is FY based ({{ next_bill_no }}) and editable; the internal id never changes
       · Details = consignee / transport / weight / bags
       · PDF format picks the print layout — <a href="{% url 'bill-format-list' %}">manage formats</a>
+      {% if blockers %}<br><span style="color:#b91c1c">Cannot delete yet: {{ blockers|join:" " }}</span>{% endif %}
     </div>
   </form>
+  {% if bill and not blockers %}
+  <form method="post" action="{% url 'bill-delete' bill.pk %}" id="billDeleteForm">{% csrf_token %}</form>
+  {% endif %}
 </div>
 {% endblock %}
 
@@ -1194,7 +1204,11 @@ document.addEventListener("DOMContentLoaded", () => {
     if(e.key === "F2"){ e.preventDefault(); location.href = "{% url 'bill-new' %}"; }
     {% if bill %}
     if(e.key === "F3"){ e.preventDefault(); location.href = "{% url 'bill-edit' bill.pk %}?mode=edit"; }
-    if(e.key === "F4"){ e.preventDefault(); location.href = "{% url 'bill-delete' bill.pk %}"; }
+    if(e.key === "F4"){
+      e.preventDefault();
+      const f = document.getElementById("billDeleteForm");
+      if(f && confirm("Delete bill {{ bill.bill_no|escapejs }}?")) f.requestSubmit();
+    }
     if(e.key === "F6"){ e.preventDefault(); location.href = "{% url 'bill-print' bill.pk %}"; }
     {% endif %}
     if(e.key === "F5" && !READONLY){

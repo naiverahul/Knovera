@@ -13,7 +13,7 @@ from django.utils import timezone
 from .einvoice import SCHEMA_VERSION, build_payload, preflight
 from . import rate_engine
 from .models import (
-    Bill, BillChargeLine, BillLine, BomLine, CompanyProfile, EntryMode, Party, Product,
+    BankAccount, Bill, BillChargeLine, BillLine, BomLine, CompanyProfile, EntryMode, Party, PartyVoucher, Product,
     ProductCategory, ProductRateValue, Purchase, PurchaseChargeAccount, PurchaseLine,
     RateCardEntry,
     RateFormula, RateVariable, StockLedger, Unit,
@@ -1489,4 +1489,94 @@ class PartyDeleteTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, f'action="/parties/{self.party.pk}/delete/"')
         self.assertNotContains(r, f'href="/parties/{self.party.pk}/delete/"')
+
+    def test_supplier_with_purchase_does_not_500(self):
+        supplier = Party.objects.create(
+            name="Temp Vendor", party_type=Party.Type.SUPPLIER, state_code="27",
+        )
+        Purchase.objects.create(party=supplier, purchase_date=timezone.localdate())
+        r = self.client.post(f"/parties/{supplier.pk}/delete/")
+        self.assertEqual(r.status_code, 302, getattr(r, "content", b"")[:500])
+        self.assertTrue(Party.objects.filter(pk=supplier.pk).exists())
+        self.assertIn("type=supplier", r.url)
+
+
+@override_settings(REQUIRE_OWNER_2FA=False)
+class MasterDeleteTests(TestCase):
+    """Same ProtectedError 500 as party delete, on every other master/voucher."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+
+        Unit.ensure_standards()
+        self.user = User.objects.create_user("owner-mdel", password="x", is_superuser=True)
+        self.client.force_login(self.user)
+        self.party = Party.objects.create(name="Del Buyer", state_code="27")
+        self.nos = Unit.get_nos()
+
+    def test_get_delete_urls_redirect(self):
+        product = Product.objects.create(name="Loose SKU", unit=self.nos)
+        bank = BankAccount.objects.create(name="Loose Bank")
+        purchase = Purchase.objects.create(party=self.party, purchase_date=timezone.localdate())
+        bill = Bill.objects.create(party=self.party, bill_date=timezone.localdate())
+        voucher = PartyVoucher.objects.create(
+            party=self.party, voucher_type=PartyVoucher.Type.RECEIPT, amount=Decimal("10.00"),
+        )
+        cases = [
+            f"/products/{product.pk}/delete/",
+            f"/banks/{bank.pk}/delete/",
+            f"/purchases/{purchase.pk}/delete/",
+            f"/bills/{bill.pk}/delete/",
+            f"/vouchers/receipt/{voucher.pk}/delete/",
+        ]
+        for url in cases:
+            with self.subTest(url=url):
+                r = self.client.get(url)
+                self.assertEqual(r.status_code, 302, url)
+                self.assertNotIn("/delete/", r.url)
+
+    def test_product_with_zero_stock_history_does_not_500(self):
+        product = Product.objects.create(name="Moved SKU", unit=self.nos)
+        StockLedger.objects.create(
+            product=product, delta_units=Decimal("1"), reason=StockLedger.Reason.ADJUSTMENT,
+        )
+        StockLedger.objects.create(
+            product=product, delta_units=Decimal("-1"), reason=StockLedger.Reason.ADJUSTMENT,
+        )
+        self.assertEqual(product.stock_units, 0)
+        r = self.client.post(f"/products/{product.pk}/delete/")
+        self.assertEqual(r.status_code, 302, getattr(r, "content", b"")[:500])
+        self.assertTrue(Product.objects.filter(pk=product.pk).exists())
+        follow = self.client.get(r.url)
+        self.assertEqual(follow.status_code, 200)
+        self.assertContains(follow, "Cannot delete")
+
+    def test_bank_used_on_voucher_does_not_500(self):
+        bank = BankAccount.objects.create(name="Used Bank")
+        PartyVoucher.objects.create(
+            party=self.party, bank=bank, voucher_type=PartyVoucher.Type.RECEIPT,
+            amount=Decimal("10.00"), deposit=PartyVoucher.Deposit.BANK,
+        )
+        r = self.client.post(f"/banks/{bank.pk}/delete/")
+        self.assertEqual(r.status_code, 302, getattr(r, "content", b"")[:500])
+        self.assertTrue(BankAccount.objects.filter(pk=bank.pk).exists())
+
+    def test_bill_with_credit_note_does_not_500(self):
+        original = Bill.objects.create(party=self.party, bill_date=timezone.localdate())
+        Bill.objects.create(
+            party=self.party, bill_date=timezone.localdate(), against_bill=original,
+        )
+        r = self.client.post(f"/bills/{original.pk}/delete/")
+        self.assertEqual(r.status_code, 302, getattr(r, "content", b"")[:500])
+        self.assertTrue(Bill.objects.filter(pk=original.pk).exists())
+        follow = self.client.get(r.url)
+        self.assertEqual(follow.status_code, 200)
+        self.assertContains(follow, "Cannot delete")
+
+    def test_product_toolbar_posts_delete(self):
+        product = Product.objects.create(name="Fresh SKU", unit=self.nos)
+        r = self.client.get(f"/products/{product.pk}/edit/?mode=view")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, f'action="/products/{product.pk}/delete/"')
+        self.assertNotContains(r, f'href="/products/{product.pk}/delete/"')
 
