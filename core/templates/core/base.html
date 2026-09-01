@@ -399,6 +399,16 @@ input,select,textarea{
 input:focus,select:focus,textarea:focus{
   outline:none;box-shadow:var(--focus-ring);border-color:var(--accent);
 }
+.password-wrap{position:relative}
+.password-wrap input{padding-right:64px}
+.password-toggle{
+  position:absolute;right:6px;top:50%;transform:translateY(-50%);
+  width:auto;border:0;background:none;padding:4px 6px;cursor:pointer;
+  color:var(--muted);font:500 12px var(--font-mono);
+  letter-spacing:.04em;text-transform:uppercase;
+}
+.password-toggle:hover{color:var(--fg)}
+.password-toggle:focus-visible{outline:none;box-shadow:var(--focus-ring);border-radius:var(--radius-sm)}
 .filterbox{
   padding:6px 10px;border:1px solid var(--border);
   border-radius:var(--radius-sm);width:260px;
@@ -725,6 +735,17 @@ document.addEventListener("keydown", e => {
     const f = document.querySelector("[data-filter]");
     if (f) { e.preventDefault(); f.focus(); }
   }
+});
+
+document.querySelectorAll(".password-toggle").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const input = btn.closest(".password-wrap").querySelector("input");
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    btn.textContent = show ? "Hide" : "Show";
+    btn.setAttribute("aria-pressed", show ? "true" : "false");
+    btn.setAttribute("aria-label", show ? "Hide password" : "Show password");
+  });
 });
 </script>
 {% block scripts %}{% endblock %}

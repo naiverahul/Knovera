@@ -2337,18 +2337,18 @@ def category_list(request):
 def category_new(request):
     from django.utils.text import slugify
 
+    name = (request.POST.get("name") or "").strip() if request.method == "POST" else ""
     if request.method != "POST":
-        return redirect("product-category-list")
-    name = (request.POST.get("name") or "").strip()
+        return render(request, "core/category_form.html", {"name": name})
     if not name:
         messages.error(request, "Category name is required.")
-        return redirect("product-category-list")
+        return render(request, "core/category_form.html", {"name": name})
     code = slugify(name)[:40] or "category"
     base, n = code, 2
     while ProductCategory.objects.filter(models.Q(code=code) | models.Q(name__iexact=name)).exists():
         if ProductCategory.objects.filter(name__iexact=name).exists():
             messages.error(request, f"Category '{name}' already exists.")
-            return redirect("product-category-list")
+            return render(request, "core/category_form.html", {"name": name})
         code = f"{base}-{n}"
         n += 1
     cat = ProductCategory.objects.create(name=name, code=code)
