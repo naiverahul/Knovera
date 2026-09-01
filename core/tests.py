@@ -1291,6 +1291,56 @@ class UserAccessGrantTests(TestCase):
         self.assertFalse(created.is_superuser)
         self.assertEqual(set(UserAccess.objects.get(user=created).keys), {"gate", "notif.dispatch"})
 
+    def test_list_has_delete_for_other_users_not_self(self):
+        self.client.force_login(self.owner)
+        r = self.client.get("/settings/users/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, f'action="/settings/users/{self.staff.pk}/delete/"')
+        self.assertNotContains(r, f'action="/settings/users/{self.owner.pk}/delete/"')
+
+    def test_owner_can_delete_staff_user(self):
+        from django.contrib.auth.models import User
+
+        self.client.force_login(self.owner)
+        r = self.client.post(f"/settings/users/{self.staff.pk}/delete/")
+        self.assertRedirects(r, "/settings/users/")
+        self.assertFalse(User.objects.filter(pk=self.staff.pk).exists())
+
+    def test_cannot_delete_self(self):
+        from django.contrib.auth.models import User
+
+        self.client.force_login(self.owner)
+        r = self.client.post(f"/settings/users/{self.owner.pk}/delete/")
+        self.assertRedirects(r, "/settings/users/")
+        self.assertTrue(User.objects.filter(pk=self.owner.pk).exists())
+
+    def test_cannot_delete_last_owner(self):
+        from django.contrib.auth.models import User
+
+        from .models import UserAccess
+
+        clerk = User.objects.create_user("usermgr", password="x")
+        UserAccess.objects.create(user=clerk, keys=["users", "dashboard"])
+        self.client.force_login(clerk)
+        r = self.client.post(f"/settings/users/{self.owner.pk}/delete/")
+        self.assertRedirects(r, "/settings/users/")
+        self.assertTrue(User.objects.filter(pk=self.owner.pk).exists())
+
+    def test_owner_can_delete_another_owner(self):
+        from django.contrib.auth.models import User
+
+        other = User.objects.create_user("boss2", password="x", is_superuser=True)
+        self.client.force_login(self.owner)
+        r = self.client.post(f"/settings/users/{other.pk}/delete/")
+        self.assertRedirects(r, "/settings/users/")
+        self.assertFalse(User.objects.filter(pk=other.pk).exists())
+
+    def test_office_user_cannot_delete(self):
+        self.client.force_login(self.staff)
+        r = self.client.post(f"/settings/users/{self.owner.pk}/delete/")
+        self.assertEqual(r.status_code, 302)
+        self.assertNotEqual(r.url, "/settings/users/")
+
 
 class ApiAuthHardeningTests(TestCase):
     """HTTP Basic must not open a CSRF-free path into the state-changing APIs."""
@@ -1391,4 +1441,52 @@ class LoginThrottleTests(TestCase):
 
         request = RequestFactory().post("/login/")
         self.assertIsNone(cache.get(security._login_attempt_key(request, "clerk9")))
+
+
+@override_settings(REQUIRE_OWNER_2FA=False)
+class PartyDeleteTests(TestCase):
+    """Party delete must never 500, and GET /parties/<id>/delete/ is not a page."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+
+        Unit.ensure_standards()
+        self.user = User.objects.create_user("owner-del", password="x", is_superuser=True)
+        self.client.force_login(self.user)
+        self.party = Party.objects.create(name="Temp Buyer", state_code="27")
+
+    def test_get_delete_url_redirects_and_does_not_delete(self):
+        r = self.client.get(f"/parties/{self.party.pk}/delete/")
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(Party.objects.filter(pk=self.party.pk).exists())
+        self.assertNotIn("/delete/", r.url)
+
+    def test_unused_party_deletes_on_post(self):
+        r = self.client.post(f"/parties/{self.party.pk}/delete/")
+        self.assertEqual(r.status_code, 302)
+        self.assertFalse(Party.objects.filter(pk=self.party.pk).exists())
+        self.assertIn("/parties/", r.url)
+        self.assertNotIn("/delete/", r.url)
+
+    def test_party_with_purchase_does_not_500(self):
+        # Purchases PROTECT the party. Zero-balance + no draft slip used to
+        # skip blockers and then 500 on party.delete().
+        Purchase.objects.create(party=self.party, purchase_date=timezone.localdate())
+        r = self.client.post(f"/parties/{self.party.pk}/delete/")
+        self.assertEqual(r.status_code, 302, getattr(r, "content", b"")[:500])
+        self.assertTrue(Party.objects.filter(pk=self.party.pk).exists())
+        follow = self.client.get(r.url)
+        self.assertEqual(follow.status_code, 200)
+        self.assertContains(follow, "Cannot delete")
+
+    def test_delete_blockers_include_related_bills(self):
+        Bill.objects.create(party=self.party, bill_date=timezone.localdate())
+        blockers = self.party.delete_blockers()
+        self.assertTrue(any("bill" in b.lower() for b in blockers), blockers)
+
+    def test_toolbar_posts_delete_instead_of_linking(self):
+        r = self.client.get(f"/parties/{self.party.pk}/edit/?mode=view")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, f'action="/parties/{self.party.pk}/delete/"')
+        self.assertNotContains(r, f'href="/parties/{self.party.pk}/delete/"')
 

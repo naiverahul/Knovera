@@ -127,6 +127,7 @@ urlpatterns = [
     path("settings/users/", views.user_list, name="user-list"),
     path("settings/users/new/", views.user_form, name="user-new"),
     path("settings/users/<int:pk>/edit/", views.user_form, name="user-edit"),
+    path("settings/users/<int:pk>/delete/", views.user_delete, name="user-delete"),
 
     # Machine APIs
     path("api/scale/print/", api.scale_print, name="scale-print"),

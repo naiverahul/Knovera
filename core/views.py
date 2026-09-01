@@ -14,6 +14,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
+from django.db.models.deletion import ProtectedError
 from django.db.models import Count, DecimalField, F, Sum, Value
 from django.db.models.functions import Coalesce, TruncMonth
 from django.http import HttpResponse, JsonResponse
@@ -288,20 +289,27 @@ def party_form(request, pk=None):
 
 @office
 def party_delete(request, pk):
+    """POST-only. GET is not a page — visiting /parties/<id>/delete/ goes back to edit."""
     party = get_object_or_404(Party, pk=pk)
     kind = party.party_type if party.party_type != "both" else "customer"
+    edit_url = f"{reverse('party-edit', args=[pk])}?type={kind}&mode=view"
+    if request.method != "POST":
+        return redirect(edit_url)
     blockers = party.delete_blockers()
-    if request.method == "POST":
-        if blockers:
-            messages.error(request, "Cannot delete: " + " ".join(blockers))
-            return redirect(f"{reverse('party-edit', args=[pk])}?type={kind}")
-        name = party.name
+    if blockers:
+        messages.error(request, "Cannot delete: " + " ".join(blockers))
+        return redirect(edit_url)
+    name = party.name
+    try:
         party.delete()
-        messages.success(request, f"Deleted {name}.")
-        return redirect(f"{reverse('party-list')}?type={kind}")
-    return render(request, "core/party_delete_confirm.html", {
-        "party": party, "blockers": blockers, "kind": kind,
-    })
+    except ProtectedError:
+        messages.error(
+            request,
+            f"Cannot delete {name}: other records still point at this party.",
+        )
+        return redirect(edit_url)
+    messages.success(request, f"Deleted {name}.")
+    return redirect(f"{reverse('party-list')}?type={kind}")
 
 
 @office
@@ -2247,6 +2255,28 @@ def user_form(request, pk=None):
         "form": form, "target": target, "access_groups": grouped_catalog(),
         "selected": set(form["access"].value() or []),
     })
+
+
+@owner
+def user_delete(request, pk):
+    from django.contrib.auth.models import User
+
+    from . import security
+
+    target = get_object_or_404(User, pk=pk)
+    if request.method != "POST":
+        return redirect("user-list")
+    if target.pk == request.user.pk:
+        messages.error(request, "You cannot delete your own account.")
+        return redirect("user-list")
+    if target.is_superuser and User.objects.filter(is_superuser=True).count() <= 1:
+        messages.error(request, "Cannot delete the last owner account.")
+        return redirect("user-list")
+    name = target.username
+    security.end_all_sessions(target)
+    target.delete()
+    messages.success(request, f"Deleted user {name}.")
+    return redirect("user-list")
 
 
 # ---------------------------------------------------------------- rate engine

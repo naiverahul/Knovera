@@ -21,6 +21,14 @@
   </td>
   <td>
     <a href="{% url 'user-edit' row.user.pk %}">edit</a>
+    {% if row.user.pk != request.user.pk %}
+    &nbsp;·&nbsp;
+    <form method="post" action="{% url 'user-delete' row.user.pk %}" style="display:inline"
+          onsubmit="return confirm('Delete user {{ row.user.username|escapejs }}? They will be signed out.')">
+      {% csrf_token %}
+      <button class="btn small danger" type="submit">delete</button>
+    </form>
+    {% endif %}
     {% if row.two_factor %}
     &nbsp;·&nbsp;
     <form method="post" action="{% url 'user-2fa-reset' row.user.pk %}" style="display:inline"

@@ -168,6 +168,7 @@ URL_FEATURES = {
     "user-list": "users",
     "user-new": "users",
     "user-edit": "users",
+    "user-delete": "users",
     "user-2fa-reset": "users",
     "device-list": "devices",
     "scale-print": "production",

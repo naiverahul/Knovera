@@ -558,22 +558,30 @@ class Party(models.Model):
         return self.party_type in (self.Type.SUPPLIER, self.Type.BOTH)
 
     def delete_blockers(self) -> list[str]:
-        """Voice rule: delete only when ledger is clear and nothing pending."""
+        """Cannot delete while ledger is open or related records still point here.
+
+        Related bills/purchases/slips use on_delete=PROTECT. A ₹0 balance is
+        not enough — deleting the master would 500.
+        """
         blockers = []
         bal = self.current_balance
         if bal != 0:
             side = "Dr" if bal > 0 else "Cr"
             blockers.append(f"Ledger balance is ₹{abs(bal):.2f} {side} (must be 0).")
-        pending = self.dispatches.filter(
-            status=Dispatch.Status.DRAFT, gated_at__isnull=True,
-        ).count()
-        if pending:
-            blockers.append(f"{pending} draft dispatch slip(s) not yet gated.")
-        if self.bills.exists() or self.purchases.exists() or self.vouchers.exists():
-            # Allow delete only if balance already 0; still warn if history exists?
-            # Voice: "ledger is not 0 and 0 on both credit and debit" — balance check is enough.
-            # Also: "all orders pending are being dispatched"
-            pass
+
+        def _n(qs, singular, plural=None):
+            n = qs.count()
+            if n:
+                blockers.append(f"{n} {singular if n == 1 else (plural or singular + 's')}.")
+
+        _n(self.bills.all(), "sales bill")
+        _n(self.purchases.all(), "purchase")
+        _n(self.vouchers.all(), "receipt/payment voucher")
+        extra_lines = self.voucher_lines.exclude(voucher__party_id=self.pk)
+        _n(extra_lines, "voucher line")
+        _n(self.dispatches.all(), "dispatch slip")
+        _n(self.bookings.all(), "booking")
+        _n(self.custom_products.all(), "customised product")
         return blockers
 
     def can_delete(self) -> bool:
