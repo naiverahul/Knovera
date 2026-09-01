@@ -28,7 +28,12 @@
   {{ form.access.errors }}
   <div class="panel identity">
     <div class="frow"><label>Username</label><div>{{ form.username }}{{ form.username.errors }}</div></div>
-    <div class="frow"><label>Password</label><div>{{ form.password }}{{ form.password.errors }}
+    <div class="frow"><label>Password</label><div>
+      <div class="password-wrap">
+        {{ form.password }}
+        <button type="button" class="password-toggle" aria-label="Show password" aria-pressed="false">Show</button>
+      </div>
+      {{ form.password.errors }}
       {% if form.password.help_text %}<div style="color:var(--muted);font-size:12px;margin-top:3px">{{ form.password.help_text }}</div>{% endif %}
     </div></div>
     <div class="frow"><label>Name</label><div>{{ form.first_name }}{{ form.first_name.errors }}</div></div>

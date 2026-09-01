@@ -4,13 +4,11 @@
 {% block content %}
 <h1>Product Categories</h1>
 
-<div class="actions">
-  <form method="post" action="{% url 'product-category-new' %}" style="display:flex;gap:8px">
-    {% csrf_token %}
-    <input name="name" placeholder="New category name, e.g. Copper Cable" style="width:280px" required>
-    <button class="btn" type="submit">Create + open Rate Sheet</button>
-  </form>
-  <input class="filterbox" placeholder="Filter… ( / )" data-filter="#cats">
+<div class="actions" style="justify-content:space-between">
+  {% if "rate_sheets" in access_keys %}
+  <a class="btn" href="{% url 'product-category-new' %}">+ New category (F2)</a>
+  {% endif %}
+  <input class="filterbox" type="search" placeholder="Search name / code… ( / )" data-filter="#cats" aria-label="Search categories">
 </div>
 
 <table class="grid" id="cats">
@@ -38,8 +36,11 @@
       </td>
     </tr>
     {% empty %}
-    <tr><td colspan="7" style="color:var(--muted)">No categories yet. Create one above — then define its variables and formulas in the Rate Sheet.</td></tr>
+    <tr><td colspan="7" style="color:var(--muted)">No categories yet. Use + New category, then define variables and formulas in the Rate Sheet.</td></tr>
     {% endfor %}
   </tbody>
 </table>
 {% endblock %}
+{% block scripts %}<script>
+document.addEventListener("keydown", e => { if (e.key === "F2") location.href = "{% url 'product-category-new' %}"; });
+</script>{% endblock %}

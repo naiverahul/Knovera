@@ -701,6 +701,32 @@ class RateEngineViewTests(TestCase):
         })
         self.assertAlmostEqual(payload["rate"], 520.4612, places=4)
 
+    def test_category_list_separates_create_button_and_search(self):
+        r = self.client.get("/categories/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "+ New category")
+        self.assertContains(r, "Search name / code")
+        self.assertNotContains(r, "New category name")
+        self.assertNotContains(r, 'placeholder="New category name')
+
+    def test_category_new_get_shows_form_not_list(self):
+        r = self.client.get("/categories/new/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "New product category")
+        self.assertContains(r, "Create + open Rate Sheet")
+
+    def test_category_new_post_opens_rate_sheet(self):
+        r = self.client.post("/categories/new/", {"name": "Aluminium Rod"})
+        self.assertEqual(r.status_code, 302)
+        cat = ProductCategory.objects.get(name="Aluminium Rod")
+        self.assertEqual(r["Location"], f"/categories/{cat.pk}/sheet/")
+
+    def test_category_new_post_rejects_duplicate_name(self):
+        r = self.client.post("/categories/new/", {"name": self.cat.name})
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "already exists")
+        self.assertEqual(ProductCategory.objects.filter(name=self.cat.name).count(), 1)
+
 
 @override_settings(REQUIRE_OWNER_2FA=False)
 class BillPartyRatesTests(TestCase):
@@ -1394,6 +1420,12 @@ class SecurityHeaderTests(TestCase):
         self.assertIn("Content-Security-Policy", r.headers)
         self.assertIn("default-src 'self'", r.headers["Content-Security-Policy"])
         self.assertIn("frame-ancestors 'none'", r.headers["Content-Security-Policy"])
+
+    def test_login_page_has_show_password_toggle(self):
+        r = self.client.get("/login/")
+        self.assertContains(r, 'name="password"')
+        self.assertContains(r, 'class="password-toggle"')
+        self.assertContains(r, "Show")
 
 
 @override_settings(
