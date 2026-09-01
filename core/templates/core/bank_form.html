@@ -14,6 +14,7 @@
 .ibar.save .ii{background:var(--success-bg);border-color:#86efac}
 .ibar.exit .ii{background:#fecaca;border-color:#f87171}
 .ibar:disabled,.ibar.disabled{opacity:.45;pointer-events:none}
+button.ibar{font-family:inherit}
 .intac-body{padding:14px 16px 16px;background:var(--bg)}
 .intac-row{display:flex;align-items:center;gap:8px;margin-bottom:8px}
 .intac-row label{min-width:120px;font-size:12.5px;color:var(--muted)}
@@ -32,7 +33,12 @@
       <a class="ibar new" href="{% url 'bank-new' %}" title="F2 New"><span class="ii">📄</span>New</a>
       {% if bank %}
       <a class="ibar edit" href="{% url 'bank-edit' bank.pk %}?mode=edit" title="F3 Modify"><span class="ii">✎</span>Modify</a>
-      <a class="ibar del" href="{% url 'bank-delete' bank.pk %}" title="F4 Delete"><span class="ii">✕</span>Delete</a>
+      {% if blockers %}
+      <span class="ibar del disabled" title="{{ blockers|join:' ' }}"><span class="ii">✕</span>Delete</span>
+      {% else %}
+      <button class="ibar del" type="submit" form="bankDeleteForm" title="F4 Delete"
+              onclick="return confirm('Delete bank {{ bank.name|escapejs }}?');"><span class="ii">✕</span>Delete</button>
+      {% endif %}
       {% else %}
       <span class="ibar edit disabled"><span class="ii">✎</span>Modify</span>
       <span class="ibar del disabled"><span class="ii">✕</span>Delete</span>
@@ -62,7 +68,12 @@
       {% endfor %}
     </div>
   </form>
-  <div class="hint-bar">Code BNK###### immutable · Account = your label for Receipt/Payment dropdown · details print on slips</div>
+  {% if bank and not blockers %}
+  <form method="post" action="{% url 'bank-delete' bank.pk %}" id="bankDeleteForm">{% csrf_token %}</form>
+  {% endif %}
+  <div class="hint-bar">Code BNK###### immutable · Account = your label for Receipt/Payment dropdown · details print on slips
+    {% if blockers %}<br><span style="color:#b91c1c">Cannot delete yet: {{ blockers|join:" " }}</span>{% endif %}
+  </div>
 </div>
 {% endblock %}
 {% block scripts %}
@@ -72,6 +83,11 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape") { e.preventDefault(); location.href = "{% url 'bank-list' %}"; }
   {% if bank %}
   if (e.key === "F3") { e.preventDefault(); location.href = "{% url 'bank-edit' bank.pk %}?mode=edit"; }
+  if (e.key === "F4") {
+    e.preventDefault();
+    const f = document.getElementById("bankDeleteForm");
+    if (f && confirm("Delete bank {{ bank.name|escapejs }}?")) f.requestSubmit();
+  }
   {% endif %}
   if (e.key === "F5" && !{{ readonly|yesno:"true,false" }}) {
     e.preventDefault(); document.getElementById("bankForm").requestSubmit();

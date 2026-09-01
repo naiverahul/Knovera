@@ -16,6 +16,7 @@
 .ibar.print .ii{background:#e0e7ff;border-color:#a5b4fc}
 .ibar.exit .ii{background:#fecaca;border-color:#f87171}
 .ibar:disabled,.ibar.disabled{opacity:.45;pointer-events:none}
+button.ibar{font-family:inherit}
 .print-wrap{position:relative}
 .print-menu{display:none;position:absolute;top:100%;left:0;z-index:20;background:#fff;border:1px solid var(--border);border-radius:4px;min-width:160px;box-shadow:0 8px 20px rgba(15,23,42,.12)}
 .print-wrap.open .print-menu{display:block}
@@ -86,7 +87,8 @@
       <a class="ibar new" href="{% url 'voucher-new' vtype %}" title="F2 New"><span class="ii">📄</span>New</a>
       {% if voucher %}
       <a class="ibar edit" href="{% url 'voucher-edit' vtype voucher.pk %}?mode=edit" title="F3 Modify"><span class="ii">✎</span>Modify</a>
-      <a class="ibar del" href="{% url 'voucher-delete' vtype voucher.pk %}" title="F4 Delete"><span class="ii">✕</span>Delete</a>
+      <button class="ibar del" type="submit" form="voucherDeleteForm" title="F4 Delete"
+              onclick="return confirm('Delete this {{ vtype }}?');"><span class="ii">✕</span>Delete</button>
       {% else %}
       <a class="ibar edit" href="{% url 'voucher-list' vtype %}" title="F3 Modify — date filter on list"><span class="ii">✎</span>Modify</a>
       <span class="ibar del disabled"><span class="ii">✕</span>Delete</span>
@@ -185,6 +187,9 @@
       <div id="billEmpty" class="bill-empty" style="display:none">No open bills/purchases for this account — {{ vtype }} will be on account.</div>
     </div>
   </form>
+  {% if voucher %}
+  <form method="post" action="{% url 'voucher-delete' vtype voucher.pk %}" id="voucherDeleteForm">{% csrf_token %}</form>
+  {% endif %}
   <div class="hint-bar no-print">F2 New · F3 Modify · F4 Delete · F5 Save · F6 Print Voucher · F7 Print {{ vtype|title }} · Esc Exit · Cheque no optional · Bill Adjust optional (on account OK)</div>
 </div>
 
@@ -568,6 +573,11 @@
     if (e.key === "F5" && !READONLY) { e.preventDefault(); document.getElementById("voucherEntryForm").requestSubmit(); }
     if (e.key === "Escape") { e.preventDefault(); location.href = "{% url 'voucher-list' vtype %}"; }
     {% if voucher %}
+    if (e.key === "F4") {
+      e.preventDefault();
+      const f = document.getElementById("voucherDeleteForm");
+      if (f && confirm("Delete this {{ vtype }}?")) f.requestSubmit();
+    }
     if (e.key === "F6") { e.preventDefault(); window.open("{% url 'voucher-print' vtype voucher.pk %}?doc=voucher", "_blank"); }
     if (e.key === "F7") { e.preventDefault(); window.open("{% url 'voucher-print' vtype voucher.pk %}?doc=receipt", "_blank"); }
     {% endif %}

@@ -1,4 +1,4 @@
-# Buy list — Orflax Stockflow (India, first station)
+# Buy list — Orflax Stockflow / Knovera (India, first station)
 
 ## Buy
 
@@ -10,7 +10,7 @@
 | 1 | A4 paper | Standard ream |
 | 1 | Mini PC | Windows 10/11 or Ubuntu, at the scale (always on) |
 | 1 | UPS | 600–1000 VA: scale + PC + printer |
-| 1–2 | Phones or 2D USB scanners | Gate: **mobile app** scans the **dispatch-slip QR**. USB scanner optional for a desktop gate PC. Honeywell 1470g / Zebra DS2208 if you want a gun. |
+| 1–2 | Phones or 2D USB scanners | Gate: phone browser opens `/gate/` and scans the **dispatch-slip QR**. USB scanner optional for a desktop gate PC. Honeywell 1470g / Zebra DS2208 if you want a gun. |
 
 ## Do not buy
 

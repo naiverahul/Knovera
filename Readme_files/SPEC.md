@@ -1,6 +1,8 @@
 # Orflax Stockflow
 
-Web app + mobile app + PostgreSQL. Production weighing on an RS-232 heavy-duty scale. Dispatch is manual, with an A4 slip QR scanned at the gate.
+Web app (office desktop + gate phone browser) + PostgreSQL. Production weighing on an RS-232 heavy-duty scale. Dispatch is manual, with an A4 slip QR scanned at the gate.
+
+UI display name: **Knovera**. No native mobile app — gate is `/gate/` in the browser. Scale agent (PRINT → API) is the missing station piece; the API already exists.
 
 ## Two jobs
 
@@ -19,26 +21,25 @@ Web app + mobile app + PostgreSQL. Production weighing on an RS-232 heavy-duty s
 1. Fill party (customer), lines (product + qty/weight), **transport name**, **vehicle number** (mandatory, Indian format check).
 2. Save dispatch. Stock is **not** reduced yet.
 3. Print on **A4**:
-   - Dispatch slip only
-   - Bill only
-   - Bill + dispatch together
+   - Dispatch slip only (QR on the slip)
+   - Bill is a separate document (sales voucher); print from the bill
 4. Dispatch slip has a **QR code** (not per-unit barcodes).
-5. Gate **mobile scan** of that QR → stock reduced, dispatch marked gated.
-6. Dispatch slips convert to **bills** in the app. Slip and bill are different documents.
+5. Gate **phone** opens `/gate/`, scans that QR (lookup then confirm) → stock reduced, dispatch marked gated. Typed slip no is a fallback.
+6. Dispatch slips convert to **bills** in the app (`Bill.dispatch` is required). Slip and bill are different documents.
 
 ## Masters (all in this system)
 
-- Products (add / edit)
-- Customers / parties
+- Products (add / edit), BOM, per-customer customised SKUs
+- Customers / suppliers (immutable codes)
 - Entry batches and weigh lines
-- Dispatches, bills, stock
-- Users and stations
+- Dispatches, bills, bookings, stock
+- Users and grants, stations
 
 ## Apps
 
 - **Desktop web:** entry, dispatch, billing, masters, monitoring
-- **Mobile:** gate QR scan + live stock / dispatch monitoring
-- **Scale agent** on the weigh PC: RS-232 PRINT → API (RSA / RS-232 industrial scale)
+- **Gate phone web:** QR scan + confirm at `/gate/`
+- **Scale agent** on the weigh PC: RS-232 PRINT → `POST /api/scale/print/` (RSA / RS-232 industrial scale)
 
 ## Print
 

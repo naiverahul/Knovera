@@ -127,6 +127,7 @@ urlpatterns = [
     path("settings/users/", views.user_list, name="user-list"),
     path("settings/users/new/", views.user_form, name="user-new"),
     path("settings/users/<int:pk>/edit/", views.user_form, name="user-edit"),
+    path("settings/users/<int:pk>/delete/", views.user_delete, name="user-delete"),
 
     # Machine APIs
     path("api/scale/print/", api.scale_print, name="scale-print"),
@@ -140,6 +141,7 @@ urlpatterns = [
         name="raw-material-price-history",
     ),
     path("api/booking/default-rate/", api.booking_default_rate, name="booking-default-rate"),
+    path("api/booking/standing/", api.booking_standing, name="booking-standing"),
     path("api/booking/", api.booking_create, name="booking-create"),
     path("api/booking/<int:pk>/", api.booking_reserve, name="booking-api-detail"),
     path("api/booking/<int:pk>/reserve/", api.booking_reserve, name="booking-reserve"),

@@ -14,6 +14,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
+from django.db.models.deletion import ProtectedError
 from django.db.models import Count, DecimalField, F, Sum, Value
 from django.db.models.functions import Coalesce, TruncMonth
 from django.http import HttpResponse, JsonResponse
@@ -101,6 +102,39 @@ def _date_range(request, default_days=30):
     except ValueError:
         date_to = today
     return date_from, date_to
+
+
+def _safe_delete(request, obj, *, blockers, fail_url, ok_url, ok_message, label=""):
+    """POST-only delete. GET redirects to the edit screen. Never 500 on ProtectedError."""
+    if request.method != "POST":
+        return redirect(fail_url)
+    if blockers:
+        messages.error(request, "Cannot delete: " + " ".join(blockers))
+        return redirect(fail_url)
+    shown = label or str(obj)
+    try:
+        obj.delete()
+    except ProtectedError:
+        messages.error(
+            request,
+            f"Cannot delete {shown}: other records still point at it.",
+        )
+        return redirect(fail_url)
+    messages.success(request, ok_message)
+    return redirect(ok_url)
+
+
+def _booking_draw_items(formset, qty_field):
+    items = []
+    for f in formset.forms:
+        cd = getattr(f, "cleaned_data", None) or {}
+        if not cd or cd.get("DELETE"):
+            continue
+        bl = cd.get("booking_line")
+        if not bl:
+            continue
+        items.append((bl, cd.get("product"), cd.get(qty_field)))
+    return items
 
 
 # ---------------------------------------------------------------- dashboard
@@ -275,20 +309,18 @@ def party_form(request, pk=None):
 
 @office
 def party_delete(request, pk):
+    """POST-only. GET /parties/<id>/delete/ is not a page — goes back to edit."""
     party = get_object_or_404(Party, pk=pk)
     kind = party.party_type if party.party_type != "both" else "customer"
-    blockers = party.delete_blockers()
-    if request.method == "POST":
-        if blockers:
-            messages.error(request, "Cannot delete: " + " ".join(blockers))
-            return redirect(f"{reverse('party-edit', args=[pk])}?type={kind}")
-        name = party.name
-        party.delete()
-        messages.success(request, f"Deleted {name}.")
-        return redirect(f"{reverse('party-list')}?type={kind}")
-    return render(request, "core/party_delete_confirm.html", {
-        "party": party, "blockers": blockers, "kind": kind,
-    })
+    name = party.name
+    return _safe_delete(
+        request, party,
+        blockers=party.delete_blockers(),
+        fail_url=f"{reverse('party-edit', args=[pk])}?type={kind}&mode=view",
+        ok_url=f"{reverse('party-list')}?type={kind}",
+        ok_message=f"Deleted {name}.",
+        label=name,
+    )
 
 
 @office
@@ -520,18 +552,15 @@ def _save_product_rate_values(product: Product, raw: str | None) -> None:
 @office
 def product_delete(request, pk):
     product = get_object_or_404(Product, pk=pk)
-    blockers = product.delete_blockers()
-    if request.method == "POST":
-        if blockers:
-            messages.error(request, "Cannot delete: " + " ".join(blockers))
-            return redirect(f"{reverse('product-edit', args=[pk])}?mode=view")
-        name, code = product.name, product.code
-        product.delete()
-        messages.success(request, f"Deleted {name} ({code}).")
-        return redirect("product-list")
-    return render(request, "core/product_delete_confirm.html", {
-        "product": product, "blockers": blockers,
-    })
+    name, code = product.name, product.code
+    return _safe_delete(
+        request, product,
+        blockers=product.delete_blockers(),
+        fail_url=f"{reverse('product-edit', args=[pk])}?mode=view",
+        ok_url="product-list",
+        ok_message=f"Deleted {name} ({code}).",
+        label=f"{name} ({code})",
+    )
 
 
 @office
@@ -758,12 +787,15 @@ def voucher_form(request, vtype, pk=None):
 @office
 def voucher_delete(request, vtype, pk):
     voucher = get_object_or_404(PartyVoucher, pk=pk, voucher_type=vtype)
-    if request.method == "POST":
-        no = voucher.voucher_no
-        voucher.delete()
-        messages.success(request, f"{vtype.title()} {no} deleted.")
-        return redirect("voucher-list", vtype=vtype)
-    return render(request, "core/voucher_delete_confirm.html", {"voucher": voucher, "vtype": vtype})
+    no = voucher.voucher_no
+    return _safe_delete(
+        request, voucher,
+        blockers=[],
+        fail_url=reverse("voucher-edit", args=[vtype, pk]),
+        ok_url=reverse("voucher-list", args=[vtype]),
+        ok_message=f"{vtype.title()} {no} deleted.",
+        label=f"{vtype} {no}",
+    )
 
 
 @office
@@ -816,22 +848,22 @@ def bank_form(request, pk=None):
     return render(request, "core/bank_form.html", {
         "form": form, "bank": bank, "mode": mode, "readonly": readonly,
         "display_code": bank.code if bank else BankAccount.next_code(),
+        "blockers": bank.delete_blockers() if bank else [],
     })
 
 
 @office
 def bank_delete(request, pk):
     bank = get_object_or_404(BankAccount, pk=pk)
-    blockers = bank.delete_blockers()
-    if request.method == "POST":
-        if blockers:
-            messages.error(request, "Cannot delete: " + " ".join(blockers))
-            return redirect("bank-edit", pk=pk)
-        code = bank.code
-        bank.delete()
-        messages.success(request, f"Bank {code} deleted.")
-        return redirect("bank-list")
-    return render(request, "core/bank_delete_confirm.html", {"bank": bank, "blockers": blockers})
+    code = bank.code
+    return _safe_delete(
+        request, bank,
+        blockers=bank.delete_blockers(),
+        fail_url=reverse("bank-edit", args=[pk]),
+        ok_url="bank-list",
+        ok_message=f"Bank {code} deleted.",
+        label=f"bank {code}",
+    )
 
 
 @office
@@ -896,28 +928,54 @@ def purchase_form(request, pk=None):
 
     if request.method == "POST" and not readonly:
         if form.is_valid() and formset.is_valid() and charge_formset.is_valid():
-            obj = form.save(commit=False)
-            if purchase is None:
-                obj.created_by = request.user
-            # If PUR A/c chosen and gst_percent left blank/0 with account having %, copy it
-            if obj.purchase_account_id and not request.POST.get("gst_percent"):
-                obj.gst_percent = obj.purchase_account.gst_percent
-            obj.save()
-            formset.instance = obj
-            charge_formset.instance = obj
-            formset.save()
-            charge_formset.save()
-            # Keep manually entered Tax if user typed one (editable field)
-            tax_posted = form.cleaned_data.get("tax_amount")
-            tax_manual = request.POST.get("tax_manual") == "1"
-            obj.recompute_totals(tax_override=tax_posted if tax_manual else None)
-            messages.success(request, f"Purchase {obj.purchase_no} saved; stock updated.")
-            return redirect(f"{reverse('purchase-edit', args=[obj.pk])}?mode=view")
+            prev_ids = []
+            if purchase is not None:
+                prev_ids = list(
+                    purchase.lines.filter(booking_line_id__isnull=False)
+                    .values_list("booking_line__booking_id", flat=True)
+                )
+            try:
+                touched = Booking.validate_draws(
+                    party=form.cleaned_data["party"], kind=Booking.Kind.PURCHASE,
+                    items=_booking_draw_items(formset, "qty"),
+                    exclude_purchase_id=purchase.pk if purchase else None,
+                )
+            except ValidationError as exc:
+                form.add_error(
+                    None,
+                    "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc),
+                )
+            else:
+                obj = form.save(commit=False)
+                if purchase is None:
+                    obj.created_by = request.user
+                # If PUR A/c chosen and gst_percent left blank/0 with account having %, copy it
+                if obj.purchase_account_id and not request.POST.get("gst_percent"):
+                    obj.gst_percent = obj.purchase_account.gst_percent
+                obj.save()
+                formset.instance = obj
+                charge_formset.instance = obj
+                formset.save()
+                charge_formset.save()
+                # Keep manually entered Tax if user typed one (editable field)
+                tax_posted = form.cleaned_data.get("tax_amount")
+                tax_manual = request.POST.get("tax_manual") == "1"
+                obj.recompute_totals(tax_override=tax_posted if tax_manual else None)
+                Booking.refresh_status_ids(set(prev_ids) | set(touched))
+                messages.success(request, f"Purchase {obj.purchase_no} saved; stock updated.")
+                return redirect(f"{reverse('purchase-edit', args=[obj.pk])}?mode=view")
 
     products = list(
         Product.objects.filter(is_active=True)
-        .select_related("unit")
-        .values("id", "name", "code", "hsn_code", "gst_percent", "unit_weight_kg", "unit__code", "unit__is_weight")
+        .select_related("unit", "category")
+        .values(
+            "id", "name", "code", "hsn_code", "gst_percent",
+            "unit_weight_kg", "unit__code", "unit__is_weight",
+            "category_id", "category__name",
+        )
+    )
+    categories = list(
+        ProductCategory.objects.filter(is_active=True).values("id", "name", "code")
     )
     charge_accounts = list(
         PurchaseChargeAccount.objects.filter(is_active=True).values(
@@ -943,21 +1001,26 @@ def purchase_form(request, pk=None):
         "mode": mode,
         "readonly": readonly,
         "products_json": json.dumps(products, default=str),
+        "categories_json": json.dumps(categories, default=str),
         "charges_json": json.dumps(charge_accounts, default=str),
         "pur_accounts_json": json.dumps(pur_accounts, default=str),
         "suppliers_json": json.dumps(suppliers, default=str),
+        "standing_url": reverse("booking-standing"),
     })
 
 
 @office
 def purchase_delete(request, pk):
     purchase = get_object_or_404(Purchase, pk=pk)
-    if request.method == "POST":
-        no = purchase.purchase_no
-        purchase.delete()  # reverses stock
-        messages.success(request, f"Deleted purchase {no}; stock reversed.")
-        return redirect("purchase-list")
-    return render(request, "core/purchase_delete_confirm.html", {"purchase": purchase})
+    no = purchase.purchase_no
+    return _safe_delete(
+        request, purchase,
+        blockers=[],
+        fail_url=reverse("purchase-edit", args=[pk]),
+        ok_url="purchase-list",
+        ok_message=f"Deleted purchase {no}; stock reversed.",
+        label=f"purchase {no}",
+    )
 
 
 @office
@@ -1253,50 +1316,69 @@ def bill_form(request, pk=None):
 
     if request.method == "POST" and not readonly:
         if form.is_valid() and formset.is_valid() and charge_formset.is_valid():
-            obj = form.save(commit=False)
-            if bill is None:
-                obj.created_by = request.user
-            # Bill.dispatch is required — attach existing or a stub before first save.
-            if not obj.dispatch_id:
-                from .models import normalize_vehicle_number as _nvn
-                stub = Dispatch(
-                    party=obj.party,
-                    transport_name=obj.transporter or "",
-                    vehicle_number=_nvn(obj.vehicle_number or ""),
-                    status=Dispatch.Status.DRAFT,
-                    notes="Stub for new bill",
-                    created_by=request.user,
+            prev_ids = []
+            if bill is not None:
+                prev_ids = list(
+                    bill.lines.filter(booking_line_id__isnull=False)
+                    .values_list("booking_line__booking_id", flat=True)
                 )
-                stub.save()
-                obj.dispatch = stub
-            obj.save()
-            formset.instance = obj
-            charge_formset.instance = obj
-            formset.save()
-            charge_formset.save()
-            tax_manual = request.POST.get("tax_manual") == "1"
-            tax_posted = form.cleaned_data.get("tax_amount")
-            obj.recompute_totals(tax_override=tax_posted if tax_manual else None)
-            # Blank-bill path: fill stub slip from lines and mark dispatched.
-            # Skip rewrite when bill was created from an existing challan (already has real lines).
-            was_stub = (obj.dispatch.notes or "").startswith("Stub for new bill")
-            if was_stub and obj.lines.filter(product__isnull=False).exists():
-                try:
-                    slip = obj.ensure_dispatch_slip(user=request.user)
-                    messages.info(
-                        request,
-                        f"Dispatch slip {slip.slip_no} created & marked dispatched from this bill.",
+            try:
+                touched = Booking.validate_draws(
+                    party=form.cleaned_data["party"], kind=Booking.Kind.SALE,
+                    items=_booking_draw_items(formset, "units"),
+                    exclude_bill_id=bill.pk if bill else None,
+                )
+            except ValidationError as exc:
+                form.add_error(
+                    None,
+                    "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc),
+                )
+            else:
+                obj = form.save(commit=False)
+                if bill is None:
+                    obj.created_by = request.user
+                # Bill.dispatch is required — attach existing or a stub before first save.
+                if not obj.dispatch_id:
+                    from .models import normalize_vehicle_number as _nvn
+                    stub = Dispatch(
+                        party=obj.party,
+                        transport_name=obj.transporter or "",
+                        vehicle_number=_nvn(obj.vehicle_number or ""),
+                        status=Dispatch.Status.DRAFT,
+                        notes="Stub for new bill",
+                        created_by=request.user,
                     )
-                except ValidationError as exc:
-                    messages.warning(
-                        request,
-                        "Bill saved but dispatch slip not finalized: "
-                        + ("; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)),
-                    )
-            messages.success(request, f"Bill {obj.bill_no} saved: ₹{obj.grand_total}.")
-            if request.POST.get("after_save") == "print":
-                return redirect("bill-print", pk=obj.pk)
-            return redirect(f"{reverse('bill-edit', args=[obj.pk])}?mode=view")
+                    stub.save()
+                    obj.dispatch = stub
+                obj.save()
+                formset.instance = obj
+                charge_formset.instance = obj
+                formset.save()
+                charge_formset.save()
+                tax_manual = request.POST.get("tax_manual") == "1"
+                tax_posted = form.cleaned_data.get("tax_amount")
+                obj.recompute_totals(tax_override=tax_posted if tax_manual else None)
+                Booking.refresh_status_ids(set(prev_ids) | set(touched))
+                # Blank-bill path: fill stub slip from lines and mark dispatched.
+                # Skip rewrite when bill was created from an existing challan (already has real lines).
+                was_stub = (obj.dispatch.notes or "").startswith("Stub for new bill")
+                if was_stub and obj.lines.filter(product__isnull=False).exists():
+                    try:
+                        slip = obj.ensure_dispatch_slip(user=request.user)
+                        messages.info(
+                            request,
+                            f"Dispatch slip {slip.slip_no} created & marked dispatched from this bill.",
+                        )
+                    except ValidationError as exc:
+                        messages.warning(
+                            request,
+                            "Bill saved but dispatch slip not finalized: "
+                            + ("; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)),
+                        )
+                messages.success(request, f"Bill {obj.bill_no} saved: ₹{obj.grand_total}.")
+                if request.POST.get("after_save") == "print":
+                    return redirect("bill-print", pk=obj.pk)
+                return redirect(f"{reverse('bill-edit', args=[obj.pk])}?mode=view")
 
     products = list(
         Product.objects.filter(is_active=True)
@@ -1337,6 +1419,8 @@ def bill_form(request, pk=None):
         "charges_json": json.dumps(charge_accounts, default=str),
         "customers_json": json.dumps(customers, default=str),
         "from_blank": bill is None,
+        "standing_url": reverse("booking-standing"),
+        "blockers": bill.delete_blockers() if bill else [],
     })
 
 
@@ -1389,31 +1473,39 @@ def bill_party_rates(request, party_id):
 def bill_delete(request, pk):
     """Cancel/delete a sales bill. Linked dispatch stays (becomes Unbilled again)."""
     bill = get_object_or_404(Bill.objects.select_related("dispatch"), pk=pk)
-    if request.method == "POST":
-        no = bill.bill_no
-        slip_no = bill.dispatch.slip_no if bill.dispatch_id else ""
-        dispatch = bill.dispatch
+    edit_url = reverse("bill-edit", args=[pk])
+    if request.method != "POST":
+        return redirect(edit_url)
+    blockers = bill.delete_blockers()
+    if blockers:
+        messages.error(request, "Cannot delete: " + " ".join(blockers))
+        return redirect(edit_url)
+    no = bill.bill_no
+    slip_no = bill.dispatch.slip_no if bill.dispatch_id else ""
+    dispatch = bill.dispatch
+    try:
         bill.delete()
-        if dispatch is not None:
-            if dispatch.gated_at:
-                dispatch.status = Dispatch.Status.PUBLISHED
-            else:
-                dispatch.status = Dispatch.Status.DRAFT
-            dispatch.save(update_fields=["status"])
-        messages.success(
+    except ProtectedError:
+        messages.error(
             request,
-            f"Deleted bill {no}."
-            + (f" Slip {slip_no} is now unbilled." if slip_no else ""),
+            f"Cannot delete bill {no}: other records still point at it.",
         )
-        next_url = request.POST.get("next") or ""
-        if next_url.startswith("/"):
-            return redirect(next_url)
-        return redirect("bill-list")
-    return render(request, "core/bill_delete_confirm.html", {
-        "bill": bill,
-        "next": request.GET.get("next") or "",
-        "for_dispatch_cancel": request.GET.get("for_cancel") == "1",
-    })
+        return redirect(edit_url)
+    if dispatch is not None:
+        if dispatch.gated_at:
+            dispatch.status = Dispatch.Status.PUBLISHED
+        else:
+            dispatch.status = Dispatch.Status.DRAFT
+        dispatch.save(update_fields=["status"])
+    messages.success(
+        request,
+        f"Deleted bill {no}."
+        + (f" Slip {slip_no} is now unbilled." if slip_no else ""),
+    )
+    next_url = request.POST.get("next") or ""
+    if next_url.startswith("/"):
+        return redirect(next_url)
+    return redirect("bill-list")
 
 
 @office
@@ -1430,7 +1522,18 @@ def dispatch_cancel(request, pk):
         if request.POST.get("delete_bill") == "1" and dispatch.is_billed:
             bill = dispatch.bill
             bill_no = bill.bill_no
-            bill.delete()
+            blockers = bill.delete_blockers()
+            if blockers:
+                messages.error(request, "Cannot delete bill: " + " ".join(blockers))
+                return redirect("dispatch-cancel", pk=pk)
+            try:
+                bill.delete()
+            except ProtectedError:
+                messages.error(
+                    request,
+                    f"Cannot delete bill {bill_no}: other records still point at it.",
+                )
+                return redirect("dispatch-cancel", pk=pk)
             messages.info(request, f"Deleted bill {bill_no}.")
             dispatch.refresh_from_db()
 
@@ -1458,6 +1561,7 @@ def dispatch_cancel(request, pk):
 def booking_list(request):
     date_from, date_to = _date_range(request, default_days=30)
     status_filter = (request.GET.get("status") or "").strip()
+    kind_filter = (request.GET.get("kind") or "").strip()
     qs = (
         Booking.objects.filter(booking_date__range=(date_from, date_to))
         .select_related("party", "dispatch")
@@ -1465,12 +1569,16 @@ def booking_list(request):
     )
     if status_filter in Booking.Status.values:
         qs = qs.filter(status=status_filter)
+    if kind_filter in Booking.Kind.values:
+        qs = qs.filter(kind=kind_filter)
     return render(request, "core/booking_list.html", {
         "bookings": qs[:500],
         "date_from": date_from,
         "date_to": date_to,
         "status_filter": status_filter,
+        "kind_filter": kind_filter,
         "statuses": Booking.Status.choices,
+        "kinds": Booking.Kind.choices,
     })
 
 
@@ -1480,10 +1588,10 @@ def booking_form(request, pk=None):
     if pk:
         return redirect("booking-detail", pk=pk)
     preselect = request.GET.get("product") or ""
-    customers = list(
-        Party.objects.filter(
-            party_type__in=[Party.Type.CUSTOMER, Party.Type.BOTH], is_active=True,
-        ).values("id", "name", "code", "city", "gstin")
+    parties = list(
+        Party.objects.filter(is_active=True).values(
+            "id", "name", "code", "city", "gstin", "party_type",
+        )
     )
     products = list(
         Product.objects.filter(is_active=True).select_related("unit").values(
@@ -1491,7 +1599,7 @@ def booking_form(request, pk=None):
         )
     )
     return render(request, "core/booking_form.html", {
-        "customers_json": json.dumps(customers, default=str),
+        "parties_json": json.dumps(parties, default=str),
         "products_json": json.dumps(products, default=str),
         "preselect": preselect,
         "default_rate_url": reverse("booking-default-rate"),
@@ -2183,6 +2291,35 @@ def user_form(request, pk=None):
     })
 
 
+@owner
+def user_delete(request, pk):
+    from django.contrib.auth.models import User
+
+    from . import security
+
+    target = get_object_or_404(User, pk=pk)
+    if request.method != "POST":
+        return redirect("user-list")
+    if target.pk == request.user.pk:
+        messages.error(request, "You cannot delete your own account.")
+        return redirect("user-list")
+    if target.is_superuser and User.objects.filter(is_superuser=True).count() <= 1:
+        messages.error(request, "Cannot delete the last owner account.")
+        return redirect("user-list")
+    name = target.username
+    security.end_all_sessions(target)
+    try:
+        target.delete()
+    except ProtectedError:
+        messages.error(
+            request,
+            f"Cannot delete user {name}: other records still point at this account.",
+        )
+        return redirect("user-list")
+    messages.success(request, f"Deleted user {name}.")
+    return redirect("user-list")
+
+
 # ---------------------------------------------------------------- rate engine
 
 
@@ -2221,13 +2358,22 @@ def category_new(request):
 @owner
 def category_delete(request, pk):
     cat = get_object_or_404(ProductCategory, pk=pk)
-    if request.method == "POST":
-        blockers = cat.delete_blockers()
-        if blockers:
-            messages.error(request, " ".join(blockers))
-        else:
-            cat.delete()
-            messages.success(request, f"Category {cat.name} deleted.")
+    if request.method != "POST":
+        return redirect("product-category-list")
+    blockers = cat.delete_blockers()
+    if blockers:
+        messages.error(request, " ".join(blockers))
+        return redirect("product-category-list")
+    name = cat.name
+    try:
+        cat.delete()
+    except ProtectedError:
+        messages.error(
+            request,
+            f"Cannot delete category {name}: other records still point at it.",
+        )
+        return redirect("product-category-list")
+    messages.success(request, f"Category {name} deleted.")
     return redirect("product-category-list")
 
 

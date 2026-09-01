@@ -15,6 +15,7 @@
 .ibar.view .ii{background:#f3e8ff;border-color:#d8b4fe}
 .ibar.exit .ii{background:#fecaca;border-color:#f87171}
 .ibar:disabled,.ibar.disabled{opacity:.45;pointer-events:none}
+button.ibar{font-family:inherit}
 .intac-body{padding:12px 14px 16px;background:var(--bg)}
 .intac-row{display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap}
 .intac-row label{display:inline-block;width:100px;font-size:12.5px;color:var(--muted);flex:none}
@@ -35,7 +36,8 @@
 .unit-modal{display:none;position:fixed;inset:0;background:rgba(15,23,42,.35);z-index:50;align-items:center;justify-content:center}
 .unit-modal.open{display:flex}
 .unit-modal .box{background:#fff;padding:16px;border-radius:6px;width:min(360px,92vw);box-shadow:0 8px 30px rgba(0,0,0,.15)}
-.btn.small{padding:6px 12px;font-size:12.5px}</style>
+.btn.small{padding:6px 12px;font-size:12.5px}
+.rate-formula{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--muted);white-space:nowrap}</style>
 {% endblock %}
 {% block content %}
 <div class="intac-win">
@@ -49,8 +51,12 @@
     <a class="ibar new" href="{% url 'product-new' %}" title="New (F2)"><span class="ii">📄</span>New</a>
     {% if product %}
     <a class="ibar edit" href="{% url 'product-edit' product.pk %}?mode=edit" title="Modify"><span class="ii">✎</span>Edit</a>
-    <a class="ibar del" href="{% url 'product-delete' product.pk %}" title="Delete"
-       onclick="return confirm('Are you sure to delete {{ product.name|escapejs }}?');"><span class="ii">✕</span>Delete</a>
+    {% if blockers %}
+    <span class="ibar del disabled" title="{{ blockers|join:' ' }}"><span class="ii">✕</span>Delete</span>
+    {% else %}
+    <button class="ibar del" type="submit" form="productDeleteForm" title="Delete"
+            onclick="return confirm('Are you sure to delete {{ product.name|escapejs }}?');"><span class="ii">✕</span>Delete</button>
+    {% endif %}
     {% else %}
     <span class="ibar edit disabled"><span class="ii">✎</span>Edit</span>
     <span class="ibar del disabled"><span class="ii">✕</span>Delete</span>
@@ -145,17 +151,18 @@
       <p class="hint">
         Values of this product for its category's rate sheet (strand, gauge, drawing cost…).
         The preview below runs the category's formulas with today's Rate Card.
+        Add or change formulas on the category <b>Rate Sheet</b>.
       </p>
       <input type="hidden" name="rate_values" id="rateValuesInput" value="">
       <div id="rateNoCat" class="hint" style="display:none">Pick a <b>Category</b> on the Description tab first.</div>
-      <table class="grid" id="rateVarsTable" style="max-width:560px;display:none">
+      <table class="grid" id="rateVarsTable" style="max-width:720px;display:none">
         <thead><tr><th>Input</th><th>Code</th><th class="num">Value</th><th>Unit</th></tr></thead>
         <tbody id="rateVarsBody"></tbody>
       </table>
       <h2 style="margin-top:16px">Rate preview</h2>
-      <table class="grid" id="ratePreviewTable" style="max-width:560px">
-        <thead><tr><th>Row</th><th class="num">Value</th><th>Unit</th></tr></thead>
-        <tbody id="ratePreviewBody"><tr><td colspan="3" style="color:var(--muted)">—</td></tr></tbody>
+      <table class="grid" id="ratePreviewTable" style="max-width:720px">
+        <thead><tr><th>Row</th><th>Formula</th><th class="num">Value</th><th>Unit</th></tr></thead>
+        <tbody id="ratePreviewBody"><tr><td colspan="4" style="color:var(--muted)">—</td></tr></tbody>
       </table>
     </div>
 
@@ -166,6 +173,9 @@
 
   </div>
   </form>
+  {% if product and not blockers %}
+  <form method="post" action="{% url 'product-delete' product.pk %}" id="productDeleteForm">{% csrf_token %}</form>
+  {% endif %}
 </div>
 
 <div class="unit-modal" id="unitModal" aria-hidden="true">
@@ -344,7 +354,7 @@
 
   function renderRateVars() {
     const cat = currentCat();
-    if (!cat) { varsTable.style.display = "none"; noCat.style.display = ""; prevBody.innerHTML = '<tr><td colspan="3" style="color:var(--muted)">—</td></tr>'; return; }
+    if (!cat) { varsTable.style.display = "none"; noCat.style.display = ""; prevBody.innerHTML = '<tr><td colspan="4" style="color:var(--muted)">—</td></tr>'; return; }
     noCat.style.display = "none";
     varsTable.style.display = "";
     varsBody.innerHTML = "";
@@ -385,13 +395,14 @@
       data = await resp.json();
       if (!resp.ok) throw new Error(data.error || "eval failed");
     } catch (e) {
-      prevBody.innerHTML = `<tr><td colspan="3" style="color:var(--danger)">${esc(e.message)}</td></tr>`;
+      prevBody.innerHTML = `<tr><td colspan="4" style="color:var(--danger)">${esc(e.message)}</td></tr>`;
       return;
     }
     prevBody.innerHTML = "";
     (data.inputs || []).filter(r => r.scope !== "product").forEach(r => {
       const tr = document.createElement("tr");
       tr.innerHTML = `<td style="color:var(--muted)">${esc(r.name)} <small>(${esc(r.scope)})</small></td>
+        <td class="rate-formula">—</td>
         <td class="num">${r.value === null ? "—" : Number(r.value).toLocaleString("en-IN", {maximumFractionDigits: 4})}</td>
         <td>${esc(r.unit || "")}</td>`;
       prevBody.appendChild(tr);
@@ -400,6 +411,7 @@
       const tr = document.createElement("tr");
       if (r.is_rate) tr.className = "total";
       tr.innerHTML = `<td>${esc(r.name)}${r.is_rate ? " (bill rate)" : ""}</td>
+        <td class="rate-formula">${esc(r.expression || "—")}</td>
         <td class="num">${r.value === null ? "err" : Number(r.value).toLocaleString("en-IN", {maximumFractionDigits: 4})}</td>
         <td>${esc(r.unit || "")}</td>`;
       prevBody.appendChild(tr);

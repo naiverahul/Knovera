@@ -20,7 +20,11 @@
     <input type="hidden" name="delete_bill" value="1">
     <button class="btn" type="submit" style="background:var(--red,#b91c1c)">Delete bill {{ bill.bill_no }} &amp; cancel slip</button>
     <a class="btn secondary" href="{% url 'report-dispatch' %}">Keep both</a>
-    <a class="btn secondary" href="{% url 'bill-delete' bill.pk %}?for_cancel=1&next={% url 'dispatch-cancel' dispatch.pk %}">Delete bill only…</a>
+  </form>
+  <form method="post" action="{% url 'bill-delete' bill.pk %}" style="display:inline;margin-left:8px">
+    {% csrf_token %}
+    <input type="hidden" name="next" value="{% url 'dispatch-cancel' dispatch.pk %}">
+    <button class="btn secondary" type="submit">Delete bill only…</button>
   </form>
   {% else %}
   <p style="color:var(--muted)">

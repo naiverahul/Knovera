@@ -270,7 +270,7 @@ body.dashboard-page → flex column, 100vh, overflow hidden
 
 Breakpoint **900px:** stack panes; activity pane max-height 45vh.
 
-### Voucher / form pages (future)
+### Voucher / form pages
 
 Same chrome stack. Form body on `--surface` with `--border` field edges. Primary save = terracotta pill; cancel = secondary outlined.
 
@@ -415,21 +415,12 @@ Paste this block verbatim as the first `:root` in `base.html` or shared styleshe
 
 ## 12. Implementation Map
 
+**Shipped** (Aug 2026). New screens inherit chrome from `base.html`. Do not reintroduce teal / mint row hovers.
+
 | Area | Target file |
 |---|---|
 | Global tokens + base styles | `core/templates/core/base.html` |
-| Dashboard layout | `core/templates/core/dashboard.html` |
-| Living reference | `stockflow-dashboard-preview.html` (Design Files) |
-
-### Migration checklist
-
-1. Replace `:root` tokens in `base.html` with §11 block  
-2. Update `.btn-primary` → Clay pill + tilt hover  
-3. Update `.btn-secondary` → Intercom outlined + scale hover  
-4. Set `--table-head-bg` on `.grid th` — remove any teal/accent header  
-5. Set `--table-hover` to neutral oat — remove mint (`#CCFBF1`)  
-6. Links: ink default, Fin Orange hover  
-7. Toolbar `.tbtn .ico`: flat surface + `--elev-clay`, no gradients  
+| Dashboard layout | `core/templates/core/dashboard.html` |  
 
 ---
 
@@ -441,8 +432,8 @@ Paste this block verbatim as the first `:root` in `base.html` or shared styleshe
 | Terracotta primary, molded shadows, 34px cards, dashed panels, warm charcoal table headers, playful button tilt | Clay |
 | Dr/Cr semantics, neutral table chrome, eye-soothing hover rules | Stockflow original palette (refined) |
 
-**System name:** Stockflow Claycom (internal). Display name in UI: no change—product stays **Stockflow**.
+**System name:** Stockflow Claycom (internal). UI brand: **Knovera** (`STOCKFLOW_APP_NAME`).
 
 ---
 
-*Last updated: Aug 2026 · Preview: `stockflow-dashboard-preview.html`*
+*Last updated: 30 Aug 2026 · Live: `core/templates/core/base.html`*

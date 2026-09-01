@@ -13,8 +13,9 @@ from django.utils import timezone
 from .einvoice import SCHEMA_VERSION, build_payload, preflight
 from . import rate_engine
 from .models import (
-    Bill, BillChargeLine, BillLine, BomLine, CompanyProfile, EntryMode, Party, Product,
-    ProductCategory, ProductRateValue, PurchaseChargeAccount, RateCardEntry,
+    BankAccount, Bill, BillChargeLine, BillLine, BomLine, CompanyProfile, EntryMode, Party, PartyVoucher, Product,
+    ProductCategory, ProductRateValue, Purchase, PurchaseChargeAccount, PurchaseLine,
+    RateCardEntry,
     RateFormula, RateVariable, StockLedger, Unit,
 )
 
@@ -385,6 +386,10 @@ class RateEngineTests(TestCase):
         self.assertAlmostEqual(by_code["net_weight"], 72.550, places=3)
         self.assertEqual(by_code["rate"], 1410.0)
         self.assertAlmostEqual(by_code["net_weight"] * by_code["rate"], 102295.5, places=2)
+        self.assertEqual(
+            {r["code"]: r["expression"] for r in results}["rate"],
+            "rod_rate + drawing",
+        )
 
     def test_global_scope_reads_rate_card(self):
         RateCardEntry.objects.filter(code="rod_rate").update(value=Decimal("1500"))
@@ -480,6 +485,30 @@ class RateEngineTests(TestCase):
         line.refresh_from_db()
         self.assertEqual(line.rate, Decimal("1410.00"))
 
+    def test_purchase_line_snapshot_sets_rate_without_writing_product(self):
+        supplier = Party.objects.create(name="Rod Co", party_type="supplier", state_code="27")
+        product = Product.objects.create(name="8.3 Wire P", category=self.cat)
+        var = self.cat.variables.get(code="drawing")
+        ProductRateValue.objects.create(product=product, variable=var, value=Decimal("26"))
+        pur = Purchase.objects.create(party=supplier)
+        line = PurchaseLine.objects.create(
+            purchase=pur, product=product, qty=Decimal("10"), rate=Decimal("0"),
+            rate_calc={
+                "category": self.cat.pk,
+                "inputs": {"gross_weight": 75.1, "reels_sr": 17, "drawing": 31},
+            },
+        )
+        line.refresh_from_db()
+        self.assertEqual(line.rate, Decimal("1413.00"))  # 1382 + vendor drawing 31
+        codes = {r["code"] for r in line.rate_calc["results"]}
+        self.assertIn("net_weight", codes)
+        # Vendor drawing override applies to this buy only — sale sheet stays 26.
+        pv = ProductRateValue.objects.get(product=product, variable=var)
+        self.assertEqual(pv.value, Decimal("26"))
+        RateCardEntry.objects.filter(code="rod_rate").update(value=Decimal("9999"))
+        line.refresh_from_db()
+        self.assertEqual(line.rate, Decimal("1413.00"))
+
     def test_legacy_components_still_drive_rate(self):
         party = Party.objects.create(name="Buyer2", state_code="27")
         bill = Bill.objects.create(party=party)
@@ -540,6 +569,87 @@ class RateEngineViewTests(TestCase):
         by_code = {x["code"]: x["value"] for x in data["results"]}
         self.assertAlmostEqual(by_code["net_weight"], 75.0, places=3)
         self.assertEqual(data["rate"], 1410.0)
+        self.assertEqual(
+            {x["code"]: x["expression"] for x in data["results"]}["net_weight"],
+            "gross_weight - reels_weight",
+        )
+
+    def test_product_and_bill_forms_show_formula_column(self):
+        r = self.client.get("/products/new/")
+        self.assertContains(r, ">Formula</th>")
+        r = self.client.get("/bills/new/?source=blank")
+        self.assertContains(r, ">Formula</th>")
+
+    def test_purchase_form_shows_optional_category_and_vendor_inputs(self):
+        r = self.client.get("/purchases/new/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Category (optional)")
+        self.assertContains(r, ">From</th>")
+        self.assertContains(r, "Vendor = type from this invoice")
+        self.assertContains(r, ">Formula</th>")
+
+    def test_purchase_form_posts_rate_calc_snapshot(self):
+        from .models import PurchaseLine
+
+        supplier = Party.objects.create(name="Vendor", party_type="supplier", state_code="27")
+        product = Product.objects.create(name="Wire P", category=self.cat)
+        r = self.client.post("/purchases/new/", {
+            "party": supplier.pk,
+            "purchase_date": "2026-08-30",
+            "gst_percent": "0",
+            "tax_amount": "0",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-product": str(product.pk),
+            "lines-0-qty": "10",
+            "lines-0-rate": "0",
+            "lines-0-discount_percent": "0",
+            "lines-0-gst_percent": "0",
+            "lines-0-rate_calc": json.dumps({
+                "category": self.cat.pk,
+                "inputs": {"gross_weight": 75.1, "reels_sr": 17},
+            }),
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+        })
+        self.assertEqual(r.status_code, 302, r.content[:500])
+        line = PurchaseLine.objects.get()
+        self.assertEqual(line.rate, Decimal("1410.00"))
+        self.assertEqual(line.rate_calc["inputs"]["gross_weight"], 75.1)
+
+    def test_purchase_form_still_saves_plain_line_without_rate_sheet(self):
+        from .models import PurchaseLine
+
+        supplier = Party.objects.create(name="Vendor2", party_type="supplier", state_code="27")
+        product = Product.objects.create(name="Resin bag")
+        r = self.client.post("/purchases/new/", {
+            "party": supplier.pk,
+            "purchase_date": "2026-08-30",
+            "gst_percent": "0",
+            "tax_amount": "0",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-product": str(product.pk),
+            "lines-0-qty": "5",
+            "lines-0-rate": "12.50",
+            "lines-0-discount_percent": "0",
+            "lines-0-gst_percent": "0",
+            "lines-0-rate_calc": "",
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+        })
+        self.assertEqual(r.status_code, 302, r.content[:500])
+        line = PurchaseLine.objects.get()
+        self.assertEqual(line.rate, Decimal("12.50"))
+        self.assertIsNone(line.rate_calc)
 
     def test_eval_endpoint_with_draft_definition(self):
         r = self.client.post("/rate/eval/", json.dumps({
@@ -848,6 +958,114 @@ class BookingReserveTests(TestCase):
         self.assertEqual(conflict.status_code, 409)
         self.assertTrue(conflict.json().get("shortfalls"))
 
+    def test_supplier_booking_skips_stock_hold(self):
+        from django.core.exceptions import ValidationError
+        from .models import Booking
+
+        supplier = Party.objects.create(
+            name="Mill", party_type="supplier", state_code="27", gstin="27FFFFF5555F1Z5",
+        )
+        b = Booking.create_reserved(
+            party=supplier, kind=Booking.Kind.PURCHASE,
+            lines=[{"product_id": self.sheet.pk, "qty": "50", "rate": "12"}],
+        )
+        self.assertEqual(b.kind, Booking.Kind.PURCHASE)
+        self.assertEqual(self.sheet.available_qty(), Decimal("10"))  # overlay unchanged
+        line = b.lines.get()
+        self.assertEqual(line.remaining_qty(), Decimal("50"))
+        with self.assertRaises(ValidationError):
+            b.to_dispatch(user=self.user)
+
+    def test_sale_draw_down_and_standing_api(self):
+        from django.core.exceptions import ValidationError
+        from django.urls import reverse
+        from .models import Booking, Bill, BillLine
+
+        b = Booking.create_reserved(
+            party=self.customer,
+            lines=[{"product_id": self.sheet.pk, "qty": "6", "rate": "35"}],
+        )
+        bl = b.lines.get()
+        self.assertEqual(self.sheet.available_qty(), Decimal("4"))
+
+        bill = Bill.objects.create(party=self.customer)
+        BillLine.objects.create(
+            bill=bill, product=self.sheet, description="Sheet",
+            units=Decimal("2"), rate=Decimal("40"), booking_line=bl,
+        )
+        Booking.refresh_status_ids([b.pk])
+        b.refresh_from_db()
+        self.assertEqual(bl.remaining_qty(), Decimal("4"))
+        self.assertEqual(self.sheet.available_qty(), Decimal("6"))  # overlay dropped by 2
+        self.assertEqual(b.status, Booking.Status.RESERVED)
+
+        with self.assertRaises(ValidationError):
+            Booking.validate_draws(
+                party=self.customer, kind=Booking.Kind.SALE,
+                items=[(bl, self.sheet, Decimal("5"))],
+                exclude_bill_id=None,
+            )
+        Booking.validate_draws(
+            party=self.customer, kind=Booking.Kind.SALE,
+            items=[(bl, self.sheet, Decimal("4"))],
+            exclude_bill_id=None,
+        )
+
+        BillLine.objects.create(
+            bill=Bill.objects.create(party=self.customer),
+            product=self.sheet, description="Sheet",
+            units=Decimal("4"), rate=Decimal("40"), booking_line=bl,
+        )
+        Booking.refresh_status_ids([b.pk])
+        b.refresh_from_db()
+        self.assertEqual(bl.remaining_qty(), Decimal("0"))
+        self.assertEqual(b.status, Booking.Status.FULFILLED)
+        self.assertEqual(self.sheet.available_qty(), Decimal("10"))
+
+        self.client.force_login(self.user)
+        standing = self.client.get(
+            reverse("booking-standing"),
+            {"party_id": self.customer.pk, "kind": "sale"},
+        )
+        self.assertEqual(standing.status_code, 200)
+        self.assertEqual(standing.json()["bookings"], [])
+
+    def test_purchase_draw_down_remaining(self):
+        from django.urls import reverse
+        from .models import Booking, Purchase, PurchaseLine
+
+        supplier = Party.objects.create(
+            name="Mill", party_type="supplier", state_code="27", gstin="27GGGGG6666G1Z5",
+        )
+        b = Booking.create_reserved(
+            party=supplier, kind=Booking.Kind.PURCHASE,
+            lines=[{"product_id": self.sheet.pk, "qty": "20", "rate": "12"}],
+        )
+        bl = b.lines.get()
+        pur = Purchase.objects.create(party=supplier)
+        PurchaseLine.objects.create(
+            purchase=pur, product=self.sheet, qty=Decimal("8"), rate=Decimal("12"),
+            booking_line=bl,
+        )
+        Booking.refresh_status_ids([b.pk])
+        self.assertEqual(bl.remaining_qty(), Decimal("12"))
+        self.assertEqual(b.status, Booking.Status.RESERVED)
+
+        self.client.force_login(self.user)
+        standing = self.client.get(
+            reverse("booking-standing"),
+            {"party_id": supplier.pk, "kind": "purchase"},
+        )
+        self.assertEqual(standing.status_code, 200)
+        rows = standing.json()["bookings"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(Decimal(rows[0]["lines"][0]["remaining"]), Decimal("12"))
+
+        pur.delete()
+        b.refresh_from_db()
+        self.assertEqual(bl.remaining_qty(), Decimal("20"))
+        self.assertEqual(b.status, Booking.Status.RESERVED)
+
 
 @override_settings(TWO_FACTOR_ENABLED=True, REQUIRE_OWNER_2FA=True)
 class TwoFactorTests(TestCase):
@@ -1073,6 +1291,56 @@ class UserAccessGrantTests(TestCase):
         self.assertFalse(created.is_superuser)
         self.assertEqual(set(UserAccess.objects.get(user=created).keys), {"gate", "notif.dispatch"})
 
+    def test_list_has_delete_for_other_users_not_self(self):
+        self.client.force_login(self.owner)
+        r = self.client.get("/settings/users/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, f'action="/settings/users/{self.staff.pk}/delete/"')
+        self.assertNotContains(r, f'action="/settings/users/{self.owner.pk}/delete/"')
+
+    def test_owner_can_delete_staff_user(self):
+        from django.contrib.auth.models import User
+
+        self.client.force_login(self.owner)
+        r = self.client.post(f"/settings/users/{self.staff.pk}/delete/")
+        self.assertRedirects(r, "/settings/users/")
+        self.assertFalse(User.objects.filter(pk=self.staff.pk).exists())
+
+    def test_cannot_delete_self(self):
+        from django.contrib.auth.models import User
+
+        self.client.force_login(self.owner)
+        r = self.client.post(f"/settings/users/{self.owner.pk}/delete/")
+        self.assertRedirects(r, "/settings/users/")
+        self.assertTrue(User.objects.filter(pk=self.owner.pk).exists())
+
+    def test_cannot_delete_last_owner(self):
+        from django.contrib.auth.models import User
+
+        from .models import UserAccess
+
+        clerk = User.objects.create_user("usermgr", password="x")
+        UserAccess.objects.create(user=clerk, keys=["users", "dashboard"])
+        self.client.force_login(clerk)
+        r = self.client.post(f"/settings/users/{self.owner.pk}/delete/")
+        self.assertRedirects(r, "/settings/users/")
+        self.assertTrue(User.objects.filter(pk=self.owner.pk).exists())
+
+    def test_owner_can_delete_another_owner(self):
+        from django.contrib.auth.models import User
+
+        other = User.objects.create_user("boss2", password="x", is_superuser=True)
+        self.client.force_login(self.owner)
+        r = self.client.post(f"/settings/users/{other.pk}/delete/")
+        self.assertRedirects(r, "/settings/users/")
+        self.assertFalse(User.objects.filter(pk=other.pk).exists())
+
+    def test_office_user_cannot_delete(self):
+        self.client.force_login(self.staff)
+        r = self.client.post(f"/settings/users/{self.owner.pk}/delete/")
+        self.assertEqual(r.status_code, 302)
+        self.assertNotEqual(r.url, "/settings/users/")
+
 
 class ApiAuthHardeningTests(TestCase):
     """HTTP Basic must not open a CSRF-free path into the state-changing APIs."""
@@ -1173,4 +1441,142 @@ class LoginThrottleTests(TestCase):
 
         request = RequestFactory().post("/login/")
         self.assertIsNone(cache.get(security._login_attempt_key(request, "clerk9")))
+
+
+@override_settings(REQUIRE_OWNER_2FA=False)
+class PartyDeleteTests(TestCase):
+    """Party delete must never 500, and GET /parties/<id>/delete/ is not a page."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+
+        Unit.ensure_standards()
+        self.user = User.objects.create_user("owner-del", password="x", is_superuser=True)
+        self.client.force_login(self.user)
+        self.party = Party.objects.create(name="Temp Buyer", state_code="27")
+
+    def test_get_delete_url_redirects_and_does_not_delete(self):
+        r = self.client.get(f"/parties/{self.party.pk}/delete/")
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(Party.objects.filter(pk=self.party.pk).exists())
+        self.assertNotIn("/delete/", r.url)
+
+    def test_unused_party_deletes_on_post(self):
+        r = self.client.post(f"/parties/{self.party.pk}/delete/")
+        self.assertEqual(r.status_code, 302)
+        self.assertFalse(Party.objects.filter(pk=self.party.pk).exists())
+        self.assertIn("/parties/", r.url)
+        self.assertNotIn("/delete/", r.url)
+
+    def test_party_with_purchase_does_not_500(self):
+        # Purchases PROTECT the party. Zero-balance + no draft slip used to
+        # skip blockers and then 500 on party.delete().
+        Purchase.objects.create(party=self.party, purchase_date=timezone.localdate())
+        r = self.client.post(f"/parties/{self.party.pk}/delete/")
+        self.assertEqual(r.status_code, 302, getattr(r, "content", b"")[:500])
+        self.assertTrue(Party.objects.filter(pk=self.party.pk).exists())
+        follow = self.client.get(r.url)
+        self.assertEqual(follow.status_code, 200)
+        self.assertContains(follow, "Cannot delete")
+
+    def test_delete_blockers_include_related_bills(self):
+        Bill.objects.create(party=self.party, bill_date=timezone.localdate())
+        blockers = self.party.delete_blockers()
+        self.assertTrue(any("bill" in b.lower() for b in blockers), blockers)
+
+    def test_toolbar_posts_delete_instead_of_linking(self):
+        r = self.client.get(f"/parties/{self.party.pk}/edit/?mode=view")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, f'action="/parties/{self.party.pk}/delete/"')
+        self.assertNotContains(r, f'href="/parties/{self.party.pk}/delete/"')
+
+    def test_supplier_with_purchase_does_not_500(self):
+        supplier = Party.objects.create(
+            name="Temp Vendor", party_type=Party.Type.SUPPLIER, state_code="27",
+        )
+        Purchase.objects.create(party=supplier, purchase_date=timezone.localdate())
+        r = self.client.post(f"/parties/{supplier.pk}/delete/")
+        self.assertEqual(r.status_code, 302, getattr(r, "content", b"")[:500])
+        self.assertTrue(Party.objects.filter(pk=supplier.pk).exists())
+        self.assertIn("type=supplier", r.url)
+
+
+@override_settings(REQUIRE_OWNER_2FA=False)
+class MasterDeleteTests(TestCase):
+    """Same ProtectedError 500 as party delete, on every other master/voucher."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+
+        Unit.ensure_standards()
+        self.user = User.objects.create_user("owner-mdel", password="x", is_superuser=True)
+        self.client.force_login(self.user)
+        self.party = Party.objects.create(name="Del Buyer", state_code="27")
+        self.nos = Unit.get_nos()
+
+    def test_get_delete_urls_redirect(self):
+        product = Product.objects.create(name="Loose SKU", unit=self.nos)
+        bank = BankAccount.objects.create(name="Loose Bank")
+        purchase = Purchase.objects.create(party=self.party, purchase_date=timezone.localdate())
+        bill = Bill.objects.create(party=self.party, bill_date=timezone.localdate())
+        voucher = PartyVoucher.objects.create(
+            party=self.party, voucher_type=PartyVoucher.Type.RECEIPT, amount=Decimal("10.00"),
+        )
+        cases = [
+            f"/products/{product.pk}/delete/",
+            f"/banks/{bank.pk}/delete/",
+            f"/purchases/{purchase.pk}/delete/",
+            f"/bills/{bill.pk}/delete/",
+            f"/vouchers/receipt/{voucher.pk}/delete/",
+        ]
+        for url in cases:
+            with self.subTest(url=url):
+                r = self.client.get(url)
+                self.assertEqual(r.status_code, 302, url)
+                self.assertNotIn("/delete/", r.url)
+
+    def test_product_with_zero_stock_history_does_not_500(self):
+        product = Product.objects.create(name="Moved SKU", unit=self.nos)
+        StockLedger.objects.create(
+            product=product, delta_units=Decimal("1"), reason=StockLedger.Reason.ADJUSTMENT,
+        )
+        StockLedger.objects.create(
+            product=product, delta_units=Decimal("-1"), reason=StockLedger.Reason.ADJUSTMENT,
+        )
+        self.assertEqual(product.stock_units, 0)
+        r = self.client.post(f"/products/{product.pk}/delete/")
+        self.assertEqual(r.status_code, 302, getattr(r, "content", b"")[:500])
+        self.assertTrue(Product.objects.filter(pk=product.pk).exists())
+        follow = self.client.get(r.url)
+        self.assertEqual(follow.status_code, 200)
+        self.assertContains(follow, "Cannot delete")
+
+    def test_bank_used_on_voucher_does_not_500(self):
+        bank = BankAccount.objects.create(name="Used Bank")
+        PartyVoucher.objects.create(
+            party=self.party, bank=bank, voucher_type=PartyVoucher.Type.RECEIPT,
+            amount=Decimal("10.00"), deposit=PartyVoucher.Deposit.BANK,
+        )
+        r = self.client.post(f"/banks/{bank.pk}/delete/")
+        self.assertEqual(r.status_code, 302, getattr(r, "content", b"")[:500])
+        self.assertTrue(BankAccount.objects.filter(pk=bank.pk).exists())
+
+    def test_bill_with_credit_note_does_not_500(self):
+        original = Bill.objects.create(party=self.party, bill_date=timezone.localdate())
+        Bill.objects.create(
+            party=self.party, bill_date=timezone.localdate(), against_bill=original,
+        )
+        r = self.client.post(f"/bills/{original.pk}/delete/")
+        self.assertEqual(r.status_code, 302, getattr(r, "content", b"")[:500])
+        self.assertTrue(Bill.objects.filter(pk=original.pk).exists())
+        follow = self.client.get(r.url)
+        self.assertEqual(follow.status_code, 200)
+        self.assertContains(follow, "Cannot delete")
+
+    def test_product_toolbar_posts_delete(self):
+        product = Product.objects.create(name="Fresh SKU", unit=self.nos)
+        r = self.client.get(f"/products/{product.pk}/edit/?mode=view")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, f'action="/products/{product.pk}/delete/"')
+        self.assertNotContains(r, f'href="/products/{product.pk}/delete/"')
 

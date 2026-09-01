@@ -245,12 +245,16 @@ def _booking_payload(booking: Booking) -> dict:
         "booking_date": booking.booking_date.isoformat(),
         "notes": booking.notes,
         "dispatch_id": booking.dispatch_id,
+        "kind": booking.kind,
         "lines": [
             {
+                "id": ln.pk,
                 "product_id": ln.product_id,
                 "code": ln.product.code,
                 "name": ln.product.name,
                 "qty": _dec(ln.qty),
+                "drawn": _dec(ln.drawn_qty()),
+                "remaining": _dec(ln.remaining_qty()),
                 "booked_rate": _dec(ln.booked_rate),
                 "default_rate": _dec(ln.default_rate),
                 "unit_cost": _dec(ln.unit_cost),
@@ -304,7 +308,7 @@ def booking_create(request):
         party_id = 0
     party = Party.objects.filter(pk=party_id, is_active=True).first()
     if party is None:
-        return Response({"ok": False, "error": "Customer / party required."}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"ok": False, "error": "Customer / supplier required."}, status=status.HTTP_400_BAD_REQUEST)
     lines = request.data.get("lines") or []
     if isinstance(lines, str):
         try:
@@ -315,9 +319,10 @@ def booking_create(request):
     if not isinstance(lines, list):
         return Response({"ok": False, "error": "lines must be a list."}, status=status.HTTP_400_BAD_REQUEST)
     notes = (request.data.get("notes") or "")[:200]
+    kind = str(request.data.get("kind") or Booking.Kind.SALE).strip().lower()
     try:
         booking = Booking.create_reserved(
-            party=party, lines=lines, user=request.user, notes=notes,
+            party=party, lines=lines, user=request.user, notes=notes, kind=kind,
         )
     except InsufficientStock as exc:
         return Response(
@@ -348,3 +353,48 @@ def booking_reserve(request, pk: int):
         {"ok": False, "error": f"Cannot reserve a {booking.status} booking."},
         status=status.HTTP_409_CONFLICT,
     )
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def booking_standing(request):
+    """Reserved bookings for a party with remaining qty (bill/purchase picker)."""
+    try:
+        party_id = int(request.query_params.get("party_id") or 0)
+    except (TypeError, ValueError):
+        party_id = 0
+    if party_id <= 0:
+        return Response({"ok": False, "error": "party_id required."}, status=status.HTTP_400_BAD_REQUEST)
+    kind = str(request.query_params.get("kind") or Booking.Kind.SALE).strip().lower()
+    if kind not in Booking.Kind.values:
+        return Response({"ok": False, "error": "kind must be sale or purchase."}, status=status.HTTP_400_BAD_REQUEST)
+    exclude_bill = request.query_params.get("exclude_bill") or ""
+    exclude_purchase = request.query_params.get("exclude_purchase") or ""
+    rows = Booking.standing_for(
+        party_id, kind,
+        exclude_bill_id=int(exclude_bill) if exclude_bill.isdigit() else None,
+        exclude_purchase_id=int(exclude_purchase) if exclude_purchase.isdigit() else None,
+    )
+    bookings = []
+    for row in rows:
+        bookings.append({
+            "id": row["id"],
+            "booking_no": row["booking_no"],
+            "booking_date": row["booking_date"].isoformat(),
+            "notes": row["notes"],
+            "lines": [
+                {
+                    "id": ln["id"],
+                    "product_id": ln["product_id"],
+                    "code": ln["code"],
+                    "name": ln["name"],
+                    "qty": _dec(ln["qty"]),
+                    "drawn": _dec(ln["drawn"]),
+                    "remaining": _dec(ln["remaining"]),
+                    "booked_rate": _dec(ln["booked_rate"]),
+                }
+                for ln in row["lines"]
+            ],
+        })
+    return Response({"ok": True, "bookings": bookings})
+

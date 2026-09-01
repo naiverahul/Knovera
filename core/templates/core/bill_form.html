@@ -22,6 +22,7 @@
 .ibar.det .ii{background:#e0e7ff;border-color:#a5b4fc}
 .ibar.det.active{background:var(--table-hover);border-color:var(--border);color:var(--cr)}
 .ibar:disabled,.ibar.disabled{opacity:.45;pointer-events:none}
+button.ibar{font-family:inherit}
 .sal-body{padding:10px 12px 14px;background:var(--bg)}
 .sal-head{display:grid;grid-template-columns:1.4fr 1fr;gap:10px 16px;align-items:start;margin-bottom:10px}
 .sal-row{display:flex;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap}
@@ -42,9 +43,11 @@
 .comp-list{margin-top:5px;font-size:11.5px;color:#334155}
 .comp-list .crow{display:flex;gap:8px;align-items:center;padding:1px 0}
 .comp-list .crow b{font-variant-numeric:tabular-nums}
-.lines-grid,.chg-grid{width:100%;border-collapse:collapse;background:#fff;font-size:12.5px}
-.lines-grid th,.chg-grid th{background:var(--table-head-bg);color:var(--table-head-text);padding:5px 8px;text-align:left;font-weight:400}
-.lines-grid td,.chg-grid td{border-bottom:1px solid #e5e7eb;padding:4px 8px;vertical-align:top}
+.lines-grid,.chg-grid,#rpTable{width:100%;border-collapse:collapse;background:#fff;font-size:12.5px;border:1px solid #c5c0b8}
+.lines-grid th,.chg-grid th,#rpTable th{background:var(--table-head-bg);color:var(--table-head-text);padding:5px 8px;text-align:left;font-weight:400;border:1px solid #3f352f}
+.lines-grid td,.chg-grid td,#rpTable td{border:1px solid #c5c0b8;padding:4px 8px;vertical-align:middle}
+#rpTable .rp-val{width:100%;border:0;background:transparent;padding:2px 4px;font-size:12.5px;text-align:right;border-radius:0;box-shadow:none}
+#rpTable .rp-val:focus{outline:none;border:0;box-shadow:inset 0 0 0 2px var(--accent);background:#fff}
 .lines-grid .num,.chg-grid .num{text-align:right;font-variant-numeric:tabular-nums}
 .lines-grid tr:hover,.chg-grid tr:hover{background:var(--surface-warm)}
 .lines-grid .row-del,.chg-grid .row-del{color:#b91c1c;cursor:pointer;border:0;background:transparent;font-weight:700}
@@ -96,7 +99,12 @@
       <a class="ibar new" href="{% url 'bill-new' %}" title="F2 New — choose Fetch slip or Make new"><span class="ii">📄</span>New</a>
       {% if bill %}
       <a class="ibar edit" href="{% url 'bill-edit' bill.pk %}?mode=edit" title="F3 Modify"><span class="ii">✎</span>Modify</a>
-      <a class="ibar del" href="{% url 'bill-delete' bill.pk %}" title="F4 Delete"><span class="ii">✕</span>Delete</a>
+      {% if blockers %}
+      <span class="ibar del disabled" title="{{ blockers|join:' ' }}"><span class="ii">✕</span>Delete</span>
+      {% else %}
+      <button class="ibar del" type="submit" form="billDeleteForm" title="F4 Delete"
+              onclick="return confirm('Delete bill {{ bill.bill_no|escapejs }}?');"><span class="ii">✕</span>Delete</button>
+      {% endif %}
       {% else %}
       <span class="ibar edit disabled"><span class="ii">✎</span>Modify</span>
       <span class="ibar del disabled"><span class="ii">✕</span>Delete</span>
@@ -126,6 +134,10 @@
         <div>
           <div class="sal-row"><label>Customer</label>{{ form.party }}</div>
           <div class="party-hint" id="partyHint">{% if bill %}{{ bill.party.code }}{% if bill.party.city %} · {{ bill.party.city }}{% endif %}{% endif %}</div>
+          <div class="comp-box" id="standingBox" style="display:none;margin-top:6px">
+            <h4>Standing bookings — remaining = booked − billed. Apply fills the line.</h4>
+            <div class="comp-list" id="standingList"></div>
+          </div>
         </div>
         <div>
           <div class="sal-row"><label>Invoice No.</label>{{ form.bill_no }}</div>
@@ -173,9 +185,9 @@
       <div class="comp-box" id="ratePanel" style="display:none">
         <h4>Rate calculation — <span id="rpCatName"></span>
           <span style="font-weight:500;color:var(--muted)">(edit values for this bill; Print = show row on the invoice)</span></h4>
-        <table style="width:100%;border-collapse:collapse;font-size:12.5px" id="rpTable">
-          <thead><tr style="color:var(--muted);font-size:11px;text-align:left">
-            <th style="width:40px">Print</th><th>Row</th><th style="width:140px;text-align:right">Value</th><th style="width:70px">Unit</th>
+        <table id="rpTable">
+          <thead><tr>
+            <th style="width:40px">Print</th><th>Row</th><th>Formula</th><th style="width:140px;text-align:right">Value</th><th style="width:70px">Unit</th>
           </tr></thead>
           <tbody id="rpBody"></tbody>
         </table>
@@ -250,7 +262,7 @@
       {{ formset.management_form }}
       {% for f in formset %}
         <div class="line-form" data-index="{{ forloop.counter0 }}">
-          {{ f.id }}{{ f.DELETE }}{{ f.product }}{{ f.description }}{{ f.units }}{{ f.unit_label }}{{ f.rate }}{{ f.discount_percent }}{{ f.hsn_code }}{{ f.gst_percent }}{{ f.components }}{{ f.rate_calc }}{{ f.sort_order }}
+          {{ f.id }}{{ f.DELETE }}{{ f.product }}{{ f.description }}{{ f.units }}{{ f.unit_label }}{{ f.rate }}{{ f.discount_percent }}{{ f.hsn_code }}{{ f.gst_percent }}{{ f.components }}{{ f.rate_calc }}{{ f.sort_order }}{{ f.booking_line }}
         </div>
       {% endfor %}
       {{ charge_formset.management_form }}
@@ -297,8 +309,12 @@
       · Invoice No. is FY based ({{ next_bill_no }}) and editable; the internal id never changes
       · Details = consignee / transport / weight / bags
       · PDF format picks the print layout — <a href="{% url 'bill-format-list' %}">manage formats</a>
+      {% if blockers %}<br><span style="color:#b91c1c">Cannot delete yet: {{ blockers|join:" " }}</span>{% endif %}
     </div>
   </form>
+  {% if bill and not blockers %}
+  <form method="post" action="{% url 'bill-delete' bill.pk %}" id="billDeleteForm">{% csrf_token %}</form>
+  {% endif %}
 </div>
 {% endblock %}
 
@@ -312,7 +328,9 @@ const COMPANY_STATE = "{{ company.state_code }}";
 const READONLY = {{ readonly|yesno:"true,false" }};
 const BILL_ID = "{{ bill.pk|default_if_none:'' }}";
 const PARTY_RATES_URL = "{% url 'bill-party-rates' 0 %}";
+const STANDING_URL = "{{ standing_url }}";
 let PARTY_RATES = {};   // product_id -> {rate, bill_no, date} for the selected customer
+let STANDING = [];
 
 const lines = [];
 const chgs = [];
@@ -370,6 +388,73 @@ function loadPartyRates(){
     } catch(e) { /* offline — defaults fall back to the product rate */ }
   })();
   return PARTY_RATES_READY;
+}
+
+function localDrawn(lineId){
+  return lines.filter(l => !l.DELETE && String(l.booking_line) === String(lineId))
+    .reduce((s, l) => s + (Number(l.units) || 0), 0);
+}
+
+function renderStanding(){
+  const box = document.getElementById("standingBox");
+  const list = document.getElementById("standingList");
+  if(!box || !list) return;
+  const rows = [];
+  STANDING.forEach(b => {
+    (b.lines || []).forEach(ln => {
+      const rem = Math.max(0, Number(ln.remaining) - localDrawn(ln.id));
+      if(rem <= 0) return;
+      rows.push({...ln, booking_no: b.booking_no, remaining: rem});
+    });
+  });
+  if(!rows.length){ box.style.display = "none"; list.innerHTML = ""; return; }
+  box.style.display = "block";
+  list.innerHTML = rows.map(r =>
+    `<div class="crow">
+      <b>${r.booking_no}</b> ${r.code} — remaining <b>${Number(r.remaining).toFixed(3)}</b> @ ₹${money(r.booked_rate)}
+      ${READONLY ? "" : `<button type="button" class="btn-mini apply-bk" data-id="${r.id}" data-product="${r.product_id}" data-qty="${r.remaining}" data-rate="${r.booked_rate}">Apply</button>`}
+    </div>`
+  ).join("");
+  list.querySelectorAll(".apply-bk").forEach(btn => {
+    btn.addEventListener("click", () => applyStanding(btn.dataset));
+  });
+}
+
+async function loadStanding(){
+  STANDING = [];
+  const pid = currentPartyId();
+  if(!pid){ renderStanding(); return; }
+  try {
+    const qs = new URLSearchParams({party_id: pid, kind: "sale"});
+    if(BILL_ID) qs.set("exclude_bill", BILL_ID);
+    const resp = await fetch(`${STANDING_URL}?${qs}`, {credentials: "same-origin"});
+    if(resp.ok){
+      const d = await resp.json();
+      STANDING = d.bookings || [];
+    }
+  } catch(e) { STANDING = []; }
+  renderStanding();
+}
+
+function applyStanding(d){
+  const product = d.product;
+  const p = PRODUCTS.find(x => String(x.id) === String(product)) || {};
+  lines.push({
+    id: "",
+    product,
+    description: d.name || p.name || "",
+    units: d.qty,
+    unit_label: p.unit__code || "",
+    rate: d.rate || "0",
+    discount_percent: "0",
+    hsn_code: p.hsn_code || "",
+    gst_percent: p.gst_percent || "0",
+    components: [],
+    rate_calc: null,
+    booking_line: d.id,
+    DELETE: false,
+  });
+  renderLines(); recompute(); renderStanding();
 }
 function fillChargeSelect(){
   const sel = document.getElementById("cAcct");
@@ -545,7 +630,8 @@ function renderLines(){
     sn += 1;
     tqty += Number(ln.units)||0;
     const comps = (ln.components || []).map(c =>
-      `<div class="sub">${c.factor} * ${c.rate} = ${money(c.amount)}</div>`).join("") + rateCalcSubRows(ln);
+      `<div class="sub">${c.factor} * ${c.rate} = ${money(c.amount)}</div>`).join("") + rateCalcSubRows(ln)
+      + (ln.booking_line ? `<div class="sub">Booking remaining applied</div>` : "");
     const tr = document.createElement("tr");
     if(i === editIdx) tr.style.background = "#ecfeff";
     tr.innerHTML = `<td>${sn}</td>
@@ -572,7 +658,7 @@ function renderLines(){
       if(i === editIdx){ editIdx = null; updateAddBtn(); }
       else if(editIdx !== null && !lines[i].id && i < editIdx){ editIdx -= 1; }
       if(lines[i].id){ lines[i].DELETE = true; } else { lines.splice(i, 1); }
-      renderLines(); recompute();
+      renderLines(); recompute(); renderStanding();
     });
   });
 }
@@ -777,16 +863,17 @@ function renderRatePanel(){
     const isInput = r.kind === "input";
     const editable = isInput && r.editable;
     const valCell = editable
-      ? `<input type="number" step="any" class="rp-val" data-code="${r.code}" value="${r.value === null ? "" : r.value}"
-           style="width:100%;text-align:right;padding:3px 5px;font-size:12.5px">`
+      ? `<input type="number" step="any" class="rp-val" data-code="${r.code}" value="${r.value === null ? "" : r.value}">`
       : `<span style="font-weight:600" data-res="${r.code}">${rpFormat(r.value)}</span>`;
     const tr = document.createElement("tr");
     if(r.is_rate) tr.style.background = "var(--table-total-bg)";
+    const formula = isInput ? "—" : (r.expression || "—");
     tr.innerHTML = `
-      <td style="text-align:center"><input type="checkbox" class="rp-show" data-code="${r.code}"${shown ? " checked" : ""}></td>
-      <td>${r.name}${r.is_rate ? ' <b style="color:var(--cr)">(rate)</b>' : ""}${isInput ? "" : ' <small style="color:var(--meta)">ƒ</small>'}</td>
+      <td style="text-align:center"><input type="checkbox" class="rp-show" data-code="${esc(r.code)}"${shown ? " checked" : ""}></td>
+      <td>${esc(r.name)}${r.is_rate ? ' <b style="color:var(--cr)">(rate)</b>' : ""}</td>
+      <td style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--muted)">${esc(formula)}</td>
       <td style="text-align:right">${valCell}</td>
-      <td style="color:var(--muted)">${r.unit || ""}</td>`;
+      <td style="color:var(--muted)">${esc(r.unit || "")}</td>`;
     body.appendChild(tr);
   });
   rpStatus();
@@ -854,6 +941,7 @@ function loadFromHidden(){
       gst_percent: div.querySelector("[name$='-gst_percent']")?.value || "0",
       components: comps,
       rate_calc: rateCalc,
+      booking_line: div.querySelector("[name$='-booking_line']")?.value || "",
       DELETE: false,
     });
   });
@@ -894,6 +982,7 @@ function writeHidden(){
     html += `<input type="hidden" name="lines-${i}-components" value="${esc(JSON.stringify(ln.components||[]))}">`;
     html += `<input type="hidden" name="lines-${i}-rate_calc" value="${esc(ln.rate_calc ? JSON.stringify(ln.rate_calc) : "")}">`;
     html += `<input type="hidden" name="lines-${i}-sort_order" value="${i}">`;
+    html += `<input type="hidden" name="lines-${i}-booking_line" value="${esc(ln.booking_line||"")}">`;
     if(ln.DELETE) html += `<input type="hidden" name="lines-${i}-DELETE" value="on">`;
   });
   html += `<input type="hidden" name="charges-TOTAL_FORMS" value="${chgs.length}">`;
@@ -922,6 +1011,7 @@ document.addEventListener("DOMContentLoaded", () => {
   renderLines();
   renderCharges();
   recompute();
+  loadStanding();
 
   ["eQty","eRate","eDisc"].forEach(id => {
     document.getElementById(id)?.addEventListener("input", syncEntryAmount);
@@ -991,6 +1081,8 @@ document.addEventListener("DOMContentLoaded", () => {
         show: Object.assign({}, rp.show),
         results: rp.rows.slice(),
       } : null,
+      booking_line: (editIdx !== null && String(lines[editIdx].product) === String(product))
+        ? (lines[editIdx].booking_line || "") : "",
       DELETE: false,
     };
     if(editIdx !== null){ lines[editIdx] = ln; editIdx = null; updateAddBtn(); }
@@ -1000,7 +1092,7 @@ document.addEventListener("DOMContentLoaded", () => {
     hideRatePanel();
     ["eQty","eRate","eAmt","eDesc"].forEach(id => document.getElementById(id).value = "");
     document.getElementById("eDisc").value = "0";
-    renderLines(); recompute();
+    renderLines(); recompute(); renderStanding();
     Lookup.focus(document.getElementById("eProduct"));
   });
 
@@ -1045,6 +1137,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const hint = document.getElementById("partyHint");
     syncProductGate();
     loadPartyRates();
+    loadStanding();
     // A customised product of the previous customer must not linger in the strip.
     const selP = document.getElementById("eProduct");
     const curProd = PRODUCTS.find(x => String(x.id) === String(selP?.value));
@@ -1111,7 +1204,11 @@ document.addEventListener("DOMContentLoaded", () => {
     if(e.key === "F2"){ e.preventDefault(); location.href = "{% url 'bill-new' %}"; }
     {% if bill %}
     if(e.key === "F3"){ e.preventDefault(); location.href = "{% url 'bill-edit' bill.pk %}?mode=edit"; }
-    if(e.key === "F4"){ e.preventDefault(); location.href = "{% url 'bill-delete' bill.pk %}"; }
+    if(e.key === "F4"){
+      e.preventDefault();
+      const f = document.getElementById("billDeleteForm");
+      if(f && confirm("Delete bill {{ bill.bill_no|escapejs }}?")) f.requestSubmit();
+    }
     if(e.key === "F6"){ e.preventDefault(); location.href = "{% url 'bill-print' bill.pk %}"; }
     {% endif %}
     if(e.key === "F5" && !READONLY){

@@ -2,6 +2,8 @@
 
 Factory accounting and inventory: masters, vouchers, billing, dispatch (challan), stock, and reports — on the web, with weigh-scale production entry and gate-QR dispatch built in.
 
+Chrome brand: **Knovera**. Full token contract: [DESIGN.md](DESIGN.md).
+
 ## Decisions (locked with the owner)
 
 | Decision | Choice |
@@ -10,14 +12,14 @@ Factory accounting and inventory: masters, vouchers, billing, dispatch (challan)
 | Accounting depth | Business level: bills, purchases, receipts, payments, party ledgers, GST summary. No journal/trial-balance/balance-sheet for now |
 | GST invoices | Full tax-invoice format from day 1 (GSTIN, HSN, CGST/SGST/IGST split, round-off, amount in words) |
 | Users | Per-user feature / report / notification grants (User Manager). Superusers = full access |
-| Theme | Bright light UI, teal accent |
+| Theme | Clay terracotta + Intercom cream (`#b46a46` primary, `#faf6f0` canvas). Not teal. |
 
 ## Modules
 
 | Area | Stockflow |
 | --- | --- |
 | Customers / suppliers | Party master, `party_type` customer/supplier/both, immutable codes (`CUST…` / `SUP…`), opening balance, credit days, GSTIN, transport, bank |
-| Products | Standard + per-customer customised SKUs, BOM (composition) lines, min-level for low-stock alerts, raw-material price book |
+| Products | Standard + per-customer customised SKUs, BOM (composition) lines, raw-material price book. Low-stock from company threshold |
 | Rate engine | Product categories, rate card (global inputs), rate sheet designer (formulas), rate build-up on bill lines |
 | Receipt / payment | Mode cash/cheque/UPI/NEFT, reference, "against bills" text, bill-adjust grid, posts to party ledger |
 | Purchase | Supplier + raw-material lines → raw stock in + supplier ledger credit |
@@ -35,11 +37,11 @@ Factory accounting and inventory: masters, vouchers, billing, dispatch (challan)
 
 ### Dashboard
 - Stat cards: today's production kg, today's dispatches, stock value, receivables total.
-- 12-month sales bar chart, top-5 customers, low-stock list (below product min level), raw-material average costs, recent activity feed, last verified backup age.
+- 12-month sales bar chart, top-5 customers, low-stock list (on-hand below `CompanyProfile.low_stock_threshold`), raw-material average costs, recent activity feed, last verified backup age.
 
 ### Masters
 - **Parties**: instant search grid (Name | Code | City | Phone | Balance), type-ahead filter. Form: name, type, GSTIN, state code, phone, city, address, opening balance Dr/Cr, credit days, transport, bank.
-- **Products**: grid with stock levels; form with description fields + composition table (raw material, qty per unit) + min level + per-party customised variants. **Prices** screen for raw-material market/opening rates.
+- **Products**: grid with stock levels; form with description fields + composition table (raw material, qty per unit) + per-party customised variants. **Prices** screen for raw-material market/opening rates. Low-stock alerts use the company threshold, not a per-product min.
 - **Product categories**, **units**, **banks**, **purchase accounts**, **purchase other charges**.
 - **Rate card** (global copper/PVC etc.) and **rate sheet designer** (category formulas).
 
@@ -48,7 +50,7 @@ Factory accounting and inventory: masters, vouchers, billing, dispatch (challan)
 
 ### Transactions
 - **Purchase**: supplier, date, supplier bill no., raw-material lines (qty × rate, GST%) → stock + ledger.
-- **Dispatch slip**: party, transport, vehicle (validated Indian format), product lines; print A4 slip with QR; slip / bill / both.
+- **Dispatch slip**: party, transport, vehicle (validated Indian format), product lines; print A4 slip with QR. Bill is a separate sales voucher (fetch-from-slip or create-bill on the row).
 - **Bill (sales voucher)**: toolbar New/Modify/Delete/Save/Details/Print, line entry strip, other-charges box, live totals. Customer chosen first; picker shows standard + that customer's customised products. Lines carry qty, unit, rate, Dis%, net rate and optional rate build-up (`1.814 * 410 = 743.74` rows that sum into the rate). Last-billed rate defaults per customer/product. Unit cost / margin hint (warns on loss, does not block save). Details holds consignee, G/R no., transporter, banker, weight, bags, CD %. GST split auto (CGST+SGST when party state = company state, else IGST); round-off; amount in words (Indian crore/lakh); A4 print.
 - **Bill PDF formats** (Company → Bill PDF Formats, Owner only): master of printable A4 layouts. Edit on the preview page — add a **text box** (move, resize, font, size, bold / italic / underline, alignment, colour, tokens like `{{company_name}}` or `Page {{page}} of {{pages}}`) or a **photo** (move, resize, crop by pan/zoom), drag band edges for header/footer height. Body fills the page and spills to a second sheet with header/footer repeated. Copy formats, mark one default, choose format on the sales voucher.
 - **Production**: open batch (product, station, units/PRINT default 10) → scale PRINTs stream in → close with remainder prompt; manual entry tagged `manual` with reason.
@@ -63,11 +65,10 @@ Factory accounting and inventory: masters, vouchers, billing, dispatch (challan)
 6. Cost & margin — sale rate vs weighted purchase avg / BOM unit cost.
 7. Production loss — BOM-expected raw consumption vs actual, yield %.
 8. Booking profit / loss — booked rate vs billed sold rate.
-9. Dispatch report — all slips with billing/publish status.
+9. Dispatch report — all slips with billing/publish status (unbilled filter = pending challan; create bill from the row).
 10. Pending gate slips — draft slips not yet scanned at gate.
-11. Pending challan book — gated but unbilled slips, one-click convert to bill.
-12. GST summary — taxable value + tax by rate for the period.
-13. Backup health — every BackupRun, last verified age, red after 36 h.
+11. GST summary — taxable value + tax by rate for the period.
+12. Backup health — every BackupRun, last verified age, red after 36 h.
 
 ### Gate (mobile)
 - Full-screen camera QR scan → lookup then confirm → giant green OK (party, vehicle shown) or red error; idempotent stock reduction.
@@ -80,11 +81,13 @@ Factory accounting and inventory: masters, vouchers, billing, dispatch (challan)
 
 ## UI design
 
-- **Bright light theme.** White surfaces, near-black text, **teal `#0d9488`** accent for primary buttons, active nav, links, focus rings. Amber for pending, red for overdue/failed, green for OK.
-- **Layout:** horizontal menubar (Company / Masters / Vouchers / Transactions / Reports / Utility) plus icon quick-button toolbar below. Top bar: global search (party or bill no.), in-app notification bell, company name, user + role badge.
-- **Tables:** dense — teal header band, zebra rows, right-aligned numbers, sticky header, totals row pinned. Instant client-side filter box above every grid.
+Live in `core/templates/core/base.html`. Tokens and do/don't: [DESIGN.md](DESIGN.md).
+
+- **Warm cream canvas** `#faf6f0`, white surfaces, ink `#111111`. **One** terracotta `#b46a46` primary CTA per viewport. Fin Orange `#ff5600` for badges, chart highlight, link hover only.
+- **Layout:** horizontal menubar (Company / Masters / Vouchers / Transactions / Reports / Utility) plus icon quick-button toolbar below. Titlebar: brand (Knovera), company name, notification bell, user + Owner badge.
+- **Tables:** dense — charcoal header `#5a4b43` (never brand accent), oat zebra, right-aligned numbers, sticky header, totals row pinned. Instant client-side filter box above every grid.
 - **Keyboard-first:** Enter advances fields, `F2` new entry, `Ctrl+P` print, `/` focuses search. All forms save with Enter from the last field.
-- **Print views:** separate minimal A4 CSS — slip, GST invoice, both; ledger and report print layouts.
+- **Print views:** separate minimal A4 CSS — slip, GST invoice; ledger and report print layouts.
 - **Mobile:** gate scan page + dashboard read-only; ntfy app for push (entry / dispatch / backup / stock topics).
 
 ## Numbering series

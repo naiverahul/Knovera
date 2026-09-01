@@ -288,6 +288,7 @@ def evaluate(category, values: dict[str, float]):
             "name": f.name,
             "value": value,
             "unit": f.unit,
+            "expression": f.expression,
             "is_rate": f.is_rate,
             "show_on_bill": f.show_on_bill,
             "kind": "formula",
@@ -319,13 +320,15 @@ def full_eval(category, product=None, overrides: dict | None = None) -> dict:
 # ---------------------------------------------------------------- bill lines
 
 
-def snapshot_bill_line(line) -> None:
-    """Recompute a BillLine's rate_calc server-side and set its rate.
+def snapshot_bill_line(line, write_back: bool = True) -> None:
+    """Recompute a voucher line's rate_calc server-side and set its rate.
 
-    Called from BillLine.save() when rate_calc has inputs. The stored snapshot
-    (resolved inputs + all results) makes old bills immune to later rate-card
-    or formula changes. Product-scope values edited at billing are written
-    back to the product master — the latest bill becomes the new default.
+    Called from BillLine.save() / PurchaseLine.save() when rate_calc has
+    inputs. The stored snapshot (resolved inputs + all results) makes old
+    vouchers immune to later rate-card or formula changes. On bills,
+    product-scope values are written back to the product master — the latest
+    bill becomes the new default. Purchases pass ``write_back=False`` so a
+    vendor rate cannot overwrite the selling sheet.
     """
     from .models import ProductCategory
 
@@ -344,7 +347,8 @@ def snapshot_bill_line(line) -> None:
     overrides = calc.get("inputs") or {}
     values, meta = resolve_inputs(category, product=line.product, overrides=overrides)
     results, errors = evaluate(category, values)
-    _write_back_product_values(line.product, category, meta)
+    if write_back:
+        _write_back_product_values(line.product, category, meta)
 
     show = {k: bool(v) for k, v in (calc.get("show") or {}).items()}
     rows = meta + results

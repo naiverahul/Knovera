@@ -22,7 +22,7 @@ Direct NIC needs RSA password encrypt + AES session keys and IP whitelisting. GS
 ```
 core/einvoice/
   payload.py     # Bill -> INV-01 dict  (done, unit tested)
-  gstzen.py      # POST generate / cancel / e-way  (afterwards)
+  gstzen.py      # POST generate / cancel / e-way  (not in repo yet)
   __init__.py
 ```
 
@@ -87,12 +87,13 @@ Still to clean in live data before filing: company PIN / address lines, any unit
 
 See `core/einvoice/payload.py`. INV-01 mapping, credit-note `RefDtls`, export `ExpDtls`, e-way `EwbDtls`, service charges as extra items.
 
-## Phase 1b — Bulk JSON UI (this interim)
+## Phase 1b — Bulk JSON UI (done)
 
 - Route: `/utility/einvoice-json/`
 - Menu: Utility → Bulk e-invoice JSON
 - Filters: date from / to; optional “ready only”
 - POST download → ZIP of ready selected bills
+- Grant: `einvoice`
 
 ## Phase 2 — GSTZen client (afterwards)
 
@@ -116,10 +117,9 @@ Transporter / vehicle / distance already on the bill; raise with IRN or follow-u
 
 GST report B2B section matched by IRN.
 
-## Migrations (done through 0018)
+## Migrations
 
-1. UQC, company address, line tax, charge einv fields — `0017_…`
-2. Bill e-invoice / credit-note / export / e-way columns + `EInvoiceLog` — `0018_…`
+E-invoice foundation is `0017` (UQC, company address, line tax, charge einv fields) and `0018` (`Bill` IRN / credit-note / export / e-way + `EInvoiceLog`). Schema since then is up through **`0030`** (unrelated: rate engine, dispatch/bill link, notifications, prices, booking, 2FA, user grants).
 
 ## Testing
 
