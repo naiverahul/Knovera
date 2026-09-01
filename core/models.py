@@ -2820,11 +2820,13 @@ class BillLine(models.Model):
                 value = Decimal(str(res.get("value")))
             except Exception:
                 continue
+            unit = res.get("unit") or ""
             rows.append({
                 "code": code,
                 "label": res.get("name") or code,
                 "value": value.quantize(Decimal("0.01")),
-                "unit": res.get("unit") or "",
+                "unit": unit,
+                "in_qty": unit.strip().lower() in {"kg", "nos", "m", "mm", "g"},
             })
         return rows
 
