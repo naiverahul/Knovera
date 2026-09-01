@@ -940,7 +940,10 @@ class BillPartyRatesTests(TestCase):
         entry = r.json()["rates"][str(cable.pk)]
         self.assertEqual(entry["rate"], 2400.0)  # 1500 + today's copper 900
         self.assertEqual(entry["inputs"], {"rod_rate": 1500.0})  # global copper NOT pinned
-        self.assertEqual(entry["show"], {"rod_rate": True})
+        # Explicit print tick kept; missing codes filled from the rate sheet.
+        self.assertTrue(entry["show"]["rod_rate"])
+        self.assertFalse(entry["show"]["copper"])
+        self.assertFalse(entry["show"]["rate"])
 
 
 @override_settings(REQUIRE_OWNER_2FA=False)
