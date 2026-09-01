@@ -1,6 +1,8 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block topbar_title %}{{ window_title }}{% endblock %}
 {% block head %}
+<link rel="stylesheet" href="{% static 'core/lookup.css' %}">
 <style>
 .intac-win{background:var(--border-soft);border:1px solid var(--border);border-radius:4px;max-width:980px;box-shadow:0 2px 10px rgba(15,23,42,.08)}
 .intac-win-title{background:var(--table-head-bg);color:var(--table-head-text);padding:6px 12px;font-weight:400;font-size:13.5px}
@@ -28,6 +30,7 @@ button.ibar{font-family:inherit}
 .ptab-panel.active{display:block}
 .hint{font-size:12px;color:var(--muted);margin:0 0 10px}
 .comp-grid input,.comp-grid select{width:100%;padding:4px 6px}
+.comp-grid .lk-field{padding:4px 6px;font-size:13px}
 .unit-chip{display:inline-block;min-width:48px;padding:4px 8px;background:var(--cr-bg);border:1px solid var(--border);border-radius:4px;font-weight:700;color:var(--cr);font-size:12px;text-align:center}
 .add-unit-btn{padding:4px 8px;font-size:12px;font-weight:600;border:1px solid var(--border);background:var(--table-hover);border-radius:4px;cursor:pointer;color:var(--cr)}
 .bom-remove{border:1px solid #fca5a5;background:var(--danger-bg);color:#b91c1c;border-radius:4px;width:32px;height:28px;font-weight:800;cursor:pointer}
@@ -121,7 +124,8 @@ button.ibar{font-family:inherit}
     <div class="ptab-panel" id="tab-comp">
       <p class="hint">
         Add raw materials used per <b>one unit</b> of this product. Qty uses the <b>raw material's unit</b>
-        (shown when you pick it). Production entry auto-deducts same qty × finished units from stock.
+        (shown when you pick it). Click search to open the product list — type to filter, ↑↓ Enter to pick.
+        Production entry auto-deducts same qty × finished units from stock.
       </p>
       {{ formset.management_form }}
       <table class="grid comp-grid" id="bomTable">
@@ -202,6 +206,7 @@ button.ibar{font-family:inherit}
 </div>
 {% endblock %}
 {% block scripts %}
+<script src="{% static 'core/lookup.js' %}"></script>
 <script>
 (function () {
   document.querySelectorAll(".ptab").forEach(btn => {
@@ -221,6 +226,8 @@ button.ibar{font-family:inherit}
   const nextCpro = "{{ next_cpro }}";
   const locked = {% if product %}true{% else %}false{% endif %};
   const unitMap = {{ unit_map_json|safe }};
+  const PRODUCTS = {{ products_json|safe }};
+  const PROD_MAP = Object.fromEntries(PRODUCTS.map(p => [String(p.id), p]));
 
   function syncType() {
     const t = locked
@@ -243,9 +250,41 @@ button.ibar{font-family:inherit}
       chip.textContent = sel.value ? u : "—";
     });
   }
+  function attachRawLookup(sel) {
+    if (!window.Lookup || !sel) return;
+    Lookup.attach(sel, {
+      title: "Raw material",
+      placeholder: "— search product —",
+      searchHint: "name / code / HSN / unit",
+      columns: [
+        {key: "code", label: "Code", width: "145px"},
+        {key: "name", label: "Product"},
+        {key: "unit", label: "Unit", width: "60px", cls: "muted"},
+        {key: "type", label: "Type", width: "110px", cls: "muted"},
+        {key: "hsn", label: "HSN", width: "85px", cls: "muted"},
+      ],
+      rows: () => Array.from(sel.options).filter(o => o.value).map(o => {
+        const p = PROD_MAP[o.value] || {};
+        const type = p.product_type === "customised" ? "Customised"
+          : p.product_type === "standard" ? "Standard" : "";
+        return {
+          value: o.value,
+          code: p.code || "",
+          name: p.name || o.textContent.trim(),
+          unit: p.unit__code || unitMap[o.value] || "",
+          type,
+          hsn: p.hsn_code || "",
+        };
+      }),
+    });
+  }
+
   function wireBomRow(row) {
     const sel = row.querySelector("select[name$='-raw_material']");
-    if (sel) sel.addEventListener("change", syncBomUnits);
+    if (sel) {
+      sel.addEventListener("change", syncBomUnits);
+      attachRawLookup(sel);
+    }
     const rm = row.querySelector(".bom-remove");
     if (rm) rm.addEventListener("click", () => {
       const del = row.querySelector("input[name$='-DELETE']");
@@ -278,11 +317,15 @@ button.ibar{font-family:inherit}
       wrap.innerHTML = html.trim();
       const neu = wrap.firstElementChild;
       neu.classList.remove("bom-gone", "has-id");
+      neu.querySelectorAll(".lk-field").forEach(el => el.remove());
       // Clear values on the clone
       neu.querySelectorAll("input, select").forEach(el => {
         if (el.type === "checkbox") el.checked = false;
         else if (el.type === "hidden" && el.name && el.name.endsWith("-id")) el.value = "";
-        else if (el.tagName === "SELECT") el.selectedIndex = 0;
+        else if (el.tagName === "SELECT") {
+          el.classList.remove("lk-hidden");
+          el.selectedIndex = 0;
+        }
         else el.value = "";
       });
       const chip = neu.querySelector(".bom-unit");
@@ -291,7 +334,8 @@ button.ibar{font-family:inherit}
       totalForms.value = idx + 1;
       wireBomRow(neu);
       const focusSel = neu.querySelector("select[name$='-raw_material']");
-      if (focusSel) focusSel.focus();
+      if (focusSel && window.Lookup) Lookup.focus(focusSel);
+      else if (focusSel) focusSel.focus();
     });
   }
   // Add unit modal

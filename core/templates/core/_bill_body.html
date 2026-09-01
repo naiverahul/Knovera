@@ -53,12 +53,6 @@ clones it onto as many A4 sheets as the items need.
           <span class="a">{{ c.amount|floatformat:2 }}</span>
         </div>
         {% endfor %}
-        {% for r in l.rate_calc_rows %}
-        <div class="comp">
-          <span class="f">{{ r.label }}</span><span class="eq">:</span>
-          <span class="a">{{ r.value|floatformat:2 }}{% if r.unit %} {{ r.unit }}{% endif %}</span>
-        </div>
-        {% endfor %}
       </td>
       <td class="num colq">{{ l.units|floatformat:"-3" }}</td>
       <td class="colu">{{ l.unit_label }}</td>
@@ -73,18 +67,45 @@ clones it onto as many A4 sheets as the items need.
 </table>
 
 <div data-part="totals" class="btotals">
-  <div class="totrow"><span class="lab">Taxable Amount :</span><span class="val">{{ bill.taxable|floatformat:2 }}</span></div>
-  <div class="totrow"><span class="lab">GST Amount :</span><span class="val">{{ bill.tax_amount|floatformat:2 }}</span></div>
-  {% for c in bill.charges.all %}
-  <div class="totrow">
-    <span class="lab">{% if c.add_less == 'less' %}Less{% else %}Add{% endif %}
-      <span style="font-weight:400;font-size:9.5px">{{ c.charge_account.name|upper }}</span></span>
-    <span class="val">{{ c.amount|floatformat:2 }}</span>
+  <div class="btotals-split">
+    <div class="bbreakdown">
+      {% for l in bill.lines.all %}
+        {% with rows=l.rate_calc_rows %}
+        {% if rows %}
+        <div class="bbreak-h">{{ l.description }}</div>
+        <table class="bbreak">
+          <thead>
+            <tr><th>Particulars</th><th class="num">Value</th><th>Unit</th></tr>
+          </thead>
+          <tbody>
+            {% for r in rows %}
+            <tr>
+              <td>{{ r.label }}</td>
+              <td class="num">{{ r.value|floatformat:2 }}</td>
+              <td>{{ r.unit }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% endif %}
+        {% endwith %}
+      {% endfor %}
+    </div>
+    <div class="btotals-sum">
+      <div class="totrow"><span class="lab">Taxable Amount :</span><span class="val">{{ bill.taxable|floatformat:2 }}</span></div>
+      <div class="totrow"><span class="lab">GST Amount :</span><span class="val">{{ bill.tax_amount|floatformat:2 }}</span></div>
+      {% for c in bill.charges.all %}
+      <div class="totrow">
+        <span class="lab">{% if c.add_less == 'less' %}Less{% else %}Add{% endif %}
+          <span style="font-weight:400;font-size:9.5px">{{ c.charge_account.name|upper }}</span></span>
+        <span class="val">{{ c.amount|floatformat:2 }}</span>
+      </div>
+      {% endfor %}
+      {% if bill.round_off %}
+      <div class="totrow"><span class="lab">Round Off</span><span class="val">{{ bill.round_off|floatformat:2 }}</span></div>
+      {% endif %}
+      <div class="totrow grand"><span class="lab">Total Invoice Value</span><span class="val">{{ bill.grand_total|floatformat:2 }}</span></div>
+    </div>
   </div>
-  {% endfor %}
-  {% if bill.round_off %}
-  <div class="totrow"><span class="lab">Round Off</span><span class="val">{{ bill.round_off|floatformat:2 }}</span></div>
-  {% endif %}
-  <div class="totrow grand"><span class="lab">Total Invoice Value</span><span class="val">{{ bill.grand_total|floatformat:2 }}</span></div>
   <div class="words">Amount In Words : {{ bill.amount_in_words }}</div>
 </div>

@@ -7,6 +7,7 @@ from datetime import timedelta
 from decimal import Decimal
 import json
 
+from django.template.loader import render_to_string
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
@@ -485,6 +486,50 @@ class RateEngineTests(TestCase):
         line.refresh_from_db()
         self.assertEqual(line.rate, Decimal("1410.00"))
 
+    def test_snapshot_fills_missing_print_ticks_from_sheet(self):
+        party = Party.objects.create(name="Buyer ticks", state_code="27")
+        product = Product.objects.create(name="8.3 Wire T", category=self.cat)
+        bill = Bill.objects.create(party=party)
+        line = BillLine.objects.create(
+            bill=bill, product=product, description="8.3 Wire T",
+            units=Decimal("72.550"), rate=Decimal("0"),
+            rate_calc={
+                "category": self.cat.pk,
+                "inputs": {"gross_weight": 75.1, "reels_sr": 17},
+                "show": {},
+            },
+        )
+        line.refresh_from_db()
+        show = line.rate_calc["show"]
+        self.assertTrue(show["rod_rate"])
+        self.assertTrue(show["drawing"])
+        self.assertTrue(show["net_weight"])
+        self.assertFalse(show["gross_weight"])
+        self.assertFalse(show["reels_weight"])
+        labels = [r["code"] for r in line.rate_calc_rows]
+        self.assertEqual(set(labels), {"rod_rate", "drawing", "net_weight"})
+
+    def test_bill_body_prints_selected_breakdown_as_table(self):
+        party = Party.objects.create(name="Buyer print", state_code="27")
+        product = Product.objects.create(name="8.3 Wire", category=self.cat)
+        bill = Bill.objects.create(party=party)
+        BillLine.objects.create(
+            bill=bill, product=product, description="8.3 Wire",
+            units=Decimal("72.550"), rate=Decimal("0"),
+            rate_calc={
+                "category": self.cat.pk,
+                "inputs": {"gross_weight": 75.1, "reels_sr": 17},
+                "show": {"rod_rate": True, "net_weight": True, "drawing": False},
+            },
+        )
+        html = render_to_string("core/_bill_body.html", {"bill": bill})
+        self.assertIn('class="bbreak"', html)
+        self.assertIn("Rod Rate", html)
+        self.assertIn("Net Weight", html)
+        self.assertNotIn("Drawing Cost", html)
+        self.assertNotIn("Reels Weight", html)
+        self.assertIn("Particulars", html)
+
     def test_purchase_line_snapshot_sets_rate_without_writing_product(self):
         supplier = Party.objects.create(name="Rod Co", party_type="supplier", state_code="27")
         product = Product.objects.create(name="8.3 Wire P", category=self.cat)
@@ -546,6 +591,82 @@ class RateEngineTests(TestCase):
             RateCardEntry.objects.get(code="rod_rate").value, Decimal("1382.0000"),
         )
 
+    def test_from_dispatch_seeds_rate_engine_from_product_defaults(self):
+        from .models import Dispatch, DispatchLine
+
+        party = Party.objects.create(name="VKS GRG", state_code="27")
+        product = Product.objects.create(
+            name="Copper 215/8.5", category=self.cat, sale_rate=Decimal("0"),
+        )
+        var = self.cat.variables.get(code="drawing")
+        ProductRateValue.objects.create(product=product, variable=var, value=Decimal("26"))
+        slip = Dispatch.objects.create(party=party)
+        DispatchLine.objects.create(dispatch=slip, product=product, units=Decimal("167.05"))
+
+        bill = Bill.from_dispatch(slip)
+        line = bill.lines.get()
+        self.assertEqual(line.product_id, product.pk)
+        self.assertEqual(line.units, Decimal("167.05"))
+        self.assertEqual(line.rate, Decimal("1408.00"))  # 1382 + product drawing 26
+        self.assertIsNotNone(line.rate_calc)
+        codes = {r["code"] for r in line.rate_calc["results"]}
+        self.assertIn("drawing", codes)
+        self.assertIn("rate", codes)
+        self.assertEqual(line.rate_calc["inputs"]["drawing"], 26.0)
+
+    def test_from_dispatch_seeds_last_billed_line_inputs(self):
+        from .models import Dispatch, DispatchLine
+
+        party = Party.objects.create(name="VKS last", state_code="27")
+        product = Product.objects.create(name="8.3 Wire D", category=self.cat)
+        prior = Bill.objects.create(party=party)
+        BillLine.objects.create(
+            bill=prior, product=product, description="8.3 Wire D",
+            units=Decimal("1"), rate=Decimal("0"),
+            rate_calc={
+                "category": self.cat.pk,
+                "inputs": {"gross_weight": 75.1, "reels_sr": 17, "drawing": 31},
+                "show": {"net_weight": True, "rod_rate": True},
+            },
+        )
+        slip = Dispatch.objects.create(party=party)
+        DispatchLine.objects.create(dispatch=slip, product=product, units=Decimal("10"))
+
+        bill = Bill.from_dispatch(slip)
+        line = bill.lines.get()
+        self.assertEqual(line.rate, Decimal("1413.00"))  # 1382 + last billed drawing 31
+        self.assertEqual(line.rate_calc["inputs"]["gross_weight"], 75.1)
+        self.assertEqual(line.rate_calc["inputs"]["reels_sr"], 17.0)
+        self.assertTrue(line.rate_calc["show"].get("net_weight"))
+
+    def test_from_dispatch_keeps_explicit_dispatch_rate_without_engine(self):
+        from .models import Dispatch, DispatchLine
+
+        nos = Unit.objects.get(code="NOS")
+        party = Party.objects.create(name="Plain buyer", state_code="27")
+        product = Product.objects.create(name="Sheet", unit=nos, sale_rate=Decimal("100"))
+        slip = Dispatch.objects.create(party=party)
+        DispatchLine.objects.create(
+            dispatch=slip, product=product, units=Decimal("20"), rate=Decimal("500"),
+        )
+        bill = Bill.from_dispatch(slip)
+        line = bill.lines.get()
+        self.assertEqual(line.rate, Decimal("500.00"))
+        self.assertIsNone(line.rate_calc)
+
+    def test_from_dispatch_uses_sale_rate_when_dispatch_rate_blank(self):
+        from .models import Dispatch, DispatchLine
+
+        nos = Unit.objects.get(code="NOS")
+        party = Party.objects.create(name="Sale-rate buyer", state_code="27")
+        product = Product.objects.create(name="Tape", unit=nos, sale_rate=Decimal("99"))
+        slip = Dispatch.objects.create(party=party)
+        DispatchLine.objects.create(dispatch=slip, product=product, units=Decimal("3"))
+        bill = Bill.from_dispatch(slip)
+        line = bill.lines.get()
+        self.assertEqual(line.rate, Decimal("99.00"))
+        self.assertIsNone(line.rate_calc)
+
 
 @override_settings(REQUIRE_OWNER_2FA=False)
 class RateEngineViewTests(TestCase):
@@ -579,6 +700,27 @@ class RateEngineViewTests(TestCase):
         self.assertContains(r, ">Formula</th>")
         r = self.client.get("/bills/new/?source=blank")
         self.assertContains(r, ">Formula</th>")
+
+    def test_product_form_raw_material_opens_search_pane(self):
+        kg = Unit.objects.get(code="KG")
+        Product.objects.create(name="Copper rod", unit=kg, hsn_code="740811")
+        r = self.client.get("/products/new/")
+        self.assertContains(r, "core/lookup.js")
+        self.assertContains(r, 'title: "Raw material"')
+        self.assertContains(r, "name / code / HSN / unit")
+        self.assertContains(r, "Copper rod")
+        self.assertContains(r, "— search product —")
+
+    def test_dispatch_form_product_opens_search_pane(self):
+        kg = Unit.objects.get(code="KG")
+        Product.objects.create(name="Copper 16 No.", unit=kg, hsn_code="740811")
+        r = self.client.get("/dispatch/new/")
+        self.assertContains(r, "core/lookup.js")
+        self.assertContains(r, 'title: "Product"')
+        self.assertContains(r, "name / code / HSN")
+        self.assertContains(r, "Copper 16 No.")
+        self.assertContains(r, "— Select product —")
+        self.assertContains(r, "type name or code")
 
     def test_purchase_form_shows_optional_category_and_vendor_inputs(self):
         r = self.client.get("/purchases/new/")

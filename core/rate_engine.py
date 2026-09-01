@@ -352,6 +352,10 @@ def snapshot_bill_line(line, write_back: bool = True) -> None:
 
     show = {k: bool(v) for k, v in (calc.get("show") or {}).items()}
     rows = meta + results
+    for row in rows:
+        code = row.get("code")
+        if code and code not in show:
+            show[code] = bool(row.get("show_on_bill"))
     line.rate_calc = {
         "category": category.pk,
         "inputs": {m["code"]: m["value"] for m in meta},

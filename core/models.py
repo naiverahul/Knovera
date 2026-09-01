@@ -2572,7 +2572,13 @@ class Bill(models.Model):
     @classmethod
     @transaction.atomic
     def from_dispatch(cls, dispatch: Dispatch, user=None) -> "Bill":
-        """Create (or return) a sales bill using the slip's item lines."""
+        """Create (or return) a sales bill using the slip's item lines.
+
+        Qty comes from the slip. Rate and the rate-engine breakdown come from
+        the product master (and this customer's last billed line/product
+        inputs) so the office can edit them on the voucher. A non-zero rate
+        typed on the dispatch line still wins for products without an engine.
+        """
         if hasattr(dispatch, "bill") and dispatch.bill is not None:
             return dispatch.bill
         if dispatch.status == Dispatch.Status.CANCELLED:
@@ -2585,17 +2591,55 @@ class Bill(models.Model):
             vehicle_number=dispatch.vehicle_number or "",
         )
         bill.save()
-        for line in dispatch.lines.select_related("product", "product__unit"):
-            rate = line.rate if line.rate is not None else line.product.sale_rate
+        dlines = list(
+            dispatch.lines.select_related("product", "product__unit", "product__category")
+        )
+        last_by_product = {}
+        pids = [ln.product_id for ln in dlines]
+        if pids:
+            last_by_product = {
+                r["product_id"]: r
+                for r in BillLine.objects.filter(
+                    bill__party_id=dispatch.party_id, product_id__in=pids,
+                )
+                .order_by("product_id", "-bill__bill_date", "-bill__id", "-id")
+                .distinct("product_id")
+                .values("product_id", "rate", "rate_calc")
+            }
+        for line in dlines:
+            product = line.product
+            last = last_by_product.get(product.pk) or {}
+            last_calc = last.get("rate_calc") or {}
+            seed_inputs = {
+                row["code"]: row["value"]
+                for row in last_calc.get("results") or []
+                if row.get("kind") == "input"
+                and row.get("scope") in ("line", "product")
+                and row.get("value") is not None
+            }
+            rate_calc = None
+            if product.category_id:
+                rate_calc = {
+                    "category": product.category_id,
+                    "inputs": seed_inputs,
+                    "show": last_calc.get("show") or {},
+                }
+            if line.rate:
+                rate = line.rate
+            elif last.get("rate") is not None:
+                rate = last["rate"]
+            else:
+                rate = product.sale_rate or Decimal("0")
             BillLine.objects.create(
                 bill=bill,
-                product=line.product,
-                description=line.product.name,
+                product=product,
+                description=product.name,
                 units=line.units,
-                unit_label=line.product.unit.code if line.product.unit_id else "NOS",
+                unit_label=product.unit.code if product.unit_id else "NOS",
                 rate=rate,
-                gst_percent=line.product.gst_percent,
-                hsn_code=line.product.hsn_code or "",
+                gst_percent=product.gst_percent,
+                hsn_code=product.hsn_code or "",
+                rate_calc=rate_calc,
             )
         bill.recompute_totals()
         dispatch.mark_billed()  # billed ⇒ always published
