@@ -114,7 +114,7 @@ def preflight(bill) -> list:
     if (bill.bill_no or "").startswith(("0", "/", "-")):
         problems.append("Invoice number cannot start with 0, / or -.")
 
-    if bill.doc_type in (Bill.DocType.CREDIT_NOTE, Bill.DocType.DEBIT_NOTE):
+    if bill.doc_type in Bill.NOTE_TYPES:
         has_ref = bill.against_bill_id or (bill.against_bill_no and bill.against_bill_date)
         if not has_ref:
             problems.append("A credit / debit note must reference the original invoice number and date.")
@@ -241,7 +241,7 @@ def build_payload(bill) -> dict:
             "IgstOnIntra": "N",
         },
         "DocDtls": {
-            "Typ": bill.doc_type,
+            "Typ": bill.einv_typ,
             "No": bill.bill_no,
             "Dt": _date(bill.bill_date),
         },
@@ -294,7 +294,7 @@ def build_payload(bill) -> dict:
             "Stcd": party.state_code or company.state_code,
         }
 
-    if bill.doc_type in (Bill.DocType.CREDIT_NOTE, Bill.DocType.DEBIT_NOTE):
+    if bill.doc_type in Bill.NOTE_TYPES:
         original = bill.against_bill
         payload["RefDtls"] = {
             "PrecDocDtls": [{

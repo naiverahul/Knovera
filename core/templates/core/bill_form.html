@@ -1,6 +1,6 @@
 {% extends "core/base.html" %}
 {% load static %}
-{% block topbar_title %}Sales Voucher{% endblock %}
+{% block topbar_title %}{{ voucher_title }}{% endblock %}
 {% block head %}
 <link rel="stylesheet" href="{% static 'core/lookup.css' %}">
 <style>
@@ -66,6 +66,8 @@ button.ibar{font-family:inherit}
 .details-grid .drow{display:flex;align-items:flex-start;gap:6px;margin-bottom:7px}
 .details-grid label{min-width:110px;font-size:12.5px;color:var(--muted);flex-shrink:0;padding-top:5px}
 .details-grid input,.details-grid textarea{flex:1;padding:4px 6px;font-size:13px;min-width:0}
+.details-grid .pair{display:flex;gap:6px;flex:1;min-width:0}
+.details-grid .pair input[type=date]{flex:0 0 140px}
 .hint-bar{font-size:12px;color:var(--muted);padding:8px 12px 10px;border-top:1px solid var(--border);background:var(--surface-warm)}
 .hidden-forms{display:none}
 .btn-mini{padding:4px 10px;font-size:12px;border:1px solid var(--border);background:var(--table-hover);border-radius:var(--radius-sm);cursor:pointer;font-weight:600;color:var(--fg)}
@@ -77,37 +79,42 @@ button.ibar{font-family:inherit}
 {% block content %}
 <div class="intac-win">
   <div class="intac-win-title">
-    <span>Sales Voucher{% if bill %} — {{ bill.bill_no }}{% endif %}</span>
+    <span>{{ voucher_title }}{% if bill %} — {{ bill.bill_no }}{% endif %}</span>
     {% if bill %}<small>Ref id {{ bill.bill_uid }} (fixed)</small>{% endif %}
   </div>
 
   <form method="post" id="salesForm" {% if readonly %}onsubmit="return false"{% endif %}>
     {% csrf_token %}
     <input type="hidden" name="after_save" id="afterSave" value="">
+    {{ form.doc_type }}
+    <input type="hidden" name="kind" value="{{ kind }}">
     {{ form.non_field_errors }}
 
     <div class="intac-bar no-print">
-      <a class="ibar new" href="{% url 'bill-new' %}" title="F2 New — choose Fetch slip or Make new"><span class="ii">NW</span>New</a>
+      <a class="ibar new" href="{{ new_href }}" title="F2 New"><span class="ii">NW</span>New</a>
       {% if bill %}
       <a class="ibar edit" href="{% url 'bill-edit' bill.pk %}?mode=edit" title="F3 Modify"><span class="ii">ED</span>Modify</a>
       {% if blockers %}
       <span class="ibar del disabled" title="{{ blockers|join:' ' }}"><span class="ii">✕</span>Delete</span>
       {% else %}
       <button class="ibar del" type="submit" form="billDeleteForm" title="F4 Delete"
-              onclick="return confirm('Delete bill {{ bill.bill_no|escapejs }}?');"><span class="ii">✕</span>Delete</button>
+              onclick="return confirm('Delete {{ voucher_title }} {{ bill.bill_no|escapejs }}?');"><span class="ii">✕</span>Delete</button>
       {% endif %}
       {% else %}
       <span class="ibar edit disabled"><span class="ii">ED</span>Modify</span>
       <span class="ibar del disabled"><span class="ii">✕</span>Delete</span>
       {% endif %}
       <button class="ibar save" type="submit" title="F5 Save"{% if readonly %} disabled{% endif %}><span class="ii">SV</span>Save</button>
-      <button class="ibar det" type="button" id="btnDetails" title="Invoice details — consignee, transport, weight…"><span class="ii">DT</span>Details</button>
+      <button class="ibar det" type="button" id="btnDetails" title="Sale Details"><span class="ii">DT</span>Sale Details</button>
       {% if bill %}
       <a class="ibar print" href="{% url 'bill-print' bill.pk %}" title="F6 Print"><span class="ii">PR</span>Print</a>
       {% else %}
       <button class="ibar print" type="submit" id="btnSavePrint" title="F6 Save &amp; print"{% if readonly %} disabled{% endif %}><span class="ii">PR</span>Save+Print</button>
       {% endif %}
-      <a class="ibar exit" href="{% url 'bill-list' %}" title="Esc Exit"><span class="ii">EX</span>Exit</a>
+      <a class="ibar exit" href="{% url 'bill-list' %}{% if kind %}?kind={{ kind }}{% endif %}" title="Esc Exit"><span class="ii">EX</span>Exit</a>
+      <span style="flex:1"></span>
+      <a class="ibar" id="btnProfile" href="{{ party_edit_url|default:'#' }}" {% if not party_edit_url %}tabindex="-1"{% endif %} title="Customer Profile"><span class="ii">CU</span>Customer Profile</a>
+      <label class="ibar" style="gap:6px;font-size:12px">{{ form.is_cash }} Cash Sales</label>
     </div>
 
       <div class="sal-body">
@@ -125,23 +132,34 @@ button.ibar{font-family:inherit}
         <div>
           <div class="sal-row"><label>Customer</label>{{ form.party }}</div>
           <div class="party-hint" id="partyHint">{% if bill %}{{ bill.party.code }}{% if bill.party.city %} · {{ bill.party.city }}{% endif %}{% endif %}</div>
+          <div class="sal-row"><label>Sales A/c</label>{{ form.sales_account }}</div>
+          {% if show_against %}
+          <div class="sal-row"><label>Against</label>{{ form.against_bill }}</div>
+          <div class="sal-row"><label>Inv # / Date</label>{{ form.against_bill_no }} {{ form.against_bill_date }}</div>
+          {% endif %}
+          {% if amount_only %}
+          <div class="sal-row"><label>Amount</label>{{ form.declared_amount }}</div>
+          {% endif %}
           <div class="comp-box" id="standingBox" style="display:none;margin-top:6px">
             <h4>Standing bookings — remaining = booked − billed. Apply fills the line.</h4>
             <div class="comp-list" id="standingList"></div>
           </div>
         </div>
         <div>
-          <div class="sal-row"><label>Invoice No.</label>{{ form.bill_no }}</div>
+          <div class="sal-row"><label>{{ number_label }}</label>{{ form.bill_no }}</div>
           <div class="no-hint">FY series — next free number is <b>{{ next_bill_no }}</b>. Editable; the fixed id stays with the record.</div>
           <div class="sal-row"><label>Date</label>{{ form.bill_date }}</div>
           <div class="sal-row"><label>PDF format</label>{{ form.bill_format }}</div>
+          {% if show_export %}
+          <div class="sal-row"><label>Supply</label>{{ form.supply_type }}</div>
+          {% endif %}
         </div>
       </div>
 
-      {% if not readonly %}
+      {% if not readonly and show_lines %}
       <div class="entry-strip" id="entryStrip">
         <div>
-          <label>Product</label>
+          <label>{% if kind == "service" %}Service / Charge{% else %}Product{% endif %}</label>
           <select id="eProduct"><option value="">— select product —</option></select>
         </div>
         <div><label>Qty</label><input type="number" id="eQty" step="0.001" min="0"></div>
@@ -242,14 +260,21 @@ button.ibar{font-family:inherit}
             </span>
           </div>
           <div class="srow"><span>O.Chg.A.T</span><span id="sOChgAT">0.00</span></div>
-          <div class="srow"><span>Round Off</span><span id="sRound">0.00</span></div>
-          <div class="srow total"><span>Total Invoice Value</span><span id="sTotal">0.00</span></div>
+          <div class="srow"><span><label style="display:flex;align-items:center;gap:6px">{{ form.apply_round_off }} Round Off</label></span><span id="sRound">0.00</span></div>
+          <div class="srow total"><span>Bill Amount</span><span id="sTotal">0.00</span></div>
           <div class="gsthint" id="gstHint"></div>
         </div>
       </div>
     </div>
 
     <div class="hidden-forms" id="hiddenForms" aria-hidden="true">
+      {% if not show_against %}
+        {{ form.against_bill }}{{ form.against_bill_no }}{{ form.against_bill_date }}
+      {% endif %}
+      {% if not amount_only %}{{ form.declared_amount }}{% endif %}
+      {% if not show_export %}
+        {{ form.supply_type }}{{ form.country_code }}{{ form.foreign_currency }}{{ form.port_code }}
+      {% endif %}
       {{ formset.management_form }}
       {% for f in formset %}
         <div class="line-form" data-index="{{ forloop.counter0 }}">
@@ -267,23 +292,35 @@ button.ibar{font-family:inherit}
     <div class="details-overlay" id="detailsOverlay" aria-hidden="true">
       <div class="details-panel" role="dialog" aria-labelledby="detailsTitle">
         <div class="details-panel-title">
-          <span id="detailsTitle">Invoice Details</span>
+          <span id="detailsTitle">Sale Details</span>
           <button type="button" id="btnDetailsBack" title="Back to voucher">← Back</button>
         </div>
         <div class="details-panel-body">
           <div class="details-grid">
             <div>
-              <div class="drow"><label>Shipped to</label>{{ form.consignee_name }}</div>
-              <div class="drow"><label>Address</label>{{ form.consignee_address }}</div>
-              <div class="drow"><label>GSTIN</label>{{ form.consignee_gstin }}</div>
-              <div class="drow"><label>G/R No.</label>{{ form.gr_no }}</div>
+              <div class="drow"><label>G.R # / Date</label><span class="pair">{{ form.gr_no }}{{ form.gr_date }}</span></div>
+              <div class="drow"><label>Order # / Date</label><span class="pair">{{ form.order_no }}{{ form.order_date }}</span></div>
+              <div class="drow"><label>Challan # / Date</label><span class="pair">{{ form.challan_no }}{{ form.challan_date }}</span></div>
+              <div class="drow"><label>Transport</label>{{ form.transporter }}</div>
+              <div class="drow"><label>Sales Man</label>{{ form.salesman }}</div>
+              <div class="drow"><label>Commission</label>{{ form.commission }}</div>
+              <div class="drow"><label>Due Date</label>{{ form.due_date }}</div>
+              {% if show_export %}
+              <div class="drow"><label>Country</label>{{ form.country_code }}</div>
+              <div class="drow"><label>Currency</label>{{ form.foreign_currency }}</div>
+              <div class="drow"><label>Port</label>{{ form.port_code }}</div>
+              {% endif %}
             </div>
             <div>
-              <div class="drow"><label>Transporter</label>{{ form.transporter }}</div>
               <div class="drow"><label>Banker</label>{{ form.banker }}</div>
+              <div class="drow"><label>Packet</label>{{ form.packet }}</div>
               <div class="drow"><label>Weight</label>{{ form.weight }}</div>
               <div class="drow"><label>No. of Bag.</label>{{ form.bags }}</div>
               <div class="drow"><label>CD %</label>{{ form.cd_percent }}</div>
+              <div class="drow"><label>Shipped to</label>{{ form.consignee_name }}</div>
+              <div class="drow"><label>Address</label>{{ form.consignee_address }}</div>
+              <div class="drow"><label>GSTIN</label>{{ form.consignee_gstin }}</div>
+              <div class="drow" style="align-items:flex-start"><label>Description</label>{{ form.detail_notes }}</div>
               <div class="drow"><label>Notes</label>{{ form.notes }}</div>
             </div>
           </div>
@@ -298,7 +335,7 @@ button.ibar{font-family:inherit}
       F2 New · F3 Modify · F4 Delete · F5 Save · F6 Print · Esc Exit
       · Customer / Product / Charges open a search pane — type to filter, ↑↓ Enter to pick
       · Invoice No. is FY based ({{ next_bill_no }}) and editable; the internal id never changes
-      · Details = consignee / transport / weight / bags
+      · Sale Details = GR / Order / Challan / Transport / Salesman / Banker / Packet / Weight
       · PDF format picks the print layout — <a href="{% url 'bill-format-list' %}">manage formats</a>
       {% if blockers %}<br><span style="color:var(--danger)">Cannot delete yet: {{ blockers|join:" " }}</span>{% endif %}
     </div>
@@ -315,9 +352,14 @@ button.ibar{font-family:inherit}
 const PRODUCTS = {{ products_json|safe }};
 const CHARGES = {{ charges_json|safe }};
 const CUSTOMERS = {{ customers_json|safe }};
+const BANKS = {{ banks_json|safe }};
 const COMPANY_STATE = "{{ company.state_code }}";
 const READONLY = {{ readonly|yesno:"true,false" }};
 const BILL_ID = "{{ bill.pk|default_if_none:'' }}";
+const AMOUNT_ONLY = {{ amount_only|yesno:"true,false" }};
+const KIND = "{{ kind }}";
+const NEW_HREF = "{{ new_href|escapejs }}";
+const PARTY_EDIT_TPL = "{% url 'party-edit' 0 %}";
 const PARTY_RATES_URL = "{% url 'bill-party-rates' 0 %}";
 const STANDING_URL = "{{ standing_url }}";
 let PARTY_RATES = {};   // product_id -> {rate, bill_no, date} for the selected customer
@@ -351,6 +393,21 @@ function fillProductSelect(){
 }
 
 function currentPartyId(){ return document.getElementById("id_party")?.value || ""; }
+
+function syncProfile(){
+  const btn = document.getElementById("btnProfile");
+  if(!btn) return;
+  const pid = currentPartyId();
+  if(!pid){
+    btn.href = "#";
+    btn.classList.add("disabled");
+    btn.setAttribute("aria-disabled", "true");
+    return;
+  }
+  btn.href = PARTY_EDIT_TPL.replace("/0/", "/" + pid + "/");
+  btn.classList.remove("disabled");
+  btn.removeAttribute("aria-disabled");
+}
 
 /* Standard products always; customised products only for their own customer. */
 function productVisible(p){
@@ -734,6 +791,9 @@ function recompute(){
     sub += amt;
     lineTax += amt * (Number(ln.gst_percent)||0) / 100;
   });
+  if(AMOUNT_ONLY && !lines.filter(l => !l.DELETE).length){
+    sub = Number(document.getElementById("id_declared_amount")?.value) || 0;
+  }
 
   let oBT = 0, oAT = 0, taxChg = 0;
   chgs.forEach(c => {
@@ -767,7 +827,8 @@ function recompute(){
   else if(taxEl){ taxEl.value = money(tax); }
 
   const total = taxable + tax + oAT;
-  const rounded = Math.round(total);
+  const roundOn = document.getElementById("id_apply_round_off")?.checked !== false;
+  const rounded = roundOn ? Math.round(total) : total;
 
   document.getElementById("sSub").textContent = money(sub);
   document.getElementById("sOChgBT").textContent = money(oBT);
@@ -1073,7 +1134,11 @@ document.addEventListener("DOMContentLoaded", () => {
   renderCharges();
   recompute();
   loadStanding();
+  syncProfile();
   if(!READONLY) seedMissingRateCalcs();
+
+  document.getElementById("id_declared_amount")?.addEventListener("input", recompute);
+  document.getElementById("id_apply_round_off")?.addEventListener("change", recompute);
 
   document.getElementById("rpShowAll")?.addEventListener("change", e => {
     setAllRpShow(e.target.checked);
@@ -1204,6 +1269,7 @@ document.addEventListener("DOMContentLoaded", () => {
     syncProductGate();
     loadPartyRates();
     loadStanding();
+    syncProfile();
     // A customised product of the previous customer must not linger in the strip.
     const selP = document.getElementById("eProduct");
     const curProd = PRODUCTS.find(x => String(x.id) === String(selP?.value));
@@ -1251,7 +1317,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.getElementById("salesForm")?.addEventListener("submit", e => {
     if(READONLY){ e.preventDefault(); return; }
-    if(!lines.filter(l => !l.DELETE).length){
+    if(AMOUNT_ONLY){
+      if(!lines.filter(l => !l.DELETE).length){
+        const amt = Number(document.getElementById("id_declared_amount")?.value) || 0;
+        if(amt <= 0){ e.preventDefault(); alert("Enter an amount."); return; }
+      }
+    } else if(!lines.filter(l => !l.DELETE).length){
       e.preventDefault();
       alert("Add at least one line.");
       return;
@@ -1264,10 +1335,10 @@ document.addEventListener("DOMContentLoaded", () => {
       if(document.getElementById("detailsOverlay").classList.contains("open")){
         e.preventDefault(); closeDetails(); return;
       }
-      location.href = "{% url 'bill-list' %}";
+      location.href = "{% url 'bill-list' %}{% if kind %}?kind={{ kind }}{% endif %}";
       return;
     }
-    if(e.key === "F2"){ e.preventDefault(); location.href = "{% url 'bill-new' %}"; }
+    if(e.key === "F2"){ e.preventDefault(); location.href = NEW_HREF; }
     {% if bill %}
     if(e.key === "F3"){ e.preventDefault(); location.href = "{% url 'bill-edit' bill.pk %}?mode=edit"; }
     if(e.key === "F4"){

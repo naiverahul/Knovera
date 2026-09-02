@@ -179,6 +179,9 @@ def _ref(row, purchases, dispatch_rates):
         rate = dispatch_rates.get((d.pk, row.product_id)) or sale
         party = d.party.name if d.party_id else ""
         return d.slip_no or "", party, rate
+    if row.bill_id and getattr(row, "bill", None):
+        b = row.bill
+        return b.bill_no or "", b.party.name if b.party_id else "", sale
     if row.production_line_id and getattr(row, "production_line", None) and row.production_line.entry_id:
         return str(row.production_line.entry.doc_no), "", sale
     if note.startswith("Purchase "):
@@ -217,6 +220,7 @@ def ledger_for_product(product, date_from, date_to):
         .select_related(
             "product", "product__unit",
             "dispatch", "dispatch__party",
+            "bill", "bill__party",
             "production_line", "production_line__entry",
             "weigh_line", "weigh_line__batch",
         )

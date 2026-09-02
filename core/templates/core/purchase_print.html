@@ -1,0 +1,122 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Print {{ purchase.voucher_title }}{% endblock %}
+{% block head %}
+<style>
+@media print {
+  .no-print, .menubar, .titlebar, .toolbar, .page-title { display:none !important; }
+  body { background:#fff; }
+  .content { max-width:none; margin:0; padding:12px; }
+}
+.print-sheet{background:#fff;border:1px solid var(--border);padding:24px 28px;max-width:800px;margin:0 auto;font-size:13px}
+.print-sheet h1{margin:0 0 2px;font-size:18px}
+.print-sheet .doc{font-weight:600;margin:8px 0 12px;letter-spacing:.04em}
+.print-sheet .meta{color:var(--muted);margin-bottom:12px}
+.print-sheet table{width:100%;border-collapse:collapse;margin-top:10px}
+.print-sheet th,.print-sheet td{border-bottom:1px solid #e5e7eb;padding:6px 8px;text-align:left}
+.print-sheet th{background:var(--surface-warm)}
+.print-sheet .num{text-align:right;font-variant-numeric:tabular-nums}
+.print-sheet .total{font-weight:700;border-top:2px solid var(--border)}
+.print-sheet .two{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:14px}
+</style>
+{% endblock %}
+{% block content %}
+<div class="actions no-print" style="margin-bottom:12px">
+  <button class="btn" type="button" onclick="window.print()">Print</button>
+  <a class="btn secondary" href="{% url 'purchase-edit' purchase.pk %}">Open voucher</a>
+  <a class="btn secondary" href="{% url 'purchase-list' %}?kind={{ purchase.voucher_kind }}">Back to list</a>
+</div>
+<div class="print-sheet">
+  <h1>{{ company.name }}</h1>
+  <div class="meta">
+    {% if company.address %}{{ company.address }}<br>{% endif %}
+    {% if company.gstin %}GSTIN {{ company.gstin }}{% endif %}
+    {% if company.phone %} · {{ company.phone }}{% endif %}
+  </div>
+  <div class="doc">{{ purchase.voucher_title|upper }}</div>
+  <p>
+    <b>{{ purchase.number_label }}</b> {{ purchase.purchase_no }}
+    · <b>Date</b> {{ purchase.purchase_date|date:"d/m/Y" }}
+    {% if purchase.supplier_bill_no %}<br><b>Supplier invoice</b> {{ purchase.supplier_bill_no }}{% endif %}
+  </p>
+  <p>
+    <b>Supplier</b> {{ purchase.party.name }} ({{ purchase.party.code }})<br>
+    {% if purchase.party.address_line1 %}{{ purchase.party.address_line1 }}<br>{% endif %}
+    {% if purchase.party.city %}{{ purchase.party.city }} {% endif %}{{ purchase.party.state_code }}
+    {% if purchase.party.gstin %}<br>GSTIN {{ purchase.party.gstin }}{% endif %}
+    {% if purchase.purchase_account %}<br><b>PUR A/c</b> {{ purchase.purchase_account.name }}{% endif %}
+  </p>
+
+  {% if purchase.lines.exists %}
+  <table>
+    <thead>
+      <tr>
+        <th>#</th><th>Product / Description</th><th class="num">Qty</th>
+        {% if show_rate %}<th class="num">Rate</th><th class="num">Disc %</th><th class="num">Amount</th>{% endif %}
+      </tr>
+    </thead>
+    <tbody>
+    {% for line in purchase.lines.all %}
+      <tr>
+        <td>{{ forloop.counter }}</td>
+        <td>{{ line.product.name|default:line.description }} {% if line.product %}<span style="color:var(--muted)">{{ line.product.code }}</span>{% endif %}
+          {% if line.description and line.product %}<div style="font-size:12px;color:var(--muted)">{{ line.description }}</div>{% endif %}
+        </td>
+        <td class="num">{{ line.qty }}</td>
+        {% if show_rate %}
+        <td class="num">{{ line.rate|floatformat:2 }}</td>
+        <td class="num">{{ line.discount_percent|floatformat:2 }}</td>
+        <td class="num">{{ line.amount|floatformat:2 }}</td>
+        {% endif %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  {% if purchase.charges.exists %}
+  <h3 style="margin:16px 0 6px;font-size:14px">Other charges</h3>
+  <table>
+    <thead><tr><th>Account</th><th>B/A Tax</th><th>Add/Less</th><th class="num">Amount</th></tr></thead>
+    <tbody>
+    {% for ch in purchase.charges.all %}
+      <tr>
+        <td>{{ ch.charge_account.name }}</td>
+        <td>{{ ch.get_before_after_display }}</td>
+        <td>{{ ch.get_add_less_display }}</td>
+        <td class="num">{{ ch.amount|floatformat:2 }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  {% if not purchase.is_challan %}
+  <table style="max-width:320px;margin-left:auto">
+    <tr><td>Amount</td><td class="num">{{ purchase.sub_total|floatformat:2 }}</td></tr>
+    <tr><td>O.Chg.B.T</td><td class="num">{{ purchase.other_charges_bt|floatformat:2 }}</td></tr>
+    <tr><td>Taxable</td><td class="num">{{ purchase.taxable|floatformat:2 }}</td></tr>
+    <tr><td>Tax</td><td class="num">{{ purchase.tax_amount|floatformat:2 }}</td></tr>
+    <tr><td>O.Chg.A.T</td><td class="num">{{ purchase.other_charges_at|floatformat:2 }}</td></tr>
+    {% if purchase.round_off %}<tr><td>Round Off</td><td class="num">{{ purchase.round_off_amount|floatformat:2 }}</td></tr>{% endif %}
+    <tr class="total"><td>Bill Amt.</td><td class="num">{{ purchase.grand_total|floatformat:2 }}</td></tr>
+  </table>
+  {% endif %}
+
+  <div class="two">
+    <div>
+      {% if purchase.gr_no or purchase.gr_date %}<div>G.R # {{ purchase.gr_no }} {{ purchase.gr_date|date:"d/m/Y" }}</div>{% endif %}
+      {% if purchase.order_no or purchase.order_date %}<div>Order # {{ purchase.order_no }} {{ purchase.order_date|date:"d/m/Y" }}</div>{% endif %}
+      {% if purchase.challan_no or purchase.challan_date %}<div>Challan # {{ purchase.challan_no }} {{ purchase.challan_date|date:"d/m/Y" }}</div>{% endif %}
+      {% if purchase.transport %}<div>Transport {{ purchase.transport }}</div>{% endif %}
+      {% if purchase.banker %}<div>Banker {{ purchase.banker }}</div>{% endif %}
+    </div>
+    <div>
+      {% if purchase.salesman %}<div>Sales Man {{ purchase.salesman }}</div>{% endif %}
+      {% if purchase.commission %}<div>Commission {{ purchase.commission|floatformat:2 }}</div>{% endif %}
+      {% if purchase.due_date %}<div>Due Date {{ purchase.due_date|date:"d/m/Y" }}</div>{% endif %}
+      {% if purchase.detail_notes %}<div>{{ purchase.detail_notes|linebreaksbr }}</div>{% endif %}
+      {% if purchase.notes %}<div>{{ purchase.notes }}</div>{% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}
