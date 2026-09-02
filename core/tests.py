@@ -8,7 +8,7 @@ from decimal import Decimal
 import json
 
 from django.template.loader import render_to_string
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
 from .einvoice import SCHEMA_VERSION, build_payload, preflight
@@ -3030,6 +3030,33 @@ class PurchaseVoucherKindsTests(TestCase):
                 self.assertContains(page, "Against")
             if kind in ("service", "debit_no_inv", "journal_credit"):
                 self.assertContains(page, "id_declared_amount")
+
+
+class ChromeAppIconTests(SimpleTestCase):
+    """Chrome 'Install app' needs 192/512 PNG + manifest — letter-K avatar otherwise."""
+
+    def test_icon_pngs_and_manifest_ship(self):
+        from pathlib import Path
+
+        static = Path(__file__).resolve().parent / "static" / "core"
+        for rel in (
+            "manifest.json",
+            "icons/icon-192.png",
+            "icons/icon-512.png",
+            "icons/icon-512-maskable.png",
+            "icons/apple-touch-icon.png",
+            "icons/favicon-32.png",
+            "icons/knovera.svg",
+        ):
+            self.assertTrue((static / rel).is_file(), rel)
+
+    def test_base_head_points_at_manifest(self):
+        from pathlib import Path
+
+        html = (Path(__file__).resolve().parent / "templates" / "core" / "base.html").read_text()
+        self.assertIn("{% static 'core/manifest.json' %}", html)
+        self.assertIn("{% static 'core/icons/apple-touch-icon.png' %}", html)
+        self.assertIn("{% static 'core/icons/favicon-32.png' %}", html)
 
 
 
