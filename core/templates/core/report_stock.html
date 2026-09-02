@@ -4,11 +4,6 @@
 <h1>Stock on hand</h1>
 <div class="actions">
   <input class="filterbox" data-filter="#sGrid" placeholder="Search product… ( / )">
-  {% if neg_count %}
-  <a class="btn" href="{% url 'report-negative-stock' %}">Negative stock ({{ neg_count }})</a>
-  {% else %}
-  <a class="btn secondary" href="{% url 'report-negative-stock' %}">Negative stock</a>
-  {% endif %}
   <button class="btn small secondary" type="button" onclick="print()">Print</button>
 </div>
 <table class="grid" id="sGrid">

@@ -198,6 +198,27 @@ a:hover{color:var(--accent-fin);text-decoration:underline}
   font:500 var(--text-xs) var(--font-mono);
   letter-spacing:.1em;text-transform:uppercase;color:var(--meta);
 }
+.menu-panel .has-sub{position:relative}
+.menu-panel .has-sub > button{
+  appearance:none;background:transparent;border:0;width:100%;
+  display:block;padding:7px 14px;font:inherit;color:var(--fg);
+  text-align:left;cursor:pointer;box-sizing:border-box;
+}
+.menu-panel .has-sub > button:hover,
+.menu-panel .has-sub.open-sub > button,
+.menu-panel .has-sub:hover > button{
+  background:var(--surface-warm);color:var(--fg);
+}
+.menu-panel .has-sub > button .caret{float:right;color:var(--meta)}
+.menu-flyout{
+  display:none;position:absolute;left:100%;top:-4px;min-width:200px;
+  background:var(--surface);border:1px solid var(--border);
+  border-radius:var(--radius-md);box-shadow:var(--elev-clay);
+  padding:4px 0;z-index:51;
+}
+.menu-panel .has-sub:hover > .menu-flyout,
+.menu-panel .has-sub:focus-within > .menu-flyout,
+.menu-panel .has-sub.open-sub > .menu-flyout{display:block}
 
 /* Icon toolbar */
 .toolbar{
@@ -642,9 +663,24 @@ input:focus,select:focus,textarea:focus{
         <div class="sep"></div>
         <div class="hint">Analysis</div>
         {% if "report.sales" in access_keys %}<a href="{% url 'report-sales' %}">Sales Analysis</a>{% endif %}
-        {% if "report.stock" in access_keys %}<a href="{% url 'report-stock' %}">Stock Report</a>{% endif %}
-        {% if "report.negative_stock" in access_keys %}<a href="{% url 'report-negative-stock' %}">Negative Stock</a>{% endif %}
-        {% if "report.stock_ledger" in access_keys %}<a href="{% url 'report-stock-ledger' %}">Stock Ledger</a>{% endif %}
+        {% if "report.stock" in access_keys or "report.stock_ledger" in access_keys or "report.negative_stock" in access_keys %}
+        <div class="has-sub">
+          <button type="button">Stock Reports <span class="caret">▸</span></button>
+          <div class="menu-flyout">
+            {% if "report.stock_ledger" in access_keys %}<a href="{% url 'report-stock-ledger' %}">Stock Ledger</a>{% endif %}
+            {% if "report.stock" in access_keys %}
+            <a href="{% url 'report-stock-summary' %}">Stock Summary</a>
+            <a href="{% url 'report-stock' %}">Stock on Hand</a>
+            <a href="{% url 'report-stock-day-book' %}">Stock Day Book</a>
+            <a href="{% url 'report-stock-value' %}">Value Analysis</a>
+            <a href="{% url 'report-stock-under' %}">Under Stock</a>
+            <a href="{% url 'report-stock-over' %}">Over Stock</a>
+            {% endif %}
+            {% if "report.negative_stock" in access_keys %}<a href="{% url 'report-negative-stock' %}">Negative Stock</a>{% endif %}
+            {% if "report.stock" in access_keys %}<a href="{% url 'report-stock-aging' %}">Aging Report</a>{% endif %}
+          </div>
+        </div>
+        {% endif %}
         {% if "report.loss" in access_keys %}<a href="{% url 'report-loss' %}">Production Loss</a>{% endif %}
         {% if "report.cost_margin" in access_keys %}<a href="{% url 'report-cost-margin' %}">Cost &amp; Margin</a>{% endif %}
         {% if "report.booking_pnl" in access_keys %}<a href="{% url 'report-booking-pnl' %}">Booking Profit / Loss</a>{% endif %}
@@ -710,14 +746,31 @@ document.querySelectorAll(".menu > button").forEach(btn => {
     const menu = btn.parentElement;
     const wasOpen = menu.classList.contains("open");
     document.querySelectorAll(".menu.open").forEach(m => m.classList.remove("open"));
+    document.querySelectorAll(".has-sub.open-sub").forEach(m => m.classList.remove("open-sub"));
     if (!wasOpen) menu.classList.add("open");
   });
 });
+document.querySelectorAll(".menu-panel .has-sub > button").forEach(btn => {
+  btn.addEventListener("click", e => {
+    e.stopPropagation();
+    const wrap = btn.parentElement;
+    const wasOpen = wrap.classList.contains("open-sub");
+    document.querySelectorAll(".has-sub.open-sub").forEach(m => m.classList.remove("open-sub"));
+    if (!wasOpen) wrap.classList.add("open-sub");
+  });
+});
+document.querySelectorAll(".menu-panel .has-sub").forEach(el => {
+  el.addEventListener("click", e => e.stopPropagation());
+});
 document.addEventListener("click", () => {
   document.querySelectorAll(".menu.open").forEach(m => m.classList.remove("open"));
+  document.querySelectorAll(".has-sub.open-sub").forEach(m => m.classList.remove("open-sub"));
 });
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape") document.querySelectorAll(".menu.open").forEach(m => m.classList.remove("open"));
+  if (e.key === "Escape") {
+    document.querySelectorAll(".menu.open").forEach(m => m.classList.remove("open"));
+    document.querySelectorAll(".has-sub.open-sub").forEach(m => m.classList.remove("open-sub"));
+  }
 });
 
 // Instant client-side table filter: <input data-filter="#tableId">

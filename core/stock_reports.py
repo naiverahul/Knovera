@@ -1,0 +1,479 @@
+"""INTAC-style stock report calculations. Views parse GET and render."""
+
+from collections import defaultdict, deque
+from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+
+from django.utils import timezone
+
+from .models import (
+    CompanyProfile,
+    DispatchLine,
+    Product,
+    ProductCategory,
+    Purchase,
+    RawMaterialPrice,
+    StockLedger,
+)
+from .stock import StockQty
+
+ZERO = Decimal("0")
+
+
+def parse_period(request, *, fy=True, default_days=30):
+    today = timezone.localdate()
+    default_from = today - timedelta(days=default_days)
+    if fy:
+        month = 4
+        profile = CompanyProfile.objects.first()
+        if profile and profile.fy_start_month:
+            month = profile.fy_start_month
+        year = today.year if today.month >= month else today.year - 1
+        try:
+            default_from = date(year, month, 1)
+        except ValueError:
+            default_from = date(year, 4, 1)
+    try:
+        date_from = datetime.strptime(request.GET.get("from", ""), "%Y-%m-%d").date()
+    except ValueError:
+        date_from = default_from
+    try:
+        date_to = datetime.strptime(request.GET.get("to", ""), "%Y-%m-%d").date()
+    except ValueError:
+        date_to = today
+    if date_from > date_to:
+        date_from, date_to = date_to, date_from
+    return date_from, date_to
+
+
+def parse_as_of(request):
+    raw = request.GET.get("as_of") or request.GET.get("date") or ""
+    try:
+        return datetime.strptime(raw, "%Y-%m-%d").date()
+    except ValueError:
+        return timezone.localdate()
+
+
+def parse_decimal(raw, default=ZERO):
+    try:
+        return Decimal(str(raw).strip())
+    except (InvalidOperation, AttributeError, TypeError):
+        return default
+
+
+def parse_buckets(request):
+    defaults = (30, 60, 90, 120)
+    out = []
+    for i, fallback in enumerate(defaults, start=1):
+        raw = (request.GET.get(f"d{i}") or "").strip()
+        try:
+            n = int(raw)
+        except ValueError:
+            n = fallback
+        if n < 1:
+            n = fallback
+        out.append(n)
+    for i in range(1, 4):
+        if out[i] < out[i - 1]:
+            out[i] = out[i - 1]
+    return tuple(out)
+
+
+def categories():
+    return ProductCategory.objects.filter(is_active=True).order_by("name")
+
+
+def _products(category_id=None):
+    qs = Product.objects.filter(is_active=True).select_related("unit", "category")
+    if category_id:
+        qs = qs.filter(category_id=category_id)
+    return list(qs.order_by("name"))
+
+
+def _qty(row) -> Decimal:
+    return StockQty.from_deltas(row.product, row.delta_units, row.delta_kg)
+
+
+def _qty_maps(product_ids, *, before=None, date_from=None, date_to=None):
+    totals = defaultdict(lambda: ZERO)
+    receipts = defaultdict(lambda: ZERO)
+    issued = defaultdict(lambda: ZERO)
+    if not product_ids:
+        return totals, receipts, issued
+    qs = StockLedger.objects.filter(product_id__in=product_ids).select_related(
+        "product", "product__unit",
+    )
+    if before is not None:
+        qs = qs.filter(created_at__date__lt=before)
+    if date_from is not None and date_to is not None:
+        qs = qs.filter(created_at__date__range=(date_from, date_to))
+    elif date_to is not None:
+        qs = qs.filter(created_at__date__lte=date_to)
+    for row in qs.iterator(chunk_size=2000):
+        q = _qty(row)
+        totals[row.product_id] += q
+        if q > 0:
+            receipts[row.product_id] += q
+        elif q < 0:
+            issued[row.product_id] += -q
+    return totals, receipts, issued
+
+
+def _purchase_index(notes):
+    nos = set()
+    for note in notes:
+        if not note:
+            continue
+        if note.startswith("Purchase "):
+            nos.add(note[9:].strip())
+        elif note.startswith("Reverse purchase "):
+            nos.add(note[17:].strip())
+    if not nos:
+        return {}
+    out = {}
+    qs = (
+        Purchase.objects.filter(purchase_no__in=nos)
+        .select_related("party")
+        .prefetch_related("lines")
+    )
+    for pur in qs:
+        rates = {ln.product_id: ln.rate or ZERO for ln in pur.lines.all()}
+        out[pur.purchase_no] = {
+            "party": pur.party.name if pur.party_id else "",
+            "party_id": pur.party_id,
+            "rates": rates,
+        }
+    return out
+
+
+def _dispatch_rates(dispatch_ids):
+    if not dispatch_ids:
+        return {}
+    out = {}
+    for ln in DispatchLine.objects.filter(dispatch_id__in=dispatch_ids):
+        out[(ln.dispatch_id, ln.product_id)] = ln.rate
+    return out
+
+
+def _latest_rates(product_ids, as_of):
+    if not product_ids:
+        return {}
+    rows = (
+        RawMaterialPrice.objects.filter(
+            product_id__in=product_ids, effective_from__lte=as_of,
+        )
+        .order_by("product_id", "-effective_from", "-id")
+    )
+    out = {}
+    for row in rows:
+        if row.product_id not in out:
+            out[row.product_id] = row.rate or ZERO
+    return out
+
+
+def _ref(row, purchases, dispatch_rates):
+    note = row.note or ""
+    sale = row.product.sale_rate or ZERO
+    if row.dispatch_id and row.dispatch:
+        d = row.dispatch
+        rate = dispatch_rates.get((d.pk, row.product_id)) or sale
+        party = d.party.name if d.party_id else ""
+        return d.slip_no or "", party, rate
+    if row.production_line_id and getattr(row, "production_line", None) and row.production_line.entry_id:
+        return str(row.production_line.entry.doc_no), "", sale
+    if note.startswith("Purchase "):
+        no = note[9:].strip()
+        meta = purchases.get(no) or {}
+        rate = (meta.get("rates") or {}).get(row.product_id, sale)
+        return no, meta.get("party") or "", rate
+    if note.startswith("Reverse purchase "):
+        no = note[17:].strip()
+        meta = purchases.get(no) or {}
+        return f"Rev {no}", meta.get("party") or "", (meta.get("rates") or {}).get(row.product_id, sale)
+    if row.weigh_line_id and getattr(row, "weigh_line", None) and row.weigh_line.batch_id:
+        return f"Batch {row.weigh_line.batch_id}", "", sale
+    return note or row.get_reason_display(), "", sale
+
+
+def product_nav(product):
+    ids = list(
+        Product.objects.filter(is_active=True).order_by("name").values_list("pk", flat=True)
+    )
+    if not product or product.pk not in ids:
+        return None, None
+    idx = ids.index(product.pk)
+    prev_id = ids[idx - 1] if idx > 0 else None
+    next_id = ids[idx + 1] if idx < len(ids) - 1 else None
+    return prev_id, next_id
+
+
+def ledger_for_product(product, date_from, date_to):
+    opening_map, _, _ = _qty_maps([product.pk], before=date_from)
+    opening = opening_map[product.pk]
+    qs = (
+        StockLedger.objects.filter(
+            product=product, created_at__date__range=(date_from, date_to),
+        )
+        .select_related(
+            "product", "product__unit",
+            "dispatch", "dispatch__party",
+            "production_line", "production_line__entry",
+            "weigh_line", "weigh_line__batch",
+        )
+        .order_by("created_at", "id")
+    )
+    rows = list(qs)
+    purchases = _purchase_index(r.note for r in rows)
+    dispatch_rates = _dispatch_rates({r.dispatch_id for r in rows if r.dispatch_id})
+    balance = opening
+    out = []
+    total_in = ZERO
+    total_out = ZERO
+    for row in rows:
+        q = _qty(row)
+        rec = q if q > 0 else ZERO
+        iss = -q if q < 0 else ZERO
+        balance += q
+        total_in += rec
+        total_out += iss
+        doc, party, rate = _ref(row, purchases, dispatch_rates)
+        out.append({
+            "date": timezone.localdate(row.created_at) if timezone.is_aware(row.created_at) else row.created_at.date(),
+            "doc_no": doc,
+            "receipts": rec,
+            "issue": iss,
+            "balance": balance,
+            "rate": rate or ZERO,
+            "party": party,
+            "reason": row.get_reason_display(),
+        })
+    return {
+        "opening": opening,
+        "rows": out,
+        "total_in": total_in,
+        "total_out": total_out,
+        "closing": balance,
+    }
+
+
+def stock_summary(date_from, date_to, category_id=None):
+    products = _products(category_id)
+    ids = [p.pk for p in products]
+    op_map, _, _ = _qty_maps(ids, before=date_from)
+    _, rec_map, iss_map = _qty_maps(ids, date_from=date_from, date_to=date_to)
+    rows = []
+    tot_op = tot_in = tot_out = tot_bal = ZERO
+    for p in products:
+        op = op_map[p.pk]
+        rec = rec_map[p.pk]
+        iss = iss_map[p.pk]
+        bal = op + rec - iss
+        if op == 0 and rec == 0 and iss == 0:
+            continue
+        tot_op += op
+        tot_in += rec
+        tot_out += iss
+        tot_bal += bal
+        rows.append({
+            "p": p,
+            "unit": p.unit.code if p.unit_id else "NOS",
+            "op": op, "receipts": rec, "issued": iss, "balance": bal,
+        })
+    return {
+        "rows": rows,
+        "tot_op": tot_op, "tot_in": tot_in, "tot_out": tot_out, "tot_bal": tot_bal,
+    }
+
+
+def day_book(date_from, date_to, category_id=None, party_id=None):
+    qs = (
+        StockLedger.objects.filter(created_at__date__range=(date_from, date_to))
+        .select_related(
+            "product", "product__unit", "product__category",
+            "dispatch", "dispatch__party",
+            "production_line", "production_line__entry",
+            "weigh_line", "weigh_line__batch",
+        )
+        .order_by("created_at", "id")
+    )
+    if category_id:
+        qs = qs.filter(product__category_id=category_id)
+    rows = list(qs[:3000])
+    purchases = _purchase_index(r.note for r in rows)
+    dispatch_rates = _dispatch_rates({r.dispatch_id for r in rows if r.dispatch_id})
+    party_key = str(party_id) if party_id else ""
+    out = []
+    total_in = ZERO
+    total_out = ZERO
+    for row in rows:
+        doc, party, rate = _ref(row, purchases, dispatch_rates)
+        if party_key:
+            matched = None
+            if row.dispatch_id and row.dispatch:
+                matched = str(row.dispatch.party_id)
+            else:
+                note = row.note or ""
+                no = ""
+                if note.startswith("Purchase "):
+                    no = note[9:].strip()
+                elif note.startswith("Reverse purchase "):
+                    no = note[17:].strip()
+                meta = purchases.get(no) or {}
+                if meta.get("party_id"):
+                    matched = str(meta["party_id"])
+            if matched != party_key:
+                continue
+        q = _qty(row)
+        rec = q if q > 0 else ZERO
+        iss = -q if q < 0 else ZERO
+        total_in += rec
+        total_out += iss
+        when = row.created_at
+        out.append({
+            "date": timezone.localdate(when) if timezone.is_aware(when) else when.date(),
+            "doc_no": doc,
+            "product": row.product,
+            "receipt": rec,
+            "issue": iss,
+            "rate": rate or ZERO,
+            "party": party,
+            "remarks": row.get_reason_display(),
+        })
+    return {"rows": out, "total_in": total_in, "total_out": total_out}
+
+
+def value_analysis(as_of, category_id=None):
+    products = _products(category_id)
+    ids = [p.pk for p in products]
+    qty_map, _, _ = _qty_maps(ids, date_to=as_of)
+    rates = _latest_rates(ids, as_of)
+    rows = []
+    tot_qty = tot_val = ZERO
+    for p in products:
+        qty = qty_map[p.pk]
+        if qty == 0:
+            continue
+        rate = rates.get(p.pk) or p.sale_rate or ZERO
+        value = (qty * rate).quantize(Decimal("0.01"))
+        tot_qty += qty
+        tot_val += value
+        rows.append({
+            "p": p,
+            "unit": p.unit.code if p.unit_id else "NOS",
+            "qty": qty, "rate": rate, "value": value,
+        })
+    return {"rows": rows, "tot_qty": tot_qty, "tot_val": tot_val}
+
+
+def under_stock(below, category_id=None):
+    products = _products(category_id)
+    ids = [p.pk for p in products]
+    qty_map, _, _ = _qty_maps(ids)
+    rows = []
+    for p in products:
+        qty = qty_map[p.pk]
+        if qty < 0 or qty >= below:
+            continue
+        rows.append({
+            "p": p,
+            "unit": p.unit.code if p.unit_id else "NOS",
+            "qty": qty,
+        })
+    rows.sort(key=lambda r: r["qty"])
+    return rows
+
+
+def over_stock(above, category_id=None):
+    products = _products(category_id)
+    ids = [p.pk for p in products]
+    qty_map, _, _ = _qty_maps(ids)
+    rows = []
+    for p in products:
+        qty = qty_map[p.pk]
+        if qty <= above:
+            continue
+        rows.append({
+            "p": p,
+            "unit": p.unit.code if p.unit_id else "NOS",
+            "qty": qty,
+        })
+    rows.sort(key=lambda r: r["qty"], reverse=True)
+    return rows
+
+
+def aging_report(as_of, buckets, category_id=None, value_wise=False):
+    products = _products(category_id)
+    ids = [p.pk for p in products]
+    if not ids:
+        return {"rows": [], "labels": _aging_labels(buckets), "tot": [], "tot_all": ZERO}
+    rates = _latest_rates(ids, as_of) if value_wise else {}
+    qs = (
+        StockLedger.objects.filter(product_id__in=ids, created_at__date__lte=as_of)
+        .select_related("product", "product__unit")
+        .order_by("product_id", "created_at", "id")
+    )
+    by_product = defaultdict(list)
+    for row in qs.iterator(chunk_size=2000):
+        when = row.created_at
+        day = timezone.localdate(when) if timezone.is_aware(when) else when.date()
+        by_product[row.product_id].append((day, _qty(row)))
+    product_map = {p.pk: p for p in products}
+    labels = _aging_labels(buckets)
+    n = len(labels)
+    tot = [ZERO] * n
+    rows = []
+    for pid, moves in by_product.items():
+        lots = deque()
+        for day, q in moves:
+            if q > 0:
+                lots.append([day, q])
+            elif q < 0:
+                need = -q
+                while need > 0 and lots:
+                    take = min(lots[0][1], need)
+                    lots[0][1] -= take
+                    need -= take
+                    if lots[0][1] == 0:
+                        lots.popleft()
+        if not lots:
+            continue
+        p = product_map[pid]
+        rate = rates.get(pid) or p.sale_rate or ZERO if value_wise else ZERO
+        cells = [ZERO] * n
+        for day, q in lots:
+            if q <= 0:
+                continue
+            age = (as_of - day).days
+            idx = n - 1
+            for i, edge in enumerate(buckets):
+                if age <= edge:
+                    idx = i
+                    break
+            amt = (q * rate).quantize(Decimal("0.01")) if value_wise else q
+            cells[idx] += amt
+        if all(c == 0 for c in cells):
+            continue
+        for i, c in enumerate(cells):
+            tot[i] += c
+        rows.append({
+            "p": p,
+            "unit": p.unit.code if p.unit_id else "NOS",
+            "cells": cells,
+            "total": sum(cells, ZERO),
+        })
+    rows.sort(key=lambda r: r["p"].name)
+    tot_all = sum(tot, ZERO)
+    return {"rows": rows, "labels": labels, "tot": tot, "tot_all": tot_all}
+
+
+def _aging_labels(buckets):
+    labels = []
+    prev = 0
+    for b in buckets:
+        if prev == 0:
+            labels.append(f"0–{b}")
+        else:
+            labels.append(f"{prev + 1}–{b}")
+        prev = b
+    labels.append(f">{buckets[-1]}")
+    return labels

@@ -1,0 +1,33 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Over stock{% endblock %}
+{% block content %}
+<h1>Over stock</h1>
+<form class="filters no-print" method="get">
+  <div><label>Qty above</label><input type="number" name="above" step="0.001" value="{{ above }}"></div>
+  <div><label>Category</label>
+    <select name="category">
+      <option value="">All</option>
+      {% for c in categories %}<option value="{{ c.pk }}" {% if sel_category == c.pk|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <button class="btn small" type="submit">Ok</button>
+  <button class="btn small secondary" type="button" onclick="print()">Print</button>
+</form>
+<table class="grid">
+<thead><tr>
+  <th>Code</th><th>Product</th><th>Unit</th><th class="num">Qty</th>
+</tr></thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  <td>{{ r.p.code }}</td>
+  <td>{{ r.p.name }}</td>
+  <td>{{ r.unit }}</td>
+  <td class="num">{{ r.qty|floatformat:3 }}</td>
+</tr>
+{% empty %}
+<tr><td colspan="4">No products above {{ above }}.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endblock %}

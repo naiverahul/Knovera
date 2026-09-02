@@ -5,38 +5,75 @@
 <link rel="stylesheet" href="{% static 'core/lookup.css' %}">
 <style>
 .filters .lk-field{min-width:240px;max-width:420px;padding:4px 6px;font-size:13px}
+.ledger-bal{margin:0 0 12px;font-variant-numeric:tabular-nums}
+.nav-dead{opacity:.45;pointer-events:none}
 </style>
 {% endblock %}
 {% block content %}
-<h1>Stock ledger (every movement)</h1>
+<h1>Stock ledger {{ date_from|date:"d/m/Y" }} To {{ date_to|date:"d/m/Y" }}</h1>
 <form class="filters no-print" method="get">
   <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
   <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
   <div><label>Product</label>
     <select name="product" id="id_product">
-      <option value="">All</option>
+      <option value="">Select product</option>
       {% for p in products %}<option value="{{ p.pk }}" {% if sel_product == p.pk|stringformat:"s" %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
     </select>
   </div>
-  <div><label>Reason</label><select name="reason"><option value="">All</option>
-    {% for val, label in reasons %}<option value="{{ val }}" {% if sel_reason == val %}selected{% endif %}>{{ label }}</option>{% endfor %}
-  </select></div>
   <button class="btn small" type="submit">Apply</button>
+  {% if product %}
+    {% if prev_id %}
+    <a class="btn small secondary" href="?product={{ prev_id }}&from={{ date_from|date:'Y-m-d' }}&to={{ date_to|date:'Y-m-d' }}">Previous</a>
+    {% else %}
+    <span class="btn small secondary nav-dead">Previous</span>
+    {% endif %}
+    {% if next_id %}
+    <a class="btn small secondary" href="?product={{ next_id }}&from={{ date_from|date:'Y-m-d' }}&to={{ date_to|date:'Y-m-d' }}">Next</a>
+    {% else %}
+    <span class="btn small secondary nav-dead">Next</span>
+    {% endif %}
+  {% endif %}
   <button class="btn small secondary" type="button" onclick="print()">Print</button>
 </form>
+{% if product %}
+<p class="ledger-bal"><b>Balance = {{ ledger.closing|floatformat:2 }}</b>
+ · {{ product.code }} · {{ product.unit.code|default:"NOS" }}</p>
 <table class="grid">
-<thead><tr><th>When</th><th>Product</th><th class="num">Qty</th><th>Unit</th>
-<th>Reason</th><th>Mode</th><th>Ref</th></tr></thead>
+<thead><tr>
+  <th>Date</th><th>Doc No</th>
+  <th class="num">Receipts</th><th class="num">Issue</th><th class="num">Balance</th>
+  <th class="num">Rate</th><th>Party</th>
+</tr></thead>
 <tbody>
-{% for r in rows %}
-<tr><td>{{ r.created_at|date:"d/m/Y H:i" }}</td><td>{{ r.product.name }}</td>
-    <td class="num">{{ r.qty|floatformat:3 }}</td><td>{{ r.product.unit.code|default:"NOS" }}</td>
-    <td>{{ r.get_reason_display }}</td>
-    <td><span class="pill {{ r.entry_mode }}">{{ r.entry_mode }}</span></td>
-    <td>{% if r.dispatch %}{{ r.dispatch.slip_no }}{% elif r.note %}{{ r.note }}{% endif %}</td></tr>
-{% empty %}<tr><td colspan="7">No movements for this filter.</td></tr>{% endfor %}
+<tr>
+  <td>{{ date_from|date:"d/m/Y" }}</td><td>Op Bal</td>
+  <td class="num"></td><td class="num"></td>
+  <td class="num">{{ ledger.opening|floatformat:3 }}</td>
+  <td class="num"></td><td></td>
+</tr>
+{% for r in ledger.rows %}
+<tr>
+  <td>{{ r.date|date:"d/m/Y" }}</td>
+  <td>{{ r.doc_no }}</td>
+  <td class="num">{% if r.receipts %}{{ r.receipts|floatformat:3 }}{% endif %}</td>
+  <td class="num">{% if r.issue %}{{ r.issue|floatformat:3 }}{% endif %}</td>
+  <td class="num"{% if r.balance < 0 %} style="color:var(--danger)"{% endif %}>{{ r.balance|floatformat:3 }}</td>
+  <td class="num">{% if r.rate %}{{ r.rate|floatformat:2 }}{% endif %}</td>
+  <td>{{ r.party }}</td>
+</tr>
+{% endfor %}
+<tr class="total">
+  <td>Total</td><td></td>
+  <td class="num">{{ ledger.total_in|floatformat:3 }}</td>
+  <td class="num">{{ ledger.total_out|floatformat:3 }}</td>
+  <td class="num">{{ ledger.closing|floatformat:3 }}</td>
+  <td class="num"></td><td></td>
+</tr>
 </tbody>
 </table>
+{% else %}
+<p style="color:var(--muted)">Pick a product. Running receipts, issues, and balance for the period.</p>
+{% endif %}
 {% endblock %}
 {% block scripts %}
 <script src="{% static 'core/lookup.js' %}"></script>
@@ -48,7 +85,7 @@
   if (!window.Lookup || !prod) return;
   Lookup.attach(prod, {
     title: "Product",
-    placeholder: "All products",
+    placeholder: "Select product",
     searchHint: "name / code / HSN",
     columns: [
       {key: "code", label: "Code", width: "145px"},

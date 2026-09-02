@@ -1,0 +1,62 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Stock aging{% endblock %}
+{% block content %}
+<h1>Stock aging report</h1>
+<form class="filters no-print" method="get">
+  <div><label>Date</label><input type="date" name="as_of" value="{{ as_of|date:'Y-m-d' }}"></div>
+  <div><label>Category</label>
+    <select name="category">
+      <option value="">All</option>
+      {% for c in categories %}<option value="{{ c.pk }}" {% if sel_category == c.pk|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div><label>Days</label>
+    <span style="display:flex;gap:6px">
+      <input type="number" name="d1" value="{{ buckets.0 }}" min="1" style="width:4.5em">
+      <input type="number" name="d2" value="{{ buckets.1 }}" min="1" style="width:4.5em">
+      <input type="number" name="d3" value="{{ buckets.2 }}" min="1" style="width:4.5em">
+      <input type="number" name="d4" value="{{ buckets.3 }}" min="1" style="width:4.5em">
+    </span>
+  </div>
+  <div>
+    <label>Mode</label>
+    <span style="display:flex;gap:12px;align-items:center;height:32px">
+      <label style="display:flex;gap:4px;align-items:center;font-size:13px;color:var(--fg)">
+        <input type="radio" name="mode" value="qty" {% if not value_wise %}checked{% endif %}> Qty wise
+      </label>
+      <label style="display:flex;gap:4px;align-items:center;font-size:13px;color:var(--fg)">
+        <input type="radio" name="mode" value="value" {% if value_wise %}checked{% endif %}> Value wise
+      </label>
+    </span>
+  </div>
+  <button class="btn small" type="submit">Ok</button>
+  <button class="btn small secondary" type="button" onclick="print()">Print</button>
+</form>
+<table class="grid">
+<thead><tr>
+  <th>Code</th><th>Product</th>
+  {% for lab in labels %}<th class="num">{{ lab }}</th>{% endfor %}
+  <th class="num">Total</th>
+</tr></thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  <td>{{ r.p.code }}</td>
+  <td>{{ r.p.name }}</td>
+  {% for c in r.cells %}<td class="num">{% if c %}{{ c|floatformat:2 }}{% endif %}</td>{% endfor %}
+  <td class="num">{{ r.total|floatformat:2 }}</td>
+</tr>
+{% empty %}
+<tr><td colspan="{{ labels|length|add:3 }}">No remaining stock to age.</td></tr>
+{% endfor %}
+{% if rows %}
+<tr class="total">
+  <td></td><td>Total :</td>
+  {% for c in tot %}<td class="num">{{ c|floatformat:2 }}</td>{% endfor %}
+  <td class="num">{{ tot_all|floatformat:2 }}</td>
+</tr>
+{% endif %}
+</tbody>
+</table>
+<p style="color:var(--muted)">FIFO on remaining lots as of the date. Value uses last purchase rate, else sale rate.</p>
+{% endblock %}
