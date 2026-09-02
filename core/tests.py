@@ -858,18 +858,97 @@ class RateEngineViewTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "New product category")
         self.assertContains(r, "Create + open Rate Sheet")
+        self.assertContains(r, "Goods Type")
+        self.assertContains(r, "Raw Material")
+        self.assertContains(r, "Finished Goods")
 
     def test_category_new_post_opens_rate_sheet(self):
         r = self.client.post("/categories/new/", {"name": "Aluminium Rod"})
         self.assertEqual(r.status_code, 302)
         cat = ProductCategory.objects.get(name="Aluminium Rod")
         self.assertEqual(r["Location"], f"/categories/{cat.pk}/sheet/")
+        self.assertEqual(cat.goods_type, ProductCategory.GoodsType.RAW_MATERIAL)
 
     def test_category_new_post_rejects_duplicate_name(self):
         r = self.client.post("/categories/new/", {"name": self.cat.name})
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "already exists")
         self.assertEqual(ProductCategory.objects.filter(name=self.cat.name).count(), 1)
+
+    def test_category_new_saves_finished_goods_type(self):
+        r = self.client.post("/categories/new/", {
+            "name": "Copper Finished",
+            "goods_type": ProductCategory.GoodsType.FINISHED_GOODS,
+        })
+        self.assertEqual(r.status_code, 302)
+        cat = ProductCategory.objects.get(name="Copper Finished")
+        self.assertEqual(cat.goods_type, ProductCategory.GoodsType.FINISHED_GOODS)
+
+    def test_category_list_shows_goods_type(self):
+        self.cat.goods_type = ProductCategory.GoodsType.RAW_MATERIAL
+        self.cat.save(update_fields=["goods_type"])
+        r = self.client.get("/categories/")
+        self.assertContains(r, "Goods Type")
+        self.assertContains(r, "Raw Material")
+
+    def test_goods_type_save_leaves_rate_sheet(self):
+        expr = self.cat.formulas.get(code="rate").expression
+        var_n = self.cat.variables.count()
+        r = self.client.post(
+            f"/categories/{self.cat.pk}/goods-type/",
+            {"goods_type": ProductCategory.GoodsType.FINISHED_GOODS},
+        )
+        self.assertEqual(r.status_code, 302)
+        self.cat.refresh_from_db()
+        self.assertEqual(self.cat.goods_type, ProductCategory.GoodsType.FINISHED_GOODS)
+        self.assertEqual(self.cat.formulas.get(code="rate").expression, expr)
+        self.assertEqual(self.cat.variables.count(), var_n)
+
+    def test_eval_payload_exposes_goods_type_without_changing_rate(self):
+        self.cat.goods_type = ProductCategory.GoodsType.RAW_MATERIAL
+        self.cat.save(update_fields=["goods_type"])
+        r = self.client.post("/rate/eval/", json.dumps({
+            "category": self.cat.pk,
+            "overrides": {"gross_weight": 77.4, "reels_sr": 16},
+        }), content_type="application/json")
+        data = r.json()
+        self.assertEqual(data["rate"], 1410.0)
+        self.assertEqual(data["category"]["goods_type"], "raw_material")
+        self.assertEqual(data["category"]["id"], self.cat.pk)
+
+    def test_proposed_goods_type_is_conservative(self):
+        self.assertEqual(ProductCategory.proposed_goods_type("COPER"), "raw_material")
+        self.assertEqual(ProductCategory.proposed_goods_type("Copper"), "raw_material")
+        self.assertEqual(ProductCategory.proposed_goods_type("COPPER FINISHED"), "finished_goods")
+        self.assertEqual(ProductCategory.proposed_goods_type("Copper Charak Finished"), "finished_goods")
+        self.assertEqual(ProductCategory.proposed_goods_type("Copper Cable (EVO)"), "")
+        self.assertEqual(ProductCategory.proposed_goods_type("PVC Compound"), "")
+        self.assertEqual(ProductCategory.proposed_goods_type("Copper Charak"), "")
+
+    def test_products_queryable_by_category_goods_type(self):
+        self.cat.goods_type = ProductCategory.GoodsType.RAW_MATERIAL
+        self.cat.save(update_fields=["goods_type"])
+        product = Product.objects.create(name="Rod", category=self.cat)
+        qs = Product.objects.filter(
+            category__goods_type=ProductCategory.GoodsType.RAW_MATERIAL,
+        )
+        self.assertIn(product, qs)
+        self.assertFalse(
+            Product.objects.filter(
+                category__goods_type=ProductCategory.GoodsType.FINISHED_GOODS,
+            ).exists()
+        )
+
+    def test_booking_quote_exposes_category_goods_type(self):
+        from . import costing
+
+        self.cat.goods_type = ProductCategory.GoodsType.RAW_MATERIAL
+        self.cat.save(update_fields=["goods_type"])
+        product = Product.objects.create(name="Quote Wire", category=self.cat)
+        q = costing.booking_quote(product)
+        self.assertEqual(q["goods_type"], "raw_material")
+        self.assertEqual(q["category_id"], self.cat.pk)
+        self.assertEqual(q["category"], self.cat.name)
 
 
 @override_settings(REQUIRE_OWNER_2FA=False)
