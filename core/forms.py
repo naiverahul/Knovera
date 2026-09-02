@@ -296,7 +296,7 @@ class PurchaseForm(forms.ModelForm):
             "order_no", "order_date", "challan_no", "challan_date",
             "transport", "banker", "salesman", "due_date",
             "detail_notes", "commission", "round_off", "notes",
-            "declared_amount", "print_with_rate",
+            "declared_amount", "print_with_rate", "against_purchase",
         ]
         widgets = {
             "purchase_date": forms.DateInput(attrs={"type": "date"}),
@@ -310,23 +310,45 @@ class PurchaseForm(forms.ModelForm):
             "declared_amount": forms.NumberInput(attrs={"step": "0.01", "id": "id_declared_amount"}),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, kind="invoice", **kwargs):
         super().__init__(*args, **kwargs)
+        self.voucher_kind = kind
         self.fields["party"].queryset = Party.objects.filter(
             party_type__in=[Party.Type.SUPPLIER, Party.Type.BOTH], is_active=True
         )
         self.fields["party"].empty_label = "— select supplier —"
         self.fields["purchase_account"].queryset = PurchaseAccount.objects.filter(is_active=True)
         self.fields["purchase_account"].empty_label = "— select PUR A/c —"
+        originals = Purchase.objects.filter(
+            doc_type__in=(
+                Purchase.DocType.INVOICE,
+                Purchase.DocType.SERVICE,
+                Purchase.DocType.JOURNAL_CREDIT,
+            ),
+        ).select_related("party").order_by("-purchase_date", "-id")
+        if self.instance.pk:
+            originals = originals.exclude(pk=self.instance.pk)
+        self.fields["against_purchase"].queryset = originals
+        self.fields["against_purchase"].empty_label = "— original purchase —"
         for name in self.fields:
             if name not in ("is_cash", "has_orders", "has_challans", "round_off", "print_with_rate", "party"):
                 self.fields[name].required = False
         self.fields["party"].required = True
         self.fields["purchase_date"].required = True
+        if kind in ("service", "debit_no_inv", "journal_credit"):
+            self.fields["notes"].widget = forms.Textarea(attrs={"rows": 4})
 
     def clean_declared_amount(self):
         val = self.cleaned_data.get("declared_amount")
         return val if val is not None else Decimal("0")
+
+    def clean(self):
+        data = super().clean()
+        against = data.get("against_purchase")
+        party = data.get("party")
+        if against and party and against.party_id != party.pk:
+            self.add_error("against_purchase", "Original purchase must be the same supplier.")
+        return data
 
 
 class PurchaseLineForm(forms.ModelForm):

@@ -2183,6 +2183,8 @@ class Purchase(models.Model):
     """INTAC-style purchase voucher family — invoice, service, debit notes, challan.
 
     Stock and supplier ledger are gated by ``doc_type`` (see STOCK_* / DEBIT_*).
+    Purchase challan matches Delivery Note: persisted document, no payable,
+    no stock on save (sales stock leaves at gate scan; there is no inbound gate).
     Existing invoices keep ``INV`` and the PUR{yymm} number series.
     """
 
@@ -2196,7 +2198,7 @@ class Purchase(models.Model):
 
     DEBIT_TYPES = (DocType.DEBIT_NOTE, DocType.DEBIT_NO_INV)
     AMOUNT_ONLY_TYPES = (DocType.SERVICE, DocType.DEBIT_NO_INV, DocType.JOURNAL_CREDIT)
-    STOCK_IN_TYPES = (DocType.INVOICE, DocType.CHALLAN)
+    STOCK_IN_TYPES = (DocType.INVOICE,)
     STOCK_OUT_TYPES = (DocType.DEBIT_NOTE,)
     NON_PAYABLE_TYPES = (DocType.CHALLAN,) + DEBIT_TYPES
     NUMBER_PREFIX = {
