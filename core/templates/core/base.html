@@ -4,6 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}{{ app_name }}{% endblock %}</title>
+<link rel="icon" href="{% static 'core/icons/favicon.ico' %}" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="{% static 'core/icons/favicon-32.png' %}">
+<link rel="icon" type="image/svg+xml" href="{% static 'core/icons/knovera.svg' %}">
+<link rel="apple-touch-icon" href="{% static 'core/icons/apple-touch-icon.png' %}">
+<link rel="manifest" href="{% static 'core/manifest.json' %}">
+<meta name="theme-color" content="#000000">
+<meta name="application-name" content="{{ app_name }}">
+<meta name="apple-mobile-web-app-title" content="{{ app_name }}">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <style>
 :root {
   /* Surfaces */
@@ -297,6 +307,32 @@ body.dashboard-page .content.dash-shell{
   position:sticky;top:var(--dash-activity-title-h);z-index:3;
   box-shadow:0 1px 0 var(--border);
 }
+.dash-activity-toggle{
+  appearance:none;border:0;background:transparent;color:inherit;font:inherit;
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  width:100%;padding:0;margin:0;cursor:pointer;text-align:left;
+}
+.dash-activity-toggle:focus-visible{outline:none;box-shadow:var(--focus-ring);border-radius:6px}
+.dash-activity-chevron{
+  width:8px;height:8px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);
+  transform:rotate(45deg);transition:transform var(--motion-fast);
+  flex-shrink:0;margin:0 4px 3px 0;
+}
+.dash-right.is-min .dash-activity-chevron{transform:rotate(-45deg)}
+.dash-shell.activity-min .dash-splitter{display:none}
+.dash-right.is-min{
+  width:auto!important;--dash-right-w:auto;overflow:hidden;padding:8px 14px;
+}
+.dash-right.is-min h2{border-bottom:0;padding:4px 0;margin:0}
+.dash-right.is-min .dash-activity-body{display:none}
+.dash-charts{
+  display:grid;grid-template-columns:1fr 1fr;gap:0 24px;align-items:start;
+}
+.dash-charts h2{margin-top:32px}
+.chart-source{color:var(--meta);font-size:var(--text-xs);margin-top:6px;font-family:var(--font-mono)}
+@media (max-width:1100px){
+  .dash-charts{grid-template-columns:1fr}
+}
 @media (max-width:900px){
   body.dashboard-page .content.dash-shell{flex-direction:column}
   .dash-splitter{display:none}
@@ -304,6 +340,7 @@ body.dashboard-page .content.dash-shell{
     width:100%!important;--dash-right-w:100%;
     border-left:0;border-top:1px solid var(--border-soft);max-height:45vh;
   }
+  .dash-right.is-min{max-height:none}
 }
 
 h1{

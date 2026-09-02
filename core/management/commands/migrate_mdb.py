@@ -1,14 +1,18 @@
-"""Migrate post-cutoff Sales, Purchases and copper drawing from the Access MDB.
+"""Migrate post-cutoff Sales, Purchases, copper drawing, debit notes and cash.
 
 Source: CSV exports (mdbtools, MDB never opened for write):
 
-    masvoucher, SalePur, Invstk, purotchrg, ACCMST, Products
+    masvoucher, SalePur, Invstk, purotchrg, ACCMST, Products, ldgr, accrp
 
 Decisions locked for this run (A2):
 
 * Business date = masvoucher.TRNDATE (date-only). Cutoff inclusive >= 2026-07-16.
-* Masters are matched only — never created.
+* Masters are matched by name only — never created. PVC creditors and
+  their cash (CP MIGLANI, METRO ONE PACK, SHREE BALAJI TRADERS ASHU JI,
+  JAIN CHEMICALS) are purged/skipped even when TRNDATE is post-cutoff:
+  those payments settle pre-cutoff PVC purchases, not copper books.
 * PURC → Purchase (historical rate, rate_calc=None).
+* DEBIT → Purchase(doc_type=DBN): stock out (IssRec=I), supplier Dr, round_off.
 * Copper PROD → ProductionEntry:
     - 1:1 16 No. → finished: native save (BOM consumes Copper 16 No.).
     - 1:1 16 No. SD → finished: finished PRODUCTION + consume SD (website BOM
@@ -17,10 +21,16 @@ Decisions locked for this run (A2):
 * SALE → Bill (FY bill_no padded to CompanyProfile.bill_number_digits) +
   ensure_dispatch_slip (one DISPATCH row; implied BOM allowed for the 0.10 kg
   215/8.5 shortfall).
+* PAYMENTS/RECEIPT → PartyVoucher + line + accrp bill/purchase adjusts.
+  CHQ NO. → bank/cheque (ICICI). Else cash. Adjusts whose Vno2 is not a
+  migrated Bill/Purchase stay on-account (still hit the party ledger).
 * Website catch-up Production #1 (167.05 kg of 215/8.5, no MDB marker) is
-  reversed and deleted before import.
-* DEBIT/CREDIT notes, payments, receipts, PVC PROD/ISSUE: skipped.
-* Idempotent via ``[MDB masvoucher <Vno>]`` on notes/remarks.
+  reversed and deleted before import. Append-only reverse leaves the original
+  PRODUCTION/BOM rows plus opposite ADJUSTMENTs; those leftover ledger rows
+  are then deleted (net stock 0). Tagged existing dispatches are backdated
+  to TRNDATE (gated_at + StockLedger.created_at), same as newly gated slips.
+* PVC PROD/ISSUE/RECEIVE, CREDIT notes, PVC supplier cash: skipped.
+* Idempotent via ``[MDB masvoucher <Vno>]`` on notes/remarks/note.
 """
 
 from __future__ import annotations
@@ -40,6 +50,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from core.models import (
+    BankAccount,
     Bill,
     BillChargeLine,
     BillLine,
@@ -47,6 +58,9 @@ from core.models import (
     Dispatch,
     EntryMode,
     Party,
+    PartyVoucher,
+    PartyVoucherBillAdjust,
+    PartyVoucherLine,
     Product,
     ProductionEntry,
     ProductionEntryLine,
@@ -60,10 +74,47 @@ from core.models import (
 CENT = Decimal("0.01")
 MILLI = Decimal("0.001")
 MARK_RE = re.compile(r"\[MDB masvoucher (\d+)\]")
+AGAINST_RE = re.compile(r"Against Bill Nos:\s*,?\s*(.*)$", re.I)
+CHQ_RE = re.compile(r"^CHQ\s*NO\.?\s*(\S+)", re.I)
 
 
 def marker(vno) -> str:
     return f"[MDB masvoucher {int(vno)}]"
+
+
+def parse_money_particulars(part: str) -> dict:
+    """Split INTAC Particulars into deposit/mode/against/narration."""
+    part = (part or "").strip()
+    against = ""
+    narration = part
+    m = AGAINST_RE.search(part)
+    if m:
+        bits = [x.strip() for x in m.group(1).split(",") if x.strip()]
+        against = ", ".join(bits)
+        narration = part[: m.start()].strip()
+    chq = CHQ_RE.match(part)
+    if chq:
+        ref = chq.group(1)
+        if ref.upper() in ("AGAINST", "NO"):
+            ref = ""
+        return {
+            "deposit": "bank",
+            "mode": "cheque",
+            "reference": ref,
+            "against": against,
+            "narration": narration,
+        }
+    return {
+        "deposit": "cash",
+        "mode": "cash",
+        "reference": "",
+        "against": against,
+        "narration": narration,
+    }
+
+
+def norm_doc_no(s: str) -> str:
+    return re.sub(r"[,\.]+$", "", (s or "").strip())
 
 
 def parse_mdb_date(s: str):
@@ -81,6 +132,18 @@ def dec(s, q=None) -> Decimal:
 
 def norm_name(s: str) -> str:
     return re.sub(r"\s+", " ", (s or "").strip().upper())
+
+
+PVC_PARTY_KEYS = frozenset({
+    "CP MIGLANI",
+    "METRO ONE PACK",
+    "SHREE BALAJI TRADERS ASHU JI",
+    "JAIN CHEMICALS",
+})
+
+
+def is_pvc_party(name: str) -> bool:
+    return norm_name(name) in PVC_PARTY_KEYS
 
 
 def is_copper(name: str) -> bool:
@@ -123,6 +186,12 @@ class Voucher:
     cancelled: bool
     lines: list = field(default_factory=list)
     charges: list = field(default_factory=list)
+    particulars: str = ""
+    against: str = ""
+    deposit: str = "cash"
+    mode: str = "cash"
+    reference: str = ""
+    grp: str = ""
 
     @property
     def qty(self) -> Decimal:
@@ -136,7 +205,7 @@ class Voucher:
 
 
 class Command(BaseCommand):
-    help = "Migrate post-cutoff Sales/Purchases/copper-PROD from the legacy Access CSV export."
+    help = "Migrate post-cutoff Sales/Purchases/copper-PROD/debit notes/receipts/payments from Access CSV."
 
     def add_arguments(self, parser):
         parser.add_argument("--csv-dir", required=True, help="Directory with mdb-export CSVs.")
@@ -165,6 +234,20 @@ class Command(BaseCommand):
             chg[r["vno"]].append(r)
         acc = {r["Accid"]: r for r in self._csv("ACCMST")}
         prod = {r["ProdId"]: r for r in self._csv("Products")}
+        ldgr = defaultdict(list)
+        try:
+            for r in self._csv("ldgr"):
+                ldgr[r["vno"]].append(r)
+        except CommandError:
+            ldgr = defaultdict(list)
+        accrp = defaultdict(list)
+        try:
+            for r in self._csv("accrp"):
+                accrp[r["Vno1"]].append(r)
+        except CommandError:
+            accrp = defaultdict(list)
+        self.accrp = accrp
+        self.acc_grp = {k: (v.get("GRPID") or "").strip() for k, v in acc.items()}
 
         self.all_dates = [d for d in (parse_mdb_date(r["TRNDATE"]) for r in mv) if d]
         out = []
@@ -192,6 +275,30 @@ class Command(BaseCommand):
                         "qty": dec(l["qty"], MILLI), "rate": dec(l["rate"], CENT), "issrec": l["IssRec"],
                     })
                 out.append(v)
+                continue
+
+            if r["Vtype"] in ("PAYMENTS", "RECEIPT"):
+                party_lines = [x for x in ldgr[r["Vno"]] if (x.get("accid") or "") != "CASHAC"]
+                if len(party_lines) != 1:
+                    raise CommandError(
+                        f"masvoucher {r['Vno']} ({r['Vtype']}): expected 1 non-cash ldgr line, "
+                        f"got {[(x.get('accid'), x.get('damount'), x.get('camount')) for x in ldgr[r['Vno']]]}"
+                    )
+                pl = party_lines[0]
+                parsed = parse_money_particulars(pl.get("Particulars") or "")
+                amt = dec(pl["damount"] if r["Vtype"] == "PAYMENTS" else pl["camount"], CENT)
+                if amt <= 0:
+                    raise CommandError(f"masvoucher {r['Vno']} ({r['Vtype']}): amount {amt}")
+                party_acc = pl["accid"]
+                out.append(Voucher(
+                    vno=int(r["Vno"]), vtype=r["Vtype"], bill_no=(r["BillNo"] or "").strip(), date=d,
+                    accid=party_acc,
+                    party_name=(acc.get(party_acc) or {}).get("ACNAME", "").strip(),
+                    netsale=amt, salesamt=amt, billamt=amt, transport="", cancelled=False,
+                    particulars=(pl.get("Particulars") or "").strip(),
+                    against=parsed["against"], deposit=parsed["deposit"], mode=parsed["mode"],
+                    reference=parsed["reference"], grp=self.acc_grp.get(party_acc, ""),
+                ))
                 continue
 
             if r["Vtype"] not in ("SALE", "PURC", "DEBIT", "CREDIT"):
@@ -231,7 +338,7 @@ class Command(BaseCommand):
         for v in vouchers:
             if v.vtype == "SALE":
                 kind = Party.Type.CUSTOMER
-            elif v.vtype == "PURC":
+            elif v.vtype in ("PURC", "DEBIT"):
                 kind = Party.Type.SUPPLIER
             else:
                 continue
@@ -270,6 +377,47 @@ class Command(BaseCommand):
             result[pid] = p
         return result, problems
 
+    def match_money_parties(self, vouchers):
+        """Match receipt/payment parties that already exist. Never create masters."""
+        result, problems = {}, []
+        for v in vouchers:
+            if v.accid in result:
+                continue
+            if is_pvc_party(v.party_name):
+                continue
+            name = (v.party_name or "").strip()
+            if not name:
+                problems.append(f"money vno {v.vno}: blank party name accid {v.accid}")
+                continue
+            kind = Party.Type.SUPPLIER if v.grp == "BL023" else Party.Type.CUSTOMER
+            qs = list(Party.objects.filter(name__iexact=name))
+            if len(qs) > 1:
+                typed = [p for p in qs if p.party_type == kind]
+                if len(typed) == 1:
+                    qs = typed
+                else:
+                    problems.append(f"money party {v.accid} {name!r}: {len(qs)} website match(es)")
+                    continue
+            if len(qs) == 1:
+                result[v.accid] = qs[0]
+        return result, problems
+
+    def purge_pvc_creditors(self):
+        """Remove PVC supplier masters and their imported cash. Idempotent."""
+        purged = []
+        for party in list(Party.objects.all()):
+            if not is_pvc_party(party.name):
+                continue
+            n_v = PartyVoucher.objects.filter(party=party).count()
+            PartyVoucher.objects.filter(party=party).delete()
+            PartyVoucherLine.objects.filter(party=party).delete()
+            detail = f"{party.code} {party.name} vouchers={n_v}"
+            party.delete()
+            purged.append(detail)
+            self.stdout.write(self.style.WARNING(f"  PURGED_PVC      {detail}"))
+        self.report["purged_pvc"] = purged
+        return purged
+
     @staticmethod
     def _series_no(model, field, prefix, digits=4):
         last = (
@@ -283,8 +431,11 @@ class Command(BaseCommand):
     def slip_no_for(self, d: date) -> str:
         return self._series_no(Dispatch, "slip_no", f"DS{d:%y%m}")
 
-    def purchase_no_for(self, d: date) -> str:
-        return self._series_no(Purchase, "purchase_no", f"PUR{d:%y%m}")
+    def purchase_no_for(self, d: date, prefix: str = "PUR") -> str:
+        return self._series_no(Purchase, "purchase_no", f"{prefix}{d:%y%m}")
+
+    def voucher_no_for(self, d: date, prefix: str) -> str:
+        return self._series_no(PartyVoucher, "voucher_no", f"{prefix}{d:%y%m}")
 
     def site_bill_no(self, mdb_no: str) -> str:
         """``26-27/0009`` → ``26-27/000009`` using CompanyProfile.bill_number_digits (6)."""
@@ -339,6 +490,10 @@ class Command(BaseCommand):
             "results": [],
             "problems": [],
             "reversed_production": [],
+            "created_parties": [],
+            "purged_pvc": [],
+            "created_banks": [],
+            "unlinked_adjusts": [],
         }
         self.stdout.write(
             f"{self.report['mode']}: cutoff >= {cutoff}; source vouchers after cutoff: {dict(self.report['counts'])}"
@@ -347,18 +502,17 @@ class Command(BaseCommand):
         cancelled = [v for v in vouchers if v.cancelled]
         if cancelled:
             self.report["problems"].append(f"cancelled vouchers present: {[v.vno for v in cancelled]}")
-        notes_ = [v for v in vouchers if v.vtype in ("DEBIT", "CREDIT")]
+        notes_ = [v for v in vouchers if v.vtype == "DEBIT" and not v.cancelled]
+        credits = [v for v in vouchers if v.vtype == "CREDIT" and not v.cancelled]
         purch = [v for v in vouchers if v.vtype == "PURC" and not v.cancelled]
         sales = [v for v in vouchers if v.vtype == "SALE" and not v.cancelled]
         prods = [v for v in vouchers if v.vtype == "PROD"]
-        for v in notes_:
-            self._result(
-                v, "SKIPPED_NOTE",
-                f"{v.vtype} note not migrated (no return model); party {v.party_name}, qty {v.qty}, amount {v.billamt}",
-            )
+        money = [v for v in vouchers if v.vtype in ("PAYMENTS", "RECEIPT") and not v.cancelled]
+        for v in credits:
+            self._result(v, "SKIPPED_NOTE", f"CREDIT note not migrated; party {v.party_name} amt {v.billamt}")
 
-        party_map, p1 = self.match_parties(purch + sales)
-        prod_map, p2 = self.match_products(purch + sales + prods)
+        party_map, p1 = self.match_parties(purch + sales + notes_)
+        prod_map, p2 = self.match_products(purch + sales + prods + notes_)
         self.report["problems"] += p1 + p2
         if p1 or p2:
             for p in p1 + p2:
@@ -379,9 +533,19 @@ class Command(BaseCommand):
 
         try:
             with transaction.atomic():
+                self.purge_pvc_creditors()
+                money_map, p3 = self.match_money_parties(money)
+                self.report["problems"] += p3
+                if p3:
+                    for p in p3:
+                        self.stderr.write("UNMATCHED: " + p)
+                    raise CommandError("Money-party matching incomplete — nothing migrated.")
+                self.report["money_party_map"] = {k: f"{v.id}:{v.name}" for k, v in money_map.items()}
                 self.reverse_catchup_production()
                 for v in purch:
                     self.migrate_purchase(v, party_map[(v.accid, Party.Type.SUPPLIER)], prod_map)
+                for v in notes_:
+                    self.migrate_debit(v, party_map[(v.accid, Party.Type.SUPPLIER)], prod_map)
                 for v in prods:
                     self.migrate_prod(v, prod_map)
                 # Tag/rename existing bills before inserting, so 26-27/000001 is freed.
@@ -389,7 +553,18 @@ class Command(BaseCommand):
                     self.migrate_sale(v, party_map[(v.accid, Party.Type.CUSTOMER)], prod_map, create_new=False)
                 for v in sales:
                     self.migrate_sale(v, party_map[(v.accid, Party.Type.CUSTOMER)], prod_map, create_new=True)
-                self.reconcile(purch, sales, prods, party_map, prod_map)
+                money_keep = []
+                for v in money:
+                    if is_pvc_party(v.party_name) or v.accid not in money_map:
+                        self._result(
+                            v, "SKIPPED_PVC",
+                            f"{v.party_name} — PVC / no website party; cash not imported",
+                        )
+                        continue
+                    money_keep.append(v)
+                    self.migrate_money(v, money_map[v.accid])
+                self.reconcile(purch, sales, prods, party_map, prod_map, notes_, money_keep)
+                self.audit_bills(sales, cutoff)
                 if not apply:
                     raise Rollback
         except Rollback:
@@ -411,7 +586,7 @@ class Command(BaseCommand):
         if obj is not None:
             row["website"] = (
                 f"{type(obj).__name__}#{obj.pk} "
-                f"{getattr(obj, 'bill_no', None) or getattr(obj, 'purchase_no', None) or getattr(obj, 'doc_no', None)}"
+                f"{getattr(obj, 'bill_no', None) or getattr(obj, 'purchase_no', None) or getattr(obj, 'voucher_no', None) or getattr(obj, 'doc_no', None)}"
             )
         self.report["results"].append(row)
         self.stdout.write(
@@ -436,6 +611,32 @@ class Command(BaseCommand):
             entry.delete()  # reverse_stock then delete
             self.report["reversed_production"].append(detail)
             self.stdout.write(self.style.WARNING(f"  REVERSED_PROD   {detail}"))
+        self.scrub_catchup_ledger()
+
+    def scrub_catchup_ledger(self):
+        """Delete leftover Production #1 ledger after voucher delete.
+
+        ``reverse_stock`` is append-only: original PRODUCTION/BOM stay, plus
+        opposite ADJUSTMENT rows. None of that is in the MDB.
+        """
+        qty = Decimal("167.050")
+        ids = []
+        for row in StockLedger.objects.filter(note__in=["Production #1", "Reverse production #1"]):
+            if abs(row.qty) == qty:
+                ids.append(row.pk)
+        for row in StockLedger.objects.filter(
+            reason=StockLedger.Reason.RAW_CONSUMPTION,
+            production_line__isnull=True,
+            note__contains="167.050",
+        ):
+            if abs(row.qty) == qty:
+                ids.append(row.pk)
+        ids = sorted(set(ids))
+        if not ids:
+            return
+        n, _ = StockLedger.objects.filter(pk__in=ids).delete()
+        self.report["reversed_production"].append(f"scrubbed leftover ledger ids {ids}")
+        self.stdout.write(self.style.WARNING(f"  SCRUBBED_LEDGER {n} leftover catch-up rows {ids}"))
 
     def migrate_prod(self, v: Voucher, prod_map):
         mk = marker(v.vno)
@@ -590,18 +791,162 @@ class Command(BaseCommand):
 
     def _backdate_purchase_stock(self, p: Purchase, v: Voucher):
         mk = marker(v.vno)
+        hist = self.hist_dt(v.date)
+        if p.posts_stock_out:
+            StockLedger.objects.filter(
+                note__startswith=f"Debit note {p.purchase_no}",
+                reason=StockLedger.Reason.PURCHASE_RETURN,
+            ).exclude(note__contains=mk).update(
+                created_at=hist, note=f"Debit note {p.purchase_no} {mk}",
+            )
+            return
         StockLedger.objects.filter(
             note__startswith=f"Purchase {p.purchase_no}", reason=StockLedger.Reason.RAW_PURCHASE,
         ).exclude(note__contains=mk).update(
-            created_at=self.hist_dt(v.date), note=f"Purchase {p.purchase_no} {mk}",
+            created_at=hist, note=f"Purchase {p.purchase_no} {mk}",
         )
+        StockLedger.objects.filter(
+            note__startswith=f"{p.voucher_title} {p.purchase_no}",
+            reason=StockLedger.Reason.RAW_PURCHASE,
+        ).exclude(note__contains=mk).update(
+            created_at=hist, note=f"{p.voucher_title} {p.purchase_no} {mk}",
+        )
+
+    def _against_purchase(self, party: Party, bill_no: str):
+        want = norm_doc_no(bill_no)
+        if not want:
+            return None
+        cands = [
+            p for p in Purchase.objects.filter(party=party).exclude(doc_type__in=Purchase.DEBIT_TYPES)
+            if norm_doc_no(p.supplier_bill_no) == want
+        ]
+        return cands[0] if len(cands) == 1 else None
+
+    def _cheque_bank(self) -> BankAccount:
+        BankAccount.ensure_defaults()
+        b = (
+            BankAccount.objects.filter(bank_name__icontains="ICICI").first()
+            or BankAccount.objects.filter(name__icontains="ICICI").first()
+        )
+        if b is None:
+            b = BankAccount.objects.create(
+                name="Main ICICI", bank_name="ICICI BANK", account_type="Current",
+                is_active=True, sort_order=40,
+            )
+            self.report["created_banks"].append(b.name)
+        return b
+
+    def migrate_debit(self, v: Voucher, party: Party, prod_map):
+        mk = marker(v.vno)
+        existing = Purchase.objects.filter(notes__contains=mk, doc_type__in=Purchase.DEBIT_TYPES).first()
+        if existing:
+            return self._result(v, "ALREADY_MIGRATED", obj=existing)
+        for l in v.lines:
+            if l["issrec"] != "I":
+                raise CommandError(f"vno {v.vno}: debit IssRec={l['issrec']} (expected I / stock out)")
+        p = Purchase(
+            purchase_no=self.purchase_no_for(v.date, Purchase.NUMBER_PREFIX[Purchase.DocType.DEBIT_NOTE]),
+            party=party, purchase_date=v.date, supplier_bill_no=v.bill_no,
+            purchase_account=self._no_gst_account, gst_percent=Decimal("0"),
+            doc_type=Purchase.DocType.DEBIT_NOTE, against_purchase=self._against_purchase(party, v.bill_no),
+            transport=v.transport, round_off=True, notes=mk, created_by=self.user,
+        )
+        p.save()
+        for l in v.lines:
+            PurchaseLine(
+                purchase=p, product=prod_map[l["prodid"]], qty=l["qty"], rate=l["rate"],
+                description="", rate_calc=None,
+            ).save()
+        p.recompute_totals()
+        if p.grand_total != v.billamt:
+            self._apply_purchase_source_round(p, v)
+        if p.grand_total != v.billamt:
+            raise CommandError(f"vno {v.vno}: debit total {p.grand_total} != MDB Billamt {v.billamt}")
+        self._backdate_purchase_stock(p, v)
+        against = f" against {p.against_purchase.purchase_no}" if p.against_purchase_id else " (no original purchase matched)"
+        self._result(v, "CREATED_DEBIT", against.strip(), p)
+
+    def _apply_purchase_source_round(self, p: Purchase, v: Voucher):
+        unrounded = (p.taxable + p.tax_amount + p.other_charges_at).quantize(CENT)
+        delta = (v.billamt - unrounded).quantize(CENT)
+        if abs(delta) >= Decimal("1"):
+            return
+        p.round_off = True
+        p.round_off_amount = delta
+        p.grand_total = v.billamt
+        p.save(update_fields=["round_off", "round_off_amount", "grand_total"])
+
+    def migrate_money(self, v: Voucher, party: Party):
+        mk = marker(v.vno)
+        existing = PartyVoucher.objects.filter(note__contains=mk).first()
+        if existing:
+            return self._result(v, "ALREADY_MIGRATED", obj=existing)
+        vtype = PartyVoucher.Type.PAYMENT if v.vtype == "PAYMENTS" else PartyVoucher.Type.RECEIPT
+        deposit = PartyVoucher.Deposit.BANK if v.deposit == "bank" else PartyVoucher.Deposit.CASH
+        mode = PartyVoucher.Mode.CHEQUE if v.mode == "cheque" else PartyVoucher.Mode.CASH
+        bank = self._cheque_bank() if deposit == PartyVoucher.Deposit.BANK else None
+        prefix = "PMT" if vtype == PartyVoucher.Type.PAYMENT else "RCT"
+        pv = PartyVoucher(
+            voucher_type=vtype, voucher_no=self.voucher_no_for(v.date, prefix),
+            party=party, voucher_date=v.date, amount=v.billamt,
+            deposit=deposit, bank=bank, mode=mode,
+            reference=(v.reference or "")[:60], against=(v.against or "")[:120],
+            note=mk, created_by=self.user,
+        )
+        pv.save()
+        PartyVoucherLine.objects.create(
+            voucher=pv, party=party, amount=v.billamt,
+            narration=(v.particulars or "")[:200], sort_order=0,
+        )
+        linked = self._apply_accrp(pv, v)
+        PartyVoucher.objects.filter(pk=pv.pk).update(created_at=self.hist_dt(v.date))
+        self._result(v, "CREATED_MONEY", f"{vtype} {pv.voucher_no} linked={linked}", pv)
+
+    def _apply_accrp(self, pv: PartyVoucher, v: Voucher) -> int:
+        linked = 0
+        for a in self.accrp.get(str(v.vno), []):
+            vno2 = a.get("Vno2") or ""
+            amt = dec(a.get("Aamt"), CENT)
+            if amt <= 0 or not vno2:
+                continue
+            mk2 = marker(vno2)
+            bill = Bill.objects.filter(notes__contains=mk2).first()
+            pur = (
+                Purchase.objects.filter(notes__contains=mk2)
+                .exclude(doc_type__in=Purchase.NON_PAYABLE_TYPES)
+                .first()
+            )
+            if bill:
+                PartyVoucherBillAdjust.objects.create(
+                    voucher=pv, bill=bill, purchase=None,
+                    bill_no=bill.bill_no, bill_date=bill.bill_date,
+                    bill_amt=bill.grand_total, due_amt=bill.grand_total, adjust_amt=amt,
+                )
+                linked += 1
+            elif pur:
+                PartyVoucherBillAdjust.objects.create(
+                    voucher=pv, bill=None, purchase=pur,
+                    bill_no=pur.supplier_bill_no or pur.purchase_no,
+                    bill_date=pur.purchase_date,
+                    bill_amt=pur.grand_total, due_amt=pur.grand_total, adjust_amt=amt,
+                )
+                linked += 1
+            else:
+                self.report["unlinked_adjusts"].append({
+                    "vno": v.vno, "vno2": vno2, "amt": str(amt),
+                    "party": v.party_name, "particulars": v.particulars,
+                })
+        return linked
 
     def migrate_sale(self, v: Voucher, party: Party, prod_map, create_new=True):
         mk = marker(v.vno)
         existing = Bill.objects.filter(notes__contains=mk).first()
         if existing:
+            if self.fix_existing:
+                self._stamp_existing_dispatch(existing, v)
             if create_new and not any(r["vno"] == v.vno for r in self.report["results"]):
-                return self._result(v, "ALREADY_MIGRATED", obj=existing)
+                status = "FIXED_DATES" if self.fix_existing else "ALREADY_MIGRATED"
+                return self._result(v, status, obj=existing)
             return
 
         site_no = self.site_bill_no(v.bill_no)
@@ -695,13 +1040,21 @@ class Command(BaseCommand):
 
 
     def _stamp_existing_dispatch(self, bill: Bill, v: Voucher):
-        """Already-gated slip: stamp marker only. Do not re-gate or explode BOM."""
+        """Already-gated slip: stamp marker and backdate to TRNDATE. Do not re-gate."""
         mk = marker(v.vno)
         slip = bill.dispatch
+        if slip is None:
+            return
+        hist = self.hist_dt(v.date)
         notes = slip.notes or ""
         if mk not in notes:
             notes = f"{notes} {mk}".strip()
-        Dispatch.objects.filter(pk=slip.pk).update(notes=notes[:2000])
+        Dispatch.objects.filter(pk=slip.pk).update(gated_at=hist, notes=notes[:2000])
+        for r in StockLedger.objects.filter(dispatch=slip):
+            note = r.note or ""
+            if mk not in note:
+                note = f"{note} {mk}".strip()[:200]
+            StockLedger.objects.filter(pk=r.pk).update(created_at=hist, note=note)
 
     def _finish_dispatch(self, bill: Bill, v: Voucher):
         """Gate once. Implied BOM kept (A2: only the 0.10 kg 215/8.5 shortfall should fire)."""
@@ -722,10 +1075,14 @@ class Command(BaseCommand):
         if n_disp != len(v.lines):
             raise CommandError(f"vno {v.vno}: expected {len(v.lines)} dispatch stock rows, found {n_disp}")
 
-    def reconcile(self, purch, sales, prods, party_map, prod_map):
-        rep = {"sales": {}, "purchases": {}, "production": {}, "parties": {}, "stock": {}}
+    def reconcile(self, purch, sales, prods, party_map, prod_map, notes_=None, money=None):
+        notes_ = notes_ or []
+        money = money or []
+        rep = {"sales": {}, "purchases": {}, "debits": {}, "money": {}, "production": {}, "parties": {}, "stock": {}}
         bills = Bill.objects.filter(notes__regex=MARK_RE.pattern)
-        purchases = Purchase.objects.filter(notes__regex=MARK_RE.pattern)
+        invoices = Purchase.objects.filter(notes__regex=MARK_RE.pattern).exclude(doc_type__in=Purchase.DEBIT_TYPES)
+        debits = Purchase.objects.filter(notes__regex=MARK_RE.pattern, doc_type__in=Purchase.DEBIT_TYPES)
+        vouchers = PartyVoucher.objects.filter(note__regex=MARK_RE.pattern)
         prod_entries = ProductionEntry.objects.filter(remarks__regex=MARK_RE.pattern)
         rep["sales"] = {
             "source_count": len(sales), "website_count": bills.count(),
@@ -742,12 +1099,36 @@ class Command(BaseCommand):
             ).count(),
         }
         rep["purchases"] = {
-            "source_count": len(purch), "website_count": purchases.count(),
+            "source_count": len(purch), "website_count": invoices.count(),
             "source_qty": str(sum((v.qty for v in purch), Decimal("0"))),
-            "website_qty": str(sum((l.qty for p in purchases for l in p.lines.all()), Decimal("0"))),
+            "website_qty": str(sum((l.qty for p in invoices for l in p.lines.all()), Decimal("0"))),
             "source_value": str(sum((v.billamt for v in purch), Decimal("0"))),
-            "website_value": str(sum((p.grand_total for p in purchases), Decimal("0"))),
-            "unposted_lines": PurchaseLine.objects.filter(purchase__in=purchases, stock_posted=False).count(),
+            "website_value": str(sum((p.grand_total for p in invoices), Decimal("0"))),
+            "unposted_lines": PurchaseLine.objects.filter(purchase__in=invoices, stock_posted=False).count(),
+        }
+        rep["debits"] = {
+            "source_count": len(notes_), "website_count": debits.count(),
+            "source_qty": str(sum((v.qty for v in notes_), Decimal("0"))),
+            "website_qty": str(sum((l.qty for p in debits for l in p.lines.all()), Decimal("0"))),
+            "source_value": str(sum((v.billamt for v in notes_), Decimal("0"))),
+            "website_value": str(sum((p.grand_total for p in debits), Decimal("0"))),
+            "return_stock_rows": StockLedger.objects.filter(
+                reason=StockLedger.Reason.PURCHASE_RETURN, note__regex=MARK_RE.pattern,
+            ).count(),
+        }
+        pay = [v for v in money if v.vtype == "PAYMENTS"]
+        rec = [v for v in money if v.vtype == "RECEIPT"]
+        web_pay = vouchers.filter(voucher_type=PartyVoucher.Type.PAYMENT)
+        web_rec = vouchers.filter(voucher_type=PartyVoucher.Type.RECEIPT)
+        rep["money"] = {
+            "source_payments": len(pay), "website_payments": web_pay.count(),
+            "source_receipts": len(rec), "website_receipts": web_rec.count(),
+            "source_payment_value": str(sum((v.billamt for v in pay), Decimal("0"))),
+            "website_payment_value": str(sum((v.amount for v in web_pay), Decimal("0"))),
+            "source_receipt_value": str(sum((v.billamt for v in rec), Decimal("0"))),
+            "website_receipt_value": str(sum((v.amount for v in web_rec), Decimal("0"))),
+            "created_parties": self.report.get("created_parties", []),
+            "unlinked_adjusts": self.report.get("unlinked_adjusts", []),
         }
         src_fg = sum((sum((l["qty"] for l in v.copper_lines("R")), Decimal("0")) for v in prods), Decimal("0"))
         web_fg = sum((l.qty for e in prod_entries for l in e.lines.all()), Decimal("0"))
@@ -759,29 +1140,99 @@ class Command(BaseCommand):
             "reversed_catchup": self.report["reversed_production"],
         }
         exp = defaultdict(Decimal)
-        for v in purch + sales:
-            exp[v.party_name] += v.billamt if v.vtype == "SALE" else -v.billamt
-        for (accid, kind), party in party_map.items():
-            name = party.name
-            rep["parties"][name] = {
-                "expected_from_migrated_set": str(exp[name]),
+        for v in purch + sales + notes_:
+            if v.vtype == "SALE":
+                exp[v.party_name] += v.billamt
+            elif v.vtype == "DEBIT":
+                exp[v.party_name] += v.billamt
+            else:
+                exp[v.party_name] -= v.billamt
+        for v in money:
+            exp[v.party_name] += v.billamt if v.vtype == "PAYMENTS" else -v.billamt
+        parties_out = {}
+        for party in {p for p in list(party_map.values())}:
+            parties_out[party.name] = {
+                "opening": str(party.opening_balance),
+                "expected_from_migrated_set": str(exp[party.name] + party.opening_balance),
                 "website_current_balance_Dr(+)/Cr(-)": str(party.current_balance),
             }
+        rep["parties"] = parties_out
         for pid, product in prod_map.items():
             product = Product.objects.get(pk=product.pk)
             src = defaultdict(Decimal)
-            for v in purch + sales + prods:
+            for v in purch + sales + prods + notes_:
                 for l in v.lines:
                     if l["prodid"] == pid:
                         src[f"{v.vtype}:{l.get('issrec', '')}"] += l["qty"]
             rep["stock"][product.name] = {
                 "source_purchased": str(src["PURC:R"] or src["PURC:"]),
                 "source_sold": str(src["SALE:I"] or src["SALE:"]),
+                "source_debit_return": str(src["DEBIT:I"]),
                 "source_prod_in": str(src["PROD:R"]),
                 "source_prod_out": str(src["PROD:I"]),
                 "website_on_hand": str(product.on_hand),
             }
         self.report["reconciliation"] = rep
+
+    def audit_bills(self, sales, cutoff: date):
+        """Every MDB sale from cutoff vs website bill_no / date / party / amount."""
+        rows = []
+        seen_ids = set()
+        for v in sales:
+            site = self.site_bill_no(v.bill_no)
+            bill = (
+                Bill.objects.filter(notes__contains=marker(v.vno)).first()
+                or Bill.objects.filter(bill_no=site).first()
+            )
+            if bill is None:
+                rows.append({
+                    "vno": v.vno, "mdb_no": v.bill_no, "site_no": site, "date": v.date.isoformat(),
+                    "party": v.party_name, "amt": str(v.billamt), "status": "MISSING",
+                })
+                continue
+            seen_ids.add(bill.pk)
+            issues = []
+            if bill.bill_no != site:
+                issues.append(f"bill_no {bill.bill_no} != {site}")
+            if bill.bill_date != v.date:
+                issues.append(f"date {bill.bill_date} != {v.date}")
+            if norm_name(bill.party.name) != norm_name(v.party_name):
+                issues.append(f"party {bill.party.name!r} != {v.party_name!r}")
+            if bill.grand_total != v.billamt:
+                issues.append(f"amt {bill.grand_total} != {v.billamt}")
+            if bill.dispatch_id and bill.dispatch.gated_at is None:
+                issues.append("ungated")
+            rows.append({
+                "vno": v.vno, "mdb_no": v.bill_no, "site_no": bill.bill_no,
+                "date": v.date.isoformat(), "party": v.party_name, "amt": str(v.billamt),
+                "status": "OK" if not issues else "MISMATCH", "issues": issues,
+                "website": f"Bill#{bill.pk}",
+            })
+        extras = []
+        for b in Bill.objects.filter(bill_date__gte=cutoff).exclude(pk__in=seen_ids):
+            extras.append({
+                "bill_no": b.bill_no, "date": b.bill_date.isoformat(),
+                "party": b.party.name, "amt": str(b.grand_total),
+                "mdb": bool(MARK_RE.search(b.notes or "")),
+            })
+        self.report["bill_audit"] = {
+            "mdb_sales": len(sales),
+            "ok": sum(1 for r in rows if r["status"] == "OK"),
+            "mismatch": [r for r in rows if r["status"] == "MISMATCH"],
+            "missing": [r for r in rows if r["status"] == "MISSING"],
+            "website_only_after_cutoff": extras,
+            "rows": rows,
+        }
+        self.stdout.write(
+            f"\n=== BILL AUDIT >= {cutoff} ===  "
+            f"MDB {len(sales)}  OK {self.report['bill_audit']['ok']}  "
+            f"mismatch {len(self.report['bill_audit']['mismatch'])}  "
+            f"missing {len(self.report['bill_audit']['missing'])}  "
+            f"website-only {len(extras)}"
+        )
+        for r in rows:
+            if r["status"] != "OK":
+                self.stdout.write(self.style.WARNING(f"  {r['status']:10} {r}"))
 
     def print_report(self):
         c = Counter(r["status"] for r in self.report["results"])
@@ -792,6 +1243,13 @@ class Command(BaseCommand):
         if rec:
             self.stdout.write("\n=== RECONCILIATION ===")
             self.stdout.write(json.dumps(rec, indent=2, default=str))
+        audit = self.report.get("bill_audit")
+        if audit:
+            self.stdout.write("\n=== BILL AUDIT DETAIL ===")
+            self.stdout.write(json.dumps(
+                {k: audit[k] for k in ("mdb_sales", "ok", "mismatch", "missing", "website_only_after_cutoff")},
+                indent=2, default=str,
+            ))
         if self.report["problems"]:
             self.stdout.write(self.style.WARNING("\n=== PROBLEMS ==="))
             for p in self.report["problems"]:

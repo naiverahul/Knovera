@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Knovera">
+  <rect width="512" height="512" fill="#faf6f0"/>
+  <rect x="132" y="36" width="312" height="312" rx="74" fill="#ead6c7"/>
+  <rect x="88" y="80" width="312" height="312" rx="74" fill="#c9845a"/>
+  <rect x="44" y="124" width="312" height="312" rx="74" fill="#b46a46"/>
+  <rect x="64" y="144" width="272" height="58" rx="28" fill="#ffffff" fill-opacity=".12"/>
+  <rect x="66" y="282" width="144" height="144" rx="32" fill="#2b211c"/>
+  <text x="138" y="386" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-weight="700" font-size="108" fill="#fff8f1">K</text>
+</svg>

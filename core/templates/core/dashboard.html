@@ -21,6 +21,8 @@
       <div class="value">₹{{ stock_value|floatformat:0 }}</div></div>
     <div class="card {% if receivables > 0 %}warn{% endif %}"><div class="label">Receivables</div>
       <div class="value">₹{{ receivables|floatformat:0 }}</div></div>
+    <div class="card {% if payables > 0 %}warn{% endif %}"><div class="label">Payables</div>
+      <div class="value">₹{{ payables|floatformat:0 }}</div></div>
     <div class="card {% if backup_age_h == None or backup_age_h > 36 %}bad{% endif %}">
       <div class="label">Last verified backup</div>
       <div class="value">{% if backup_age_h != None %}{{ backup_age_h }} h ago{% else %}never{% endif %}</div></div>
@@ -36,9 +38,19 @@
     {% if pending_bookings %}<a class="btn secondary" href="{% url 'booking-list' %}">{{ pending_bookings }} booking(s) open</a>{% endif %}
   </div>
 
-  <h2>Sales — last 12 months</h2>
-  <div class="chart-panel"><canvas id="salesChart" height="90"></canvas>
-    <div style="color:var(--meta);font-size:var(--text-xs);margin-top:6px;font-family:var(--font-mono)">Source: bills in {{ app_name }} · monthly grand totals (₹)</div>
+  <div class="dash-charts">
+    <div>
+      <h2>Sales — last 12 months</h2>
+      <div class="chart-panel"><canvas id="salesChart" height="90"></canvas>
+        <div class="chart-source">Source: bills in {{ app_name }} · monthly grand totals (₹)</div>
+      </div>
+    </div>
+    <div>
+      <h2>Purchases — last 12 months</h2>
+      <div class="chart-panel"><canvas id="purchaseChart" height="90"></canvas>
+        <div class="chart-source">Source: purchase vouchers in {{ app_name }} · monthly grand totals (₹)</div>
+      </div>
+    </div>
   </div>
 
   <h2>Top customers (12 months)</h2>
@@ -84,48 +96,63 @@
 <div class="dash-splitter" role="separator" aria-orientation="vertical"
      aria-label="Resize activity panel" aria-valuemin="280" tabindex="0"></div>
 
-<aside class="dash-right" aria-label="Recent activity">
-  <h2>Recent stock activity</h2>
-  <table class="grid">
-    <thead><tr><th>Time</th><th>Product</th><th class="num">Qty</th><th>Unit</th><th>Reason</th></tr></thead>
-    <tbody>
-    {% for r in recent %}
-    <tr><td>{{ r.created_at|date:"d/m H:i" }}</td><td>{{ r.product.code }}</td>
-        <td class="num">{{ r.qty|floatformat:3 }}</td><td>{{ r.product.unit.code|default:"NOS" }}</td>
-        <td>{{ r.get_reason_display }}</td></tr>
-    {% empty %}<tr><td colspan="5">Nothing yet.</td></tr>{% endfor %}
-    </tbody>
-  </table>
+<aside class="dash-right" id="dashActivity" aria-label="Recent stock activity">
+  <h2>
+    <button type="button" class="dash-activity-toggle" id="dashActivityToggle"
+            aria-expanded="true" aria-controls="dashActivityBody">
+      Recent stock activity
+      <span class="dash-activity-chevron" aria-hidden="true"></span>
+    </button>
+  </h2>
+  <div class="dash-activity-body" id="dashActivityBody">
+    <table class="grid dash-activity-grid">
+      <thead><tr><th>Time</th><th>Product</th><th class="num">Qty</th><th>Unit</th><th>Reason</th></tr></thead>
+      <tbody>
+      {% for r in recent %}
+      <tr><td>{{ r.created_at|date:"d/m H:i" }}</td><td>{{ r.product.code }}</td>
+          <td class="num">{{ r.qty|floatformat:3 }}</td><td>{{ r.product.unit.code|default:"NOS" }}</td>
+          <td>{{ r.get_reason_display }}</td></tr>
+      {% empty %}<tr><td colspan="5">Nothing yet.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
 </aside>
 {% endblock %}
 {% block scripts %}
 <script src="{% static 'core/chart.umd.js' %}"></script>
 <script>
-const sales = JSON.parse('{{ sales_chart|escapejs }}');
-if (sales.labels.length) {
+(function () {
   const cs = getComputedStyle(document.documentElement);
   const accent = cs.getPropertyValue("--accent").trim();
   const rest = cs.getPropertyValue("--border").trim();
-  const barColors = sales.values.map((_, i) =>
-    i === sales.values.length - 1 ? accent : rest
-  );
-  new Chart(document.getElementById("salesChart"), {
-    type: "bar",
-    data: { labels: sales.labels,
-      datasets: [{ label: "Sales ₹", data: sales.values, backgroundColor: barColors }] },
-    options: { plugins: { legend: { display: false } },
-      scales: { y: { title: { display: true, text: "₹" } } } }
-  });
-}
+  function barChart(id, payload, label) {
+    const data = JSON.parse(payload);
+    if (!data.labels.length) return;
+    const colors = data.values.map((_, i) =>
+      i === data.values.length - 1 ? accent : rest
+    );
+    new Chart(document.getElementById(id), {
+      type: "bar",
+      data: { labels: data.labels,
+        datasets: [{ label: label, data: data.values, backgroundColor: colors }] },
+      options: { plugins: { legend: { display: false } },
+        scales: { y: { title: { display: true, text: "₹" } } } }
+    });
+  }
+  barChart("salesChart", '{{ sales_chart|escapejs }}', "Sales ₹");
+  barChart("purchaseChart", '{{ purchase_chart|escapejs }}', "Purchases ₹");
+})();
 </script>
 <script>
 (function () {
   const shell = document.querySelector(".dash-shell");
   const right = document.querySelector(".dash-right");
   const splitter = document.querySelector(".dash-splitter");
-  if (!shell || !right || !splitter) return;
+  const toggle = document.getElementById("dashActivityToggle");
+  if (!shell || !right || !splitter || !toggle) return;
 
   const KEY = "stockflow-dash-right-w";
+  const MIN_KEY = "stockflow-dash-activity-min";
   const MIN = 280;
   const MAX_RATIO = 0.72;
   let dragging = false;
@@ -141,6 +168,7 @@ if (sales.labels.length) {
   }
 
   function setWidth(px) {
+    if (right.classList.contains("is-min")) return;
     const w = clamp(px);
     right.style.width = w + "px";
     right.style.setProperty("--dash-right-w", w + "px");
@@ -149,15 +177,34 @@ if (sales.labels.length) {
     try { localStorage.setItem(KEY, String(w)); } catch (_) {}
   }
 
+  function setMin(on) {
+    right.classList.toggle("is-min", on);
+    shell.classList.toggle("activity-min", on);
+    toggle.setAttribute("aria-expanded", on ? "false" : "true");
+    try { localStorage.setItem(MIN_KEY, on ? "1" : "0"); } catch (_) {}
+    if (!on) {
+      const savedW = (() => { try { return localStorage.getItem(KEY); } catch (_) { return null; } })();
+      setWidth(savedW ? Number(savedW) : (right.offsetWidth || 420));
+    }
+    syncTitleHeight();
+  }
+
+  const savedMin = (() => { try { return localStorage.getItem(MIN_KEY); } catch (_) { return null; } })();
   const saved = (() => { try { return localStorage.getItem(KEY); } catch (_) { return null; } })();
-  if (saved) setWidth(Number(saved));
+  if (savedMin === "1") setMin(true);
+  else if (saved) setWidth(Number(saved));
   else setWidth(right.offsetWidth || 420);
 
   syncTitleHeight();
-  window.addEventListener("resize", () => { setWidth(right.offsetWidth); syncTitleHeight(); });
+  window.addEventListener("resize", () => {
+    if (!right.classList.contains("is-min")) setWidth(right.offsetWidth);
+    syncTitleHeight();
+  });
+
+  toggle.addEventListener("click", () => setMin(!right.classList.contains("is-min")));
 
   splitter.addEventListener("mousedown", (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || right.classList.contains("is-min")) return;
     e.preventDefault();
     dragging = true;
     splitter.classList.add("is-dragging");
@@ -180,6 +227,7 @@ if (sales.labels.length) {
   });
 
   splitter.addEventListener("keydown", (e) => {
+    if (right.classList.contains("is-min")) return;
     const step = e.shiftKey ? 48 : 12;
     const w = right.offsetWidth;
     if (e.key === "ArrowLeft") { e.preventDefault(); setWidth(w + step); }

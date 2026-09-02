@@ -8,7 +8,7 @@ from decimal import Decimal
 import json
 
 from django.template.loader import render_to_string
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
 from .einvoice import SCHEMA_VERSION, build_payload, preflight
@@ -1081,6 +1081,34 @@ class RawMaterialPriceBookTests(TestCase):
         line.save()
         self.assertEqual(RawMaterialPrice.objects.filter(product=self.resin).count(), 1)
         self.assertEqual(RawMaterialPrice.objects.get(purchase_line=line).rate, Decimal("15.0000"))
+
+    def test_latest_purchase_rate_follows_invoice_not_stale_price_book(self):
+        from .costing import latest_purchase_rate
+        from .models import RawMaterialPrice
+
+        old = self._buy("10", "100")
+        old.purchase.purchase_date = timezone.localdate() - timedelta(days=20)
+        old.purchase.save(update_fields=["purchase_date"])
+        RawMaterialPrice.objects.filter(purchase_line=old).update(
+            effective_from=timezone.localdate() - timedelta(days=20),
+        )
+        new = self._buy("5", "1374")
+        RawMaterialPrice.objects.filter(purchase_line=new).delete()
+        RawMaterialPrice.objects.create(
+            product=self.resin,
+            effective_from=timezone.localdate(),
+            qty=Decimal("1"),
+            rate=Decimal("9999.0000"),
+            source=RawMaterialPrice.Source.MARKET,
+        )
+        self.assertEqual(latest_purchase_rate(self.resin), Decimal("1374.0000"))
+
+    def test_latest_purchase_rate_same_day_uses_newer_voucher(self):
+        from .costing import latest_purchase_rate
+
+        self._buy("1", "10")
+        self._buy("1", "22")
+        self.assertEqual(latest_purchase_rate(self.resin), Decimal("22.0000"))
 
     def test_low_stock_notification(self):
         from .models import AppNotification, StockLedger, EntryMode
@@ -2238,6 +2266,60 @@ class StockQtyUnitConsistencyTests(TestCase):
         )
         self.assertFalse(slip.ensure_implied_bom(user=self.user))
 
+    def test_stamp_existing_dispatch_backdates_to_mdb_trndate(self):
+        from datetime import date
+        from core.management.commands.migrate_mdb import Command, Voucher
+
+        bill = Bill.objects.create(
+            party=self.customer, bill_date=date(2026, 7, 29), created_by=self.user,
+        )
+        BillLine.objects.create(
+            bill=bill, product=self.fin, description=self.fin.name,
+            units=Decimal("167.050"), rate=Decimal("1478.50"),
+        )
+        slip = bill.ensure_dispatch_slip(user=self.user)
+        hist = Command.hist_dt(date(2026, 7, 29))
+        self.assertIsNotNone(slip.gated_at)
+        self.assertNotEqual(slip.gated_at, hist)
+
+        v = Voucher(
+            vno=3515, vtype="SALE", bill_no="26-27/0009", date=date(2026, 7, 29),
+            accid="1", party_name="VKS GRG", netsale=Decimal("0"), salesamt=Decimal("0"),
+            billamt=Decimal("0"), transport="", cancelled=False,
+        )
+        Command()._stamp_existing_dispatch(bill, v)
+        slip.refresh_from_db()
+        self.assertEqual(slip.gated_at, hist)
+        row = StockLedger.objects.get(dispatch=slip, product=self.fin)
+        self.assertEqual(row.created_at, hist)
+        self.assertIn("[MDB masvoucher 3515]", row.note)
+
+    def test_scrub_catchup_ledger_removes_leftover_production_one(self):
+        from core.management.commands.migrate_mdb import Command
+        from core.models import ProductionEntry, ProductionEntryLine
+
+        BomLine.objects.create(
+            finished_product=self.fin, raw_material=self.raw, qty_per_unit=Decimal("1"),
+        )
+        entry = ProductionEntry.objects.create(remarks="website catch-up", created_by=self.user)
+        ProductionEntryLine.objects.create(entry=entry, product=self.fin, qty=Decimal("167.050"))
+        self.assertEqual(entry.doc_no, 1)
+        self.assertEqual(self.fin.on_hand, Decimal("167.050"))
+        self.assertEqual(self.raw.on_hand, Decimal("-167.050"))
+
+        cmd = Command()
+        cmd.report = {"reversed_production": []}
+        cmd.reverse_catchup_production()
+
+        self.assertFalse(ProductionEntry.objects.filter(pk=entry.pk).exists())
+        self.assertEqual(self.fin.on_hand, Decimal("0"))
+        self.assertEqual(self.raw.on_hand, Decimal("0"))
+        self.assertFalse(StockLedger.objects.filter(note="Production #1").exists())
+        self.assertFalse(StockLedger.objects.filter(note="Reverse production #1").exists())
+        self.assertFalse(
+            StockLedger.objects.filter(reason=StockLedger.Reason.RAW_CONSUMPTION).exists()
+        )
+
 
 @override_settings(REQUIRE_OWNER_2FA=False)
 class ProductionAndLookupTests(TestCase):
@@ -2264,8 +2346,30 @@ class ProductionAndLookupTests(TestCase):
         r = self.client.get("/")
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "Production entry")
+        self.assertContains(r, "Payables")
+        self.assertContains(r, "Purchases — last 12 months")
+        self.assertContains(r, "dashActivityToggle")
         self.assertNotContains(r, "Open production batches")
         self.assertNotContains(r, "Production batches")
+
+    def test_dashboard_payables_purchase_chart_and_six_stock_rows(self):
+        customer = Party.objects.create(name="AR Co", party_type="customer", state_code="27")
+        supplier = Party.objects.create(name="AP Co", party_type="supplier", state_code="27")
+        Bill.objects.create(party=customer, grand_total=Decimal("250.00"))
+        Purchase.objects.create(party=supplier, grand_total=Decimal("80.00"))
+        for _ in range(7):
+            StockLedger.objects.create(
+                product=self.product, delta_units=Decimal("1"), delta_kg=Decimal("0"),
+                reason=StockLedger.Reason.ADJUSTMENT, entry_mode=EntryMode.MANUAL,
+            )
+        r = self.client.get("/")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(len(r.context["recent"]), 6)
+        self.assertEqual(r.context["payables"], Decimal("80.00"))
+        self.assertEqual(r.context["receivables"], Decimal("250.00"))
+        chart = json.loads(r.context["purchase_chart"])
+        self.assertTrue(chart["labels"])
+        self.assertEqual(chart["values"][-1], 80.0)
 
     def test_production_form_has_product_search_and_copy_from(self):
         r = self.client.get("/production/new/")
@@ -3030,6 +3134,106 @@ class PurchaseVoucherKindsTests(TestCase):
                 self.assertContains(page, "Against")
             if kind in ("service", "debit_no_inv", "journal_credit"):
                 self.assertContains(page, "id_declared_amount")
+
+
+class MdbMoneyParseTests(SimpleTestCase):
+    """MDB receipt/payment Particulars → deposit, against, cheque ref."""
+
+    def test_cash_against_supplier_bills(self):
+        from core.management.commands.migrate_mdb import parse_money_particulars
+
+        p = parse_money_particulars("CASH PAID TO SBR Against Bill Nos:, 11, 21")
+        self.assertEqual(p["deposit"], "cash")
+        self.assertEqual(p["mode"], "cash")
+        self.assertEqual(p["against"], "11, 21")
+        self.assertIn("CASH PAID TO SBR", p["narration"])
+        self.assertEqual(p["reference"], "")
+
+    def test_cheque_icici_against_bills(self):
+        from core.management.commands.migrate_mdb import parse_money_particulars
+
+        p = parse_money_particulars("CHQ NO. ICIC Against Bill Nos:, 67, 68, 94")
+        self.assertEqual(p["deposit"], "bank")
+        self.assertEqual(p["mode"], "cheque")
+        self.assertEqual(p["reference"], "ICIC")
+        self.assertEqual(p["against"], "67, 68, 94")
+
+    def test_receipt_fy_bill_nos(self):
+        from core.management.commands.migrate_mdb import parse_money_particulars
+
+        p = parse_money_particulars(
+            "CASH PAID TO Against Bill Nos:, 26-27/0015, 26-27/0019"
+        )
+        self.assertEqual(p["against"], "26-27/0015, 26-27/0019")
+
+    def test_empty_against(self):
+        from core.management.commands.migrate_mdb import parse_money_particulars
+
+        p = parse_money_particulars("CASH PAID TO DFRNC Against Bill Nos:,")
+        self.assertEqual(p["against"], "")
+        self.assertEqual(p["deposit"], "cash")
+
+    def test_load_post_cutoff_counts(self):
+        from datetime import date
+        from pathlib import Path
+        from collections import Counter
+        from core.management.commands.migrate_mdb import Command
+
+        csv_dir = Path("/tmp/mdbcsv")
+        if not (csv_dir / "masvoucher.csv").exists():
+            self.skipTest("MDB CSV export not present")
+        cmd = Command()
+        cmd.csv_dir = csv_dir
+        vouchers = cmd.load(date(2026, 7, 16))
+        counts = Counter(v.vtype for v in vouchers)
+        self.assertEqual(counts["DEBIT"], 5)
+        self.assertEqual(counts["PAYMENTS"], 44)
+        self.assertEqual(counts["RECEIPT"], 13)
+        self.assertEqual(counts["SALE"], 31)
+        self.assertEqual(counts["PURC"], 36)
+        money = [v for v in vouchers if v.vtype == "PAYMENTS"]
+        chq = [v for v in money if v.mode == "cheque"]
+        self.assertEqual(len(chq), 2)
+        self.assertTrue(all(v.deposit == "bank" for v in chq))
+        pvc_pay = {v.party_name.strip().upper() for v in money}
+        self.assertTrue(
+            {"CP MIGLANI", "METRO ONE PACK", "SHREE BALAJI TRADERS ASHU JI", "JAIN CHEMICALS"} <= pvc_pay
+        )
+
+    def test_pvc_party_names_are_skipped(self):
+        from core.management.commands.migrate_mdb import is_pvc_party
+
+        self.assertTrue(is_pvc_party("CP MIGLANI"))
+        self.assertTrue(is_pvc_party("  jain chemicals "))
+        self.assertFalse(is_pvc_party("MHT 16 NO."))
+        self.assertFalse(is_pvc_party("VKS GRG"))
+
+
+class ChromeAppIconTests(SimpleTestCase):
+    """Chrome 'Install app' needs 192/512 PNG + manifest — letter-K avatar otherwise."""
+
+    def test_icon_pngs_and_manifest_ship(self):
+        from pathlib import Path
+
+        static = Path(__file__).resolve().parent / "static" / "core"
+        for rel in (
+            "manifest.json",
+            "icons/icon-192.png",
+            "icons/icon-512.png",
+            "icons/icon-512-maskable.png",
+            "icons/apple-touch-icon.png",
+            "icons/favicon-32.png",
+            "icons/knovera.svg",
+        ):
+            self.assertTrue((static / rel).is_file(), rel)
+
+    def test_base_head_points_at_manifest(self):
+        from pathlib import Path
+
+        html = (Path(__file__).resolve().parent / "templates" / "core" / "base.html").read_text()
+        self.assertIn("{% static 'core/manifest.json' %}", html)
+        self.assertIn("{% static 'core/icons/apple-touch-icon.png' %}", html)
+        self.assertIn("{% static 'core/icons/favicon-32.png' %}", html)
 
 
 
