@@ -76,14 +76,14 @@
     <a href="{% url 'company-settings' %}">Company Information</a>.</p>
   {% endif %}
   <table class="grid" style="max-width:720px">
-    <thead><tr><th>Raw / product</th><th class="num">Avg ₹</th><th class="num">This month ₹</th><th class="num">Last buy ₹</th><th class="num">On hand</th></tr></thead>
+    <thead><tr><th>Raw / product</th><th class="num">Avg ₹</th><th class="num">Last buy ₹</th><th>Last buy date</th><th class="num">On hand</th></tr></thead>
     <tbody>
     {% for r in cost_rows %}
     <tr>
       <td><a href="{% url 'product-price-history' r.p.pk %}">{{ r.p.code }}</a> {{ r.p.name }}</td>
       <td class="num">{{ r.avg }}</td>
-      <td class="num">{{ r.month_avg }}</td>
       <td class="num">{% if r.last != None %}{{ r.last }}{% else %}—{% endif %}</td>
+      <td>{% if r.last_date %}{{ r.last_date|date:"d/m/Y" }}{% else %}—{% endif %}</td>
       <td class="num">{{ r.on_hand }}</td>
     </tr>
     {% empty %}
@@ -98,10 +98,15 @@
 
 <aside class="dash-right" id="dashActivity" aria-label="Recent stock activity">
   <h2>
+    <span class="dash-activity-heading">Recent stock activity</span>
     <button type="button" class="dash-activity-toggle" id="dashActivityToggle"
-            aria-expanded="true" aria-controls="dashActivityBody">
-      Recent stock activity
-      <span class="dash-activity-chevron" aria-hidden="true"></span>
+            aria-expanded="true" aria-controls="dashActivityBody"
+            aria-label="Hide recent stock activity" title="Hide">
+      <svg class="dash-activity-chevron" viewBox="0 0 16 16" fill="none"
+           stroke="currentColor" stroke-width="1.75" stroke-linecap="round"
+           stroke-linejoin="round" aria-hidden="true">
+        <path d="M4 6l4 4 4-4"/>
+      </svg>
     </button>
   </h2>
   <div class="dash-activity-body" id="dashActivityBody">
@@ -162,11 +167,6 @@
     return Math.min(max, Math.max(MIN, w));
   }
 
-  function syncTitleHeight() {
-    const h2 = right.querySelector("h2");
-    if (h2) right.style.setProperty("--dash-activity-title-h", h2.offsetHeight + "px");
-  }
-
   function setWidth(px) {
     if (right.classList.contains("is-min")) return;
     const w = clamp(px);
@@ -181,12 +181,15 @@
     right.classList.toggle("is-min", on);
     shell.classList.toggle("activity-min", on);
     toggle.setAttribute("aria-expanded", on ? "false" : "true");
+    toggle.setAttribute("aria-label", on ? "Show recent stock activity" : "Hide recent stock activity");
+    toggle.setAttribute("title", on ? "Show" : "Hide");
     try { localStorage.setItem(MIN_KEY, on ? "1" : "0"); } catch (_) {}
-    if (!on) {
+    if (on) {
+      right.style.width = "";
+    } else {
       const savedW = (() => { try { return localStorage.getItem(KEY); } catch (_) { return null; } })();
-      setWidth(savedW ? Number(savedW) : (right.offsetWidth || 420));
+      setWidth(savedW ? Number(savedW) : 420);
     }
-    syncTitleHeight();
   }
 
   const savedMin = (() => { try { return localStorage.getItem(MIN_KEY); } catch (_) { return null; } })();
@@ -195,10 +198,8 @@
   else if (saved) setWidth(Number(saved));
   else setWidth(right.offsetWidth || 420);
 
-  syncTitleHeight();
   window.addEventListener("resize", () => {
     if (!right.classList.contains("is-min")) setWidth(right.offsetWidth);
-    syncTitleHeight();
   });
 
   toggle.addEventListener("click", () => setMin(!right.classList.contains("is-min")));
@@ -223,7 +224,6 @@
     splitter.classList.remove("is-dragging");
     document.body.style.cursor = "";
     document.body.style.userSelect = "";
-    syncTitleHeight();
   });
 
   splitter.addEventListener("keydown", (e) => {

@@ -46,8 +46,8 @@ def unit_cost(product, as_of=None) -> Decimal:
     return average_raw_cost(product, as_of)
 
 
-def latest_purchase_rate(product):
-    """Unit rate of the latest stock-in purchase invoice for this product.
+def latest_purchase(product):
+    """(rate, date) of the latest stock-in purchase invoice for this product.
 
     Purchase voucher lines are the source of truth. The price book can lag
     (missing row after a migrate, or a later-dated market quote) so last-buy
@@ -55,25 +55,34 @@ def latest_purchase_rate(product):
     """
     from .models import Purchase, PurchaseLine
 
-    rate = (
+    row = (
         PurchaseLine.objects.filter(
             product=product,
             purchase__doc_type=Purchase.DocType.INVOICE,
         )
         .order_by("-purchase__purchase_date", "-purchase_id", "-id")
-        .values_list("rate", flat=True)
+        .values_list("rate", "purchase__purchase_date")
         .first()
     )
-    if rate is not None:
-        return Decimal(rate).quantize(Q4)
-    row = (
+    if row is not None:
+        rate, when = row
+        return Decimal(rate).quantize(Q4), when
+    price = (
         product.price_history.filter(source="purchase")
         .order_by("-effective_from", "-id")
         .first()
     )
-    if row is None:
-        row = product.price_history.order_by("-effective_from", "-id").first()
-    return row.rate if row else None
+    if price is None:
+        price = product.price_history.order_by("-effective_from", "-id").first()
+    if price is None:
+        return None, None
+    return price.rate, price.effective_from
+
+
+def latest_purchase_rate(product):
+    """Unit rate of the latest stock-in purchase invoice for this product."""
+    rate, _ = latest_purchase(product)
+    return rate
 
 
 def record_from_purchase_line(line) -> None:

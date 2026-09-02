@@ -17,6 +17,8 @@
 .status-warn{color:var(--danger);font-weight:600}
 .frow .lk-field{max-width:560px}
 #lineGrid .lk-field{min-width:240px;max-width:420px;padding:4px 6px;font-size:13px}
+.kind-radios{display:flex;flex-wrap:nowrap;align-items:center;gap:16px}
+.kind-radios label{display:inline-flex;align-items:center;gap:6px;margin:0;font-weight:500;white-space:nowrap}
 </style>
 {% endblock %}
 {% block content %}
@@ -28,12 +30,14 @@
 <form class="panel" id="bookingForm">
   {% csrf_token %}
   <div class="frow"><label>Kind</label>
-    <label style="display:inline-flex;align-items:center;gap:6px;margin-right:16px;font-weight:500">
-      <input type="radio" name="kind" value="sale" checked> Customer (sale)
-    </label>
-    <label style="display:inline-flex;align-items:center;gap:6px;font-weight:500">
-      <input type="radio" name="kind" value="purchase"> Supplier (purchase)
-    </label>
+    <div class="kind-radios">
+      <label>
+        <input type="radio" name="kind" value="sale" checked> Customer (sale)
+      </label>
+      <label>
+        <input type="radio" name="kind" value="purchase"> Supplier (purchase)
+      </label>
+    </div>
   </div>
   <div class="frow"><label id="partyLabel">Customer</label>
     <select id="party" required><option value="">— select —</option></select></div>
