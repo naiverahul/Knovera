@@ -26,9 +26,12 @@ button.ibar{font-family:inherit}
 .en-row input,.en-row select{padding:4px 6px;font-size:13px}
 .en-row #id_doc_no{width:90px}
 .en-box{background:#fff;border:1px solid var(--border);border-radius:4px;padding:10px;margin-bottom:8px}
-.entry-strip{display:grid;grid-template-columns:1.8fr 1.4fr 90px 90px 90px auto;gap:8px;align-items:end}
+.entry-strip{display:grid;grid-template-columns:1.8fr 1.4fr 160px;gap:8px;align-items:end}
 .entry-strip label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}
 .entry-strip input,.entry-strip select{width:100%;padding:4px 6px;font-size:13px}
+.qty-wrap{display:flex;align-items:center;gap:6px}
+.qty-wrap input{flex:1}
+.qty-wrap .unit-tag{font-size:12px;font-weight:700;color:var(--cr);min-width:36px}
 #copyFrom{background:#fff8c4}
 .en-actions{display:flex;align-items:center;gap:10px;margin:8px 0 10px;flex-wrap:wrap}
 .en-actions .remarks{flex:1;display:flex;align-items:center;gap:6px;min-width:220px}
@@ -38,9 +41,7 @@ button.ibar{font-family:inherit}
 .lines-grid td{border:1px solid #c5c0b8;padding:4px 8px;vertical-align:middle}
 .lines-grid .num{text-align:right;font-variant-numeric:tabular-nums}
 .lines-grid tr:hover{background:var(--surface-warm)}
-.lines-grid .row-del{color:#b91c1c;cursor:pointer;border:0;background:transparent;font-weight:700}
-.lines-grid .row-edit{color:var(--cr);cursor:pointer;border:0;background:transparent;font-weight:700}
-.hint-bar{font-size:12px;color:var(--muted);padding:8px 12px 10px;border-top:1px solid var(--border);background:var(--surface-warm)}
+.unit-cell{color:var(--muted);font-size:11px;margin-left:4px}
 .hidden-forms{display:none}
 .btn-mini{padding:4px 10px;font-size:12px;border:1px solid var(--border);background:var(--table-hover);border-radius:4px;cursor:pointer;font-weight:600;color:var(--cr)}
 .btn-mini:hover{background:var(--border)}
@@ -85,23 +86,28 @@ button.ibar{font-family:inherit}
         <div class="en-row"><label>Date</label>{{ form.entry_date }}</div>
       </div>
 
-      {% if not readonly %}
       <div class="en-box">
         <div class="entry-strip" id="entryStrip">
           <div>
             <label>Product</label>
-            <select id="eProduct"><option value="">— select product —</option></select>
+            <select id="eProduct"{% if readonly %} disabled{% endif %}><option value="">— select product —</option></select>
           </div>
+          {% if not readonly %}
           <div>
             <label>Copy from</label>
             <select id="copyFrom"><option value="">— previous entry —</option></select>
           </div>
-          <div><label>Quantity</label><input type="number" id="eQty" step="0.001" min="0"></div>
-          <div><label>Actual kg</label><input type="number" id="eActual" step="0.001" min="0"></div>
-          <div><label>Rate</label><input type="number" id="eRate" step="0.01" min="0"></div>
-          <div><button type="button" class="btn-mini" id="btnAddLine">Add</button></div>
+          {% endif %}
+          <div>
+            <label>Quantity</label>
+            <div class="qty-wrap">
+              <input type="number" id="eQty" step="0.001" min="0"{% if readonly %} disabled{% endif %}>
+              <span class="unit-tag" id="eQtyUnit"></span>
+            </div>
+          </div>
         </div>
       </div>
+      {% if not readonly %}
       <div class="en-actions">
         <a class="btn-mini" href="{% url 'product-new' %}" target="_blank" rel="noopener">Add New Product</a>
         <div class="remarks"><label style="font-size:12.5px;color:var(--muted)">Remarks</label>{{ form.remarks }}</div>
@@ -114,12 +120,9 @@ button.ibar{font-family:inherit}
         <thead>
           <tr>
             <th>Product</th>
-            <th class="num" style="width:80px">Qty</th>
-            <th class="num" style="width:90px">Actual</th>
-            <th class="num" style="width:90px">Required</th>
-            <th class="num" style="width:80px">Rate</th>
-            <th class="num" style="width:80px">Stock</th>
-            {% if not readonly %}<th style="width:52px"></th>{% endif %}
+            <th class="num" style="width:140px">Qty / 1 unit</th>
+            <th class="num" style="width:140px">Required</th>
+            <th class="num" style="width:140px">Stock</th>
           </tr>
         </thead>
         <tbody id="linesBody"></tbody>
@@ -130,16 +133,9 @@ button.ibar{font-family:inherit}
       {{ formset.management_form }}
       {% for f in formset %}
         <div class="line-form" data-index="{{ forloop.counter0 }}">
-          {{ f.id }}{{ f.DELETE }}{{ f.product }}{{ f.qty }}{{ f.actual_kg }}{{ f.rate }}{{ f.sort_order }}
+          {{ f.id }}{{ f.DELETE }}{{ f.product }}{{ f.qty }}{{ f.sort_order }}
         </div>
       {% endfor %}
-    </div>
-
-    <div class="hint-bar">
-      F2 New · F3 Modify · F4 Delete · F5 Save · F6 Print · Esc Exit
-      · Product opens a search pane — type to filter, ↑↓ Enter to pick
-      · Copy from loads lines of a previous production document
-      · Saving increases finished stock and consumes BOM raw materials
     </div>
   </form>
   {% if entry %}
@@ -153,23 +149,15 @@ button.ibar{font-family:inherit}
 const PRODUCTS = {{ products_json|safe }};
 const COPY = {{ copy_docs_json|safe }};
 const READONLY = {{ readonly|yesno:"true,false" }};
-const lines = [];
-let editIdx = null;
+const existingLines = [];
 
-function money(n){ return (Math.round((Number(n)||0)*100)/100).toFixed(2); }
-function qtyf(n){
+function qtyf(n, places){
   const x = Number(n);
   if(!isFinite(x)) return "";
-  return String(Number(x.toFixed(3)));
+  const p = places == null ? 4 : places;
+  return String(Number(x.toFixed(p)));
 }
-function esc(v){ return String(v == null ? "" : v).replace(/"/g, "&quot;"); }
 function productOf(id){ return PRODUCTS.find(x => String(x.id) === String(id)) || {}; }
-function requiredKg(p, qty){
-  const q = Number(qty)||0;
-  if(p.is_weight) return q;
-  const uw = Number(p.unit_weight_kg)||0;
-  return uw ? Math.round(q * uw * 1000) / 1000 : 0;
-}
 
 function fillProductSelect(){
   const sel = document.getElementById("eProduct");
@@ -180,7 +168,7 @@ function fillProductSelect(){
     o.textContent = `${p.name} (${p.code})`;
     sel.appendChild(o);
   });
-  if(window.Lookup){
+  if(!READONLY && window.Lookup){
     Lookup.attach(sel, {
       title: "Product",
       placeholder: "— Select product —",
@@ -215,122 +203,80 @@ function loadFromHidden(){
     const get = name => box.querySelector(`[name$="-${name}"]`);
     const product = get("product")?.value;
     if(!product && !get("id")?.value) return;
-    lines.push({
+    existingLines.push({
       id: get("id")?.value || "",
       product,
       qty: get("qty")?.value || "",
-      actual_kg: get("actual_kg")?.value || "",
-      rate: get("rate")?.value || "0",
       DELETE: !!(get("DELETE") && get("DELETE").checked),
     });
   });
+  const first = existingLines.find(l => !l.DELETE && l.product);
+  if(!first) return;
+  const prodSel = document.getElementById("eProduct");
+  prodSel.value = first.product;
+  if(window.Lookup) Lookup.sync(prodSel);
+  document.getElementById("eQty").value = first.qty || "";
 }
 
-function renderLines(){
+function setQtyUnit(){
+  const p = productOf(document.getElementById("eProduct")?.value);
+  const el = document.getElementById("eQtyUnit");
+  if(el) el.textContent = p.unit || "";
+}
+
+function renderBom(){
   const body = document.getElementById("linesBody");
   body.innerHTML = "";
-  let any = false;
-  lines.forEach((ln, i) => {
-    if(ln.DELETE) return;
-    any = true;
-    const p = productOf(ln.product);
-    const req = requiredKg(p, ln.qty);
-    const actual = ln.actual_kg === "" || ln.actual_kg == null ? "" : ln.actual_kg;
+  const fg = productOf(document.getElementById("eProduct")?.value);
+  const produced = Number(document.getElementById("eQty")?.value) || 0;
+  const bom = fg.bom || [];
+  if(!fg.id){
+    body.innerHTML = `<tr><td colspan="4" style="color:var(--muted)">Pick a product — raw materials (qty per 1 finished unit) show here.</td></tr>`;
+    return;
+  }
+  if(!bom.length){
+    body.innerHTML = `<tr><td colspan="4" style="color:var(--muted)">No composition on ${fg.name || "this product"} — add BOM on the product master.</td></tr>`;
+    return;
+  }
+  bom.forEach(b => {
+    const rm = productOf(b.raw_id);
+    const unit = rm.unit || b.unit || "";
+    const per = Number(b.qty_per_unit) || 0;
+    const req = per * produced;
+    const stock = rm.on_hand != null ? rm.on_hand : "";
     const tr = document.createElement("tr");
-    if(i === editIdx) tr.style.background = "#ecfeff";
-    tr.innerHTML = `<td>${p.name || ln.product} <span style="color:var(--meta);font-size:11px">${p.code||""}</span></td>
-      <td class="num">${qtyf(ln.qty)}</td>
-      <td class="num">${actual === "" ? "" : qtyf(actual)}</td>
-      <td class="num">${req ? qtyf(req) : ""}</td>
-      <td class="num">${money(ln.rate)}</td>
-      <td class="num">${qtyf(p.on_hand)}</td>
-      ${READONLY ? "" : `<td style="white-space:nowrap">
-        <button type="button" class="row-edit" data-i="${i}" title="Edit this line">✎</button>
-        <button type="button" class="row-del" data-i="${i}" title="Remove">✕</button></td>`}`;
+    tr.innerHTML = `<td>${rm.name || b.name || b.raw_id} <span style="color:var(--meta);font-size:11px">${rm.code || b.code || ""}</span></td>
+      <td class="num">${qtyf(per)}<span class="unit-cell">${unit}</span></td>
+      <td class="num">${produced ? qtyf(req) : ""}<span class="unit-cell">${produced ? unit : ""}</span></td>
+      <td class="num">${stock === "" ? "" : qtyf(stock, 3)}<span class="unit-cell">${unit}</span></td>`;
     body.appendChild(tr);
   });
-  if(!any){
-    const tr = document.createElement("tr");
-    tr.innerHTML = `<td colspan="${READONLY ? 6 : 7}" style="color:var(--muted)">No lines — pick a product and quantity, then Add.</td>`;
-    body.appendChild(tr);
-  }
-  body.querySelectorAll(".row-edit").forEach(btn => {
-    btn.addEventListener("click", () => editLine(Number(btn.dataset.i)));
-  });
-  body.querySelectorAll(".row-del").forEach(btn => {
-    btn.addEventListener("click", () => {
-      const i = Number(btn.dataset.i);
-      if(i === editIdx){ editIdx = null; updateAddBtn(); }
-      if(lines[i].id){ lines[i].DELETE = true; }
-      else { lines.splice(i, 1); }
-      renderLines();
-    });
-  });
-}
-
-function updateAddBtn(){
-  const btn = document.getElementById("btnAddLine");
-  if(btn) btn.textContent = editIdx === null ? "Add" : "Update";
-}
-
-function clearStrip(){
-  const prod = document.getElementById("eProduct");
-  if(prod){ prod.value = ""; if(window.Lookup) Lookup.sync(prod); }
-  const q = document.getElementById("eQty"); if(q) q.value = "";
-  const a = document.getElementById("eActual"); if(a) a.value = "";
-  const r = document.getElementById("eRate"); if(r) r.value = "";
-  editIdx = null;
-  updateAddBtn();
-}
-
-function editLine(i){
-  const ln = lines[i];
-  if(!ln || ln.DELETE) return;
-  editIdx = i;
-  const prodSel = document.getElementById("eProduct");
-  prodSel.value = ln.product || "";
-  if(window.Lookup) Lookup.sync(prodSel);
-  document.getElementById("eQty").value = ln.qty || "";
-  document.getElementById("eActual").value = ln.actual_kg || "";
-  document.getElementById("eRate").value = ln.rate || "0";
-  updateAddBtn();
-  renderLines();
-  document.getElementById("eQty").focus();
-}
-
-function addOrUpdateLine(){
-  const product = document.getElementById("eProduct")?.value;
-  const qty = document.getElementById("eQty")?.value;
-  const actual = document.getElementById("eActual")?.value;
-  const rate = document.getElementById("eRate")?.value || "0";
-  if(!product){ alert("Select a product."); return; }
-  if(!qty || Number(qty) <= 0){ alert("Enter quantity."); return; }
-  const row = {id: "", product, qty, actual_kg: actual || "", rate, DELETE: false};
-  if(editIdx !== null){
-    row.id = lines[editIdx].id || "";
-    lines[editIdx] = row;
-  } else {
-    lines.push(row);
-  }
-  clearStrip();
-  renderLines();
 }
 
 function writeHidden(){
   const hf = document.getElementById("hiddenForms");
+  const product = document.getElementById("eProduct")?.value || "";
+  const qty = document.getElementById("eQty")?.value || "";
+  const kept = existingLines.filter(l => l.id);
+  const firstId = (kept.find(l => !l.DELETE) || {}).id || "";
+  const extras = kept.filter(l => l.id && l.id !== firstId);
+  const total = 1 + extras.length;
   let html = "";
-  html += `<input type="hidden" name="lines-TOTAL_FORMS" value="${lines.length}">`;
-  html += `<input type="hidden" name="lines-INITIAL_FORMS" value="${lines.filter(l=>l.id).length}">`;
+  html += `<input type="hidden" name="lines-TOTAL_FORMS" value="${total}">`;
+  html += `<input type="hidden" name="lines-INITIAL_FORMS" value="${kept.length}">`;
   html += `<input type="hidden" name="lines-MIN_NUM_FORMS" value="0">`;
   html += `<input type="hidden" name="lines-MAX_NUM_FORMS" value="1000">`;
-  lines.forEach((ln, i) => {
-    html += `<input type="hidden" name="lines-${i}-id" value="${ln.id||""}">`;
-    html += `<input type="hidden" name="lines-${i}-product" value="${ln.product}">`;
-    html += `<input type="hidden" name="lines-${i}-qty" value="${ln.qty}">`;
-    html += `<input type="hidden" name="lines-${i}-actual_kg" value="${esc(ln.actual_kg||"")}">`;
-    html += `<input type="hidden" name="lines-${i}-rate" value="${ln.rate||0}">`;
-    html += `<input type="hidden" name="lines-${i}-sort_order" value="${i}">`;
-    if(ln.DELETE) html += `<input type="hidden" name="lines-${i}-DELETE" value="on">`;
+  html += `<input type="hidden" name="lines-0-id" value="${firstId}">`;
+  html += `<input type="hidden" name="lines-0-product" value="${product}">`;
+  html += `<input type="hidden" name="lines-0-qty" value="${qty}">`;
+  html += `<input type="hidden" name="lines-0-sort_order" value="0">`;
+  extras.forEach((ln, i) => {
+    const idx = i + 1;
+    html += `<input type="hidden" name="lines-${idx}-id" value="${ln.id}">`;
+    html += `<input type="hidden" name="lines-${idx}-product" value="${ln.product}">`;
+    html += `<input type="hidden" name="lines-${idx}-qty" value="${ln.qty}">`;
+    html += `<input type="hidden" name="lines-${idx}-sort_order" value="${idx}">`;
+    html += `<input type="hidden" name="lines-${idx}-DELETE" value="on">`;
   });
   hf.innerHTML = html;
 }
@@ -339,42 +285,43 @@ document.addEventListener("DOMContentLoaded", () => {
   fillProductSelect();
   fillCopySelect();
   loadFromHidden();
-  renderLines();
+  setQtyUnit();
+  renderBom();
 
-  document.getElementById("eProduct")?.addEventListener("change", e => {
-    const p = productOf(e.target.value);
-    const rate = document.getElementById("eRate");
-    if(rate && (rate.value === "" || editIdx === null)) rate.value = p.unit_cost || "0";
+  document.getElementById("eProduct")?.addEventListener("change", () => {
+    setQtyUnit();
+    renderBom();
   });
-  document.getElementById("btnAddLine")?.addEventListener("click", addOrUpdateLine);
+  document.getElementById("eQty")?.addEventListener("input", renderBom);
   document.getElementById("eQty")?.addEventListener("keydown", e => {
-    if(e.key === "Enter"){ e.preventDefault(); addOrUpdateLine(); }
+    if(e.key === "Enter") e.preventDefault();
   });
   document.getElementById("copyFrom")?.addEventListener("change", e => {
     const doc = COPY.find(d => String(d.id) === String(e.target.value));
-    if(!doc) return;
-    const alive = lines.some(l => !l.DELETE);
-    if(alive && !confirm("Replace current lines with this document?")){
-      e.target.value = "";
-      return;
-    }
-    const kept = lines.filter(l => l.id);
-    kept.forEach(l => { l.DELETE = true; });
-    const next = kept.slice();
-    (doc.lines || []).forEach(ln => {
-      next.push({id: "", product: ln.product, qty: ln.qty, actual_kg: ln.actual_kg || "", rate: ln.rate || "0", DELETE: false});
-    });
-    lines.length = 0;
-    next.forEach(l => lines.push(l));
-    renderLines();
+    if(!doc || !doc.lines || !doc.lines.length) return;
+    const ln = doc.lines[0];
+    const prodSel = document.getElementById("eProduct");
+    prodSel.value = ln.product || "";
+    if(window.Lookup) Lookup.sync(prodSel);
+    document.getElementById("eQty").value = ln.qty || "";
+    const remarks = document.getElementById("id_remarks");
+    if(remarks && doc.remarks) remarks.value = doc.remarks;
+    setQtyUnit();
+    renderBom();
   });
 
   document.getElementById("entryForm")?.addEventListener("submit", e => {
     if(READONLY){ e.preventDefault(); return; }
-    const alive = lines.filter(l => !l.DELETE);
-    if(!alive.length){
+    const product = document.getElementById("eProduct")?.value;
+    const qty = document.getElementById("eQty")?.value;
+    if(!product){
       e.preventDefault();
-      alert("Add at least one product line.");
+      alert("Select a product.");
+      return;
+    }
+    if(!qty || Number(qty) <= 0){
+      e.preventDefault();
+      alert("Enter quantity.");
       return;
     }
     writeHidden();

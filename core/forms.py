@@ -542,7 +542,7 @@ class ProductionEntryForm(forms.ModelForm):
 
 ProductionEntryLineFormSet = inlineformset_factory(
     ProductionEntry, ProductionEntryLine,
-    fields=["product", "qty", "actual_kg", "rate", "sort_order"],
+    fields=["product", "qty", "sort_order"],
     extra=0, can_delete=True,
 )
 
