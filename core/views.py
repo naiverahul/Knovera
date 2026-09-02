@@ -968,7 +968,7 @@ def purchase_form(request, pk=None):
         mode = "view"
     readonly = mode == "view"
 
-    form = PurchaseForm(request.POST or None, instance=purchase)
+    form = PurchaseForm(request.POST or None, instance=purchase, kind=kind)
     formset = PurchaseLineFormSet(request.POST or None, instance=purchase, prefix="lines")
     charge_formset = PurchaseChargeFormSet(request.POST or None, instance=purchase, prefix="charges")
 
@@ -1038,7 +1038,7 @@ def purchase_form(request, pk=None):
                         elif obj.posts_stock_out:
                             stock_msg = "; stock returned."
                         elif obj.is_challan:
-                            stock_msg = "; stock received (no supplier bill)."
+                            stock_msg = "; goods document only (no stock, no payable)."
                         messages.success(
                             request,
                             f"{obj.voucher_title} {obj.purchase_no} saved{stock_msg}",
@@ -1096,6 +1096,10 @@ def purchase_form(request, pk=None):
         "show_lines": not amount_only,
         "show_charges": not is_challan,
         "show_summary": not is_challan,
+        "show_against": kind in ("debit", "debit_no_inv"),
+        "show_cash": not is_challan,
+        "show_order_flags": kind == "invoice",
+        "date_label": "Invoice Date" if kind in ("invoice", "service") else "Date",
         "number_label": (
             purchase.number_label if purchase else (
                 "Debit Note #" if kind in ("debit", "debit_no_inv")

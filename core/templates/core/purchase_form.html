@@ -138,7 +138,10 @@ button.ibar{font-family:inherit}
         </div>
         <div>
           <div class="pur-row"><label>{{ number_label }}</label>{{ form.supplier_bill_no }}</div>
-          <div class="pur-row"><label>Invoice Date</label>{{ form.purchase_date }}</div>
+          <div class="pur-row"><label>{{ date_label|default:"Date" }}</label>{{ form.purchase_date }}</div>
+          {% if show_against %}
+          <div class="pur-row"><label>Against</label>{{ form.against_purchase }}</div>
+          {% endif %}
           {% if amount_only %}
           <div class="pur-row"><label>Amount</label>{{ form.declared_amount }}</div>
           {% endif %}
@@ -147,11 +150,22 @@ button.ibar{font-family:inherit}
           {% endif %}
         </div>
         <div class="pur-flags">
-          <label>{{ form.is_cash }} Cash Purch.</label>
+          {% if show_cash %}
+          <label>{{ form.is_cash }} Cash Purchase</label>
+          {% endif %}
+          {% if show_order_flags %}
           <label>{{ form.has_orders }} Orders</label>
           <label>{{ form.has_challans }} Challans</label>
+          {% endif %}
         </div>
       </div>
+
+      {% if amount_only %}
+      <div class="chg-box" style="margin-bottom:10px">
+        <h3>Description</h3>
+        {{ form.notes }}
+      </div>
+      {% endif %}
 
       {% if show_lines %}
       {% if not readonly %}
@@ -263,11 +277,14 @@ button.ibar{font-family:inherit}
       {% endif %}
     </div>
 
-    {% if not show_summary or not amount_only or not is_challan %}
+    {% if not show_summary or not amount_only or not is_challan or not show_against %}
     <div class="hidden-forms" aria-hidden="true">
       {% if not show_summary %}{{ form.tax_amount }}{{ form.round_off }}{% endif %}
       {% if not amount_only %}{{ form.declared_amount }}{% endif %}
       {% if not is_challan %}{{ form.print_with_rate }}{% endif %}
+      {% if not show_against %}{{ form.against_purchase }}{% endif %}
+      {% if not show_cash %}{{ form.is_cash }}{% endif %}
+      {% if not show_order_flags %}{{ form.has_orders }}{{ form.has_challans }}{% endif %}
     </div>
     {% endif %}
     <div class="hidden-forms" id="hiddenForms" aria-hidden="true">
@@ -307,7 +324,9 @@ button.ibar{font-family:inherit}
               <div class="drow"><label>Due Date</label>{{ form.due_date }}</div>
               <div class="drow"><label>Commission</label>{{ form.commission }}</div>
               <div class="drow" style="align-items:flex-start"><label>Description</label>{{ form.detail_notes }}</div>
+              {% if not amount_only %}
               <div class="drow"><label>Notes</label>{{ form.notes }}</div>
+              {% endif %}
             </div>
           </div>
           <div style="margin-top:14px;text-align:right">
@@ -320,7 +339,7 @@ button.ibar{font-family:inherit}
     <div class="hint-bar">
       F2 New · F3 Modify · F4 Delete · F5 Save · F6 Print · Esc Exit
       · Purchase Details = GR / Order / Challan / Transport / Banker / Salesman / Commission / Due Date
-      {% if amount_only %}· Service / financial note: amount + other charges. No stock.{% elif is_challan %}· Challan receives stock. Does not create a supplier payable. Do not also invoice the same qty unless you want stock posted twice.{% elif kind == 'debit' %}· Debit note reduces supplier payable and returns stock.{% else %}· Saving credits supplier ledger{% if kind == 'invoice' %} and increases stock{% endif %}.{% endif %}
+      {% if amount_only %}· Service / financial note: amount + other charges. No stock.{% elif is_challan %}· Purchase challan is a goods document only — same idea as Delivery Note. No supplier payable. No stock until a Purchase Invoice.{% elif kind == 'debit' %}· Debit note reduces supplier payable and returns stock.{% else %}· Saving credits supplier ledger{% if kind == 'invoice' %} and increases stock{% endif %}.{% endif %}
     </div>
   </form>
   {% if purchase %}
@@ -1140,7 +1159,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const hint = document.getElementById("supplierHint");
     loadStanding();
     if(!s){ hint.textContent = ""; return; }
-    hint.textContent = [s.code, s.city, s.gstin].filter(Boolean).join(" · ");
+    hint.textContent = [s.code, s.address_line1, s.city, s.gstin].filter(Boolean).join(" · ");
   });
 
   document.getElementById("purchaseForm")?.addEventListener("submit", e => {

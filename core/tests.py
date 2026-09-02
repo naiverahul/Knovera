@@ -2926,14 +2926,15 @@ class PurchaseVoucherKindsTests(TestCase):
         )
         self.assertTrue(any(row["debit"] == note.grand_total for row in self.supplier.ledger_rows()))
 
-    def test_challan_increases_stock_without_supplier_payable(self):
+    def test_challan_is_document_without_stock_or_payable(self):
         before = self.product.on_hand
         r = self._post("challan")
         self.assertEqual(r.status_code, 302, r.content[:500])
         chl = Purchase.objects.get()
         self.assertEqual(chl.doc_type, Purchase.DocType.CHALLAN)
         self.assertTrue(chl.purchase_no.startswith("PCH"))
-        self.assertEqual(self.product.on_hand, before + Decimal("10"))
+        self.assertEqual(self.product.on_hand, before)
+        self.assertFalse(StockLedger.objects.exists())
         self.assertEqual(self.supplier.ledger_rows(), [])
         self.assertEqual(self.supplier.outstanding_bills(), [])
         page = self.client.get(f"/purchases/{chl.pk}/print/")
@@ -2994,6 +2995,41 @@ class PurchaseVoucherKindsTests(TestCase):
         self.assertFalse(Purchase.objects.filter(pk=pur.pk).exists())
         self.assertEqual(self.product.on_hand, before)
         self.assertEqual(self.supplier.ledger_rows(), [])
+
+    def test_debit_against_purchase_reduces_outstanding(self):
+        self._post("invoice")
+        bought = Purchase.objects.get()
+        r = self._post("debit", extra={"against_purchase": str(bought.pk)})
+        self.assertEqual(r.status_code, 302, r.content[:500])
+        due = {row["purchase"].pk: row["due_amt"] for row in self.supplier.outstanding_bills()}
+        self.assertNotIn(bought.pk, due)
+
+    def test_gst_report_includes_inward_purchases(self):
+        self._post("invoice")
+        r = self.client.get("/reports/gst/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Inward (purchases)")
+        self.assertContains(r, "Input tax")
+
+    def test_service_and_debit_forms_open(self):
+        for kind, title in (
+            ("invoice", "Purchase Invoice"),
+            ("service", "Service Charges Purchase"),
+            ("debit", "Debit Note"),
+            ("debit_no_inv", "Debit Note Without Inventory"),
+            ("challan", "Purchase Challan"),
+            ("journal_credit", "Journal Credit Note"),
+        ):
+            page = self.client.get(f"/purchases/new/?kind={kind}")
+            self.assertEqual(page.status_code, 200, kind)
+            self.assertContains(page, title)
+            self.assertContains(page, "Purchase Details")
+            self.assertContains(page, "F2 New")
+            self.assertContains(page, "F5 Save")
+            if kind in ("debit", "debit_no_inv"):
+                self.assertContains(page, "Against")
+            if kind in ("service", "debit_no_inv", "journal_credit"):
+                self.assertContains(page, "id_declared_amount")
 
 
 
