@@ -123,9 +123,11 @@ button.ibar{font-family:inherit}
 
     <div class="ptab-panel" id="tab-comp">
       <p class="hint">
-        Add raw materials used per <b>one unit</b> of this product. Qty uses the <b>raw material's unit</b>
-        (shown when you pick it). Click search to open the product list — type to filter, ↑↓ Enter to pick.
-        Production entry auto-deducts same qty × finished units from stock.
+        Add raw materials used per <b>one unit</b> of this product (this product's
+        unit — BOX, NOS, KG, … — not a system-wide kg). Qty / unit is in the
+        <b>raw material's own unit</b> (shown when you pick it). Example: 1 BOX
+        contains 2.5 KG copper → pick copper, qty 2.5. Production, and bill /
+        dispatch of units never produced, deduct qty × finished units from raw stock.
       </p>
       {{ formset.management_form }}
       <table class="grid comp-grid" id="bomTable">

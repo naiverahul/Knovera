@@ -1759,3 +1759,231 @@ class MasterDeleteTests(TestCase):
         self.assertContains(r, f'action="/products/{product.pk}/delete/"')
         self.assertNotContains(r, f'href="/products/{product.pk}/delete/"')
 
+
+@override_settings(REQUIRE_OWNER_2FA=False)
+class StockQtyUnitConsistencyTests(TestCase):
+    """Purchase, bill, and dispatch all use Product.unit. Ledger rows are not rewritten."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+
+        Unit.ensure_standards()
+        self.kg = Unit.objects.get(code="KG")
+        self.nos = Unit.objects.get(code="NOS")
+        CompanyProfile.objects.create(name="ORFLAX", gstin="27AAAAA0000A1Z5", state_code="27")
+        self.customer = Party.objects.create(
+            name="VKS GRG", party_type="customer", state_code="27", gstin="27EEEEE4444E1Z5",
+        )
+        self.supplier = Party.objects.create(
+            name="MHT 16", party_type="supplier", state_code="27", gstin="27FFFFF5555F1Z5",
+        )
+        self.raw = Product.objects.create(name="Copper 16 No.", unit=self.kg)
+        self.fin = Product.objects.create(name="Copper 215/8.5", unit=self.kg)
+        self.user = User.objects.create_user("office-stock", password="x", is_superuser=True)
+
+    def test_purchase_of_kg_product_writes_kg_column(self):
+        from .models import Purchase, PurchaseLine
+
+        pur = Purchase.objects.create(party=self.supplier)
+        PurchaseLine.objects.create(
+            purchase=pur, product=self.raw, qty=Decimal("529.900"), rate=Decimal("1380"),
+        )
+        row = StockLedger.objects.get(product=self.raw)
+        self.assertEqual(row.delta_units, Decimal("0"))
+        self.assertEqual(row.delta_kg, Decimal("529.900"))
+        self.assertEqual(row.qty, Decimal("529.900"))
+        self.assertEqual(row.unit_code, "KG")
+        self.assertEqual(self.raw.on_hand, Decimal("529.900"))
+
+    def test_gate_scan_of_kg_product_writes_kg_not_units(self):
+        from .models import Dispatch, DispatchLine
+
+        slip = Dispatch(
+            party=self.customer, transport_name="Self", vehicle_number="MH12AB1234",
+        )
+        slip.save()
+        DispatchLine.objects.create(
+            dispatch=slip, product=self.fin, units=Decimal("167.050"),
+        )
+        slip.gate_scan(user=self.user)
+        row = StockLedger.objects.get(dispatch=slip, product=self.fin)
+        self.assertEqual(row.delta_units, Decimal("0"))
+        self.assertEqual(row.delta_kg, Decimal("-167.050"))
+        self.assertEqual(row.qty, Decimal("-167.050"))
+        self.assertEqual(row.unit_code, "KG")
+        self.assertEqual(self.fin.on_hand, Decimal("-167.050"))
+
+    def test_bill_ensure_dispatch_reduces_kg_stock(self):
+        bill = Bill.objects.create(party=self.customer, created_by=self.user)
+        BillLine.objects.create(
+            bill=bill, product=self.fin, description=self.fin.name,
+            units=Decimal("167.050"), rate=Decimal("1478.50"),
+        )
+        slip = bill.ensure_dispatch_slip(user=self.user)
+        row = StockLedger.objects.get(dispatch=slip, product=self.fin)
+        self.assertEqual(row.delta_units, Decimal("0"))
+        self.assertEqual(row.delta_kg, Decimal("-167.050"))
+        self.assertEqual(self.fin.on_hand, Decimal("-167.050"))
+        dline = slip.lines.get()
+        self.assertEqual(dline.units, Decimal("167.050"))
+        self.assertEqual(dline.weight_kg, Decimal("167.050"))
+
+    def test_legacy_kg_qty_in_units_column_still_counts_without_rewriting(self):
+        from .models import EntryMode
+
+        row = StockLedger.objects.create(
+            product=self.fin,
+            delta_units=Decimal("-167"),
+            delta_kg=Decimal("0"),
+            reason=StockLedger.Reason.DISPATCH,
+            entry_mode=EntryMode.MANUAL,
+        )
+        row.refresh_from_db()
+        self.assertEqual(row.delta_units, Decimal("-167"))
+        self.assertEqual(row.delta_kg, Decimal("0"))
+        self.assertEqual(self.fin.stock_kg, Decimal("0"))
+        self.assertEqual(self.fin.stock_units, Decimal("-167"))
+        self.assertEqual(self.fin.on_hand, Decimal("-167"))
+        self.assertEqual(row.qty, Decimal("-167"))
+        self.assertEqual(row.unit_code, "KG")
+
+    def test_nos_dispatch_still_uses_units_column(self):
+        from .models import Dispatch, DispatchLine
+
+        sheet = Product.objects.create(name="Sheet", unit=self.nos)
+        slip = Dispatch(
+            party=self.customer, transport_name="Self", vehicle_number="MH12AB1234",
+        )
+        slip.save()
+        DispatchLine.objects.create(dispatch=slip, product=sheet, units=Decimal("20"))
+        slip.gate_scan()
+        row = StockLedger.objects.get(dispatch=slip)
+        self.assertEqual(row.delta_units, Decimal("-20"))
+        self.assertEqual(row.qty, Decimal("-20"))
+        self.assertEqual(row.unit_code, "NOS")
+        self.assertEqual(sheet.on_hand, Decimal("-20"))
+
+    def test_stock_ledger_page_shows_one_qty_column(self):
+        from django.urls import reverse
+        from .models import Purchase, PurchaseLine
+
+        PurchaseLine.objects.create(
+            purchase=Purchase.objects.create(party=self.supplier),
+            product=self.raw, qty=Decimal("10"), rate=Decimal("1"),
+        )
+        self.client.force_login(self.user)
+        r = self.client.get(reverse("report-stock-ledger"))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, ">Qty<")
+        self.assertContains(r, ">Unit<")
+        self.assertNotContains(r, "Δ Units")
+        self.assertNotContains(r, "Δ kg")
+        self.assertContains(r, "KG")
+
+    def test_box_dispatch_deducts_copper_kg_from_composition(self):
+        from .models import Dispatch, DispatchLine, Purchase, PurchaseLine
+
+        box_u = Unit.objects.get(code="BOX")
+        box = Product.objects.create(name="Copper box", unit=box_u)
+        BomLine.objects.create(
+            finished_product=box, raw_material=self.raw, qty_per_unit=Decimal("2.5000"),
+        )
+        PurchaseLine.objects.create(
+            purchase=Purchase.objects.create(party=self.supplier),
+            product=self.raw, qty=Decimal("100"), rate=Decimal("10"),
+        )
+        slip = Dispatch(
+            party=self.customer, transport_name="Self", vehicle_number="MH12AB1234",
+        )
+        slip.save()
+        DispatchLine.objects.create(dispatch=slip, product=box, units=Decimal("3"))
+        slip.gate_scan(user=self.user)
+
+        box_row = StockLedger.objects.get(dispatch=slip, product=box)
+        self.assertEqual(box_row.qty, Decimal("-3"))
+        self.assertEqual(box_row.unit_code, "BOX")
+        self.assertEqual(box.on_hand, Decimal("-3"))
+
+        copper_row = StockLedger.objects.get(dispatch=slip, product=self.raw)
+        self.assertEqual(copper_row.qty, Decimal("-7.500"))
+        self.assertEqual(copper_row.unit_code, "KG")
+        self.assertEqual(self.raw.on_hand, Decimal("92.500"))
+
+    def test_produced_stock_dispatch_does_not_double_consume_bom(self):
+        from .models import Dispatch, DispatchLine, EntryBatch, WeighLine
+
+        sheet = Product.objects.create(name="Sheet pack", unit=self.nos)
+        BomLine.objects.create(
+            finished_product=sheet, raw_material=self.raw, qty_per_unit=Decimal("2.5"),
+        )
+        batch = EntryBatch.objects.create(product=sheet, station="bom-test")
+        WeighLine(batch=batch, units=10, weight_kg=Decimal("40"), entry_mode="manual").save()
+        self.assertEqual(sheet.on_hand, Decimal("10"))
+        copper_after_prod = self.raw.on_hand
+        self.assertEqual(copper_after_prod, Decimal("-25.0"))
+
+        slip = Dispatch(
+            party=self.customer, transport_name="Self", vehicle_number="MH12AB1234",
+        )
+        slip.save()
+        DispatchLine.objects.create(dispatch=slip, product=sheet, units=Decimal("5"))
+        slip.gate_scan(user=self.user)
+        self.assertEqual(sheet.on_hand, Decimal("5"))
+        self.assertEqual(self.raw.on_hand, copper_after_prod)
+        self.assertFalse(
+            StockLedger.objects.filter(
+                dispatch=slip, reason=StockLedger.Reason.RAW_CONSUMPTION,
+            ).exists()
+        )
+
+    def test_shortfall_dispatch_consumes_bom_only_for_unproduced_qty(self):
+        from .models import Dispatch, DispatchLine, EntryBatch, WeighLine
+
+        sheet = Product.objects.create(name="Sheet short", unit=self.nos)
+        BomLine.objects.create(
+            finished_product=sheet, raw_material=self.raw, qty_per_unit=Decimal("2"),
+        )
+        batch = EntryBatch.objects.create(product=sheet, station="bom-short")
+        WeighLine(batch=batch, units=3, weight_kg=Decimal("12"), entry_mode="manual").save()
+        self.assertEqual(self.raw.on_hand, Decimal("-6"))
+
+        slip = Dispatch(
+            party=self.customer, transport_name="Self", vehicle_number="MH12AB1234",
+        )
+        slip.save()
+        DispatchLine.objects.create(dispatch=slip, product=sheet, units=Decimal("5"))
+        slip.gate_scan(user=self.user)
+        # 3 produced already consumed 6 kg; extra 2 boxes consume 4 kg more
+        self.assertEqual(sheet.on_hand, Decimal("-2"))
+        self.assertEqual(self.raw.on_hand, Decimal("-10"))
+
+    def test_legacy_gated_slip_ensure_implied_bom_without_rewriting_dispatch_row(self):
+        from .models import Dispatch, DispatchLine, EntryMode
+
+        box_u = Unit.objects.get(code="BOX")
+        box = Product.objects.create(name="Legacy box", unit=box_u)
+        BomLine.objects.create(
+            finished_product=box, raw_material=self.raw, qty_per_unit=Decimal("1.0000"),
+        )
+        slip = Dispatch(
+            party=self.customer, transport_name="Self", vehicle_number="MH12AB1234",
+        )
+        slip.save()
+        DispatchLine.objects.create(dispatch=slip, product=box, units=Decimal("4"))
+        # Simulate old gate: finished out, no BOM
+        StockLedger.objects.create(
+            product=box, delta_units=Decimal("-4"), delta_kg=Decimal("0"),
+            reason=StockLedger.Reason.DISPATCH, entry_mode=EntryMode.MANUAL,
+            dispatch=slip,
+        )
+        slip.gated_at = timezone.now()
+        slip.save(update_fields=["gated_at"])
+        before_ids = set(StockLedger.objects.filter(dispatch=slip).values_list("pk", flat=True))
+        self.assertTrue(slip.ensure_implied_bom(user=self.user))
+        self.assertEqual(self.raw.on_hand, Decimal("-4"))
+        self.assertEqual(
+            set(StockLedger.objects.filter(dispatch=slip, product=box).values_list("pk", flat=True)),
+            before_ids,
+        )
+        self.assertFalse(slip.ensure_implied_bom(user=self.user))
+

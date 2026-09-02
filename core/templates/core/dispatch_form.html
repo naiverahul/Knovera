@@ -85,11 +85,9 @@
   const totalEl = document.getElementById(`id_${prefix}-TOTAL_FORMS`) || totalForms;
 
   function stockLabel(meta) {
-    if (!meta || meta.stock_units == null) return "";
-    const stock = meta.is_weight ? meta.stock_kg : meta.stock_units;
-    return meta.is_weight
-      ? `${Number(stock).toFixed(1)} kg`
-      : `${Number(stock).toFixed(0)} ${meta.unit}`;
+    if (!meta || meta.on_hand == null) return "";
+    const digits = meta.is_weight ? 3 : 2;
+    return `${Number(meta.on_hand).toFixed(digits)} ${meta.unit || ""}`.trim();
   }
 
   function attachProductLookup(sel) {
@@ -133,9 +131,8 @@
     chip.textContent = meta.unit;
     chip.title = meta.unit_name || meta.unit;
     if (hint) {
-      const stock = meta.is_weight ? meta.stock_kg : meta.stock_units;
       hint.textContent = "On hand: " + stockLabel(meta);
-      hint.classList.toggle("neg", Number(stock) < 0);
+      hint.classList.toggle("neg", Number(meta.on_hand) < 0);
     }
   }
 

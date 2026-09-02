@@ -111,7 +111,7 @@ class UnitAdmin(admin.ModelAdmin):
 
 @admin.register(Product)
 class ProductAdmin(admin.ModelAdmin):
-    list_display = ("code", "product_type", "name", "unit", "party", "hsn_code", "gst_percent", "stock_units", "stock_kg", "is_active")
+    list_display = ("code", "product_type", "name", "unit", "party", "hsn_code", "gst_percent", "stock_qty", "is_active")
     list_filter = ("product_type", "unit", "is_active")
     search_fields = ("name", "code", "party__name", "party__code", "hsn_code")
     readonly_fields = ("code",)
@@ -179,7 +179,7 @@ class BillFormatAdmin(admin.ModelAdmin):
 
 @admin.register(StockLedger)
 class StockLedgerAdmin(admin.ModelAdmin):
-    list_display = ("created_at", "product", "delta_units", "delta_kg", "reason", "entry_mode")
+    list_display = ("created_at", "product", "qty", "unit_code", "reason", "entry_mode")
     list_filter = ("reason", "entry_mode", "product")
     readonly_fields = [f.name for f in StockLedger._meta.fields]
 

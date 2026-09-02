@@ -147,8 +147,8 @@ def dashboard(request):
     ).aggregate(kg=Coalesce(Sum("delta_kg"), DEC0), units=Coalesce(Sum("delta_units"), DEC0))
     dispatches_today = Dispatch.objects.filter(gated_at__date=today).count()
 
-    finished = Product.objects.filter(is_active=True)
-    stock_value = sum((p.stock_units * p.sale_rate for p in finished), Decimal("0"))
+    finished = Product.objects.filter(is_active=True).select_related("unit")
+    stock_value = sum((p.on_hand * p.sale_rate for p in finished), Decimal("0"))
 
     customers = Party.objects.filter(party_type__in=["customer", "both"], is_active=True)
     receivables = sum((p.current_balance for p in customers), Decimal("0"))
@@ -174,7 +174,7 @@ def dashboard(request):
         .order_by("-total")[:5]
     )
 
-    recent = StockLedger.objects.select_related("product")[:12]
+    recent = StockLedger.objects.select_related("product", "product__unit")[:12]
     last_backup = BackupRun.objects.filter(result=BackupRun.Result.SUCCESS).first()
     backup_age_h = None
     if last_backup:
@@ -1211,6 +1211,8 @@ def dispatch_form(request, pk=None):
             return redirect("dispatch-print", pk=obj.pk)
 
     # Unit + live stock for each active product (dispatch qty is in product's unit).
+    from .stock import StockQty
+
     product_meta = {}
     for p in (
         Product.objects.filter(is_active=True)
@@ -1227,9 +1229,8 @@ def dispatch_form(request, pk=None):
             "hsn": p.hsn_code or "",
             "unit": unit_code,
             "unit_name": p.unit.name if p.unit_id else "Numbers",
-            "is_weight": bool(p.unit_id and p.unit.is_weight),
-            "stock_units": float(p.su),
-            "stock_kg": float(p.sk),
+            "is_weight": StockQty.is_weight(p),
+            "on_hand": float(StockQty.from_deltas(p, p.su, p.sk)),
         }
 
     return render(request, "core/dispatch_form.html", {
@@ -1384,6 +1385,8 @@ def bill_form(request, pk=None):
                             "Bill saved but dispatch slip not finalized: "
                             + ("; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)),
                         )
+                elif obj.dispatch_id:
+                    obj.dispatch.ensure_implied_bom(user=request.user)
                 messages.success(request, f"Bill {obj.bill_no} saved: ₹{obj.grand_total}.")
                 if request.POST.get("after_save") == "print":
                     return redirect("bill-print", pk=obj.pk)
@@ -1922,16 +1925,15 @@ def report_stock(request):
         manual_kg = p.ledger_rows.filter(
             reason=StockLedger.Reason.PRODUCTION, entry_mode=EntryMode.MANUAL
         ).aggregate(w=Coalesce(Sum("delta_kg"), DEC0))["w"]
-        units = p.stock_units
-        kg = p.stock_kg
-        negative = units < 0 or kg < 0
+        qty = p.stock_qty
+        negative = qty < 0
         if negative:
             neg_count += 1
         rows.append({
-            "p": p, "units": units, "kg": kg,
+            "p": p, "qty": qty,
             "unit": p.unit.code if p.unit_id else "NOS",
             "machine_kg": machine_kg, "manual_kg": manual_kg,
-            "value": units * p.sale_rate,
+            "value": qty * p.sale_rate,
             "negative": negative,
         })
     return render(request, "core/report_stock.html", {
@@ -1945,25 +1947,23 @@ def report_negative_stock(request):
     products = Product.objects.filter(is_active=True).select_related("unit")
     rows = []
     for p in products:
-        units = p.stock_units
-        kg = p.stock_kg
-        if units >= 0 and kg >= 0:
+        qty = p.stock_qty
+        if qty >= 0:
             continue
         rows.append({
             "p": p,
-            "units": units,
-            "kg": kg,
+            "qty": qty,
             "unit": p.unit.code if p.unit_id else "NOS",
             "unit_name": p.unit.name if p.unit_id else "Numbers",
         })
-    rows.sort(key=lambda r: (r["units"], r["kg"]))
+    rows.sort(key=lambda r: r["qty"])
     return render(request, "core/report_negative_stock.html", {"rows": rows})
 
 
 @office
 def report_stock_ledger(request):
     date_from, date_to = _date_range(request, default_days=30)
-    qs = StockLedger.objects.select_related("product").filter(created_at__date__range=(date_from, date_to))
+    qs = StockLedger.objects.select_related("product", "product__unit").filter(created_at__date__range=(date_from, date_to))
     product_id = request.GET.get("product")
     if product_id:
         qs = qs.filter(product_id=product_id)

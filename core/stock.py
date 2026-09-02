@@ -1,0 +1,65 @@
+"""Canonical stock quantity: one number in the product's own unit.
+
+Ledger table still has delta_units + delta_kg (schema unchanged — rows are
+never rewritten). Every writer fills the column that matches product.unit.
+Every reader exposes qty + unit code.
+
+Product.unit is the identity. ProductCategory is a rate-engine family, not
+stock. Unit.ensure_standards() is the unit catalog. There is no Product or
+Category singleton.
+"""
+
+from decimal import Decimal
+
+ZERO = Decimal("0")
+
+
+class StockQty:
+    """Single mapping used by purchase, dispatch, BOM, on-hand, and reports."""
+
+    @staticmethod
+    def is_weight(product) -> bool:
+        unit = getattr(product, "unit", None)
+        return bool(unit is not None and getattr(unit, "is_weight", False))
+
+    @staticmethod
+    def unit_code(product) -> str:
+        unit = getattr(product, "unit", None)
+        return unit.code if unit is not None else "NOS"
+
+    @classmethod
+    def to_deltas(cls, product, qty) -> tuple[Decimal, Decimal]:
+        """Qty in product.unit → (delta_units, delta_kg) to store."""
+        qty = Decimal(str(qty)) if not isinstance(qty, Decimal) else qty
+        if cls.is_weight(product):
+            return ZERO, qty
+        dk = ZERO
+        uw = getattr(product, "unit_weight_kg", None)
+        if uw:
+            dk = (qty * uw).quantize(Decimal("0.001"))
+        return qty, dk
+
+    @classmethod
+    def from_deltas(cls, product, delta_units, delta_kg) -> Decimal:
+        """Ledger columns → qty in product.unit.
+
+        Weight products prefer delta_kg. If a legacy writer stuffed qty into
+        delta_units and left kg at 0, use units so on-hand still matches the
+        shop without mutating those rows.
+        """
+        du = Decimal(delta_units or 0)
+        dk = Decimal(delta_kg or 0)
+        if cls.is_weight(product):
+            return dk if dk != 0 else du
+        return du
+
+    @classmethod
+    def ledger_qty_sum(cls):
+        """Per-row expression: weight SKU uses kg, else units; kg=0 falls back to units."""
+        from django.db import models
+
+        return models.Case(
+            models.When(delta_kg=ZERO, then=models.F("delta_units")),
+            default=models.F("delta_kg"),
+            output_field=models.DecimalField(max_digits=14, decimal_places=3),
+        )
