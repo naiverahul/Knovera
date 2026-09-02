@@ -1,19 +1,20 @@
 {% extends "core/base.html" %}
-{% block topbar_title %}Purchases{% endblock %}
+{% block topbar_title %}{{ title|default:"Purchases" }}{% endblock %}
 {% block content %}
-<h1>Purchase Voucher</h1>
+<h1>{{ title|default:"Purchase Voucher" }}</h1>
 <div class="actions">
-  <a class="btn" href="{% url 'purchase-new' %}">+ New purchase (F2)</a>
+  <a class="btn" href="{{ new_href|default:'/purchases/new/' }}">+ New (F2)</a>
   <a class="btn secondary" href="{% url 'purchase-accounts' %}">PUR A/c master</a>
   <a class="btn secondary" href="{% url 'purchase-charges' %}">Other Charges (F9)</a>
   <input class="filterbox" data-filter="#pGrid" placeholder="Search supplier / no… ( / )">
 </div>
 <table class="grid" id="pGrid">
-<thead><tr><th>No.</th><th>Date</th><th>Supplier</th><th>Invoice #</th>
-<th class="num">Purchase Amt</th><th class="num">Tax</th><th class="num">Bill Amt ₹</th></tr></thead>
+<thead><tr><th>Type</th><th>No.</th><th>Date</th><th>Supplier</th><th>Invoice #</th>
+<th class="num">Amt</th><th class="num">Tax</th><th class="num">Bill Amt ₹</th><th></th></tr></thead>
 <tbody>
 {% for p in purchases %}
 <tr>
+  <td>{{ p.voucher_title }}</td>
   <td><a href="{% url 'purchase-edit' p.pk %}">{{ p.purchase_no }}</a></td>
   <td>{{ p.purchase_date|date:"d/m/Y" }}</td>
   <td><a href="{% url 'party-ledger' p.party.pk %}">{{ p.party.name }}</a></td>
@@ -21,14 +22,15 @@
   <td class="num">{{ p.sub_total|floatformat:2 }}</td>
   <td class="num">{{ p.tax_amount|floatformat:2 }}</td>
   <td class="num">{{ p.grand_total|floatformat:2 }}</td>
+  <td><a href="{% url 'purchase-print' p.pk %}">print</a></td>
 </tr>
-{% empty %}<tr><td colspan="7">No purchases yet.</td></tr>{% endfor %}
+{% empty %}<tr><td colspan="9">No vouchers yet.</td></tr>{% endfor %}
 </tbody>
 </table>
 {% endblock %}
 {% block scripts %}<script>
 document.addEventListener("keydown", e => {
-  if (e.key === "F2") location.href = "{% url 'purchase-new' %}";
+  if (e.key === "F2") location.href = "{{ new_href|default:'/purchases/new/' }}";
   if (e.key === "F9") location.href = "{% url 'purchase-charges' %}";
 });
 </script>{% endblock %}

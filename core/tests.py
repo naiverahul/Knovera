@@ -1127,24 +1127,24 @@ class BookingReserveTests(TestCase):
         )
         self.user = User.objects.create_user("office", password="x", is_superuser=True)
 
-    def test_reserve_ok_and_second_booking_sees_shortfall(self):
-        from .models import Booking, InsufficientStock
+    def test_reserve_ok_and_second_booking_can_overcommit(self):
+        from .models import Booking
 
         b = Booking.create_reserved(
             party=self.customer,
             lines=[{"product_id": self.sheet.pk, "qty": "6", "rate": "35"}],
             user=self.user,
         )
-        self.assertEqual(b.status, Booking.Status.RESERVED)
+        self.assertEqual(b.status, Booking.Status.CONFIRMED)
         self.assertEqual(self.sheet.available_qty(), Decimal("4"))
         self.assertEqual(self.sheet.on_hand, Decimal("10"))  # ledger unchanged
-        with self.assertRaises(InsufficientStock) as ctx:
-            Booking.create_reserved(
-                party=self.customer,
-                lines=[{"product_id": self.sheet.pk, "qty": "5", "rate": "35"}],
-            )
-        self.assertEqual(ctx.exception.shortfalls[0]["code"], self.sheet.code)
-        self.assertEqual(Decimal(ctx.exception.shortfalls[0]["available"]), Decimal("4"))
+        b2 = Booking.create_reserved(
+            party=self.customer,
+            lines=[{"product_id": self.sheet.pk, "qty": "5", "rate": "35"}],
+        )
+        self.assertEqual(b2.status, Booking.Status.CONFIRMED)
+        self.assertEqual(self.sheet.available_qty(), Decimal("0"))
+        self.assertEqual(self.sheet.reserved_qty(), Decimal("11"))
 
     def test_cancel_releases_hold(self):
         from .models import Booking
@@ -1177,8 +1177,13 @@ class BookingReserveTests(TestCase):
 
         self.client.force_login(self.user)
         self.assertEqual(self.client.get(reverse("booking-new")).status_code, 200)
+        self.assertContains(self.client.get(reverse("booking-new")), "Confirm booking")
+        self.assertContains(self.client.get(reverse("booking-new")), "Finished goods")
         self.assertEqual(self.client.get(reverse("booking-list")).status_code, 200)
-        self.assertEqual(self.client.get(reverse("report-booking-pnl")).status_code, 200)
+        self.assertContains(self.client.get(reverse("booking-list")), "Material shortage")
+        dash = self.client.get(reverse("material-dashboard"))
+        self.assertEqual(dash.status_code, 200)
+        self.assertContains(dash, "Pick any product")
 
         quote = self.client.get(reverse("booking-default-rate"), {"product_id": self.sheet.pk})
         self.assertEqual(quote.status_code, 200)
@@ -1197,7 +1202,7 @@ class BookingReserveTests(TestCase):
         self.assertEqual(created.status_code, 201, created.content)
         body = created.json()
         self.assertTrue(body["ok"])
-        self.assertEqual(body["status"], Booking.Status.RESERVED)
+        self.assertEqual(body["status"], Booking.Status.CONFIRMED)
 
         conflict = self.client.post(
             reverse("booking-create"),
@@ -1207,8 +1212,9 @@ class BookingReserveTests(TestCase):
             }),
             content_type="application/json",
         )
-        self.assertEqual(conflict.status_code, 409)
-        self.assertTrue(conflict.json().get("shortfalls"))
+        self.assertEqual(conflict.status_code, 201, conflict.content)
+        self.assertTrue(conflict.json().get("ok"))
+        self.assertEqual(self.sheet.available_qty(), Decimal("0"))
 
     def test_supplier_booking_skips_stock_hold(self):
         from django.core.exceptions import ValidationError
@@ -1249,7 +1255,7 @@ class BookingReserveTests(TestCase):
         b.refresh_from_db()
         self.assertEqual(bl.remaining_qty(), Decimal("4"))
         self.assertEqual(self.sheet.available_qty(), Decimal("6"))  # overlay dropped by 2
-        self.assertEqual(b.status, Booking.Status.RESERVED)
+        self.assertEqual(b.status, Booking.Status.PARTIAL)
 
         with self.assertRaises(ValidationError):
             Booking.validate_draws(
@@ -1300,8 +1306,9 @@ class BookingReserveTests(TestCase):
             booking_line=bl,
         )
         Booking.refresh_status_ids([b.pk])
+        b.refresh_from_db()
         self.assertEqual(bl.remaining_qty(), Decimal("12"))
-        self.assertEqual(b.status, Booking.Status.RESERVED)
+        self.assertEqual(b.status, Booking.Status.PARTIAL)
 
         self.client.force_login(self.user)
         standing = self.client.get(
@@ -1316,7 +1323,157 @@ class BookingReserveTests(TestCase):
         pur.delete()
         b.refresh_from_db()
         self.assertEqual(bl.remaining_qty(), Decimal("20"))
-        self.assertEqual(b.status, Booking.Status.RESERVED)
+        self.assertEqual(b.status, Booking.Status.CONFIRMED)
+
+
+@override_settings(REQUIRE_OWNER_2FA=False)
+class BookingPositionTests(TestCase):
+    """FG-first allocation, BomLine explode, rate snapshot, draft overlay."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+
+        Unit.ensure_standards()
+        self.kg = Unit.objects.get(code="KG")
+        CompanyProfile.objects.create(name="ORFLAX", gstin="27AAAAA0000A1Z5", state_code="27")
+        self.customer = Party.objects.create(
+            name="Buyer", party_type="customer", state_code="27", gstin="27EEEEE4444E1Z5",
+        )
+        self.customer_b = Party.objects.create(
+            name="Other", party_type="customer", state_code="27", gstin="27FFFFF5555F1Z5",
+        )
+        self.fg_cat = ProductCategory.objects.create(
+            name="Copper Finished", code="copper-finished",
+            goods_type=ProductCategory.GoodsType.FINISHED_GOODS,
+        )
+        RateVariable.objects.create(
+            category=self.fg_cat, code="rod_rate", name="Rod Rate",
+            scope=RateVariable.Scope.LINE, default_value=Decimal("800"),
+        )
+        RateFormula.objects.create(
+            category=self.fg_cat, code="net_price", name="Net Price",
+            expression="rod_rate", is_rate=True,
+        )
+        self.rod = Product.objects.create(name="16 mm Copper Rod", unit=self.kg)
+        self.wire = Product.objects.create(
+            name="Fine Copper Wire", unit=self.kg, category=self.fg_cat, sale_rate=Decimal("50"),
+        )
+        BomLine.objects.create(
+            finished_product=self.wire, raw_material=self.rod, qty_per_unit=Decimal("1.1"),
+        )
+        StockLedger.objects.create(
+            product=self.wire, delta_kg=Decimal("7000"), delta_units=Decimal("0"),
+            reason=StockLedger.Reason.PRODUCTION, entry_mode=EntryMode.MANUAL,
+        )
+        StockLedger.objects.create(
+            product=self.rod, delta_kg=Decimal("8000"), delta_units=Decimal("0"),
+            reason=StockLedger.Reason.RAW_PURCHASE, entry_mode=EntryMode.MANUAL,
+        )
+        self.user = User.objects.create_user("office", password="x", is_superuser=True)
+
+    def test_draft_does_not_hold_stock(self):
+        from .models import Booking
+
+        Booking.create_reserved(
+            party=self.customer,
+            lines=[{"product_id": self.wire.pk, "qty": "3000", "rate": "900"}],
+            status=Booking.Status.DRAFT,
+        )
+        self.assertEqual(self.wire.available_qty(), Decimal("7000"))
+        self.assertEqual(self.wire.reserved_qty(), Decimal("0"))
+
+    def test_fg_first_then_bom_requirement(self):
+        from . import booking_position
+        from .models import Booking
+
+        Booking.create_reserved(
+            party=self.customer,
+            lines=[{"product_id": self.wire.pk, "qty": "10000", "rate": "900"}],
+            required_date=timezone.localdate(),
+        )
+        pos = booking_position.product_state(self.wire)
+        self.assertEqual(pos["on_hand"], Decimal("7000"))
+        self.assertEqual(pos["committed"], Decimal("10000"))
+        self.assertEqual(pos["available"], Decimal("0"))
+        self.assertEqual(pos["shortage_fg"], Decimal("3000"))
+        alloc = pos["allocations"][0]
+        self.assertEqual(alloc["from_stock"], Decimal("7000"))
+        self.assertEqual(alloc["to_manufacture"], Decimal("3000"))
+        mat = booking_position.materials_for(self.wire, Decimal("3000"))[0]
+        self.assertEqual(mat["product_id"], self.rod.pk)
+        self.assertEqual(mat["required"], Decimal("3300.0"))
+        self.assertEqual(mat["shortage"], Decimal("0"))  # 8000 rod on hand
+
+    def test_competing_bookings_fifo_and_shortage(self):
+        from . import booking_position
+        from .models import Booking
+
+        today = timezone.localdate()
+        Booking.create_reserved(
+            party=self.customer,
+            lines=[{"product_id": self.wire.pk, "qty": "5000", "rate": "900"}],
+            required_date=today,
+        )
+        Booking.create_reserved(
+            party=self.customer_b,
+            lines=[{"product_id": self.wire.pk, "qty": "4000", "rate": "910"}],
+            required_date=today + timedelta(days=5),
+        )
+        pos = booking_position.product_state(self.wire)
+        self.assertEqual(pos["committed"], Decimal("9000"))
+        self.assertEqual(pos["shortage_fg"], Decimal("2000"))
+        a, b = pos["allocations"]
+        self.assertEqual(a["from_stock"], Decimal("5000"))
+        self.assertEqual(a["to_manufacture"], Decimal("0"))
+        self.assertEqual(b["from_stock"], Decimal("2000"))
+        self.assertEqual(b["to_manufacture"], Decimal("2000"))
+        mat = booking_position.materials_for(self.wire, Decimal("2000"))[0]
+        self.assertEqual(mat["required"], Decimal("2200.0"))
+
+    def test_rate_snapshot_survives_formula_change(self):
+        from .models import Booking
+
+        b = Booking.create_reserved(
+            party=self.customer,
+            lines=[{
+                "product_id": self.wire.pk, "qty": "10", "rate": "0",
+                "rate_calc": {"category": self.fg_cat.pk, "inputs": {"rod_rate": 820}},
+            }],
+        )
+        line = b.lines.get()
+        self.assertEqual(line.booked_rate, Decimal("820.00"))
+        self.assertEqual(line.rate_calc["inputs"]["rod_rate"], 820)
+        self.assertEqual(line.category_id, self.fg_cat.pk)
+        self.assertEqual(line.goods_type, ProductCategory.GoodsType.FINISHED_GOODS)
+        self.fg_cat.formulas.update(expression="rod_rate * 2")
+        line.refresh_from_db()
+        self.assertEqual(line.booked_rate, Decimal("820.00"))
+        self.assertEqual(line.rate_calc["inputs"]["rod_rate"], 820)
+
+    def test_quote_prefers_rate_sheet_not_unit_cost(self):
+        from . import costing
+
+        q = costing.booking_quote(self.wire, qty="10000")
+        self.assertEqual(q["default_rate"], Decimal("800.00"))
+        self.assertEqual(q["to_manufacture"], Decimal("3000"))
+        self.assertTrue(q["needs_material"])
+
+    def test_confirm_draft_via_api(self):
+        from django.urls import reverse
+        from .models import Booking
+
+        b = Booking.create_reserved(
+            party=self.customer,
+            lines=[{"product_id": self.wire.pk, "qty": "100", "rate": "800"}],
+            status=Booking.Status.DRAFT,
+        )
+        self.assertEqual(self.wire.reserved_qty(), Decimal("0"))
+        self.client.force_login(self.user)
+        r = self.client.post(reverse("booking-reserve", args=[b.pk]))
+        self.assertEqual(r.status_code, 200, r.content)
+        b.refresh_from_db()
+        self.assertEqual(b.status, Booking.Status.CONFIRMED)
+        self.assertEqual(self.wire.reserved_qty(), Decimal("100"))
 
 
 @override_settings(TWO_FACTOR_ENABLED=True, REQUIRE_OWNER_2FA=True)
@@ -2332,8 +2489,12 @@ class StockReportsTests(TestCase):
         self.assertIn("Aging Report", html)
         self.assertIn("Negative Stock", html)
         self.assertNotIn(">Stock Report<", html)
-        flyout = html.split("menu-flyout", 1)[1]
+        flyout = html.split("Stock Reports", 1)[1]
         self.assertIn("Negative Stock", flyout)
+        self.assertIn("Sales Voucher", html)
+        self.assertIn("Service Charges Invoice", html)
+        self.assertIn("Credit Note Without Inventory", html)
+        self.assertIn("Journal Debit Note", html)
 
     def test_stock_on_hand_has_no_negative_stock_button(self):
         r = self.client.get("/reports/stock/")
@@ -2404,5 +2565,435 @@ class StockReportsTests(TestCase):
         self.assertContains(r, "Copper 16 No.")
         r = self.client.get("/reports/stock-over/", {"above": "90"})
         self.assertNotContains(r, "Copper 16 No.")
+
+
+@override_settings(REQUIRE_OWNER_2FA=False)
+class SalesVoucherKindsTests(TestCase):
+    """Service / credit / debit notes reuse Bill; stock and ledger follow doc_type."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+
+        Unit.ensure_standards()
+        self.nos = Unit.objects.get(code="NOS")
+        CompanyProfile.objects.create(name="ORFLAX", gstin="27AAAAA0000A1Z5", state_code="27")
+        self.user = User.objects.create_user("svk", password="x", is_superuser=True)
+        self.client.force_login(self.user)
+        self.customer = Party.objects.create(
+            name="Acme Cables", party_type="customer", state_code="27", gstin="27AAAAA0000A1Z5",
+        )
+        self.product = Product.objects.create(
+            name="Cable 1.5", unit=self.nos, sale_rate=Decimal("100"),
+            gst_percent=Decimal("18"), hsn_code="854449",
+        )
+
+    def _post(self, kind, *, product=True, amount="0", extra=None, pk=None):
+        data = {
+            "party": str(self.customer.pk),
+            "bill_date": timezone.localdate().isoformat(),
+            "bill_no": "",
+            "tax_amount": "0",
+            "doc_type": Bill.kind_to_doc_type(kind),
+            "kind": kind,
+            "sales_account": Bill.default_sales_account(kind),
+            "apply_round_off": "on",
+            "declared_amount": amount,
+            "supply_type": "EXPWP" if kind == "export" else "B2B",
+            "gr_no": "GR-9",
+            "order_no": "PO-1",
+            "challan_no": "CH-2",
+            "transporter": "TCI",
+            "salesman": "Ravi",
+            "commission": "10",
+            "banker": "SBI",
+            "packet": "12",
+            "weight": "40kg",
+            "detail_notes": "Handle with care",
+            "lines-TOTAL_FORMS": "1" if product else "0",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+        }
+        if product:
+            data.update({
+                "lines-0-description": "Cable 1.5",
+                "lines-0-product": str(self.product.pk),
+                "lines-0-units": "2",
+                "lines-0-unit_label": "NOS",
+                "lines-0-rate": "100",
+                "lines-0-discount_percent": "0",
+                "lines-0-gst_percent": "18",
+                "lines-0-hsn_code": "854449",
+                "lines-0-sort_order": "0",
+                "lines-0-components": "[]",
+                "lines-0-rate_calc": "",
+            })
+        if extra:
+            data.update(extra)
+        url = f"/bills/{pk}/?mode=edit" if pk else f"/bills/new/?kind={kind}&source=blank"
+        return self.client.post(url, data)
+
+    def test_menu_lists_sales_voucher_submenu(self):
+        r = self.client.get("/")
+        self.assertContains(r, "Sales Voucher")
+        self.assertContains(r, "Service Charges Invoice")
+        self.assertContains(r, "Credit Note Without Inventory")
+        self.assertContains(r, "Journal Debit Note")
+        self.assertContains(r, "Delivery Note")
+        self.assertContains(r, "Export Invoice")
+
+    def test_sales_invoice_debits_customer_and_reduces_stock(self):
+        before = self.product.on_hand
+        r = self._post("invoice")
+        self.assertEqual(r.status_code, 302, r.content[:400])
+        bill = Bill.objects.get()
+        self.assertEqual(bill.doc_type, Bill.DocType.INVOICE)
+        self.assertTrue(bill.dispatch_id)
+        self.assertEqual(self.customer.current_balance, bill.grand_total)
+        self.assertEqual(self.product.on_hand, before - Decimal("2"))
+        self.assertTrue(any(row["debit"] == bill.grand_total for row in self.customer.ledger_rows()))
+
+    def test_service_invoice_debits_customer_without_stock(self):
+        before = self.product.on_hand
+        r = self._post("service", extra={
+            "lines-0-product": "",
+            "lines-0-description": "Testing charges",
+            "lines-0-units": "1",
+            "lines-0-rate": "500",
+            "lines-0-discount_percent": "0",
+            "lines-0-gst_percent": "18",
+            "lines-0-hsn_code": "9983",
+            "lines-0-sort_order": "0",
+            "lines-0-components": "[]",
+            "lines-0-rate_calc": "",
+        })
+        self.assertEqual(r.status_code, 302, r.content[:400])
+        bill = Bill.objects.get()
+        self.assertEqual(bill.doc_type, Bill.DocType.SERVICE)
+        self.assertFalse(bill.dispatch_id)
+        self.assertGreater(bill.grand_total, 0)
+        self.assertEqual(self.customer.current_balance, bill.grand_total)
+        self.assertEqual(self.product.on_hand, before)
+        self.assertFalse(StockLedger.objects.filter(bill=bill).exists())
+        page = self.client.get(f"/bills/{bill.pk}/?mode=edit")
+        self.assertContains(page, "Service Charges Invoice")
+        self.assertContains(page, "Sale Details")
+        self.assertContains(page, "Customer Profile")
+
+    def test_credit_note_credits_customer_and_returns_stock(self):
+        self._post("invoice")
+        sold = Bill.objects.get()
+        stock_after_sale = self.product.on_hand
+        r = self._post("credit", extra={"against_bill": str(sold.pk)})
+        self.assertEqual(r.status_code, 302, r.content[:400])
+        note = Bill.objects.exclude(pk=sold.pk).get()
+        self.assertEqual(note.doc_type, Bill.DocType.CREDIT_NOTE)
+        self.assertFalse(note.dispatch_id)
+        self.assertEqual(self.product.on_hand, stock_after_sale + Decimal("2"))
+        self.assertTrue(
+            StockLedger.objects.filter(bill=note, reason=StockLedger.Reason.SALES_RETURN).exists()
+        )
+        due = {row["bill"].pk: row["due_amt"] for row in self.customer.outstanding_bills()}
+        self.assertEqual(due.get(sold.pk, Decimal("0")), Decimal("0"))
+        credits = [row for row in self.customer.ledger_rows() if row["credit"] == note.grand_total]
+        self.assertEqual(len(credits), 1)
+
+    def test_credit_without_inventory_does_not_move_stock(self):
+        self._post("invoice")
+        sold = Bill.objects.get()
+        stock = self.product.on_hand
+        r = self._post("credit_no_inv", product=False, amount="118")
+        self.assertEqual(r.status_code, 302, r.content[:400])
+        note = Bill.objects.exclude(pk=sold.pk).get()
+        self.assertEqual(note.doc_type, Bill.DocType.CREDIT_NO_INV)
+        self.assertEqual(self.product.on_hand, stock)
+        self.assertFalse(StockLedger.objects.filter(bill=note).exists())
+        self.assertTrue(any(row["credit"] == note.grand_total for row in self.customer.ledger_rows()))
+
+    def test_debit_note_increases_receivable_without_stock(self):
+        stock = self.product.on_hand
+        r = self._post("debit", product=False, amount="50")
+        self.assertEqual(r.status_code, 302, r.content[:400])
+        note = Bill.objects.get()
+        self.assertEqual(note.doc_type, Bill.DocType.DEBIT_NOTE)
+        self.assertEqual(self.product.on_hand, stock)
+        self.assertEqual(self.customer.current_balance, note.grand_total)
+        self.assertTrue(any(row["debit"] == note.grand_total for row in self.customer.ledger_rows()))
+
+    def test_sale_details_reload_on_modify(self):
+        r = self._post("service", extra={
+            "lines-0-product": "",
+            "lines-0-description": "Labour",
+            "lines-0-units": "1",
+            "lines-0-rate": "200",
+            "lines-0-discount_percent": "0",
+            "lines-0-gst_percent": "0",
+            "lines-0-hsn_code": "9983",
+            "lines-0-sort_order": "0",
+            "lines-0-components": "[]",
+            "lines-0-rate_calc": "",
+        })
+        self.assertEqual(r.status_code, 302, r.content[:400])
+        bill = Bill.objects.get()
+        page = self.client.get(f"/bills/{bill.pk}/?mode=edit")
+        self.assertContains(page, "GR-9")
+        self.assertContains(page, "PO-1")
+        self.assertContains(page, "CH-2")
+        self.assertContains(page, "TCI")
+        self.assertContains(page, "Ravi")
+        self.assertContains(page, "SBI")
+        self.assertContains(page, "12")
+        self.assertContains(page, "40kg")
+        self.assertContains(page, "Handle with care")
+        print_page = self.client.get(f"/bills/{bill.pk}/print/")
+        self.assertEqual(print_page.status_code, 200)
+        self.assertContains(print_page, "Service Charges Invoice")
+        self.assertContains(print_page, "GR-9")
+
+    def test_modify_credit_does_not_duplicate_stock(self):
+        self._post("invoice")
+        sold = Bill.objects.get()
+        self._post("credit", extra={"against_bill": str(sold.pk)})
+        note = Bill.objects.exclude(pk=sold.pk).get()
+        after_first = self.product.on_hand
+        line = note.lines.get()
+        r = self._post("credit", extra={
+            "against_bill": str(sold.pk),
+            "lines-INITIAL_FORMS": "1",
+            "lines-0-id": str(line.pk),
+        }, pk=note.pk)
+        self.assertEqual(r.status_code, 302, r.content[:400])
+        self.assertEqual(self.product.on_hand, after_first)
+        net = sum(
+            (row.qty for row in StockLedger.objects.filter(bill=note)),
+            Decimal("0"),
+        )
+        self.assertEqual(net, Decimal("2"))
+
+    def test_delete_credit_reverses_stock(self):
+        self._post("invoice")
+        sold = Bill.objects.get()
+        after_sale = self.product.on_hand
+        self._post("credit", extra={"against_bill": str(sold.pk)})
+        note = Bill.objects.exclude(pk=sold.pk).get()
+        r = self.client.post(f"/bills/{note.pk}/delete/")
+        self.assertEqual(r.status_code, 302)
+        self.assertFalse(Bill.objects.filter(pk=note.pk).exists())
+        self.assertEqual(self.product.on_hand, after_sale)
+
+    def test_export_invoice_form_and_print(self):
+        r = self.client.get("/bills/new/?kind=export&source=blank")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Export Invoice")
+        r = self._post("export")
+        self.assertEqual(r.status_code, 302, r.content[:400])
+        bill = Bill.objects.get()
+        self.assertEqual(bill.supply_type, Bill.SupplyType.EXPWP)
+        self.assertEqual(bill.einv_typ, Bill.DocType.INVOICE)
+        page = self.client.get(f"/bills/{bill.pk}/print/")
+        self.assertContains(page, "Export Invoice")
+
+
+@override_settings(REQUIRE_OWNER_2FA=False)
+class PurchaseVoucherKindsTests(TestCase):
+    """Purchase invoice / service / debit notes / challan share Purchase.doc_type."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+
+        Unit.ensure_standards()
+        self.kg = Unit.objects.get(code="KG")
+        CompanyProfile.objects.create(name="ORFLAX", gstin="27AAAAA0000A1Z5", state_code="27")
+        self.user = User.objects.create_user("pvk", password="x", is_superuser=True)
+        self.client.force_login(self.user)
+        self.supplier = Party.objects.create(
+            name="MHT Copper", party_type="supplier", state_code="27", gstin="27FFFFF5555F1Z5",
+        )
+        self.product = Product.objects.create(name="Copper 16 No.", unit=self.kg)
+
+    def _post(self, kind, *, product=True, amount="0", extra=None, pk=None):
+        data = {
+            "party": str(self.supplier.pk),
+            "purchase_date": timezone.localdate().isoformat(),
+            "kind": kind,
+            "gst_percent": "0",
+            "tax_amount": "0",
+            "declared_amount": amount,
+            "gr_no": "GR-1",
+            "gr_date": timezone.localdate().isoformat(),
+            "order_no": "PO-9",
+            "challan_no": "CH-4",
+            "transport": "VRL",
+            "banker": "HDFC",
+            "salesman": "Amit",
+            "commission": "25",
+            "detail_notes": "Unload at dock 2",
+            "lines-TOTAL_FORMS": "1" if product else "0",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+        }
+        if product:
+            data.update({
+                "lines-0-product": str(self.product.pk),
+                "lines-0-qty": "10",
+                "lines-0-rate": "100",
+                "lines-0-discount_percent": "0",
+                "lines-0-gst_percent": "0",
+                "lines-0-description": "copper",
+            })
+        if extra:
+            data.update(extra)
+        url = f"/purchases/{pk}/?mode=edit" if pk else f"/purchases/new/?kind={kind}"
+        return self.client.post(url, data)
+
+    def test_menu_lists_purchase_voucher_submenu(self):
+        r = self.client.get("/")
+        self.assertContains(r, "Purchase Voucher")
+        self.assertContains(r, "Purchase Invoice")
+        self.assertContains(r, "Service Charges Purchase")
+        self.assertContains(r, "Debit Note Without Inventory")
+        self.assertContains(r, "Purchase Challan")
+        self.assertContains(r, "Journal Credit Note")
+        self.assertContains(r, "Ctrl+P")
+        self.assertContains(r, "Ctrl+K")
+        self.assertContains(r, "Ctrl+H")
+
+    def test_purchase_invoice_credits_supplier_and_increases_stock(self):
+        before = self.product.on_hand
+        r = self._post("invoice")
+        self.assertEqual(r.status_code, 302, r.content[:500])
+        pur = Purchase.objects.get()
+        self.assertEqual(pur.doc_type, Purchase.DocType.INVOICE)
+        self.assertTrue(pur.purchase_no.startswith("PUR"))
+        self.assertEqual(self.product.on_hand, before + Decimal("10"))
+        self.assertTrue(any(row["credit"] == pur.grand_total for row in self.supplier.ledger_rows()))
+        self.assertEqual(
+            StockLedger.objects.filter(reason=StockLedger.Reason.RAW_PURCHASE).count(), 1,
+        )
+        due = {row["purchase"].pk: row["due_amt"] for row in self.supplier.outstanding_bills()}
+        self.assertEqual(due.get(pur.pk), pur.grand_total)
+
+    def test_service_purchase_credits_supplier_without_stock(self):
+        before = self.product.on_hand
+        r = self._post("service", product=False, amount="500")
+        self.assertEqual(r.status_code, 302, r.content[:500])
+        pur = Purchase.objects.get()
+        self.assertEqual(pur.doc_type, Purchase.DocType.SERVICE)
+        self.assertTrue(pur.purchase_no.startswith("PSV"))
+        self.assertEqual(self.product.on_hand, before)
+        self.assertFalse(StockLedger.objects.exists())
+        self.assertTrue(any(row["credit"] == pur.grand_total for row in self.supplier.ledger_rows()))
+        page = self.client.get(f"/purchases/{pur.pk}/?mode=edit")
+        self.assertContains(page, "Service Charges Purchase")
+        self.assertContains(page, "Purchase Details")
+        self.assertContains(page, "Supplier Profile")
+
+    def test_debit_note_debits_supplier_and_reduces_stock(self):
+        self._post("invoice")
+        bought = Purchase.objects.get()
+        stock = self.product.on_hand
+        r = self._post("debit")
+        self.assertEqual(r.status_code, 302, r.content[:500])
+        note = Purchase.objects.exclude(pk=bought.pk).get()
+        self.assertEqual(note.doc_type, Purchase.DocType.DEBIT_NOTE)
+        self.assertTrue(note.purchase_no.startswith("PDN"))
+        self.assertEqual(self.product.on_hand, stock - Decimal("10"))
+        self.assertTrue(
+            StockLedger.objects.filter(reason=StockLedger.Reason.PURCHASE_RETURN).exists()
+        )
+        self.assertTrue(any(row["debit"] == note.grand_total for row in self.supplier.ledger_rows()))
+
+    def test_debit_without_inventory_does_not_move_stock(self):
+        self._post("invoice")
+        bought = Purchase.objects.get()
+        stock = self.product.on_hand
+        r = self._post("debit_no_inv", product=False, amount="200")
+        self.assertEqual(r.status_code, 302, r.content[:500])
+        note = Purchase.objects.exclude(pk=bought.pk).get()
+        self.assertEqual(note.doc_type, Purchase.DocType.DEBIT_NO_INV)
+        self.assertEqual(self.product.on_hand, stock)
+        self.assertEqual(
+            StockLedger.objects.filter(reason=StockLedger.Reason.PURCHASE_RETURN).count(), 0,
+        )
+        self.assertTrue(any(row["debit"] == note.grand_total for row in self.supplier.ledger_rows()))
+
+    def test_challan_increases_stock_without_supplier_payable(self):
+        before = self.product.on_hand
+        r = self._post("challan")
+        self.assertEqual(r.status_code, 302, r.content[:500])
+        chl = Purchase.objects.get()
+        self.assertEqual(chl.doc_type, Purchase.DocType.CHALLAN)
+        self.assertTrue(chl.purchase_no.startswith("PCH"))
+        self.assertEqual(self.product.on_hand, before + Decimal("10"))
+        self.assertEqual(self.supplier.ledger_rows(), [])
+        self.assertEqual(self.supplier.outstanding_bills(), [])
+        page = self.client.get(f"/purchases/{chl.pk}/print/")
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Purchase Challan")
+
+    def test_journal_credit_increases_payable_without_stock(self):
+        before = self.product.on_hand
+        r = self._post("journal_credit", product=False, amount="75")
+        self.assertEqual(r.status_code, 302, r.content[:500])
+        pur = Purchase.objects.get()
+        self.assertEqual(pur.doc_type, Purchase.DocType.JOURNAL_CREDIT)
+        self.assertEqual(self.product.on_hand, before)
+        self.assertTrue(any(row["credit"] == pur.grand_total for row in self.supplier.ledger_rows()))
+
+    def test_purchase_details_reload_and_print(self):
+        r = self._post("invoice")
+        self.assertEqual(r.status_code, 302, r.content[:500])
+        pur = Purchase.objects.get()
+        page = self.client.get(f"/purchases/{pur.pk}/?mode=edit")
+        self.assertContains(page, "GR-1")
+        self.assertContains(page, "PO-9")
+        self.assertContains(page, "CH-4")
+        self.assertContains(page, "VRL")
+        self.assertContains(page, "Amit")
+        self.assertContains(page, "HDFC")
+        self.assertContains(page, "Unload at dock 2")
+        printed = self.client.get(f"/purchases/{pur.pk}/print/")
+        self.assertEqual(printed.status_code, 200)
+        self.assertContains(printed, "Purchase Invoice")
+        self.assertContains(printed, "GR-1")
+        self.assertContains(printed, "Unload at dock 2")
+
+    def test_modify_invoice_does_not_duplicate_stock_or_ledger(self):
+        self._post("invoice")
+        pur = Purchase.objects.get()
+        line = pur.lines.get()
+        after_first = self.product.on_hand
+        r = self._post("invoice", extra={
+            "lines-INITIAL_FORMS": "1",
+            "lines-0-id": str(line.pk),
+            "lines-0-qty": "11",
+        }, pk=pur.pk)
+        self.assertEqual(r.status_code, 302, r.content[:500])
+        self.assertEqual(Purchase.objects.count(), 1)
+        self.assertEqual(self.product.on_hand, after_first + Decimal("1"))
+        credits = [row for row in self.supplier.ledger_rows() if row["obj"].pk == pur.pk]
+        self.assertEqual(len(credits), 1)
+        pur.refresh_from_db()
+        self.assertEqual(pur.sub_total, Decimal("1100.00"))
+
+    def test_delete_invoice_reverses_stock(self):
+        before = self.product.on_hand
+        self._post("invoice")
+        pur = Purchase.objects.get()
+        r = self.client.post(f"/purchases/{pur.pk}/delete/")
+        self.assertEqual(r.status_code, 302)
+        self.assertFalse(Purchase.objects.filter(pk=pur.pk).exists())
+        self.assertEqual(self.product.on_hand, before)
+        self.assertEqual(self.supplier.ledger_rows(), [])
+
 
 

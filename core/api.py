@@ -9,7 +9,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from .models import BackupRun, Bill, Booking, Dispatch, EntryBatch, EntryMode, InsufficientStock, Party, Product, WeighLine
+from .models import BackupRun, Bill, Booking, Dispatch, EntryBatch, EntryMode, Party, Product, WeighLine
 from . import costing
 
 
@@ -243,6 +243,7 @@ def _booking_payload(booking: Booking) -> dict:
         "party_id": booking.party_id,
         "party": booking.party.name,
         "booking_date": booking.booking_date.isoformat(),
+        "required_date": booking.required_date.isoformat() if booking.required_date else "",
         "notes": booking.notes,
         "dispatch_id": booking.dispatch_id,
         "kind": booking.kind,
@@ -260,51 +261,69 @@ def _booking_payload(booking: Booking) -> dict:
                 "unit_cost": _dec(ln.unit_cost),
                 "on_hand": _dec(ln.on_hand),
                 "available": _dec(ln.available),
+                "category_id": ln.category_id,
+                "category_name": ln.category_name,
+                "goods_type": ln.goods_type,
+                "rate_calc": ln.rate_calc,
             }
             for ln in booking.lines.select_related("product")
         ],
     }
 
 
+def _parse_date(raw):
+    from datetime import date as date_cls
+
+    if not raw:
+        return None
+    if isinstance(raw, date_cls):
+        return raw
+    try:
+        return date_cls.fromisoformat(str(raw)[:10])
+    except ValueError:
+        return None
+
+
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def booking_default_rate(request):
-    """Quote: on-hand, reserved, available, unit cost, rate-engine, default rate."""
+    """Quote: stock position, rate sheet, default commercial rate."""
+    from . import booking_position
+
     pid = request.query_params.get("product_id") or request.query_params.get("product")
     code = (request.query_params.get("product_code") or "").strip()
     product = None
     if pid:
-        product = Product.objects.filter(pk=pid, is_active=True).select_related("unit", "category").first()
+        product = (
+            Product.objects.filter(pk=pid, is_active=True)
+            .select_related("unit", "category")
+            .prefetch_related("category__variables", "category__formulas", "bom_lines__raw_material__unit")
+            .first()
+        )
     elif code:
-        product = Product.objects.filter(code__iexact=code, is_active=True).select_related("unit", "category").first()
+        product = (
+            Product.objects.filter(code__iexact=code, is_active=True)
+            .select_related("unit", "category")
+            .prefetch_related("category__variables", "category__formulas", "bom_lines__raw_material__unit")
+            .first()
+        )
     if product is None:
         return Response({"ok": False, "error": "No such product."}, status=status.HTTP_404_NOT_FOUND)
-    q = costing.booking_quote(product)
-    return Response({
-        "ok": True,
-        "product_id": q["product_id"],
-        "code": q["code"],
-        "name": q["name"],
-        "unit": q["unit"],
-        "is_weight": q["is_weight"],
-        "on_hand": _dec(q["on_hand"]),
-        "reserved": _dec(q["reserved"]),
-        "available": _dec(q["available"]),
-        "average_raw_cost": _dec(q["average_raw_cost"]),
-        "unit_cost": _dec(q["unit_cost"]),
-        "sale_rate": _dec(q["sale_rate"]),
-        "rate_engine": _dec(q["rate_engine"]) if q["rate_engine"] is not None else None,
-        "default_rate": _dec(q["default_rate"]),
-        "category_id": q.get("category_id"),
-        "category": q.get("category") or "",
-        "goods_type": q.get("goods_type") or "",
-    })
+    qty = request.query_params.get("qty") or None
+    required_date = _parse_date(request.query_params.get("required_date"))
+    q = costing.booking_quote(product, qty=qty, required_date=required_date)
+    body = booking_position.jsonable(q)
+    body["ok"] = True
+    if q.get("rate_engine") is not None:
+        body["rate_engine"] = _dec(q["rate_engine"])
+    body["default_rate"] = _dec(q["default_rate"])
+    return Response(body)
 
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def booking_create(request):
-    """Create a reserved booking. 409 + shortfalls when stock is not enough."""
+    """Create a draft or confirmed booking. Over-commit is allowed; position is on the detail page."""
     try:
         party_id = int(request.data.get("party_id") or 0)
     except (TypeError, ValueError):
@@ -323,14 +342,15 @@ def booking_create(request):
         return Response({"ok": False, "error": "lines must be a list."}, status=status.HTTP_400_BAD_REQUEST)
     notes = (request.data.get("notes") or "")[:200]
     kind = str(request.data.get("kind") or Booking.Kind.SALE).strip().lower()
+    raw_status = str(request.data.get("status") or Booking.Status.CONFIRMED).strip().lower()
+    if raw_status not in (Booking.Status.DRAFT, Booking.Status.CONFIRMED):
+        raw_status = Booking.Status.CONFIRMED
+    required_date = _parse_date(request.data.get("required_date"))
+    booking_date = _parse_date(request.data.get("booking_date"))
     try:
         booking = Booking.create_reserved(
             party=party, lines=lines, user=request.user, notes=notes, kind=kind,
-        )
-    except InsufficientStock as exc:
-        return Response(
-            {"ok": False, "error": str(exc), "shortfalls": exc.shortfalls},
-            status=status.HTTP_409_CONFLICT,
+            status=raw_status, required_date=required_date, booking_date=booking_date,
         )
     except ValidationError as exc:
         return Response(
@@ -344,18 +364,23 @@ def booking_create(request):
 @api_view(["GET", "POST"])
 @permission_classes([IsAuthenticated])
 def booking_reserve(request, pk: int):
-    """GET = retrieve. POST = reserve (already reserved on create; idempotent)."""
+    """GET = retrieve. POST = confirm a draft (idempotent for confirmed)."""
     booking = Booking.objects.filter(pk=pk).select_related("party").prefetch_related("lines__product").first()
     if booking is None:
         return Response({"ok": False, "error": "No such booking."}, status=status.HTTP_404_NOT_FOUND)
     if request.method == "GET":
         return Response(_booking_payload(booking))
-    if booking.status == Booking.Status.RESERVED:
+    if booking.status in Booking.COMMITTED_STATUSES:
         return Response(_booking_payload(booking))
-    return Response(
-        {"ok": False, "error": f"Cannot reserve a {booking.status} booking."},
-        status=status.HTTP_409_CONFLICT,
-    )
+    try:
+        booking.confirm()
+    except ValidationError as exc:
+        return Response(
+            {"ok": False, "error": "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)},
+            status=status.HTTP_409_CONFLICT,
+        )
+    booking.refresh_from_db()
+    return Response(_booking_payload(booking))
 
 
 @api_view(["GET"])

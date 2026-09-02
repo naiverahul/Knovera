@@ -193,6 +193,7 @@ kbd{font:500 var(--text-xs) var(--font-mono);background:var(--surface);border:1p
   text-decoration:none;font-size:var(--text-sm);
 }
 .menu-panel a:hover{background:var(--surface);color:var(--fg);text-decoration:none}
+.menu-panel a .sc{float:right;margin-left:28px;color:var(--muted);font:500 11px var(--font-mono)}
 .menu-panel .sep{height:1px;background:var(--border-soft);margin:6px 0}
 .menu-panel .hint{
   padding:6px 16px 2px;
@@ -212,7 +213,7 @@ kbd{font:500 var(--text-xs) var(--font-mono);background:var(--surface);border:1p
 }
 .menu-panel .has-sub > button .caret{float:right;color:var(--muted)}
 .menu-flyout{
-  display:none;position:absolute;left:100%;top:-6px;min-width:220px;
+  display:none;position:absolute;left:100%;top:-6px;min-width:280px;
   background:var(--bg);border:1px solid var(--border);
   border-radius:var(--radius-md);box-shadow:var(--elev-card);
   padding:6px 0;z-index:51;
@@ -468,7 +469,7 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
   font:500 11px/18px var(--font-mono);letter-spacing:.04em;text-transform:uppercase;
   color:var(--fg);background:var(--surface-2);
 }
-.pill.open,.pill.draft,.pill.manual,.pill.backup,.pill.reserved,.pill.no_pendrive,.pill-warn{
+.pill.open,.pill.draft,.pill.manual,.pill.backup,.pill.reserved,.pill.confirmed,.pill.partial,.pill.no_pendrive,.pill-warn{
   background:var(--warn-bg);color:var(--fg);box-shadow:inset 0 0 0 1px var(--warn);
 }
 .pill.closed,.pill.gated,.pill.published,.pill.dispatch,.pill.billed,.pill.success,.pill.fulfilled,.pill-ok{
@@ -644,6 +645,33 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
     <div class="menu">
       <button type="button">Vouchers ▾</button>
       <div class="menu-panel">
+        {% if "bills" in access_keys %}
+        <div class="has-sub">
+          <button type="button">Sales Voucher <span class="caret">▸</span></button>
+          <div class="menu-flyout">
+            <a href="{% url 'bill-new' %}">Sales Invoice</a>
+            <a href="{% url 'bill-new' %}?kind=service&amp;source=blank">Service Charges Invoice</a>
+            <a href="{% url 'bill-new' %}?kind=credit&amp;source=blank">Credit Note</a>
+            <a href="{% url 'bill-new' %}?kind=credit_no_inv&amp;source=blank">Credit Note Without Inventory</a>
+            {% if "dispatch" in access_keys %}<a href="{% url 'dispatch-new' %}">Delivery Note</a>{% endif %}
+            <a href="{% url 'bill-new' %}?kind=export">Export Invoice</a>
+            <a href="{% url 'bill-new' %}?kind=debit&amp;source=blank">Journal Debit Note</a>
+          </div>
+        </div>
+        {% endif %}
+        {% if "purchases" in access_keys %}
+        <div class="has-sub">
+          <button type="button">Purchase Voucher <span class="caret">▸</span></button>
+          <div class="menu-flyout">
+            <a href="{% url 'purchase-new' %}?kind=invoice">Purchase Invoice <span class="sc">Ctrl+P</span></a>
+            <a href="{% url 'purchase-new' %}?kind=service">Service Charges Purchase</a>
+            <a href="{% url 'purchase-new' %}?kind=debit">Debit Note <span class="sc">Ctrl+K</span></a>
+            <a href="{% url 'purchase-new' %}?kind=debit_no_inv">Debit Note Without Inventory</a>
+            <a href="{% url 'purchase-new' %}?kind=challan">Purchase Challan <span class="sc">Ctrl+H</span></a>
+            <a href="{% url 'purchase-new' %}?kind=journal_credit">Journal Credit Note</a>
+          </div>
+        </div>
+        {% endif %}
         {% if "receipts" in access_keys %}<a href="{% url 'voucher-list' 'receipt' %}">Receipt</a>{% endif %}
         {% if "payments" in access_keys %}<a href="{% url 'voucher-list' 'payment' %}">Payment</a>{% endif %}
         <div class="sep"></div>
@@ -667,6 +695,7 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
         {% if "bookings" in access_keys %}<a href="{% url 'booking-new' %}">Book Order</a>{% endif %}
         <div class="sep"></div>
         {% if "bookings" in access_keys %}<a href="{% url 'booking-list' %}">Bookings</a>{% endif %}
+        {% if "bookings" in access_keys %}<a href="{% url 'material-dashboard' %}">Material</a>{% endif %}
       </div>
     </div>
 
@@ -788,6 +817,17 @@ document.addEventListener("keydown", e => {
     document.querySelectorAll(".menu.open").forEach(m => m.classList.remove("open"));
     document.querySelectorAll(".has-sub.open-sub").forEach(m => m.classList.remove("open-sub"));
   }
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (!["p", "k", "h"].includes(k)) return;
+  if (["INPUT","TEXTAREA","SELECT"].includes(document.activeElement.tagName)) return;
+  if (document.querySelector(".print-sheet, .bs-stage")) return;
+  const map = {
+    p: "{% url 'purchase-new' %}?kind=invoice",
+    k: "{% url 'purchase-new' %}?kind=debit",
+    h: "{% url 'purchase-new' %}?kind=challan",
+  };
+  if (map[k]) { e.preventDefault(); location.href = map[k]; }
 });
 
 // Instant client-side table filter: <input data-filter="#tableId">

@@ -3,10 +3,11 @@
 {% block content %}
 <h1>Bookings</h1>
 <p style="color:var(--muted);margin:-6px 0 14px">
-  Customer order holds stock (remaining = booked − billed). Supplier order is standing purchase (remaining = booked − purchased).
+  Confirmed orders commit finished goods first; leftover qty is a make / material need. Draft holds nothing.
 </p>
 <div class="actions no-print">
   <a class="btn" href="{% url 'booking-new' %}">+ Book order (F2)</a>
+  <a class="btn secondary" href="{% url 'material-dashboard' %}">Material</a>
   <a class="btn secondary" href="{% url 'report-booking-pnl' %}">Profit / loss</a>
 </div>
 <form method="get" class="panel" style="margin-bottom:14px;display:flex;flex-wrap:wrap;gap:12px;align-items:end">
@@ -14,6 +15,10 @@
     <input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
   <div class="frow" style="margin:0"><label>To</label>
     <input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
+  <div class="frow" style="margin:0"><label>Delivery from</label>
+    <input type="date" name="due_from" value="{{ due_from }}"></div>
+  <div class="frow" style="margin:0"><label>Delivery to</label>
+    <input type="date" name="due_to" value="{{ due_to }}"></div>
   <div class="frow" style="margin:0"><label>Kind</label>
     <select name="kind">
       <option value="">All</option>
@@ -28,27 +33,61 @@
       <option value="{{ val }}" {% if status_filter == val %}selected{% endif %}>{{ label }}</option>
       {% endfor %}
     </select></div>
+  <div class="frow" style="margin:0"><label>Customer / party</label>
+    <select name="party">
+      <option value="">All</option>
+      {% for p in parties %}
+      <option value="{{ p.id }}" {% if party_id == p.id|stringformat:'s' %}selected{% endif %}>{{ p.name }} ({{ p.code }})</option>
+      {% endfor %}
+    </select></div>
+  <div class="frow" style="margin:0"><label>Category</label>
+    <select name="category">
+      <option value="">All</option>
+      {% for c in categories %}
+      <option value="{{ c.pk }}" {% if category_id == c.pk|stringformat:'s' %}selected{% endif %}>{{ c.name }}</option>
+      {% endfor %}
+    </select></div>
+  <div class="frow" style="margin:0"><label>Goods type</label>
+    <select name="goods_type">
+      <option value="">All</option>
+      {% for val, label in goods_type_choices %}
+      <option value="{{ val }}" {% if goods_type == val %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select></div>
+  <div class="frow" style="margin:0"><label>
+    <input type="checkbox" name="shortage" value="1" {% if shortage_only %}checked{% endif %}> Material shortage
+  </label></div>
   <button class="btn secondary" type="submit">Show</button>
 </form>
 <table class="grid">
 <thead>
 <tr>
-  <th>Booking</th><th>Date</th><th>Kind</th><th>Party</th><th>Status</th><th>Dispatch</th><th class="num">Lines</th>
+  <th>Booking</th><th>Customer</th><th>Product</th>
+  <th class="num">Qty</th><th class="num">Rate ₹</th>
+  <th>Booked</th><th>Delivery</th>
+  <th class="num">Finished</th><th class="num">To make</th>
+  <th>Material</th><th class="num">Shortage</th><th>Status</th>
 </tr>
 </thead>
 <tbody>
-{% for b in bookings %}
+{% for r in rows %}
 <tr>
-  <td><a href="{% url 'booking-detail' b.pk %}"><b>{{ b.booking_no }}</b></a></td>
-  <td>{{ b.booking_date|date:"d/m/Y" }}</td>
-  <td>{{ b.get_kind_display }}</td>
-  <td>{{ b.party.name }}</td>
-  <td><span class="pill {{ b.status }}">{{ b.get_status_display }}</span></td>
-  <td>{% if b.dispatch_id %}<a href="{% url 'dispatch-detail' b.dispatch_id %}">{{ b.dispatch.slip_no }}</a>{% else %}—{% endif %}</td>
-  <td class="num">{{ b.lines.all|length }}</td>
+  <td><a href="{% url 'booking-detail' r.booking.pk %}"><b>{{ r.booking.booking_no }}</b></a></td>
+  <td>{{ r.booking.party.name }}</td>
+  <td>{% if r.line %}{{ r.line.product.name }}{% else %}—{% endif %}</td>
+  <td class="num">{% if r.line %}{{ r.line.qty }}{% else %}—{% endif %}</td>
+  <td class="num">{% if r.line %}{{ r.line.booked_rate }}{% else %}—{% endif %}</td>
+  <td>{{ r.booking.booking_date|date:"d/m/Y" }}</td>
+  <td>{% if r.booking.required_date %}{{ r.booking.required_date|date:"d/m/Y" }}{% else %}—{% endif %}</td>
+  <td class="num">{% if r.state %}{{ r.state.on_hand }}{% else %}—{% endif %}</td>
+  <td class="num">{% if r.alloc %}{{ r.alloc.to_manufacture }}{% else %}—{% endif %}</td>
+  <td>{% if r.materials %}{% for m in r.materials %}{{ m.name }} {{ m.required }} {{ m.unit }}{% if not forloop.last %}; {% endif %}{% endfor %}{% else %}—{% endif %}</td>
+  <td class="num">{% if r.shortage %}{{ r.shortage }}{% else %}—{% endif %}</td>
+  <td><span class="pill {{ r.booking.status }}">{{ r.booking.get_status_display }}</span>
+    {% if r.needs_material %}<span class="pill">short</span>{% endif %}</td>
 </tr>
 {% empty %}
-<tr><td colspan="7">No bookings in this range.</td></tr>
+<tr><td colspan="12">No bookings in this range.</td></tr>
 {% endfor %}
 </tbody>
 </table>

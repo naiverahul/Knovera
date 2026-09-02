@@ -68,6 +68,7 @@ urlpatterns = [
     path("purchases/new/", views.purchase_form, name="purchase-new"),
     path("purchases/<int:pk>/", views.purchase_form, name="purchase-edit"),
     path("purchases/<int:pk>/delete/", views.purchase_delete, name="purchase-delete"),
+    path("purchases/<int:pk>/print/", views.purchase_print, name="purchase-print"),
     path("purchases/accounts/", views.purchase_account_list, name="purchase-accounts"),
     path("purchases/charges/", views.purchase_charge_list, name="purchase-charges"),
 
@@ -91,7 +92,9 @@ urlpatterns = [
     path("booking/new/", views.booking_form, name="booking-new"),
     path("booking/<int:pk>/", views.booking_detail, name="booking-detail"),
     path("booking/<int:pk>/cancel/", views.booking_cancel, name="booking-cancel"),
+    path("booking/<int:pk>/confirm/", views.booking_confirm, name="booking-confirm"),
     path("booking/<int:pk>/dispatch/", views.booking_to_dispatch, name="booking-to-dispatch"),
+    path("materials/", views.material_dashboard, name="material-dashboard"),
 
     path("bills/", views.bill_list, name="bill-list"),
     path("bills/new/", views.bill_form, name="bill-new"),

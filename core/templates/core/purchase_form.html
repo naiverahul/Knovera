@@ -1,6 +1,6 @@
 {% extends "core/base.html" %}
 {% load static %}
-{% block topbar_title %}Purchase Voucher{% endblock %}
+{% block topbar_title %}{{ voucher_title|default:"Purchase Voucher" }}{% endblock %}
 {% block head %}
 <link rel="stylesheet" href="{% static 'core/lookup.css' %}">
 <style>
@@ -91,25 +91,33 @@ button.ibar{font-family:inherit}
 {% endblock %}
 {% block content %}
 <div class="intac-win">
-  <div class="intac-win-title">Purchase Voucher{% if purchase %} — {{ purchase.purchase_no }}{% endif %}</div>
+  <div class="intac-win-title">{{ voucher_title|default:"Purchase Voucher" }}{% if purchase %} — {{ purchase.purchase_no }}{% endif %}</div>
 
   <form method="post" id="purchaseForm" {% if readonly %}onsubmit="return false"{% endif %}>
     {% csrf_token %}
+    <input type="hidden" name="kind" value="{{ kind }}">
+    <input type="hidden" name="after_save" id="afterSave" value="">
     {{ form.non_field_errors }}
 
     <div class="intac-bar no-print">
-      <a class="ibar new" href="{% url 'purchase-new' %}" title="F2 New"><span class="ii">NW</span>New</a>
+      <a class="ibar new" href="{{ new_href }}" title="F2 New"><span class="ii">NW</span>New</a>
       {% if purchase %}
       <a class="ibar edit" href="{% url 'purchase-edit' purchase.pk %}?mode=edit" title="F3 Modify"><span class="ii">ED</span>Modify</a>
       <button class="ibar del" type="submit" form="purchaseDeleteForm" title="F4 Delete"
-              onclick="return confirm('Delete purchase {{ purchase.purchase_no|escapejs }}? Stock will reverse.');"><span class="ii">✕</span>Delete</button>
+              onclick="return confirm('Delete {{ voucher_title|escapejs }} {{ purchase.purchase_no|escapejs }}?');"><span class="ii">✕</span>Delete</button>
       {% else %}
       <span class="ibar edit disabled"><span class="ii">ED</span>Modify</span>
       <span class="ibar del disabled"><span class="ii">✕</span>Delete</span>
       {% endif %}
       <button class="ibar save" type="submit" title="F5 Save"{% if readonly %} disabled{% endif %}><span class="ii">SV</span>Save</button>
-      <button class="ibar det" type="button" id="btnDetails" title="Purchase Details — GR, Order, Transport…"><span class="ii">DT</span>Details</button>
-      <a class="ibar exit" href="{% url 'purchase-list' %}" title="Esc Exit"><span class="ii">EX</span>Exit</a>
+      <button class="ibar det" type="button" id="btnDetails" title="Purchase Details — GR, Order, Transport…"><span class="ii">DT</span>Purchase Details</button>
+      {% if purchase %}
+      <a class="ibar print" href="{% url 'purchase-print' purchase.pk %}" title="F6 Print"><span class="ii">PR</span>Print</a>
+      {% else %}
+      <button class="ibar print" type="submit" id="btnSavePrint" title="F6 Save &amp; print"{% if readonly %} disabled{% endif %}><span class="ii">PR</span>Save+Print</button>
+      {% endif %}
+      <a class="ibar" id="btnProfile" href="{% if party_edit_url %}{{ party_edit_url }}{% else %}#{% endif %}" {% if not party_edit_url %}aria-disabled="true" style="opacity:.45;pointer-events:none"{% endif %} title="Supplier Profile"><span class="ii">SU</span>Supplier Profile</a>
+      <a class="ibar exit" href="{% url 'purchase-list' %}{% if kind %}?kind={{ kind }}{% endif %}" title="Esc Exit"><span class="ii">EX</span>Exit</a>
     </div>
 
     <div class="pur-body">
@@ -129,8 +137,14 @@ button.ibar{font-family:inherit}
           </div>
         </div>
         <div>
-          <div class="pur-row"><label>Invoice #</label>{{ form.supplier_bill_no }}</div>
+          <div class="pur-row"><label>{{ number_label }}</label>{{ form.supplier_bill_no }}</div>
           <div class="pur-row"><label>Invoice Date</label>{{ form.purchase_date }}</div>
+          {% if amount_only %}
+          <div class="pur-row"><label>Amount</label>{{ form.declared_amount }}</div>
+          {% endif %}
+          {% if is_challan %}
+          <div class="pur-row"><label></label><label style="min-width:0;display:flex;align-items:center;gap:6px">{{ form.print_with_rate }} Print Challan with Rate</label></div>
+          {% endif %}
         </div>
         <div class="pur-flags">
           <label>{{ form.is_cash }} Cash Purch.</label>
@@ -139,6 +153,7 @@ button.ibar{font-family:inherit}
         </div>
       </div>
 
+      {% if show_lines %}
       {% if not readonly %}
       <div class="entry-meta" id="catFilterRow" style="grid-template-columns:240px 1fr;align-items:end;margin-bottom:8px">
         <div>
@@ -157,7 +172,9 @@ button.ibar{font-family:inherit}
         </div>
         <div><label>Qty</label><input type="number" id="eQty" step="0.001" min="0" value=""></div>
         <div><label>Rate</label><input type="number" id="eRate" step="0.01" min="0" value=""></div>
+        {% if not is_challan %}
         <div><label>Disc %</label><input type="number" id="eDisc" step="0.01" min="0" value="0"></div>
+        {% endif %}
         <div><label>Amount</label><input type="number" id="eAmt" step="0.01" readonly tabindex="-1"></div>
         <div><button type="button" class="btn-mini" id="btnAddLine">Add ▾</button></div>
       </div>
@@ -185,14 +202,17 @@ button.ibar{font-family:inherit}
       <table class="lines-grid" id="linesTable">
         <thead>
           <tr><th style="width:40px">S.No</th><th>Product</th><th class="num" style="width:80px">Qty</th>
-              <th class="num" style="width:80px">Rate</th><th class="num" style="width:70px">Disc</th>
+              <th class="num" style="width:80px">Rate</th>{% if not is_challan %}<th class="num" style="width:70px">Disc</th>{% endif %}
               <th class="num" style="width:100px">Amount</th>{% if not readonly %}<th style="width:52px"></th>{% endif %}</tr>
         </thead>
         <tbody id="linesBody"></tbody>
       </table>
       <div style="text-align:right;font-size:12.5px;margin:4px 0 0;color:var(--muted)">T.QTY <b id="tQty">0</b></div>
+      {% endif %}
 
+      {% if show_charges or show_summary %}
       <div class="pur-lower">
+        {% if show_charges %}
         <div class="chg-box">
           <h3>Other Charges {% if not readonly %}<a href="{% url 'purchase-charges' %}" style="font-weight:500;font-size:11px;margin-left:8px">edit options (F9)</a>{% endif %}</h3>
           {% if not readonly %}
@@ -219,10 +239,12 @@ button.ibar{font-family:inherit}
             <tbody id="chgBody"></tbody>
           </table>
         </div>
+        {% endif %}
 
+        {% if show_summary %}
         <div class="summary" id="summaryBox">
-          <h3>Purchase Details</h3>
-          <div class="srow"><span>Purchase Amt.</span><span id="sPurchase">0.00</span></div>
+          <h3>Summary</h3>
+          <div class="srow"><span>{% if amount_only %}Amount{% else %}Purchase Amt.{% endif %}</span><span id="sPurchase">0.00</span></div>
           <div class="srow"><span>O.Chg.B.T</span><span id="sOChgBT">0.00</span></div>
           <div class="srow"><span>Taxable</span><span id="sTaxable">0.00</span></div>
           <div class="srow"><span>Tax</span>
@@ -233,11 +255,21 @@ button.ibar{font-family:inherit}
           </div>
           <div class="srow"><span>O.Chg.A.T</span><span id="sOChgAT">0.00</span></div>
           <div class="srow"><span><label style="display:flex;align-items:center">{{ form.round_off }} Round Off</label></span><span id="sRound">0.00</span></div>
-          <div class="srow total"><span>Bill Amt.</span><span id="sBill">0.00</span></div>
+          <div class="srow"><span>Bill Amt.</span><span id="sBillPre">0.00</span></div>
+          <div class="srow total"><span>Rounded Amt.</span><span id="sBill">0.00</span></div>
         </div>
+        {% endif %}
       </div>
+      {% endif %}
     </div>
 
+    {% if not show_summary or not amount_only or not is_challan %}
+    <div class="hidden-forms" aria-hidden="true">
+      {% if not show_summary %}{{ form.tax_amount }}{{ form.round_off }}{% endif %}
+      {% if not amount_only %}{{ form.declared_amount }}{% endif %}
+      {% if not is_challan %}{{ form.print_with_rate }}{% endif %}
+    </div>
+    {% endif %}
     <div class="hidden-forms" id="hiddenForms" aria-hidden="true">
       {{ formset.management_form }}
       {% for f in formset %}
@@ -286,12 +318,9 @@ button.ibar{font-family:inherit}
     </div>
 
     <div class="hint-bar">
-      F2 New · F3 Modify · F4 Delete · F5 Save · Esc Exit
-      · Supplier / PUR A/c / Product / Charges open a search pane — type to filter, ↑↓ Enter to pick
-      · Details = GR / Order / Challan / Transport / Salesman
-      · PUR A/c drives GST % (editable) → Tax (editable) → Bill Amt
-      · Category is optional — products with a rate sheet show vendor inputs (like a bill)
-      · Saving increases stock + credits supplier ledger
+      F2 New · F3 Modify · F4 Delete · F5 Save · F6 Print · Esc Exit
+      · Purchase Details = GR / Order / Challan / Transport / Banker / Salesman / Commission / Due Date
+      {% if amount_only %}· Service / financial note: amount + other charges. No stock.{% elif is_challan %}· Challan receives stock. Does not create a supplier payable. Do not also invoice the same qty unless you want stock posted twice.{% elif kind == 'debit' %}· Debit note reduces supplier payable and returns stock.{% else %}· Saving credits supplier ledger{% if kind == 'invoice' %} and increases stock{% endif %}.{% endif %}
     </div>
   </form>
   {% if purchase %}
@@ -311,6 +340,10 @@ const SUPPLIERS = {{ suppliers_json|safe }};
 const READONLY = {{ readonly|yesno:"true,false" }};
 const PURCHASE_ID = "{{ purchase.pk|default_if_none:'' }}";
 const STANDING_URL = "{{ standing_url }}";
+const AMOUNT_ONLY = {{ amount_only|yesno:"true,false" }};
+const IS_CHALLAN = {{ is_challan|yesno:"true,false" }};
+const SHOW_LINES = {{ show_lines|yesno:"true,false" }};
+const NEW_HREF = "{{ new_href }}";
 let STANDING = [];
 const RATE_EVAL_URL = "{% url 'rate-eval' %}";
 const CSRF = "{{ csrf_token }}";
@@ -584,6 +617,7 @@ function rateCalcSubRows(ln){
 
 function renderLines(){
   const body = document.getElementById("linesBody");
+  if(!body) return;
   body.innerHTML = "";
   let tqty = 0;
   let sn = 0;
@@ -594,18 +628,20 @@ function renderLines(){
     const p = PRODUCTS.find(x => String(x.id) === String(ln.product)) || {};
     const tr = document.createElement("tr");
     if(i === editIdx) tr.style.background = "color-mix(in srgb, var(--accent) 10%, var(--bg))";
+    const discCell = IS_CHALLAN ? "" : `<td class="num">${money(ln.discount_percent)}</td>`;
     tr.innerHTML = `<td>${sn}</td>
       <td>${p.name || ln.product} <span style="color:var(--meta);font-size:11px">${p.code||""}</span>${ln.booking_line ? ` <span style="color:var(--fg);font-size:11px">booking</span>` : ""}${rateCalcSubRows(ln)}</td>
       <td class="num">${Number(ln.qty).toFixed(2)}</td>
       <td class="num">${money(ln.rate)}</td>
-      <td class="num">${money(ln.discount_percent)}</td>
+      ${discCell}
       <td class="num">${money(lineAmount(ln.qty, ln.rate, ln.discount_percent))}</td>
       ${READONLY ? "" : `<td style="white-space:nowrap">
         <button type="button" class="row-edit" data-i="${i}" title="Edit this line">✎</button>
         <button type="button" class="row-del" data-i="${i}" title="Remove">✕</button></td>`}`;
     body.appendChild(tr);
   });
-  document.getElementById("tQty").textContent = tqty.toFixed(2);
+  const tQty = document.getElementById("tQty");
+  if(tQty) tQty.textContent = tqty.toFixed(2);
   body.querySelectorAll(".row-edit").forEach(btn => {
     btn.addEventListener("click", () => editLine(Number(btn.dataset.i)));
   });
@@ -636,7 +672,7 @@ function editLine(i){
   document.getElementById("eDesc").value = ln.description || "";
   document.getElementById("eQty").value = ln.qty || "";
   document.getElementById("eRate").value = ln.rate || "";
-  document.getElementById("eDisc").value = ln.discount_percent || "0";
+  document.getElementById("eDisc") && (document.getElementById("eDisc").value = ln.discount_percent || "0");
   document.getElementById("eHsn").value = ln.hsn_code || "";
 
   const rc = ln.rate_calc;
@@ -661,6 +697,7 @@ function editLine(i){
 
 function renderCharges(){
   const body = document.getElementById("chgBody");
+  if(!body) return;
   body.innerHTML = "";
   chgs.forEach((c, i) => {
     if(c.DELETE) return;
@@ -693,6 +730,9 @@ function recompute(){
     purchaseAmt += amt;
     lineTax += amt * (Number(ln.gst_percent)||0) / 100;
   });
+  if(AMOUNT_ONLY && purchaseAmt === 0){
+    purchaseAmt = Number(document.getElementById("id_declared_amount")?.value) || 0;
+  }
   let oBT = 0, oAT = 0, taxChg = 0;
 
   chgs.forEach(c => {
@@ -740,12 +780,14 @@ function recompute(){
     roundAmt = rounded - bill;
     bill = rounded;
   }
-  document.getElementById("sPurchase").textContent = money(purchaseAmt);
-  document.getElementById("sOChgBT").textContent = money(oBT);
-  document.getElementById("sTaxable").textContent = money(taxable);
-  document.getElementById("sOChgAT").textContent = money(oAT);
-  document.getElementById("sRound").textContent = money(roundAmt);
-  document.getElementById("sBill").textContent = money(bill);
+  const setTxt = (id, v) => { const el = document.getElementById(id); if(el) el.textContent = v; };
+  setTxt("sPurchase", money(purchaseAmt));
+  setTxt("sOChgBT", money(oBT));
+  setTxt("sTaxable", money(taxable));
+  setTxt("sOChgAT", money(oAT));
+  setTxt("sRound", money(roundAmt));
+  setTxt("sBillPre", money(taxable + tax + oAT));
+  setTxt("sBill", money(bill));
   renderCharges();
 }
 
@@ -997,7 +1039,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const ln = {
       id: editIdx !== null ? (lines[editIdx].id || "") : "",
       product, qty, rate,
-      discount_percent: document.getElementById("eDisc").value || "0",
+      discount_percent: document.getElementById("eDisc")?.value || "0",
       description: document.getElementById("eDesc").value || "",
       hsn_code: document.getElementById("eHsn").value || "",
       gst_percent: "0",
@@ -1015,7 +1057,7 @@ document.addEventListener("DOMContentLoaded", () => {
     else { lines.push(ln); }
     document.getElementById("eQty").value = "";
     document.getElementById("eRate").value = "";
-    document.getElementById("eDisc").value = "0";
+    if(document.getElementById("eDisc")) document.getElementById("eDisc").value = "0";
     document.getElementById("eAmt").value = "";
     document.getElementById("eDesc").value = "";
     hideRatePanel();
@@ -1104,13 +1146,42 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("purchaseForm")?.addEventListener("submit", e => {
     if(READONLY){ e.preventDefault(); return; }
     const alive = lines.filter(l => !l.DELETE);
-    if(!alive.length){
+    if(SHOW_LINES && !alive.length){
       e.preventDefault();
       alert("Add at least one product line.");
       return;
     }
+    if(AMOUNT_ONLY && !alive.length){
+      const amt = Number(document.getElementById("id_declared_amount")?.value) || 0;
+      if(amt <= 0){
+        e.preventDefault();
+        alert("Enter an amount.");
+        return;
+      }
+    }
     writeHidden();
   });
+  document.getElementById("btnSavePrint")?.addEventListener("click", () => {
+    document.getElementById("afterSave").value = "print";
+  });
+  document.getElementById("id_declared_amount")?.addEventListener("input", recompute);
+
+  function syncProfile(){
+    const btn = document.getElementById("btnProfile");
+    if(!btn) return;
+    const pid = currentPartyId();
+    if(!pid){
+      btn.style.opacity = ".45";
+      btn.style.pointerEvents = "none";
+      btn.setAttribute("href", "#");
+      return;
+    }
+    btn.style.opacity = "";
+    btn.style.pointerEvents = "";
+    btn.setAttribute("href", "/parties/" + pid + "/edit/?type=supplier");
+  }
+  document.getElementById("id_party")?.addEventListener("change", syncProfile);
+  syncProfile();
 
   document.addEventListener("keydown", e => {
     if(e.key === "Escape"){
@@ -1120,21 +1191,30 @@ document.addEventListener("DOMContentLoaded", () => {
         closeDetails();
         return;
       }
-      location.href = "{% url 'purchase-list' %}";
+      location.href = "{% url 'purchase-list' %}{% if kind %}?kind={{ kind }}{% endif %}";
       return;
     }
-    if(e.key === "F2"){ e.preventDefault(); location.href = "{% url 'purchase-new' %}"; }
+    if(e.key === "F2"){ e.preventDefault(); location.href = NEW_HREF; }
     {% if purchase %}
     if(e.key === "F3"){ e.preventDefault(); location.href = "{% url 'purchase-edit' purchase.pk %}?mode=edit"; }
     if(e.key === "F4"){
       e.preventDefault();
       const f = document.getElementById("purchaseDeleteForm");
-      if(f && confirm("Delete purchase {{ purchase.purchase_no|escapejs }}? Stock will reverse.")) f.requestSubmit();
+      if(f && confirm("Delete {{ voucher_title|escapejs }} {{ purchase.purchase_no|escapejs }}?")) f.requestSubmit();
     }
     {% endif %}
     if(e.key === "F5" && !READONLY){
       e.preventDefault();
       document.getElementById("purchaseForm").requestSubmit();
+    }
+    if(e.key === "F6"){
+      e.preventDefault();
+      {% if purchase %}
+      location.href = "{% url 'purchase-print' purchase.pk %}";
+      {% else %}
+      document.getElementById("afterSave").value = "print";
+      document.getElementById("purchaseForm").requestSubmit();
+      {% endif %}
     }
   });
 

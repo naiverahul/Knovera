@@ -3,17 +3,25 @@
 {% block content %}
 <div class="actions">
   <a class="btn secondary" href="{% url 'booking-list' %}">← Bookings</a>
-  {% if booking.status == 'reserved' %}
+  {% if booking.status == 'draft' %}
+  <form method="post" action="{% url 'booking-confirm' booking.pk %}" style="margin:0">{% csrf_token %}
+    <button class="btn" type="submit">Confirm booking</button>
+  </form>
+  {% endif %}
+  {% if committed %}
   {% if booking.kind == 'sale' %}
   <form method="post" action="{% url 'booking-to-dispatch' booking.pk %}" style="margin:0">{% csrf_token %}
     <button class="btn" type="submit">Create dispatch slip</button>
   </form>
   {% endif %}
+  {% endif %}
+  {% if booking.status != 'fulfilled' and booking.status != 'cancelled' %}
   <a class="btn secondary danger" href="{% url 'booking-cancel' booking.pk %}">Cancel booking</a>
   {% endif %}
   {% if booking.dispatch_id %}
   <a class="btn secondary" href="{% url 'dispatch-detail' booking.dispatch_id %}">Open slip {{ booking.dispatch.slip_no }}</a>
   {% endif %}
+  <a class="btn secondary" href="{% url 'material-dashboard' %}">Material</a>
 </div>
 
 <div class="panel" style="margin-top:12px">
@@ -22,38 +30,65 @@
   </h1>
   <p style="margin:4px 0"><b>Party:</b> {{ booking.party.name }} ({{ booking.party.code }})</p>
   <p style="margin:4px 0"><b>Kind:</b> {{ booking.get_kind_display }}</p>
-  <p style="margin:4px 0"><b>Date:</b> {{ booking.booking_date|date:"d/m/Y" }}</p>
+  <p style="margin:4px 0"><b>Date:</b> {{ booking.booking_date|date:"d/m/Y" }}
+    {% if booking.required_date %}· <b>Delivery:</b> {{ booking.required_date|date:"d/m/Y" }}{% endif %}</p>
   {% if booking.notes %}<p style="margin:4px 0"><b>Notes:</b> {{ booking.notes }}</p>{% endif %}
   <p style="color:var(--muted);font-size:13px;margin:8px 0 0">
     Remaining = booked − {% if booking.kind == 'purchase' %}purchased{% else %}billed{% endif %}.
-    {% if booking.kind == 'sale' %}Sale hold is overlay on available qty until remaining hits 0 or the linked slip is gated.{% endif %}
+    {% if booking.kind == 'sale' %}Sale hold is overlay until remaining hits 0 or the linked slip is gated. Draft does not hold stock.{% endif %}
   </p>
 </div>
 
-<table class="grid" style="margin-top:16px">
-<thead>
-<tr>
-  <th>Product</th><th>Unit</th>
-  <th class="num">Booked</th><th class="num">Drawn</th><th class="num">Remaining</th>
-  <th class="num">Booked ₹</th><th class="num">Default ₹</th>
-  <th class="num">Unit cost ₹</th><th class="num">On hand (then)</th><th class="num">Available (then)</th>
-</tr>
-</thead>
-<tbody>
-{% for ln in booking.lines.all %}
-<tr>
-  <td>{{ ln.product.code }} — {{ ln.product.name }}</td>
-  <td>{% if ln.product.unit %}{{ ln.product.unit.code }}{% else %}—{% endif %}</td>
-  <td class="num">{{ ln.qty }}</td>
-  <td class="num">{{ ln.drawn_qty }}</td>
-  <td class="num"><b>{{ ln.remaining_qty }}</b></td>
-  <td class="num">{{ ln.booked_rate }}</td>
-  <td class="num">{{ ln.default_rate }}</td>
-  <td class="num">{{ ln.unit_cost }}</td>
-  <td class="num">{{ ln.on_hand }}</td>
-  <td class="num">{{ ln.available }}</td>
-</tr>
+{% if insights %}
+<div class="panel" style="margin-top:12px">
+  <h2 style="margin-top:0">Position</h2>
+  <ul style="margin:0;padding-left:18px">
+    {% for line in insights %}
+    <li>{{ line }}</li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+{% for r in rows %}
+{% if r.line %}
+<div class="panel" style="margin-top:16px">
+  <h2 style="margin-top:0">{{ r.line.product.name }}
+    <span style="color:var(--muted);font-weight:400;font-size:13px">{{ r.line.product.code }}
+      {% if r.line.category_name %}· {{ r.line.category_name }}{% endif %}
+      {% if r.line.goods_type %}· {{ r.line.goods_type }}{% endif %}
+    </span>
+  </h2>
+  <p>Booked {{ r.line.qty }} {% if r.line.product.unit %}{{ r.line.product.unit.code }}{% endif %}
+    @ ₹{{ r.line.booked_rate }}
+    · drawn {{ r.line.drawn_qty }} · remaining <b>{{ r.line.remaining_qty }}</b>
+    · unit cost ₹{{ r.line.unit_cost }}</p>
+  {% if r.state %}
+  <p>Physical {{ r.state.on_hand }} · committed {{ r.state.committed }} · available {{ r.state.available }}
+    {% if r.alloc %}· from stock {{ r.alloc.from_stock }} · to manufacture {{ r.alloc.to_manufacture }}{% endif %}</p>
+  {% endif %}
+  {% if r.materials %}
+  <table class="grid" style="margin-top:8px">
+    <thead><tr><th>Raw material</th><th class="num">Required</th><th class="num">Available</th><th class="num">Incoming</th><th class="num">Shortage</th></tr></thead>
+    <tbody>
+    {% for m in r.materials %}
+    <tr>
+      <td><a href="{% url 'material-dashboard' %}?product={{ m.product_id }}">{{ m.name }}</a></td>
+      <td class="num">{{ m.required }} {{ m.unit }}</td>
+      <td class="num">{{ m.available }}</td>
+      <td class="num">{{ m.incoming }}</td>
+      <td class="num">{% if m.shortage %}{{ m.shortage }}{% else %}—{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% if r.line.rate_calc and r.line.rate_calc.inputs %}
+  <p style="color:var(--muted);font-size:12px;margin:10px 0 0">Rate sheet snapshot (frozen at booking):
+    {% for code, val in r.line.rate_calc.inputs.items %}{{ code }}={{ val }}{% if not forloop.last %}, {% endif %}{% endfor %}
+  </p>
+  {% endif %}
+</div>
+{% endif %}
 {% endfor %}
-</tbody>
-</table>
 {% endblock %}

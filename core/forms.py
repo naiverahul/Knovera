@@ -296,6 +296,7 @@ class PurchaseForm(forms.ModelForm):
             "order_no", "order_date", "challan_no", "challan_date",
             "transport", "banker", "salesman", "due_date",
             "detail_notes", "commission", "round_off", "notes",
+            "declared_amount", "print_with_rate",
         ]
         widgets = {
             "purchase_date": forms.DateInput(attrs={"type": "date"}),
@@ -306,6 +307,7 @@ class PurchaseForm(forms.ModelForm):
             "detail_notes": forms.Textarea(attrs={"rows": 3}),
             "gst_percent": forms.NumberInput(attrs={"step": "0.01", "id": "id_gst_percent"}),
             "tax_amount": forms.NumberInput(attrs={"step": "0.01", "id": "id_tax_amount"}),
+            "declared_amount": forms.NumberInput(attrs={"step": "0.01", "id": "id_declared_amount"}),
         }
 
     def __init__(self, *args, **kwargs):
@@ -317,15 +319,33 @@ class PurchaseForm(forms.ModelForm):
         self.fields["purchase_account"].queryset = PurchaseAccount.objects.filter(is_active=True)
         self.fields["purchase_account"].empty_label = "— select PUR A/c —"
         for name in self.fields:
-            if name not in ("is_cash", "has_orders", "has_challans", "round_off", "party"):
+            if name not in ("is_cash", "has_orders", "has_challans", "round_off", "print_with_rate", "party"):
                 self.fields[name].required = False
         self.fields["party"].required = True
         self.fields["purchase_date"].required = True
 
+    def clean_declared_amount(self):
+        val = self.cleaned_data.get("declared_amount")
+        return val if val is not None else Decimal("0")
+
+
+class PurchaseLineForm(forms.ModelForm):
+    class Meta:
+        model = PurchaseLine
+        fields = [
+            "product", "qty", "rate", "discount_percent", "description",
+            "hsn_code", "gst_percent", "rate_calc", "booking_line",
+        ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["product"].required = False
+        self.fields["qty"].required = False
+        self.fields["rate"].required = False
+
 
 PurchaseLineFormSet = inlineformset_factory(
-    Purchase, PurchaseLine,
-    fields=["product", "qty", "rate", "discount_percent", "description", "hsn_code", "gst_percent", "rate_calc", "booking_line"],
+    Purchase, PurchaseLine, form=PurchaseLineForm,
     extra=0, can_delete=True,
 )
 
@@ -436,15 +456,31 @@ class BillForm(forms.ModelForm):
         model = Bill
         fields = [
             "party", "bill_no", "bill_date", "bill_format", "tax_amount",
+            "doc_type", "supply_type", "sales_account", "is_cash",
+            "declared_amount", "apply_round_off",
+            "against_bill", "against_bill_no", "against_bill_date",
             "consignee_name", "consignee_address", "consignee_gstin",
-            "gr_no", "transporter", "banker", "weight", "bags", "cd_percent", "notes",
+            "gr_no", "gr_date", "order_no", "order_date",
+            "challan_no", "challan_date", "transporter", "salesman",
+            "commission", "due_date", "banker", "packet", "weight", "bags",
+            "cd_percent", "detail_notes", "notes",
+            "country_code", "foreign_currency", "port_code",
         ]
         widgets = {
             "bill_date": forms.DateInput(attrs={"type": "date"}),
+            "gr_date": forms.DateInput(attrs={"type": "date"}),
+            "order_date": forms.DateInput(attrs={"type": "date"}),
+            "challan_date": forms.DateInput(attrs={"type": "date"}),
+            "due_date": forms.DateInput(attrs={"type": "date"}),
+            "against_bill_date": forms.DateInput(attrs={"type": "date"}),
             "consignee_address": forms.Textarea(attrs={"rows": 2}),
+            "detail_notes": forms.Textarea(attrs={"rows": 3}),
             "cd_percent": forms.NumberInput(attrs={"step": "0.01"}),
+            "commission": forms.NumberInput(attrs={"step": "0.01"}),
+            "declared_amount": forms.NumberInput(attrs={"step": "0.01", "id": "id_declared_amount"}),
             "tax_amount": forms.NumberInput(attrs={"step": "0.01", "id": "id_tax_amount"}),
             "bill_no": forms.TextInput(attrs={"placeholder": "26-27/000001"}),
+            "doc_type": forms.HiddenInput(),
         }
 
     def __init__(self, *args, **kwargs):
@@ -454,11 +490,23 @@ class BillForm(forms.ModelForm):
         )
         self.fields["party"].empty_label = "— select customer —"
         for name in self.fields:
-            self.fields[name].required = False
+            if name not in ("is_cash", "apply_round_off", "party"):
+                self.fields[name].required = False
         self.fields["party"].required = True
         self.fields["bill_date"].required = True
         self.fields["bill_format"].queryset = BillFormat.objects.all()
         self.fields["bill_format"].empty_label = "— default format —"
+        self.fields["against_bill"].queryset = Bill.objects.filter(
+            doc_type__in=(Bill.DocType.INVOICE, Bill.DocType.SERVICE),
+        ).select_related("party").order_by("-bill_date", "-id")
+        self.fields["against_bill"].empty_label = "— original invoice —"
+        accounts = list(Bill.SALES_ACCOUNTS)
+        current = (self.instance.sales_account if self.instance.pk else "") or ""
+        if current and current not in accounts:
+            accounts.append(current)
+        self.fields["sales_account"].widget = forms.Select(
+            choices=[(a, a) for a in accounts],
+        )
         if not self.instance.pk and not self.initial.get("bill_no"):
             self.fields["bill_no"].initial = Bill.next_bill_no()
         if not self.instance.pk and not self.initial.get("bill_format"):
@@ -476,6 +524,12 @@ class BillForm(forms.ModelForm):
         if qs.exists():
             raise forms.ValidationError(f"Invoice no. {no} is already used by another bill.")
         return no
+
+    def clean_declared_amount(self):
+        amt = self.cleaned_data.get("declared_amount") or Decimal("0")
+        if amt < 0:
+            raise forms.ValidationError("Amount cannot be negative.")
+        return amt
 
 
 BillLineFormSet = inlineformset_factory(

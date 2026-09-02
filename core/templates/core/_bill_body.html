@@ -16,12 +16,16 @@ clones it onto as many A4 sheets as the items need.
       <div>GSTIN Number : {{ bill.consignee_gstin }}</div>
     </div>
     <div class="rowset">
-      <span>Invoice No.</span><span>:</span><b>{{ bill.bill_no }}</b>
+      <span>{{ bill.voucher_title }} No.</span><span>:</span><b>{{ bill.bill_no }}</b>
       <span>Weight</span><span>:</span><span>{{ bill.weight }}</span>
       <span>No.of Bag.</span><span>:</span><span>{{ bill.bags }}</span>
-      <span>G/R No.</span><span>:</span><span>{{ bill.gr_no }}</span>
+      <span>G/R No.</span><span>:</span><span>{{ bill.gr_no }}{% if bill.gr_date %} {{ bill.gr_date|date:"d/m/Y" }}{% endif %}</span>
+      <span>Order No.</span><span>:</span><span>{{ bill.order_no }}{% if bill.order_date %} {{ bill.order_date|date:"d/m/Y" }}{% endif %}</span>
+      <span>Challan</span><span>:</span><span>{{ bill.challan_no }}{% if bill.challan_date %} {{ bill.challan_date|date:"d/m/Y" }}{% endif %}</span>
       <span>Transporter</span><span>:</span><span>{{ bill.transporter }}</span>
+      <span>Sales Man</span><span>:</span><span>{{ bill.salesman }}</span>
       <span>Banker</span><span>:</span><span>{{ bill.banker }}</span>
+      <span>Packet</span><span>:</span><span>{{ bill.packet }}</span>
       <span>CD %</span><span>:</span><span>{% if bill.cd_percent %}{{ bill.cd_percent|floatformat:2 }}{% endif %}</span>
     </div>
     <div>
@@ -94,4 +98,5 @@ clones it onto as many A4 sheets as the items need.
   {% endif %}
   <div class="totrow grand"><span class="lab">Total Invoice Value</span><span class="val">{{ bill.grand_total|floatformat:2 }}</span></div>
   <div class="words">Amount In Words : {{ bill.amount_in_words }}</div>
+  {% if bill.detail_notes %}<div class="words">{{ bill.detail_notes|linebreaksbr }}</div>{% endif %}
 </div>

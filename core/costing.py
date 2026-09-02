@@ -61,6 +61,9 @@ def record_from_purchase_line(line) -> None:
 
     if not line.pk or not line.product_id:
         return
+    purchase = line.purchase
+    if not purchase.posts_stock_in:
+        return
     qty = line.qty or ZERO
     if qty <= 0:
         return
@@ -96,39 +99,63 @@ def rate_engine_rate(product):
     return Decimal(str(raw)).quantize(Decimal("0.01"))
 
 
-def booking_quote(product, reserved_override=None) -> dict:
-    """Default booking rate + available stock for one product.
+def booking_quote(product, reserved_override=None, qty=None, required_date=None) -> dict:
+    """Default booking rate + available stock + material position for one product.
 
-    Default rate = unit cost (BOM / purchase avg) if set, else rate-engine,
-    else product sale_rate. ``reserved_override`` skips a second reserved-qty
-    query when the caller already locked those rows.
+    Default rate = rate-engine if the category has an is_rate formula, else
+    product sale_rate. Unit cost / WAC stay on the payload for exposure.
+    ``reserved_override`` skips a second reserved-qty query when the caller
+    already locked those rows.
     """
-    on_hand = product.on_hand
-    reserved = reserved_override if reserved_override is not None else product.reserved_qty()
+    from . import booking_position
+
+    extra = Decimal(str(qty)) if qty not in (None, "") else ZERO
+    if reserved_override is not None:
+        on_hand = product.on_hand
+        reserved = reserved_override
+        available = on_hand - reserved
+        if available < ZERO:
+            available = ZERO
+        pos = booking_position.product_state(
+            product, extra_qty=extra, extra_required_date=required_date,
+        )
+        # Keep the locked reserved figure for the snapshot fields.
+        pos = {**pos, "reserved": reserved, "available": available, "on_hand": on_hand}
+    else:
+        pos = booking_position.product_state(
+            product, extra_qty=extra, extra_required_date=required_date,
+        )
+        on_hand = pos["on_hand"]
+        reserved = pos["committed"]
+        available = pos["available"]
     avg = average_raw_cost(product)
     uc = unit_cost(product)
     engine = rate_engine_rate(product)
-    if uc > ZERO:
-        default = uc.quantize(Decimal("0.01"))
-    elif engine is not None:
+    if engine is not None:
         default = engine
     else:
         default = (product.sale_rate or ZERO).quantize(Decimal("0.01"))
     cat = product.category if product.category_id else None
+    sheet = None
+    if product.category_id:
+        from . import rate_engine
+
+        try:
+            sheet = rate_engine.full_eval(product.category, product=product)
+        except rate_engine.RateEngineError:
+            sheet = None
     return {
-        "product_id": product.pk,
-        "code": product.code,
-        "name": product.name,
-        "unit": product.unit.code if product.unit_id else "NOS",
-        "is_weight": bool(product.unit_id and product.unit.is_weight),
+        **pos,
         "on_hand": on_hand,
-        "reserved": reserved,
-        "available": on_hand - reserved,
+        "reserved": reserved if reserved_override is not None else pos["committed"],
+        "available": available,
         "average_raw_cost": avg,
         "unit_cost": uc,
         "sale_rate": product.sale_rate or ZERO,
+        "is_weight": bool(product.unit_id and product.unit.is_weight),
         "rate_engine": engine,
         "default_rate": default,
+        "rate_sheet": sheet,
         "category_id": product.category_id,
         "category": cat.name if cat is not None else "",
         "goods_type": (cat.goods_type or "") if cat is not None else "",

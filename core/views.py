@@ -81,7 +81,7 @@ from .models import (
     TwoFactorDevice,
     Unit,
 )
-from . import costing, rate_engine, stock_reports
+from . import booking_position, costing, rate_engine, stock_reports
 
 DEC0 = Value(Decimal("0"), output_field=DecimalField())
 
@@ -159,7 +159,7 @@ def dashboard(request):
         Bill.objects.filter(bill_date__gte=start)
         .annotate(m=TruncMonth("bill_date"))
         .values("m")
-        .annotate(total=Sum("grand_total"))
+        .annotate(total=Sum(Bill.signed_total_expr()))
         .order_by("m")
     )
     sales_chart = {
@@ -170,7 +170,7 @@ def dashboard(request):
     top_customers = (
         Bill.objects.filter(bill_date__gte=today - timedelta(days=365))
         .values("party__name")
-        .annotate(total=Sum("grand_total"))
+        .annotate(total=Sum(Bill.signed_total_expr()))
         .order_by("-total")[:5]
     )
 
@@ -220,7 +220,9 @@ def dashboard(request):
         "recent": recent, "backup_age_h": backup_age_h,
         "pending_slips": pending_slips,
         "cost_rows": cost_rows, "low_stock": low_stock, "low_threshold": low_threshold,
-        "pending_bookings": Booking.objects.filter(status=Booking.Status.RESERVED).count(),
+        "pending_bookings": Booking.objects.filter(
+            status__in=Booking.COMMITTED_STATUSES,
+        ).count(),
     })
 
 
@@ -912,20 +914,54 @@ def receipt_party_bills(request, party_id):
 
 # ---------------------------------------------------------------- purchase
 
+PURCHASE_KINDS = {
+    "invoice", "service", "debit", "debit_no_inv", "challan", "journal_credit",
+}
+PURCHASE_TITLES = {
+    "invoice": "Purchase Invoice",
+    "service": "Service Charges Purchase",
+    "debit": "Debit Note",
+    "debit_no_inv": "Debit Note Without Inventory",
+    "challan": "Purchase Challan",
+    "journal_credit": "Journal Credit Note",
+}
+
+
+def _purchase_kind(request, purchase=None) -> str:
+    if purchase is not None:
+        return purchase.voucher_kind
+    raw = (request.POST.get("kind") or request.GET.get("kind") or "invoice").strip()
+    return raw if raw in PURCHASE_KINDS else "invoice"
+
+
 @office
 def purchase_list(request):
-    purchases = Purchase.objects.select_related("party")
-    return render(request, "core/purchase_list.html", {"purchases": purchases})
+    kind = (request.GET.get("kind") or "").strip()
+    purchases = Purchase.objects.select_related("party", "purchase_account")
+    if kind in PURCHASE_KINDS:
+        purchases = purchases.filter(doc_type=Purchase.kind_to_doc_type(kind))
+    return render(request, "core/purchase_list.html", {
+        "purchases": purchases,
+        "kind": kind,
+        "title": PURCHASE_TITLES.get(kind, "Purchase Voucher"),
+        "new_href": reverse("purchase-new") + (f"?kind={kind}" if kind in PURCHASE_KINDS else ""),
+    })
 
 
 @office
 def purchase_form(request, pk=None):
-    """INTAC Purchase Voucher: New / Modify / Delete / Save / Exit + lines + other charges + details."""
+    """INTAC Purchase Voucher family: invoice / service / debit notes / challan / journal credit."""
     PurchaseChargeAccount.ensure_defaults()
     PurchaseAccount.ensure_defaults()
     purchase = get_object_or_404(
         Purchase.objects.select_related("party", "purchase_account"), pk=pk,
     ) if pk else None
+    kind = _purchase_kind(request, purchase)
+    doc_type = Purchase.kind_to_doc_type(kind)
+    amount_only = (
+        purchase.is_amount_only if purchase else doc_type in Purchase.AMOUNT_ONLY_TYPES
+    )
+    is_challan = purchase.is_challan if purchase else doc_type == Purchase.DocType.CHALLAN
 
     mode = request.GET.get("mode") or ("edit" if purchase is None else "view")
     if purchase and "mode" not in request.GET and request.method == "GET":
@@ -944,36 +980,72 @@ def purchase_form(request, pk=None):
                     purchase.lines.filter(booking_line_id__isnull=False)
                     .values_list("booking_line__booking_id", flat=True)
                 )
-            try:
-                touched = Booking.validate_draws(
-                    party=form.cleaned_data["party"], kind=Booking.Kind.PURCHASE,
-                    items=_booking_draw_items(formset, "qty"),
-                    exclude_purchase_id=purchase.pk if purchase else None,
-                )
-            except ValidationError as exc:
-                form.add_error(
-                    None,
-                    "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc),
-                )
-            else:
-                obj = form.save(commit=False)
-                if purchase is None:
-                    obj.created_by = request.user
-                # If PUR A/c chosen and gst_percent left blank/0 with account having %, copy it
-                if obj.purchase_account_id and not request.POST.get("gst_percent"):
-                    obj.gst_percent = obj.purchase_account.gst_percent
-                obj.save()
-                formset.instance = obj
-                charge_formset.instance = obj
-                formset.save()
-                charge_formset.save()
-                # Keep manually entered Tax if user typed one (editable field)
-                tax_posted = form.cleaned_data.get("tax_amount")
-                tax_manual = request.POST.get("tax_manual") == "1"
-                obj.recompute_totals(tax_override=tax_posted if tax_manual else None)
-                Booking.refresh_status_ids(set(prev_ids) | set(touched))
-                messages.success(request, f"Purchase {obj.purchase_no} saved; stock updated.")
-                return redirect(f"{reverse('purchase-edit', args=[obj.pk])}?mode=view")
+            product_lines = [
+                f for f in formset.forms
+                if f.cleaned_data and not f.cleaned_data.get("DELETE")
+                and f.cleaned_data.get("product")
+            ]
+            declared = form.cleaned_data.get("declared_amount") or Decimal("0")
+            if amount_only:
+                if declared <= 0 and not product_lines:
+                    form.add_error("declared_amount", "Enter an amount.")
+            elif not product_lines:
+                form.add_error(None, "Add at least one product line.")
+            if not form.errors:
+                try:
+                    touched = Booking.validate_draws(
+                        party=form.cleaned_data["party"], kind=Booking.Kind.PURCHASE,
+                        items=_booking_draw_items(formset, "qty"),
+                        exclude_purchase_id=purchase.pk if purchase else None,
+                    )
+                except ValidationError as exc:
+                    form.add_error(
+                        None,
+                        "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc),
+                    )
+                else:
+                    try:
+                        with transaction.atomic():
+                            obj = form.save(commit=False)
+                            if purchase is None:
+                                obj.created_by = request.user
+                                obj.doc_type = doc_type
+                            if obj.purchase_account_id and not request.POST.get("gst_percent"):
+                                obj.gst_percent = obj.purchase_account.gst_percent
+                            obj.save()
+                            formset.instance = obj
+                            charge_formset.instance = obj
+                            formset.save()
+                            if not is_challan:
+                                charge_formset.save()
+                            tax_posted = form.cleaned_data.get("tax_amount")
+                            tax_manual = request.POST.get("tax_manual") == "1"
+                            obj.recompute_totals(
+                                tax_override=tax_posted if tax_manual else None,
+                            )
+                            if obj.hits_ledger and obj.grand_total <= 0:
+                                raise ValidationError("Voucher amount must be greater than zero.")
+                            Booking.refresh_status_ids(set(prev_ids) | set(touched))
+                    except ValidationError as exc:
+                        form.add_error(
+                            None,
+                            "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc),
+                        )
+                    else:
+                        stock_msg = ""
+                        if obj.posts_stock_in:
+                            stock_msg = "; stock increased."
+                        elif obj.posts_stock_out:
+                            stock_msg = "; stock returned."
+                        elif obj.is_challan:
+                            stock_msg = "; stock received (no supplier bill)."
+                        messages.success(
+                            request,
+                            f"{obj.voucher_title} {obj.purchase_no} saved{stock_msg}",
+                        )
+                        if request.POST.get("after_save") == "print":
+                            return redirect("purchase-print", pk=obj.pk)
+                        return redirect(f"{reverse('purchase-edit', args=[obj.pk])}?mode=view")
 
     products = list(
         Product.objects.filter(is_active=True)
@@ -1002,7 +1074,8 @@ def purchase_form(request, pk=None):
             party_type__in=[Party.Type.SUPPLIER, Party.Type.BOTH], is_active=True,
         ).values("id", "name", "code", "city", "address_line1", "gstin", "state_code")
     )
-
+    title = purchase.voucher_title if purchase else PURCHASE_TITLES[kind]
+    new_href = reverse("purchase-new") + f"?kind={kind}"
     return render(request, "core/purchase_form.html", {
         "form": form,
         "formset": formset,
@@ -1016,6 +1089,25 @@ def purchase_form(request, pk=None):
         "pur_accounts_json": json.dumps(pur_accounts, default=str),
         "suppliers_json": json.dumps(suppliers, default=str),
         "standing_url": reverse("booking-standing"),
+        "kind": kind,
+        "voucher_title": title,
+        "amount_only": amount_only,
+        "is_challan": is_challan,
+        "show_lines": not amount_only,
+        "show_charges": not is_challan,
+        "show_summary": not is_challan,
+        "number_label": (
+            purchase.number_label if purchase else (
+                "Debit Note #" if kind in ("debit", "debit_no_inv")
+                else "Purchase Challan #" if kind == "challan"
+                else "Invoice #"
+            )
+        ),
+        "new_href": new_href,
+        "party_edit_url": (
+            reverse("party-edit", args=[purchase.party_id]) + "?type=supplier"
+            if purchase and purchase.party_id else ""
+        ),
     })
 
 
@@ -1023,14 +1115,29 @@ def purchase_form(request, pk=None):
 def purchase_delete(request, pk):
     purchase = get_object_or_404(Purchase, pk=pk)
     no = purchase.purchase_no
+    title = purchase.voucher_title
     return _safe_delete(
         request, purchase,
         blockers=[],
         fail_url=reverse("purchase-edit", args=[pk]),
         ok_url="purchase-list",
-        ok_message=f"Deleted purchase {no}; stock reversed.",
-        label=f"purchase {no}",
+        ok_message=f"Deleted {title} {no}; stock reversed if posted.",
+        label=f"{title} {no}",
     )
+
+
+@office
+def purchase_print(request, pk):
+    purchase = get_object_or_404(
+        Purchase.objects.select_related("party", "purchase_account")
+        .prefetch_related("lines__product", "charges__charge_account"),
+        pk=pk,
+    )
+    return render(request, "core/purchase_print.html", {
+        "purchase": purchase,
+        "company": CompanyProfile.get(),
+        "show_rate": (not purchase.is_challan) or purchase.print_with_rate,
+    })
 
 
 @office
@@ -1438,28 +1545,57 @@ def dispatch_to_bill_ui(request, pk):
 
 # ---------------------------------------------------------------- billing
 
+def _sales_kind(request, bill=None) -> str:
+    if bill is not None:
+        return bill.voucher_kind
+    raw = (request.POST.get("kind") or request.GET.get("kind") or "invoice").strip()
+    if raw not in {"invoice", "service", "credit", "credit_no_inv", "export", "debit"}:
+        return "invoice"
+    return raw
+
+
 @office
 def bill_list(request):
-    bills = Bill.objects.select_related("party")[:300]
-    return render(request, "core/bill_list.html", {"bills": bills})
+    kind = (request.GET.get("kind") or "").strip()
+    bills = Bill.objects.select_related("party", "dispatch")
+    if kind in {"invoice", "service", "credit", "credit_no_inv", "export", "debit"}:
+        doc = Bill.kind_to_doc_type(kind)
+        bills = bills.filter(doc_type=doc)
+        if kind == "export":
+            bills = bills.filter(supply_type__in=Bill.EXPORT_SUPPLY)
+        elif kind == "invoice":
+            bills = bills.exclude(supply_type__in=Bill.EXPORT_SUPPLY)
+    bills = bills[:300]
+    return render(request, "core/bill_list.html", {
+        "bills": bills,
+        "kind": kind,
+        "title": {
+            "invoice": "Sales Invoice",
+            "service": "Service Charges Invoice",
+            "credit": "Credit Note",
+            "credit_no_inv": "Credit Note Without Inventory",
+            "export": "Export Invoice",
+            "debit": "Sales Debit Note",
+        }.get(kind, "Sales bills"),
+    })
 
 
 @office
 def bill_form(request, pk=None):
     """INTAC Sales Voucher: New / Modify / Delete / Save / Print / Exit.
 
-    New bill always starts with a choice:
-      * Fetch from Dispatch slip — pick an unbilled slip → bill from its lines
-      * Make new bill — blank voucher (auto-creates dispatched slip on save)
+    Inventory invoices still start with Fetch-slip vs blank. Service, credit,
+    and debit notes skip that choice — they do not create a dispatch slip.
     """
     PurchaseChargeAccount.ensure_defaults()
     bill = get_object_or_404(Bill.objects.select_related("party", "dispatch"), pk=pk) if pk else None
+    kind = _sales_kind(request, bill)
 
-    # New bill: force a start choice before the voucher form.
     if bill is None and request.method == "GET":
         source = (request.GET.get("source") or "").strip()
-        if source not in ("blank", "dispatch"):
-            return render(request, "core/bill_new_choice.html")
+        needs_choice = kind in ("invoice", "export")
+        if needs_choice and source not in ("blank", "dispatch"):
+            return render(request, "core/bill_new_choice.html", {"kind": kind})
         if source == "dispatch":
             slips = (
                 Dispatch.objects.filter(bill__isnull=True)
@@ -1467,14 +1603,23 @@ def bill_form(request, pk=None):
                 .select_related("party")
                 .prefetch_related("lines__product")[:200]
             )
-            return render(request, "core/bill_fetch_dispatch.html", {"slips": slips})
+            return render(request, "core/bill_fetch_dispatch.html", {"slips": slips, "kind": kind})
 
     mode = request.GET.get("mode") or ("edit" if bill is None else "view")
     if bill and "mode" not in request.GET and request.method == "GET":
         mode = "view"
     readonly = mode == "view"
 
-    form = BillForm(request.POST or None, instance=bill)
+    initial = {}
+    if bill is None and request.method != "POST":
+        initial = {
+            "doc_type": Bill.kind_to_doc_type(kind),
+            "sales_account": Bill.default_sales_account(kind),
+            "apply_round_off": True,
+        }
+        if kind == "export":
+            initial["supply_type"] = Bill.SupplyType.EXPWP
+    form = BillForm(request.POST or None, instance=bill, initial=initial)
     formset = BillLineFormSet(request.POST or None, instance=bill, prefix="lines")
     charge_formset = BillChargeFormSet(request.POST or None, instance=bill, prefix="charges")
 
@@ -1498,53 +1643,64 @@ def bill_form(request, pk=None):
                     "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc),
                 )
             else:
-                obj = form.save(commit=False)
-                if bill is None:
-                    obj.created_by = request.user
-                # Bill.dispatch is required — attach existing or a stub before first save.
-                if not obj.dispatch_id:
-                    from .models import normalize_vehicle_number as _nvn
-                    stub = Dispatch(
-                        party=obj.party,
-                        transport_name=obj.transporter or "",
-                        vehicle_number=_nvn(obj.vehicle_number or ""),
-                        status=Dispatch.Status.DRAFT,
-                        notes="Stub for new bill",
-                        created_by=request.user,
+                try:
+                    with transaction.atomic():
+                        obj = form.save(commit=False)
+                        if bill is None:
+                            obj.created_by = request.user
+                            obj.doc_type = Bill.kind_to_doc_type(kind)
+                            if kind == "export" and obj.supply_type == Bill.SupplyType.B2B:
+                                obj.supply_type = Bill.SupplyType.EXPWP
+                            if not obj.sales_account:
+                                obj.sales_account = Bill.default_sales_account(kind)
+                        obj.save()
+                        formset.instance = obj
+                        charge_formset.instance = obj
+                        formset.save()
+                        charge_formset.save()
+                        if (
+                            obj.is_amount_only
+                            and not obj.lines.exists()
+                            and (obj.declared_amount or Decimal("0")) > 0
+                        ):
+                            BillLine.objects.create(
+                                bill=obj,
+                                description=(obj.detail_notes or obj.voucher_title)[:200],
+                                units=Decimal("1"),
+                                rate=obj.declared_amount,
+                                gst_percent=Decimal("0"),
+                            )
+                        tax_manual = request.POST.get("tax_manual") == "1"
+                        tax_posted = form.cleaned_data.get("tax_amount")
+                        obj.recompute_totals(tax_override=tax_posted if tax_manual else None)
+                        if obj.grand_total <= 0:
+                            raise ValidationError("Voucher amount must be greater than zero.")
+                        Booking.refresh_status_ids(set(prev_ids) | set(touched))
+                        if obj.needs_dispatch and obj.dispatch_id:
+                            was_stub = (obj.dispatch.notes or "").startswith("Stub for new bill")
+                            if was_stub and obj.lines.filter(product__isnull=False).exists():
+                                slip = obj.ensure_dispatch_slip(user=request.user)
+                                messages.info(
+                                    request,
+                                    f"Dispatch slip {slip.slip_no} created & marked dispatched from this bill.",
+                                )
+                            elif obj.dispatch.gated_at:
+                                obj.dispatch.ensure_implied_bom(user=request.user)
+                        elif obj.affects_stock_in:
+                            obj.sync_return_stock(user=request.user)
+                except ValidationError as exc:
+                    form.add_error(
+                        None,
+                        "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc),
                     )
-                    stub.save()
-                    obj.dispatch = stub
-                obj.save()
-                formset.instance = obj
-                charge_formset.instance = obj
-                formset.save()
-                charge_formset.save()
-                tax_manual = request.POST.get("tax_manual") == "1"
-                tax_posted = form.cleaned_data.get("tax_amount")
-                obj.recompute_totals(tax_override=tax_posted if tax_manual else None)
-                Booking.refresh_status_ids(set(prev_ids) | set(touched))
-                # Blank-bill path: fill stub slip from lines and mark dispatched.
-                # Skip rewrite when bill was created from an existing challan (already has real lines).
-                was_stub = (obj.dispatch.notes or "").startswith("Stub for new bill")
-                if was_stub and obj.lines.filter(product__isnull=False).exists():
-                    try:
-                        slip = obj.ensure_dispatch_slip(user=request.user)
-                        messages.info(
-                            request,
-                            f"Dispatch slip {slip.slip_no} created & marked dispatched from this bill.",
-                        )
-                    except ValidationError as exc:
-                        messages.warning(
-                            request,
-                            "Bill saved but dispatch slip not finalized: "
-                            + ("; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)),
-                        )
-                elif obj.dispatch_id:
-                    obj.dispatch.ensure_implied_bom(user=request.user)
-                messages.success(request, f"Bill {obj.bill_no} saved: ₹{obj.grand_total}.")
-                if request.POST.get("after_save") == "print":
-                    return redirect("bill-print", pk=obj.pk)
-                return redirect(f"{reverse('bill-edit', args=[obj.pk])}?mode=view")
+                else:
+                    messages.success(
+                        request,
+                        f"{obj.voucher_title} {obj.bill_no} saved: ₹{obj.grand_total}.",
+                    )
+                    if request.POST.get("after_save") == "print":
+                        return redirect("bill-print", pk=obj.pk)
+                    return redirect(f"{reverse('bill-edit', args=[obj.pk])}?mode=view")
 
     products = list(
         Product.objects.filter(is_active=True)
@@ -1572,6 +1728,24 @@ def bill_form(request, pk=None):
             party_type__in=[Party.Type.CUSTOMER, Party.Type.BOTH], is_active=True,
         ).values("id", "name", "code", "city", "address", "gstin", "state_code", "transport", "bank")
     )
+    banks = list(BankAccount.objects.filter(is_active=True).values("id", "name", "code")[:200])
+    title = bill.voucher_title if bill else {
+        "invoice": "Sales Invoice",
+        "service": "Service Charges Invoice",
+        "credit": "Credit Note",
+        "credit_no_inv": "Credit Note Without Inventory",
+        "export": "Export Invoice",
+        "debit": "Sales Debit Note",
+    }.get(kind, "Sales Invoice")
+    amount_only = (bill.is_amount_only if bill else kind in ("credit_no_inv", "debit"))
+    show_lines = not amount_only
+    new_href = reverse("bill-new")
+    if kind == "invoice":
+        new_qs = ""
+    elif kind == "export":
+        new_qs = "?kind=export"
+    else:
+        new_qs = f"?kind={kind}&source=blank"
     return render(request, "core/bill_form.html", {
         "form": form,
         "formset": formset,
@@ -1584,9 +1758,21 @@ def bill_form(request, pk=None):
         "products_json": json.dumps(products_payload, default=str),
         "charges_json": json.dumps(charge_accounts, default=str),
         "customers_json": json.dumps(customers, default=str),
-        "from_blank": bill is None,
+        "banks_json": json.dumps(banks, default=str),
+        "from_blank": bill is None and kind in ("invoice", "export"),
         "standing_url": reverse("booking-standing"),
         "blockers": bill.delete_blockers() if bill else [],
+        "kind": kind,
+        "voucher_title": title,
+        "amount_only": amount_only,
+        "show_lines": show_lines,
+        "show_against": kind in ("credit", "credit_no_inv", "debit") or (bill and bill.is_note),
+        "show_export": kind == "export" or (bill and bill.is_export),
+        "new_href": new_qs and (new_href + new_qs) or new_href,
+        "number_label": (bill.number_label if bill else (
+            "Cr. Note #" if kind in ("credit", "credit_no_inv") else "Invoice No."
+        )),
+        "party_edit_url": reverse("party-edit", args=[bill.party_id]) if bill and bill.party_id else "",
     })
 
 
@@ -1723,34 +1909,108 @@ def dispatch_cancel(request, pk):
 
 # ---------------------------------------------------------------- booking
 
+def _booking_line_rows(bookings):
+    """Attach FIFO position + RM shortage to each booking line."""
+    bookings = list(bookings)
+    pids = {ln.product_id for b in bookings for ln in b.lines.all()}
+    products = {
+        p.pk: p
+        for p in Product.objects.filter(pk__in=pids)
+        .select_related("unit", "category")
+        .prefetch_related("bom_lines__raw_material__unit")
+    }
+    states = {pid: booking_position.product_state(p) for pid, p in products.items()}
+    rows = []
+    for b in bookings:
+        lines = list(b.lines.all())
+        if not lines:
+            rows.append({"booking": b, "line": None, "state": None, "alloc": None, "materials": [], "shortage": Decimal("0")})
+            continue
+        for ln in lines:
+            st = states.get(ln.product_id)
+            alloc = (st or {}).get("by_line", {}).get(ln.pk)
+            mfg = alloc["to_manufacture"] if alloc else Decimal("0")
+            mats = []
+            if st and mfg > 0 and ln.product_id in products:
+                mats = booking_position.materials_for(products[ln.product_id], mfg)
+            rm_short = sum((m["shortage"] for m in mats), Decimal("0"))
+            fg_short = (st or {}).get("shortage_fg") or Decimal("0")
+            rows.append({
+                "booking": b,
+                "line": ln,
+                "state": st,
+                "alloc": alloc,
+                "materials": mats,
+                "shortage": rm_short if rm_short > 0 else fg_short,
+                "needs_material": mfg > 0 or rm_short > 0,
+            })
+    return rows
+
+
 @office
 def booking_list(request):
     date_from, date_to = _date_range(request, default_days=30)
     status_filter = (request.GET.get("status") or "").strip()
     kind_filter = (request.GET.get("kind") or "").strip()
+    party_id = (request.GET.get("party") or "").strip()
+    category_id = (request.GET.get("category") or "").strip()
+    goods_type = (request.GET.get("goods_type") or "").strip()
+    shortage_only = request.GET.get("shortage") == "1"
+    due_from = (request.GET.get("due_from") or "").strip()
+    due_to = (request.GET.get("due_to") or "").strip()
     qs = (
         Booking.objects.filter(booking_date__range=(date_from, date_to))
         .select_related("party", "dispatch")
-        .prefetch_related("lines")
+        .prefetch_related("lines__product__unit", "lines__bill_draws", "lines__purchase_draws")
     )
     if status_filter in Booking.Status.values:
         qs = qs.filter(status=status_filter)
     if kind_filter in Booking.Kind.values:
         qs = qs.filter(kind=kind_filter)
+    if party_id.isdigit():
+        qs = qs.filter(party_id=int(party_id))
+    if category_id.isdigit():
+        qs = qs.filter(
+            models.Q(lines__category_id=int(category_id))
+            | models.Q(lines__product__category_id=int(category_id))
+        ).distinct()
+    if goods_type in ProductCategory.GoodsType.values:
+        qs = qs.filter(
+            models.Q(lines__goods_type=goods_type)
+            | models.Q(lines__product__category__goods_type=goods_type)
+        ).distinct()
+    if due_from:
+        qs = qs.filter(required_date__gte=due_from)
+    if due_to:
+        qs = qs.filter(required_date__lte=due_to)
+    rows = _booking_line_rows(qs[:500])
+    if shortage_only:
+        rows = [r for r in rows if r["needs_material"] or (r["shortage"] or 0) > 0]
+    parties = Party.objects.filter(is_active=True).order_by("name").values("id", "name", "code")[:400]
+    categories = ProductCategory.objects.filter(is_active=True).order_by("name")
     return render(request, "core/booking_list.html", {
-        "bookings": qs[:500],
+        "rows": rows,
         "date_from": date_from,
         "date_to": date_to,
         "status_filter": status_filter,
         "kind_filter": kind_filter,
+        "party_id": party_id,
+        "category_id": category_id,
+        "goods_type": goods_type,
+        "shortage_only": shortage_only,
+        "due_from": due_from,
+        "due_to": due_to,
         "statuses": Booking.Status.choices,
         "kinds": Booking.Kind.choices,
+        "parties": parties,
+        "categories": categories,
+        "goods_type_choices": ProductCategory.GoodsType.choices,
     })
 
 
 @office
 def booking_form(request, pk=None):
-    """New booking only (reserved on save). Existing rows open as detail."""
+    """New booking only. Existing rows open as detail."""
     if pk:
         return redirect("booking-detail", pk=pk)
     preselect = request.GET.get("product") or ""
@@ -1771,6 +2031,7 @@ def booking_form(request, pk=None):
         "preselect": preselect,
         "default_rate_url": reverse("booking-default-rate"),
         "create_url": reverse("booking-create"),
+        "rate_eval_url": reverse("rate-eval"),
     })
 
 
@@ -1778,10 +2039,41 @@ def booking_form(request, pk=None):
 def booking_detail(request, pk):
     booking = get_object_or_404(
         Booking.objects.select_related("party", "dispatch", "created_by")
-        .prefetch_related("lines__product__unit"),
+        .prefetch_related(
+            "lines__product__unit", "lines__product__category",
+            "lines__bill_draws", "lines__purchase_draws",
+        ),
         pk=pk,
     )
-    return render(request, "core/booking_detail.html", {"booking": booking})
+    rows = _booking_line_rows([booking])
+    insights = []
+    for r in rows:
+        st = r.get("state") or {}
+        for line in st.get("insights") or []:
+            if line not in insights:
+                insights.append(line)
+    return render(request, "core/booking_detail.html", {
+        "booking": booking,
+        "rows": rows,
+        "insights": insights,
+        "committed": booking.status in Booking.COMMITTED_STATUSES,
+    })
+
+
+@office
+def booking_confirm(request, pk):
+    booking = get_object_or_404(Booking, pk=pk)
+    if request.method != "POST":
+        return redirect("booking-detail", pk=pk)
+    try:
+        booking.confirm()
+        messages.success(request, f"Confirmed booking {booking.booking_no}.")
+    except ValidationError as exc:
+        messages.error(
+            request,
+            "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc),
+        )
+    return redirect("booking-detail", pk=pk)
 
 
 @office
@@ -1819,6 +2111,36 @@ def booking_to_dispatch(request, pk):
             "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc),
         )
         return redirect("booking-detail", pk=pk)
+
+
+@office
+def material_dashboard(request):
+    """Pick a product (typically raw) and show stock, demand, purchases, at-risk bookings."""
+    pid = (request.GET.get("product") or request.GET.get("product_id") or "").strip()
+    product = None
+    board = None
+    prices = []
+    if pid.isdigit():
+        product = (
+            Product.objects.filter(pk=int(pid))
+            .select_related("unit", "category")
+            .prefetch_related("bom_lines__raw_material__unit", "price_history")
+            .first()
+        )
+    if product is not None:
+        board = booking_position.material_dashboard(product)
+        prices = list(product.price_history.select_related("purchase_line__purchase")[:40])
+    products = list(
+        Product.objects.filter(is_active=True).select_related("unit", "category").values(
+            "id", "name", "code", "unit__code", "category__name", "category__goods_type",
+        )
+    )
+    return render(request, "core/material_dashboard.html", {
+        "product": product,
+        "board": board,
+        "prices": prices,
+        "products_json": json.dumps(products, default=str),
+    })
 
 
 @office
@@ -2042,18 +2364,19 @@ def gate_scan_page(request):
 def report_sales(request):
     date_from, date_to = _date_range(request, default_days=365)
     bills = Bill.objects.filter(bill_date__range=(date_from, date_to))
-    by_party = bills.values("party__name").annotate(total=Sum("grand_total"), n=Count("id")).order_by("-total")
+    signed = Bill.signed_total_expr()
+    by_party = bills.values("party__name").annotate(total=Sum(signed), n=Count("id")).order_by("-total")
     by_product = (
         bills.values("lines__description")
         .annotate(units=Sum("lines__units"), total=Sum(F("lines__units") * F("lines__rate")))
         .order_by("-total")
     )
-    by_month = bills.annotate(m=TruncMonth("bill_date")).values("m").annotate(total=Sum("grand_total")).order_by("m")
+    by_month = bills.annotate(m=TruncMonth("bill_date")).values("m").annotate(total=Sum(signed)).order_by("m")
     chart = {
         "labels": [r["m"].strftime("%b %y") for r in by_month],
-        "values": [float(r["total"]) for r in by_month],
+        "values": [float(r["total"] or 0) for r in by_month],
     }
-    total = bills.aggregate(t=Coalesce(Sum("grand_total"), DEC0))["t"]
+    total = bills.aggregate(t=Coalesce(Sum(signed), DEC0))["t"]
     if request.GET.get("csv"):
         resp = HttpResponse(content_type="text/csv")
         resp["Content-Disposition"] = "attachment; filename=sales.csv"
@@ -2316,12 +2639,21 @@ def report_gst(request):
         taxable = r["taxable"] or Decimal("0")
         rows.append({"rate": rate, "taxable": taxable, "tax": (taxable * rate / 100).quantize(Decimal("0.01"))})
     totals = bills.aggregate(
-        sub=Coalesce(Sum("sub_total"), DEC0), cgst=Coalesce(Sum("cgst"), DEC0),
-        sgst=Coalesce(Sum("sgst"), DEC0), igst=Coalesce(Sum("igst"), DEC0),
-        grand=Coalesce(Sum("grand_total"), DEC0),
+        sub=Coalesce(Sum(Bill.signed_expr("sub_total")), DEC0),
+        cgst=Coalesce(Sum(Bill.signed_expr("cgst")), DEC0),
+        sgst=Coalesce(Sum(Bill.signed_expr("sgst")), DEC0),
+        igst=Coalesce(Sum(Bill.signed_expr("igst")), DEC0),
+        grand=Coalesce(Sum(Bill.signed_total_expr()), DEC0),
+    )
+    purchases = Purchase.objects.filter(purchase_date__range=(date_from, date_to))
+    inward = purchases.aggregate(
+        taxable=Coalesce(Sum(Purchase.signed_expr("taxable")), DEC0),
+        tax=Coalesce(Sum(Purchase.signed_expr("tax_amount")), DEC0),
+        grand=Coalesce(Sum(Purchase.signed_expr("grand_total")), DEC0),
     )
     return render(request, "core/report_gst.html", {
-        "rows": rows, "totals": totals, "date_from": date_from, "date_to": date_to,
+        "rows": rows, "totals": totals, "inward": inward,
+        "date_from": date_from, "date_to": date_to,
     })
 
 

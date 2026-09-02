@@ -319,8 +319,9 @@ class Product(models.Model):
         return Booking.reserved_qty_map([self.pk]).get(self.pk, Decimal("0"))
 
     def available_qty(self) -> Decimal:
-        """On-hand minus active booking holds. Booking refuses qty above this."""
-        return self.on_hand - self.reserved_qty()
+        """On-hand minus active booking holds. Never negative (over-commit shows as shortage)."""
+        avail = self.on_hand - self.reserved_qty()
+        return avail if avail > 0 else Decimal("0")
 
     def delete_blockers(self) -> list[str]:
         """Cannot delete if stock/history still points here (PROTECT FKs).
@@ -627,14 +628,24 @@ class Party(models.Model):
         """Unified ledger: bills/purchases/receipts/payments as Dr/Cr rows with running balance."""
         rows = []
         for bill in self.bills.all():
+            if bill.is_credit:
+                debit, credit = Decimal("0"), bill.grand_total
+            else:
+                debit, credit = bill.grand_total, Decimal("0")
             rows.append({
-                "date": bill.bill_date, "particular": f"Bill No. {bill.bill_no}",
-                "lf": "Sales", "debit": bill.grand_total, "credit": Decimal("0"), "obj": bill,
+                "date": bill.bill_date, "particular": bill.ledger_particular,
+                "lf": bill.sales_account or "Sales", "debit": debit, "credit": credit, "obj": bill,
             })
         for pur in self.purchases.all():
+            if not pur.hits_ledger:
+                continue
+            if pur.is_debit:
+                debit, credit = pur.grand_total, Decimal("0")
+            else:
+                debit, credit = Decimal("0"), pur.grand_total
             rows.append({
-                "date": pur.purchase_date, "particular": f"Purchase {pur.purchase_no}",
-                "lf": "Purchase", "debit": Decimal("0"), "credit": pur.grand_total, "obj": pur,
+                "date": pur.purchase_date, "particular": pur.ledger_particular,
+                "lf": pur.ledger_account_label, "debit": debit, "credit": credit, "obj": pur,
             })
         # Party lines on multi-line vouchers, else header party amount (legacy / single).
         line_voucher_ids = set()
@@ -696,11 +707,19 @@ class Party(models.Model):
         from django.db.models import Sum
 
         rows = []
-        for bill in self.bills.all().order_by("bill_date", "id"):
+        notes_against = {}
+        for note in self.bills.filter(
+            doc_type__in=Bill.CREDIT_TYPES, against_bill_id__isnull=False,
+        ):
+            notes_against[note.against_bill_id] = (
+                notes_against.get(note.against_bill_id, Decimal("0")) + note.grand_total
+            )
+        for bill in self.bills.exclude(doc_type__in=Bill.CREDIT_TYPES).order_by("bill_date", "id"):
             adjusted = (
                 bill.voucher_adjusts.aggregate(s=Sum("adjust_amt"))["s"] or Decimal("0")
             )
-            due = (bill.grand_total - adjusted).quantize(Decimal("0.01"))
+            credited = notes_against.get(bill.pk, Decimal("0"))
+            due = (bill.grand_total - adjusted - credited).quantize(Decimal("0.01"))
             if due > 0:
                 rows.append({
                     "kind": "bill",
@@ -711,7 +730,18 @@ class Party(models.Model):
                     "bill_amt": bill.grand_total,
                     "due_amt": due,
                 })
-        for pur in self.purchases.all().order_by("purchase_date", "id"):
+        notes_against_pur = {}
+        for note in self.purchases.filter(
+            doc_type__in=Purchase.DEBIT_TYPES, against_purchase_id__isnull=False,
+        ):
+            notes_against_pur[note.against_purchase_id] = (
+                notes_against_pur.get(note.against_purchase_id, Decimal("0")) + note.grand_total
+            )
+        for pur in self.purchases.exclude(
+            doc_type__in=Purchase.NON_PAYABLE_TYPES,
+        ).order_by("purchase_date", "id"):
+            if pur.doc_type in Purchase.DEBIT_TYPES:
+                continue
             adjusted = (
                 pur.voucher_adjusts.aggregate(s=Sum("adjust_amt"))["s"] or Decimal("0")
             )
@@ -722,7 +752,8 @@ class Party(models.Model):
                         purchase__isnull=True, bill__isnull=True, bill_no=pur.purchase_no,
                     ).aggregate(s=Sum("adjust_amt"))["s"] or Decimal("0")
                 )
-            due = (pur.grand_total - adjusted).quantize(Decimal("0.01"))
+            credited = notes_against_pur.get(pur.pk, Decimal("0"))
+            due = (pur.grand_total - adjusted - credited).quantize(Decimal("0.01"))
             if due > 0:
                 rows.append({
                     "kind": "purchase",
@@ -746,6 +777,8 @@ class StockLedger(models.Model):
         DISPATCH = "dispatch", "Dispatch (gate scan)"
         ADJUSTMENT = "adjustment", "Manual adjustment"
         RAW_PURCHASE = "raw_purchase", "Raw material received"
+        SALES_RETURN = "sales_return", "Sales credit note return"
+        PURCHASE_RETURN = "purchase_return", "Purchase debit note return"
 
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="ledger_rows")
     delta_units = models.DecimalField(max_digits=12, decimal_places=3, default=Decimal("0"))
@@ -758,6 +791,9 @@ class StockLedger(models.Model):
         related_name="ledger_rows",
     )
     dispatch = models.ForeignKey("Dispatch", null=True, blank=True, on_delete=models.SET_NULL)
+    bill = models.ForeignKey(
+        "Bill", null=True, blank=True, on_delete=models.SET_NULL, related_name="stock_rows",
+    )
     note = models.CharField(max_length=200, blank=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -1309,15 +1345,19 @@ class InsufficientStock(ValidationError):
 class Booking(models.Model):
     """Standing order: customer sale hold, or supplier purchase order.
 
-    Sale: reserved remaining qty is an overlay on available stock (not a
-    StockLedger row). Remaining = booked − billed. Creating a slip copies
-    remaining lines; the hold also releases when that slip is gated.
+    Sale: remaining qty is an overlay on stock (not a StockLedger row).
+    Remaining = booked − billed. Confirmed bookings may exceed on-hand;
+    the position engine allocates finished goods first, then BomLine.
+    Draft creates no overlay. Creating a slip copies remaining lines; the
+    hold also releases when that slip is gated.
 
-    Purchase: no stock overlay. Remaining = booked − purchased.
+    Purchase: no stock overlay. Remaining = booked − purchased (incoming).
     """
 
     class Status(models.TextChoices):
-        RESERVED = "reserved", "Reserved"
+        DRAFT = "draft", "Draft"
+        CONFIRMED = "confirmed", "Confirmed"
+        PARTIAL = "partial", "Partially Fulfilled"
         FULFILLED = "fulfilled", "Fulfilled"
         CANCELLED = "cancelled", "Cancelled"
 
@@ -1325,11 +1365,16 @@ class Booking(models.Model):
         SALE = "sale", "Customer (sale)"
         PURCHASE = "purchase", "Supplier (purchase)"
 
+    COMMITTED_STATUSES = (Status.CONFIRMED, Status.PARTIAL)
+
     booking_no = models.CharField(max_length=20, unique=True, blank=True)
     party = models.ForeignKey(Party, on_delete=models.PROTECT, related_name="bookings")
     kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.SALE)
     booking_date = models.DateField(default=timezone.localdate)
-    status = models.CharField(max_length=12, choices=Status.choices, default=Status.RESERVED)
+    required_date = models.DateField(
+        null=True, blank=True, verbose_name="Required delivery date",
+    )
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.DRAFT)
     notes = models.CharField(max_length=200, blank=True)
     dispatch = models.OneToOneField(
         "Dispatch", null=True, blank=True, on_delete=models.SET_NULL, related_name="booking",
@@ -1359,8 +1404,8 @@ class Booking(models.Model):
 
     @classmethod
     def reserved_qty_map(cls, product_ids) -> dict:
-        """Remaining reserved *sale* qty per product. Two queries so billed
-        draws don't multiply booked qty on the join."""
+        """Remaining committed *sale* qty per product. Two queries so billed
+        draws don't multiply booked qty on the join. May exceed on-hand."""
         pids = list(product_ids)
         if not pids:
             return {}
@@ -1368,7 +1413,7 @@ class Booking(models.Model):
             r["product_id"]: r["q"] or Decimal("0")
             for r in BookingLine.objects.filter(
                 product_id__in=pids,
-                booking__status=cls.Status.RESERVED,
+                booking__status__in=cls.COMMITTED_STATUSES,
                 booking__kind=cls.Kind.SALE,
             ).values("product_id").annotate(q=models.Sum("qty"))
         }
@@ -1376,7 +1421,7 @@ class Booking(models.Model):
             r["booking_line__product_id"]: r["q"] or Decimal("0")
             for r in BillLine.objects.filter(
                 booking_line__product_id__in=pids,
-                booking_line__booking__status=cls.Status.RESERVED,
+                booking_line__booking__status__in=cls.COMMITTED_STATUSES,
                 booking_line__booking__kind=cls.Kind.SALE,
             ).values("booking_line__product_id").annotate(q=models.Sum("units"))
         }
@@ -1392,7 +1437,7 @@ class Booking(models.Model):
         """Reserved bookings for this party still having remaining qty."""
         bookings = (
             cls.objects.filter(
-                party_id=party_id, kind=kind, status=cls.Status.RESERVED,
+                party_id=party_id, kind=kind, status__in=cls.COMMITTED_STATUSES,
             )
             .select_related("party")
             .prefetch_related("lines__product")
@@ -1456,6 +1501,8 @@ class Booking(models.Model):
                 raise ValidationError(f"Booking {bl.booking.booking_no} does not match this voucher.")
             if bl.booking.status == cls.Status.CANCELLED:
                 raise ValidationError(f"Booking {bl.booking.booking_no} is cancelled.")
+            if bl.booking.status == cls.Status.DRAFT:
+                raise ValidationError(f"Booking {bl.booking.booking_no} is still a draft.")
             if bl.product_id != rec["product_id"]:
                 raise ValidationError(
                     f"Product does not match standing line on {bl.booking.booking_no}."
@@ -1480,32 +1527,44 @@ class Booking(models.Model):
             return
         now = timezone.now()
         for booking in cls.objects.filter(pk__in=ids).select_related("dispatch").prefetch_related("lines"):
-            if booking.status == cls.Status.CANCELLED:
+            if booking.status in (cls.Status.CANCELLED, cls.Status.DRAFT):
                 continue
             leftover = any(ln.remaining_qty() > 0 for ln in booking.lines.all())
+            drawn = any(ln.remaining_qty() < ln.qty for ln in booking.lines.all())
             if leftover:
                 gated = booking.dispatch_id and booking.dispatch and booking.dispatch.gated_at
+                want = cls.Status.PARTIAL if drawn else cls.Status.CONFIRMED
                 if booking.status == cls.Status.FULFILLED and not gated:
-                    booking.status = cls.Status.RESERVED
+                    booking.status = want
                     booking.fulfilled_at = None
                     booking.save(update_fields=["status", "fulfilled_at"])
-            elif booking.status == cls.Status.RESERVED:
+                elif booking.status in cls.COMMITTED_STATUSES and booking.status != want:
+                    booking.status = want
+                    booking.save(update_fields=["status"])
+            elif booking.status in cls.COMMITTED_STATUSES:
                 booking.status = cls.Status.FULFILLED
                 booking.fulfilled_at = now
                 booking.save(update_fields=["status", "fulfilled_at"])
 
     @classmethod
     @transaction.atomic
-    def create_reserved(cls, *, party, lines, user=None, notes="", booking_date=None, kind=None):
-        """Create header + lines. Sale holds stock; purchase is standing only.
+    def create_reserved(
+        cls, *, party, lines, user=None, notes="", booking_date=None, kind=None,
+        status=None, required_date=None,
+    ):
+        """Create header + lines. Confirmed sale overlays remaining qty (may exceed stock).
 
-        ``lines`` = [{product_id, qty, rate}, …].
+        ``lines`` = [{product_id, qty, rate, rate_calc?}, …].
+        ``status`` draft | confirmed (default confirmed). Draft creates no overlay.
         """
         if not lines:
             raise ValidationError("Add at least one product line.")
         kind = kind or cls.Kind.SALE
         if kind not in cls.Kind.values:
             raise ValidationError("Kind must be sale or purchase.")
+        status = status or cls.Status.CONFIRMED
+        if status not in (cls.Status.DRAFT, cls.Status.CONFIRMED):
+            raise ValidationError("Status must be draft or confirmed.")
         if kind == cls.Kind.SALE and not party.is_customer:
             raise ValidationError("Customer booking needs a customer (or both) party.")
         if kind == cls.Kind.PURCHASE and not party.is_supplier:
@@ -1521,76 +1580,97 @@ class Booking(models.Model):
                 raise ValidationError("Each line needs product, qty and rate.") from exc
             if pid <= 0 or qty <= 0:
                 raise ValidationError("Each line needs a product and qty > 0.")
+            calc = raw.get("rate_calc") if isinstance(raw.get("rate_calc"), dict) else {}
             needed[pid] = needed.get(pid, Decimal("0")) + qty
-            parsed.append({"product_id": pid, "qty": qty, "rate": rate})
+            parsed.append({"product_id": pid, "qty": qty, "rate": rate, "rate_calc": calc})
 
         pids = list(needed)
         # Lock products only (no select_related — Postgres rejects FOR UPDATE
         # on the nullable side of an outer join). Order pk to avoid deadlocks.
+        locked_ids = list(
+            Product.objects.select_for_update().filter(pk__in=pids).order_by("pk")
+            .values_list("pk", flat=True)
+        )
         locked = {
             p.pk: p
-            for p in Product.objects.select_for_update().filter(pk__in=pids).order_by("pk")
+            for p in Product.objects.filter(pk__in=locked_ids)
+            .select_related("category", "unit")
+            .prefetch_related("category__variables", "category__formulas", "rate_values")
         }
         from .costing import booking_quote
+        from .rate_engine import build_snapshot
 
         already = cls.reserved_qty_map(pids) if kind == cls.Kind.SALE else {}
-        shortfalls = []
         quotes = {}
         for pid, qty in needed.items():
             product = locked.get(pid)
             if product is None or not product.is_active:
                 raise ValidationError(f"Unknown or inactive product id {pid}.")
-            q = booking_quote(product, reserved_override=already.get(pid, Decimal("0")))
-            quotes[pid] = q
-            if kind == cls.Kind.SALE:
-                avail = q["available"]
-                if qty > avail:
-                    q3 = Decimal("0.001")
-                    shortfalls.append({
-                        "product_id": pid,
-                        "code": product.code,
-                        "needed": str(qty.quantize(q3)),
-                        "available": str(avail.quantize(q3)),
-                        "shortfall": str((qty - avail).quantize(q3)),
-                    })
-        if shortfalls:
-            raise InsufficientStock(shortfalls)
+            quotes[pid] = booking_quote(product, reserved_override=already.get(pid, Decimal("0")))
 
+        now = timezone.now()
         booking = cls(
             party=party,
             kind=kind,
             notes=notes or "",
             booking_date=booking_date or timezone.localdate(),
-            status=cls.Status.RESERVED,
-            reserved_at=timezone.now(),
+            required_date=required_date,
+            status=status,
+            reserved_at=now if status == cls.Status.CONFIRMED else None,
             created_by=user,
         )
         booking.save()
         for item in parsed:
             product = locked[item["product_id"]]
             q = quotes[item["product_id"]]
+            snap = None
+            engine_rate = q.get("rate_engine")
+            cat = product.category
+            overrides = (item["rate_calc"] or {}).get("inputs") or {}
+            if cat is not None:
+                snap, ev_rate, _meta = build_snapshot(cat, product=product, overrides=overrides)
+                if ev_rate is not None:
+                    engine_rate = Decimal(str(ev_rate)).quantize(Decimal("0.01"))
+            rate = item["rate"]
+            if rate <= 0:
+                rate = engine_rate if engine_rate is not None else q["default_rate"]
             BookingLine.objects.create(
                 booking=booking,
                 product=product,
                 qty=item["qty"],
-                booked_rate=item["rate"].quantize(Decimal("0.01")),
+                booked_rate=rate.quantize(Decimal("0.01")),
                 default_rate=q["default_rate"],
                 unit_cost=q["unit_cost"],
                 on_hand=q["on_hand"],
                 available=q["available"],
+                rate_calc=snap,
+                category=cat,
+                category_name=cat.name if cat is not None else "",
+                goods_type=(cat.goods_type or "") if cat is not None else "",
             )
         return booking
 
     @classmethod
     def fulfill_for_dispatch(cls, dispatch):
-        cls.objects.filter(dispatch=dispatch, status=cls.Status.RESERVED).update(
+        cls.objects.filter(dispatch=dispatch, status__in=cls.COMMITTED_STATUSES).update(
             status=cls.Status.FULFILLED, fulfilled_at=timezone.now(),
         )
 
     @classmethod
     def unlink_cancelled_dispatch(cls, dispatch):
-        """Slip cancelled before/after gate: reserved bookings keep the hold, lose the slip."""
-        cls.objects.filter(dispatch=dispatch, status=cls.Status.RESERVED).update(dispatch=None)
+        """Slip cancelled before/after gate: committed bookings keep the hold, lose the slip."""
+        cls.objects.filter(dispatch=dispatch, status__in=cls.COMMITTED_STATUSES).update(dispatch=None)
+
+    @transaction.atomic
+    def confirm(self):
+        if self.status in self.COMMITTED_STATUSES:
+            return False
+        if self.status != self.Status.DRAFT:
+            raise ValidationError(f"Cannot confirm a {self.status} booking.")
+        self.status = self.Status.CONFIRMED
+        self.reserved_at = timezone.now()
+        self.save(update_fields=["status", "reserved_at"])
+        return True
 
     @transaction.atomic
     def cancel_booking(self):
@@ -1607,8 +1687,8 @@ class Booking(models.Model):
     def to_dispatch(self, user=None) -> "Dispatch":
         if self.kind != self.Kind.SALE:
             raise ValidationError("Only a customer booking can become a dispatch slip.")
-        if self.status != self.Status.RESERVED:
-            raise ValidationError("Only a reserved booking can become a dispatch slip.")
+        if self.status not in self.COMMITTED_STATUSES:
+            raise ValidationError("Only a confirmed booking can become a dispatch slip.")
         if self.dispatch_id:
             return self.dispatch
         dispatch = Dispatch(
@@ -1646,6 +1726,16 @@ class BookingLine(models.Model):
     unit_cost = models.DecimalField(max_digits=12, decimal_places=4, default=Decimal("0"))
     on_hand = models.DecimalField(max_digits=12, decimal_places=3, default=Decimal("0"))
     available = models.DecimalField(max_digits=12, decimal_places=3, default=Decimal("0"))
+    category = models.ForeignKey(
+        "ProductCategory", null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="booking_lines",
+    )
+    category_name = models.CharField(max_length=80, blank=True)
+    goods_type = models.CharField(max_length=20, blank=True)
+    rate_calc = models.JSONField(
+        null=True, blank=True,
+        help_text="Rate-engine snapshot at booking time. Same shape as BillLine.rate_calc.",
+    )
 
     class Meta:
         ordering = ["id"]
@@ -2090,7 +2180,33 @@ class PurchaseChargeAccount(models.Model):
 
 
 class Purchase(models.Model):
-    """INTAC-style purchase voucher: stock in + supplier ledger credit."""
+    """INTAC-style purchase voucher family — invoice, service, debit notes, challan.
+
+    Stock and supplier ledger are gated by ``doc_type`` (see STOCK_* / DEBIT_*).
+    Existing invoices keep ``INV`` and the PUR{yymm} number series.
+    """
+
+    class DocType(models.TextChoices):
+        INVOICE = "INV", "Purchase invoice"
+        SERVICE = "SVC", "Service charges purchase"
+        DEBIT_NOTE = "DBN", "Debit note"
+        DEBIT_NO_INV = "DBX", "Debit note (no stock)"
+        CHALLAN = "CHL", "Purchase challan"
+        JOURNAL_CREDIT = "JCN", "Journal credit note"
+
+    DEBIT_TYPES = (DocType.DEBIT_NOTE, DocType.DEBIT_NO_INV)
+    AMOUNT_ONLY_TYPES = (DocType.SERVICE, DocType.DEBIT_NO_INV, DocType.JOURNAL_CREDIT)
+    STOCK_IN_TYPES = (DocType.INVOICE, DocType.CHALLAN)
+    STOCK_OUT_TYPES = (DocType.DEBIT_NOTE,)
+    NON_PAYABLE_TYPES = (DocType.CHALLAN,) + DEBIT_TYPES
+    NUMBER_PREFIX = {
+        DocType.INVOICE: "PUR",
+        DocType.SERVICE: "PSV",
+        DocType.DEBIT_NOTE: "PDN",
+        DocType.DEBIT_NO_INV: "PDX",
+        DocType.CHALLAN: "PCH",
+        DocType.JOURNAL_CREDIT: "PJC",
+    }
 
     purchase_no = models.CharField(max_length=20, unique=True, blank=True)
     party = models.ForeignKey(Party, on_delete=models.PROTECT, related_name="purchases")
@@ -2103,6 +2219,21 @@ class Purchase(models.Model):
     gst_percent = models.DecimalField(
         max_digits=6, decimal_places=2, default=Decimal("0"),
         help_text="Copied from PUR A/c; editable on the voucher. Drives Tax.",
+    )
+    doc_type = models.CharField(
+        max_length=3, choices=DocType.choices, default=DocType.INVOICE, db_index=True,
+        verbose_name="Document",
+    )
+    declared_amount = models.DecimalField(
+        max_digits=14, decimal_places=2, default=Decimal("0"),
+        verbose_name="Amount",
+        help_text="Header amount for service / financial-only debit and journal notes.",
+    )
+    print_with_rate = models.BooleanField(default=False, verbose_name="Print Challan with Rate")
+    against_purchase = models.ForeignKey(
+        "self", null=True, blank=True, on_delete=models.PROTECT,
+        related_name="debit_notes", verbose_name="Against purchase",
+        help_text="Original purchase a debit note is raised against.",
     )
     is_cash = models.BooleanField(default=False, verbose_name="Cash Purch.")
     has_orders = models.BooleanField(default=False, verbose_name="Orders")
@@ -2150,14 +2281,113 @@ class Purchase(models.Model):
 
     class Meta:
         ordering = ["-purchase_date", "-id"]
+        indexes = [
+            models.Index(fields=["doc_type", "-purchase_date", "-id"], name="pur_type_date_recent"),
+        ]
 
     def __str__(self):
-        return f"Purchase {self.purchase_no} ← {self.party.name}"
+        return f"{self.voucher_title} {self.purchase_no} ← {self.party.name}"
+
+    @property
+    def is_debit(self) -> bool:
+        return self.doc_type in self.DEBIT_TYPES
+
+    @property
+    def is_amount_only(self) -> bool:
+        return self.doc_type in self.AMOUNT_ONLY_TYPES
+
+    @property
+    def is_challan(self) -> bool:
+        return self.doc_type == self.DocType.CHALLAN
+
+    @property
+    def hits_ledger(self) -> bool:
+        return self.doc_type not in (self.DocType.CHALLAN,)
+
+    @property
+    def posts_stock(self) -> bool:
+        return self.doc_type in self.STOCK_IN_TYPES or self.doc_type in self.STOCK_OUT_TYPES
+
+    @property
+    def posts_stock_in(self) -> bool:
+        return self.doc_type in self.STOCK_IN_TYPES
+
+    @property
+    def posts_stock_out(self) -> bool:
+        return self.doc_type in self.STOCK_OUT_TYPES
+
+    @property
+    def voucher_kind(self) -> str:
+        return {
+            self.DocType.INVOICE: "invoice",
+            self.DocType.SERVICE: "service",
+            self.DocType.DEBIT_NOTE: "debit",
+            self.DocType.DEBIT_NO_INV: "debit_no_inv",
+            self.DocType.CHALLAN: "challan",
+            self.DocType.JOURNAL_CREDIT: "journal_credit",
+        }.get(self.doc_type, "invoice")
+
+    @property
+    def voucher_title(self) -> str:
+        return {
+            self.DocType.INVOICE: "Purchase Invoice",
+            self.DocType.SERVICE: "Service Charges Purchase",
+            self.DocType.DEBIT_NOTE: "Debit Note",
+            self.DocType.DEBIT_NO_INV: "Debit Note Without Inventory",
+            self.DocType.CHALLAN: "Purchase Challan",
+            self.DocType.JOURNAL_CREDIT: "Journal Credit Note",
+        }.get(self.doc_type, "Purchase Invoice")
+
+    @property
+    def ledger_particular(self) -> str:
+        return f"{self.voucher_title} {self.purchase_no}"
+
+    @property
+    def ledger_account_label(self) -> str:
+        if self.purchase_account_id:
+            return self.purchase_account.name
+        return {
+            self.DocType.SERVICE: "Expense",
+            self.DocType.DEBIT_NOTE: "Purchase Return",
+            self.DocType.DEBIT_NO_INV: "Purchase Return",
+            self.DocType.JOURNAL_CREDIT: "Purchase",
+        }.get(self.doc_type, "Purchase")
+
+    @property
+    def number_label(self) -> str:
+        if self.doc_type in self.DEBIT_TYPES:
+            return "Debit Note #"
+        if self.is_challan:
+            return "Purchase Challan #"
+        return "Invoice #"
+
+    @classmethod
+    def kind_to_doc_type(cls, kind: str) -> str:
+        return {
+            "invoice": cls.DocType.INVOICE,
+            "service": cls.DocType.SERVICE,
+            "debit": cls.DocType.DEBIT_NOTE,
+            "debit_no_inv": cls.DocType.DEBIT_NO_INV,
+            "challan": cls.DocType.CHALLAN,
+            "journal_credit": cls.DocType.JOURNAL_CREDIT,
+        }.get(kind or "invoice", cls.DocType.INVOICE)
+
+    @classmethod
+    def signed_expr(cls, field: str):
+        from django.db.models import Case, DecimalField, F, Value, When
+
+        return Case(
+            When(doc_type__in=cls.DEBIT_TYPES, then=-F(field)),
+            When(doc_type=cls.DocType.CHALLAN, then=Value(Decimal("0"))),
+            default=F(field),
+            output_field=DecimalField(max_digits=14, decimal_places=2),
+        )
 
     def save(self, *args, **kwargs):
         if not self.purchase_no:
             today = timezone.localdate()
-            series = f"PUR{today:%y%m}"
+            prefix = self.NUMBER_PREFIX.get(self.doc_type, "PUR")
+            series = f"{prefix}{today:%y%m}"
             last = (
                 Purchase.objects.filter(purchase_no__startswith=series)
                 .order_by("-purchase_no").values_list("purchase_no", flat=True).first()
@@ -2175,9 +2405,12 @@ class Purchase(models.Model):
         """
         purchase_amt = Decimal("0")
         line_tax = Decimal("0")
-        for line in self.lines.all():
+        lines = list(self.lines.all())
+        for line in lines:
             purchase_amt += line.amount
             line_tax += (line.amount * (line.gst_percent or Decimal("0")) / Decimal("100"))
+        if not lines and self.is_amount_only:
+            purchase_amt = self.declared_amount or Decimal("0")
 
         o_bt = Decimal("0")
         o_at = Decimal("0")
@@ -2253,7 +2486,7 @@ class Purchase(models.Model):
 
 class PurchaseLine(models.Model):
     purchase = models.ForeignKey(Purchase, on_delete=models.CASCADE, related_name="lines")
-    product = models.ForeignKey(Product, on_delete=models.PROTECT)
+    product = models.ForeignKey(Product, null=True, blank=True, on_delete=models.PROTECT)
     qty = models.DecimalField(
         max_digits=12, decimal_places=3,
         validators=[MinValueValidator(Decimal("0.001"))],
@@ -2280,7 +2513,8 @@ class PurchaseLine(models.Model):
         return (gross * (Decimal("1") - disc)).quantize(Decimal("0.01"))
 
     def __str__(self):
-        return f"{self.product.code} × {self.qty}"
+        code = self.product.code if self.product_id else (self.description or "line")
+        return f"{code} × {self.qty}"
 
     def _stock_deltas(self):
         """Map qty into units and/or kg based on product unit."""
@@ -2289,33 +2523,46 @@ class PurchaseLine(models.Model):
         return StockQty.to_deltas(self.product, self.qty)
 
     def post_stock(self):
-        if self.stock_posted:
+        if self.stock_posted or not self.product_id:
+            return
+        purchase = self.purchase
+        if not purchase.posts_stock:
             return
         du, dk = self._stock_deltas()
+        if purchase.posts_stock_out:
+            du, dk = -du, -dk
+            reason = StockLedger.Reason.PURCHASE_RETURN
+            note = f"Debit note {purchase.purchase_no}"
+        else:
+            reason = StockLedger.Reason.RAW_PURCHASE
+            note = f"{purchase.voucher_title} {purchase.purchase_no}"
         StockLedger.objects.create(
             product=self.product,
             delta_units=du,
             delta_kg=dk,
-            reason=StockLedger.Reason.RAW_PURCHASE,
+            reason=reason,
             entry_mode=EntryMode.MANUAL,
-            note=f"Purchase {self.purchase.purchase_no}",
-            created_by=self.purchase.created_by,
+            note=note,
+            created_by=purchase.created_by,
         )
         self.stock_posted = True
         type(self).objects.filter(pk=self.pk).update(stock_posted=True)
 
     def reverse_stock(self, user=None):
-        if not self.stock_posted:
+        if not self.stock_posted or not self.product_id:
             return
+        purchase = self.purchase
         du, dk = self._stock_deltas()
+        if purchase.posts_stock_out:
+            du, dk = -du, -dk
         StockLedger.objects.create(
             product=self.product,
             delta_units=-du,
             delta_kg=-dk,
             reason=StockLedger.Reason.ADJUSTMENT,
             entry_mode=EntryMode.MANUAL,
-            note=f"Reverse purchase {self.purchase.purchase_no}",
-            created_by=user or self.purchase.created_by,
+            note=f"Reverse {purchase.voucher_title} {purchase.purchase_no}",
+            created_by=user or purchase.created_by,
         )
         self.stock_posted = False
         type(self).objects.filter(pk=self.pk).update(stock_posted=False)
@@ -2454,9 +2701,11 @@ class Bill(models.Model):
     UID_DIGITS = 8
 
     class DocType(models.TextChoices):
-        INVOICE = "INV", "Tax invoice"
+        INVOICE = "INV", "Sales invoice"
+        SERVICE = "SVC", "Service charges invoice"
         CREDIT_NOTE = "CRN", "Credit note"
-        DEBIT_NOTE = "DBN", "Debit note"
+        CREDIT_NO_INV = "CRX", "Credit note (no stock)"
+        DEBIT_NOTE = "DBN", "Sales debit note"
 
     class SupplyType(models.TextChoices):
         B2B = "B2B", "B2B — registered buyer"
@@ -2465,6 +2714,19 @@ class Bill(models.Model):
         EXPWP = "EXPWP", "Export with payment of tax"
         EXPWOP = "EXPWOP", "Export without payment of tax"
         DEXP = "DEXP", "Deemed export"
+
+    CREDIT_TYPES = (DocType.CREDIT_NOTE, DocType.CREDIT_NO_INV)
+    AMOUNT_ONLY_TYPES = (DocType.CREDIT_NO_INV, DocType.DEBIT_NOTE)
+    STOCK_OUT_TYPES = (DocType.INVOICE,)
+    STOCK_IN_TYPES = (DocType.CREDIT_NOTE,)
+    NOTE_TYPES = (DocType.CREDIT_NOTE, DocType.CREDIT_NO_INV, DocType.DEBIT_NOTE)
+    EXPORT_SUPPLY = (SupplyType.EXPWP, SupplyType.EXPWOP, SupplyType.DEXP)
+    SALES_ACCOUNTS = (
+        "SALE A/C",
+        "SERVICE A/C",
+        "EXPORT SALES",
+        "SALES RETURN",
+    )
 
     class EinvStatus(models.TextChoices):
         NOT_REQUIRED = "not_required", "Not reported"
@@ -2483,11 +2745,12 @@ class Bill(models.Model):
     )
     fy_label = models.CharField(max_length=7, blank=True, editable=False)
     party = models.ForeignKey(Party, on_delete=models.PROTECT, related_name="bills")
-    # Every bill owns exactly one dispatch slip. Slip may exist without a bill
-    # (unbilled challan); a bill without a slip is not allowed.
+    # Inventory sales invoices still own a dispatch slip (challan or auto-stub).
+    # Service / financial-only vouchers leave this empty — no stock movement.
     dispatch = models.OneToOneField(
         Dispatch, on_delete=models.PROTECT, related_name="bill",
-        help_text="Required. Created from challan or auto-created when saving a blank bill.",
+        null=True, blank=True,
+        help_text="Required for stock-out invoices. Empty for service / financial notes.",
     )
     bill_date = models.DateField(default=timezone.localdate)
     bill_format = models.ForeignKey(
@@ -2501,14 +2764,34 @@ class Bill(models.Model):
     consignee_address = models.TextField(blank=True)
     consignee_gstin = models.CharField(max_length=15, blank=True)
     gr_no = models.CharField(max_length=40, blank=True, verbose_name="G/R No.")
-    transporter = models.CharField(max_length=120, blank=True)
+    gr_date = models.DateField(null=True, blank=True, verbose_name="G/R Date")
+    order_no = models.CharField(max_length=40, blank=True)
+    order_date = models.DateField(null=True, blank=True)
+    challan_no = models.CharField(max_length=40, blank=True)
+    challan_date = models.DateField(null=True, blank=True)
+    transporter = models.CharField(max_length=120, blank=True, verbose_name="Transport")
+    salesman = models.CharField(max_length=80, blank=True, verbose_name="Sales Man")
+    commission = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
+    due_date = models.DateField(null=True, blank=True)
     banker = models.CharField(max_length=120, blank=True)
+    packet = models.CharField(max_length=40, blank=True)
     weight = models.CharField(max_length=40, blank=True)
     bags = models.CharField(max_length=40, blank=True, verbose_name="No. of Bag.")
     cd_percent = models.DecimalField(
         max_digits=6, decimal_places=2, default=Decimal("0"), verbose_name="CD %",
     )
+    detail_notes = models.TextField(blank=True, verbose_name="Description")
     notes = models.CharField(max_length=200, blank=True)
+    sales_account = models.CharField(
+        max_length=80, blank=True, default="SALE A/C", verbose_name="Sales A/c",
+    )
+    is_cash = models.BooleanField(default=False, verbose_name="Cash Sales")
+    declared_amount = models.DecimalField(
+        max_digits=14, decimal_places=2, default=Decimal("0"),
+        verbose_name="Amount",
+        help_text="Header amount for financial-only credit / debit notes.",
+    )
+    apply_round_off = models.BooleanField(default=True, verbose_name="Round Off")
 
     # Totals
     sub_total = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
@@ -2591,7 +2874,111 @@ class Bill(models.Model):
         ]
 
     def __str__(self):
-        return f"Bill {self.bill_no} → {self.party.name}"
+        return f"{self.voucher_title} {self.bill_no} → {self.party.name}"
+
+    @property
+    def is_credit(self) -> bool:
+        return self.doc_type in self.CREDIT_TYPES
+
+    @property
+    def is_amount_only(self) -> bool:
+        return self.doc_type in self.AMOUNT_ONLY_TYPES
+
+    @property
+    def is_note(self) -> bool:
+        return self.doc_type in self.NOTE_TYPES
+
+    @property
+    def needs_dispatch(self) -> bool:
+        return self.doc_type in self.STOCK_OUT_TYPES
+
+    @property
+    def affects_stock_in(self) -> bool:
+        return self.doc_type in self.STOCK_IN_TYPES
+
+    @property
+    def is_export(self) -> bool:
+        return self.doc_type == self.DocType.INVOICE and self.supply_type in self.EXPORT_SUPPLY
+
+    @property
+    def voucher_kind(self) -> str:
+        if self.is_export:
+            return "export"
+        return {
+            self.DocType.INVOICE: "invoice",
+            self.DocType.SERVICE: "service",
+            self.DocType.CREDIT_NOTE: "credit",
+            self.DocType.CREDIT_NO_INV: "credit_no_inv",
+            self.DocType.DEBIT_NOTE: "debit",
+        }.get(self.doc_type, "invoice")
+
+    @property
+    def voucher_title(self) -> str:
+        if self.is_export:
+            return "Export Invoice"
+        return {
+            self.DocType.INVOICE: "Sales Invoice",
+            self.DocType.SERVICE: "Service Charges Invoice",
+            self.DocType.CREDIT_NOTE: "Credit Note",
+            self.DocType.CREDIT_NO_INV: "Credit Note Without Inventory",
+            self.DocType.DEBIT_NOTE: "Sales Debit Note",
+        }.get(self.doc_type, "Sales Invoice")
+
+    @property
+    def ledger_particular(self) -> str:
+        return f"{self.voucher_title} {self.bill_no}"
+
+    @property
+    def einv_typ(self) -> str:
+        if self.doc_type in self.CREDIT_TYPES:
+            return self.DocType.CREDIT_NOTE
+        if self.doc_type == self.DocType.DEBIT_NOTE:
+            return self.DocType.DEBIT_NOTE
+        return self.DocType.INVOICE
+
+    @property
+    def number_label(self) -> str:
+        if self.doc_type in self.CREDIT_TYPES:
+            return "Cr. Note #"
+        if self.doc_type == self.DocType.DEBIT_NOTE:
+            return "Invoice #"
+        return "Invoice No."
+
+    @classmethod
+    def kind_to_doc_type(cls, kind: str) -> str:
+        return {
+            "invoice": cls.DocType.INVOICE,
+            "export": cls.DocType.INVOICE,
+            "service": cls.DocType.SERVICE,
+            "credit": cls.DocType.CREDIT_NOTE,
+            "credit_no_inv": cls.DocType.CREDIT_NO_INV,
+            "debit": cls.DocType.DEBIT_NOTE,
+        }.get(kind or "invoice", cls.DocType.INVOICE)
+
+    @classmethod
+    def default_sales_account(cls, kind: str) -> str:
+        return {
+            "invoice": "SALE A/C",
+            "export": "EXPORT SALES",
+            "service": "SERVICE A/C",
+            "credit": "SALES RETURN",
+            "credit_no_inv": "SALES RETURN",
+            "debit": "SALE A/C",
+        }.get(kind or "invoice", "SALE A/C")
+
+    @classmethod
+    def signed_expr(cls, field="grand_total"):
+        from django.db.models import Case, DecimalField, F, When
+
+        return Case(
+            When(doc_type__in=cls.CREDIT_TYPES, then=-F(field)),
+            default=F(field),
+            output_field=DecimalField(max_digits=14, decimal_places=2),
+        )
+
+    @classmethod
+    def signed_total_expr(cls):
+        return cls.signed_expr("grand_total")
 
     # ---------------------------------------------------------- e-invoice
 
@@ -2668,9 +3055,16 @@ class Bill(models.Model):
             self.bill_no = self.next_bill_no(self.bill_date)
         self.bill_no = self.bill_no.strip()
         self.fy_label = self.fy_label_for(self.bill_date)
-        # Bill.dispatch is required (1:1). Blank-bill / tests may omit it —
-        # create the same stub slip the voucher form attaches before first save.
-        if not self.dispatch_id:
+        if not self.sales_account:
+            self.sales_account = self.default_sales_account(self.voucher_kind)
+        if self.against_bill_id and not self.against_bill_no:
+            orig = self.against_bill
+            self.against_bill_no = orig.bill_no
+            if not self.against_bill_date:
+                self.against_bill_date = orig.bill_date
+        # Stock-out invoices still get a stub slip (blank-bill / tests).
+        # Service and financial-only vouchers must not create dispatch rows.
+        if not self.dispatch_id and self.needs_dispatch:
             if not self.party_id:
                 raise ValidationError("Party is required before saving a bill.")
             stub = Dispatch(
@@ -2735,6 +3129,8 @@ class Bill(models.Model):
             own = (line.amount * (line.gst_percent or Decimal("0")) / Decimal("100")).quantize(Decimal("0.01"))
             own_tax.append(own)
             line_tax += own
+        if not lines and self.is_amount_only:
+            sub = self.declared_amount or Decimal("0")
         sub = sub.quantize(Decimal("0.01"))
 
         o_bt = Decimal("0")
@@ -2793,14 +3189,18 @@ class Bill(models.Model):
         self.cgst, self.sgst, self.igst = cgst, sgst, igst
 
         total = (taxable + tax + o_at).quantize(Decimal("0.01"))
-        rounded = total.quantize(Decimal("1"))
-        self.round_off = (rounded - total).quantize(Decimal("0.01"))
+        if self.apply_round_off:
+            rounded = total.quantize(Decimal("1"))
+            self.round_off = (rounded - total).quantize(Decimal("0.01"))
+            self.grand_total = rounded
+        else:
+            self.round_off = Decimal("0")
+            self.grand_total = total
         self.sub_total = sub
         self.other_charges_bt = o_bt.quantize(Decimal("0.01"))
         self.taxable = taxable
         self.other_charges_at = o_at.quantize(Decimal("0.01"))
         self.tax_amount = tax
-        self.grand_total = rounded
         self.save(update_fields=[
             "sub_total", "other_charges_bt", "taxable", "other_charges_at",
             "cgst", "sgst", "igst", "round_off", "tax_amount", "grand_total",
@@ -2954,6 +3354,70 @@ class Bill(models.Model):
             dispatch.ensure_implied_bom(user=user or self.created_by)
         return dispatch
 
+    def _return_stock_net(self) -> dict:
+        """product_id → qty already posted for this bill (returns + reverses)."""
+        from collections import defaultdict
+        from .stock import StockQty
+
+        net = defaultdict(lambda: Decimal("0"))
+        products = {}
+        for row in StockLedger.objects.filter(bill=self).select_related("product", "product__unit"):
+            net[row.product_id] += StockQty.from_deltas(row.product, row.delta_units, row.delta_kg)
+            products[row.product_id] = row.product
+        return net, products
+
+    def _post_return_delta(self, product, qty, user=None):
+        from .stock import StockQty
+
+        if not qty:
+            return
+        du, dk = StockQty.to_deltas(product, abs(qty))
+        if qty < 0:
+            du, dk = -du, -dk
+            reason = StockLedger.Reason.ADJUSTMENT
+            note = f"Reverse credit {self.bill_no}"
+        else:
+            reason = StockLedger.Reason.SALES_RETURN
+            note = f"Credit note {self.bill_no}"
+        StockLedger.objects.create(
+            product=product,
+            delta_units=du,
+            delta_kg=dk,
+            reason=reason,
+            entry_mode=EntryMode.MANUAL,
+            bill=self,
+            created_by=user or self.created_by,
+            note=note,
+        )
+
+    @transaction.atomic
+    def reverse_return_stock(self, user=None):
+        """Bring this credit note's stock effect back to zero (append-only)."""
+        net, products = self._return_stock_net()
+        for pid, qty in net.items():
+            if qty:
+                self._post_return_delta(products[pid], -qty, user=user)
+
+    @transaction.atomic
+    def sync_return_stock(self, user=None):
+        """Restore finished-goods qty for an inventory credit note. Idempotent on modify."""
+        if not self.affects_stock_in:
+            return
+        from collections import defaultdict
+
+        desired = defaultdict(lambda: Decimal("0"))
+        products = {}
+        for line in self.lines.filter(product__isnull=False).select_related("product", "product__unit"):
+            desired[line.product_id] += line.units or Decimal("0")
+            products[line.product_id] = line.product
+        current, posted = self._return_stock_net()
+        products.update(posted)
+        pids = set(desired) | set(current)
+        for pid in pids:
+            delta = desired.get(pid, Decimal("0")) - current.get(pid, Decimal("0"))
+            if delta and pid in products:
+                self._post_return_delta(products[pid], delta, user=user)
+
     def delete_blockers(self) -> list[str]:
         n = self.credit_debit_notes.count()
         if n:
@@ -2966,6 +3430,8 @@ class Bill(models.Model):
             self.lines.filter(booking_line_id__isnull=False)
             .values_list("booking_line__booking_id", flat=True)
         )
+        if self.affects_stock_in:
+            self.reverse_return_stock()
         super().delete(*args, **kwargs)
         Booking.refresh_status_ids(booking_ids)
 
@@ -3292,6 +3758,15 @@ class BillFormat(models.Model):
             "bill_no": bill.bill_no if bill else "",
             "bill_date": f"{bill.bill_date:%d/%m/%Y}" if bill else "",
             "party_name": bill.party.name if bill else "",
+            "voucher_title": bill.voucher_title if bill else "",
+            "gr_no": bill.gr_no if bill else "",
+            "order_no": bill.order_no if bill else "",
+            "challan_no": bill.challan_no if bill else "",
+            "transporter": bill.transporter if bill else "",
+            "salesman": bill.salesman if bill else "",
+            "banker": bill.banker if bill else "",
+            "weight": bill.weight if bill else "",
+            "packet": bill.packet if bill else "",
         }
         return {k: (v or "") for k, v in ctx.items()}
 

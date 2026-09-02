@@ -27,4 +27,12 @@
 <tr class="total"><td>Grand total billed</td><td class="num">{{ totals.grand|floatformat:2 }}</td></tr>
 </tbody>
 </table>
+<h2>Inward (purchases)</h2>
+<table class="grid">
+<tbody>
+<tr><td>Taxable</td><td class="num">{{ inward.taxable|floatformat:2 }}</td></tr>
+<tr><td>Input tax</td><td class="num">{{ inward.tax|floatformat:2 }}</td></tr>
+<tr class="total"><td>Grand total purchased</td><td class="num">{{ inward.grand|floatformat:2 }}</td></tr>
+</tbody>
+</table>
 {% endblock %}

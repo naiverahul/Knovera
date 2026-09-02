@@ -28,12 +28,12 @@
       <h1>How do you want to make this bill?</h1>
       <p>Choose one. Dispatch slip and sales bill stay linked either way.</p>
       <div class="choice-grid">
-        <a class="choice-card" href="{% url 'bill-new' %}?source=dispatch">
+        <a class="choice-card" href="{% url 'bill-new' %}?source=dispatch{% if kind and kind != 'invoice' %}&amp;kind={{ kind }}{% endif %}">
           <div class="ico">DS</div>
           <h2>Fetch from Dispatch slip</h2>
           <p>Pick an unbilled challan. Customer + item lines (qty, unit) come from the slip. Edit rates, then save.</p>
         </a>
-        <a class="choice-card" href="{% url 'bill-new' %}?source=blank">
+        <a class="choice-card" href="{% url 'bill-new' %}?source=blank{% if kind and kind != 'invoice' %}&amp;kind={{ kind }}{% endif %}">
           <div class="ico">NB</div>
           <h2>Make new bill</h2>
           <p>Blank sales voucher. On save, a dispatch slip is created automatically and marked dispatched.</p>

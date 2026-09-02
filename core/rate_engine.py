@@ -329,6 +329,35 @@ def full_eval(category, product=None, overrides: dict | None = None) -> dict:
 # ---------------------------------------------------------------- bill lines
 
 
+def build_snapshot(category, product=None, overrides: dict | None = None, show: dict | None = None):
+    """Resolved inputs + formula results. Same JSON shape as BillLine.rate_calc.
+
+    Does not write ProductRateValue. Booking uses this so a later sheet edit
+    cannot rewrite a historical booking rate.
+    """
+    values, meta = resolve_inputs(category, product=product, overrides=overrides or {})
+    results, errors = evaluate(category, values)
+    show_map = {k: bool(v) for k, v in (show or {}).items()}
+    rows = meta + results
+    for row in rows:
+        code = row.get("code")
+        if code and code not in show_map:
+            show_map[code] = bool(row.get("show_on_bill"))
+    snap = {
+        "category": getattr(category, "pk", None),
+        "inputs": {m["code"]: m["value"] for m in meta},
+        "show": show_map,
+        "results": rows,
+    }
+    if errors:
+        snap["error"] = "; ".join(f"{k}: {v}" for k, v in errors.items())
+    rate = next(
+        (r["value"] for r in results if r["is_rate"] and r["value"] is not None),
+        None,
+    )
+    return snap, rate, meta
+
+
 def snapshot_bill_line(line, write_back: bool = True) -> None:
     """Recompute a voucher line's rate_calc server-side and set its rate.
 
@@ -353,31 +382,14 @@ def snapshot_bill_line(line, write_back: bool = True) -> None:
         line.rate_calc = {**calc, "error": "Product category missing."}
         return
 
-    overrides = calc.get("inputs") or {}
-    values, meta = resolve_inputs(category, product=line.product, overrides=overrides)
-    results, errors = evaluate(category, values)
+    snap, rate, meta = build_snapshot(
+        category, product=line.product,
+        overrides=calc.get("inputs") or {},
+        show=calc.get("show"),
+    )
     if write_back:
         _write_back_product_values(line.product, category, meta)
-
-    show = {k: bool(v) for k, v in (calc.get("show") or {}).items()}
-    rows = meta + results
-    for row in rows:
-        code = row.get("code")
-        if code and code not in show:
-            show[code] = bool(row.get("show_on_bill"))
-    line.rate_calc = {
-        "category": category.pk,
-        "inputs": {m["code"]: m["value"] for m in meta},
-        "show": show,
-        "results": rows,
-    }
-    if errors:
-        line.rate_calc["error"] = "; ".join(f"{k}: {v}" for k, v in errors.items())
-
-    rate = next(
-        (r["value"] for r in results if r["is_rate"] and r["value"] is not None),
-        None,
-    )
+    line.rate_calc = snap
     if rate is not None:
         line.rate = Decimal(str(rate)).quantize(Decimal("0.01"))
 

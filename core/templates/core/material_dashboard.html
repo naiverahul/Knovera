@@ -1,0 +1,148 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block topbar_title %}Material{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'core/lookup.css' %}">
+<style>
+.frow .lk-field{max-width:560px}
+</style>
+{% endblock %}
+{% block content %}
+<h1>Material</h1>
+<p style="color:var(--muted);margin:-6px 0 14px">
+  Pick any product. Same screen for copper, steel, aluminium — physical stock, holds, incoming, and bookings that need it.
+</p>
+<form method="get" class="panel" style="margin-bottom:14px">
+  <div class="frow"><label>Material</label>
+    <select name="product" id="product">
+      <option value="">— select —</option>
+      {% if product %}<option value="{{ product.pk }}" selected>{{ product.name }} ({{ product.code }})</option>{% endif %}
+    </select>
+  </div>
+  <button class="btn" type="submit">Show</button>
+  <a class="btn secondary" href="{% url 'booking-list' %}">Bookings</a>
+</form>
+
+{% if board %}
+<div class="panel">
+  <h2 style="margin-top:0">{{ product.name }}
+    <span style="color:var(--muted);font-weight:400">{{ product.code }}
+      {% if product.category %}· {{ product.category.name }}{% endif %}
+      {% if product.unit %}· {{ product.unit.code }}{% endif %}
+    </span>
+  </h2>
+  <p>Physical stock: <b>{{ board.on_hand }}</b> {{ board.unit }}</p>
+  <p>Reserved: <b>{{ board.reserved_total }}</b> {{ board.unit }}
+    (sale {{ board.sale_committed }} + manufacturing {{ board.mfg_required }})</p>
+  <p>Available: <b>{{ board.available_total }}</b> {{ board.unit }}</p>
+  <p>Incoming: <b>{{ board.incoming }}</b> {{ board.unit }}</p>
+  <p>Required to manufacture: <b>{{ board.mfg_required }}</b> {{ board.unit }}</p>
+  <p>Projected shortage: <b>{% if board.shortage %}{{ board.shortage }}{% else %}0{% endif %}</b> {{ board.unit }}</p>
+  <p>Average purchase rate: <b>{% if board.average_cost %}₹{{ board.average_cost }}{% else %}—{% endif %}</b>
+    · inventory value <b>₹{{ board.inventory_value }}</b></p>
+</div>
+
+{% if board.insights %}
+<div class="panel" style="margin-top:12px">
+  <ul style="margin:0;padding-left:18px">
+    {% for line in board.insights %}<li>{{ line }}</li>{% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+<h2>Purchase history</h2>
+<table class="grid">
+<thead><tr><th>Date</th><th>Source</th><th class="num">Qty</th><th class="num">Rate ₹</th><th>Purchase</th></tr></thead>
+<tbody>
+{% for r in prices %}
+<tr>
+  <td>{{ r.effective_from|date:"d/m/Y" }}</td>
+  <td>{{ r.get_source_display }}</td>
+  <td class="num">{{ r.qty }}</td>
+  <td class="num">{{ r.rate }}</td>
+  <td>{% if r.purchase_line %}<a href="{% url 'purchase-edit' r.purchase_line.purchase_id %}">{{ r.purchase_line.purchase.purchase_no }}</a>{% else %}{{ r.note }}{% endif %}</td>
+</tr>
+{% empty %}
+<tr><td colspan="5">No purchase-price rows. Save a purchase to start the price book.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+<p><a href="{% url 'product-price-history' product.pk %}">Full price history</a>
+  · <a href="{% url 'report-stock-ledger' %}?product={{ product.pk }}">Stock ledger</a></p>
+
+<h2>Finished goods that use this material</h2>
+<table class="grid">
+<thead><tr><th>Product</th><th class="num">Per unit</th><th class="num">Committed</th><th class="num">To make</th></tr></thead>
+<tbody>
+{% for d in board.dependents %}
+<tr>
+  <td>{{ d.code }} — {{ d.name }}</td>
+  <td class="num">{{ d.qty_per_unit }}</td>
+  <td class="num">{{ d.committed }}</td>
+  <td class="num">{{ d.to_manufacture }}</td>
+</tr>
+{% empty %}
+<tr><td colspan="4">Not used as a raw material on any BOM.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+
+<h2>Bookings that need this material</h2>
+<table class="grid">
+<thead><tr><th>Booking</th><th>Party</th><th>Finished</th><th class="num">To make</th><th>Delivery</th></tr></thead>
+<tbody>
+{% for a in board.demand_bookings %}
+<tr>
+  <td><a href="{% url 'booking-detail' a.booking_id %}">{{ a.booking_no }}</a></td>
+  <td>{{ a.party }}</td>
+  <td>{{ a.finished_name }}</td>
+  <td class="num">{{ a.to_manufacture }}</td>
+  <td>{% if a.required_date %}{{ a.required_date|date:"d/m/Y" }}{% else %}—{% endif %}</td>
+</tr>
+{% empty %}
+<tr><td colspan="5">No confirmed bookings currently require manufacturing of dependents.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% elif product %}
+<p>No position for this product.</p>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'core/lookup.js' %}"></script>
+<script>
+const PRODUCTS = {{ products_json|safe }};
+const PROD_MAP = Object.fromEntries(PRODUCTS.map(p => [String(p.id), p]));
+const sel = document.getElementById("product");
+const keep = sel.value;
+sel.innerHTML = '<option value="">— select —</option>';
+PRODUCTS.forEach(p => {
+  const o = document.createElement("option");
+  o.value = p.id;
+  o.textContent = `${p.name} (${p.code})`;
+  if (String(p.id) === String(keep)) o.selected = true;
+  sel.appendChild(o);
+});
+if (window.Lookup) {
+  Lookup.attach(sel, {
+    title: "Material",
+    placeholder: "— select —",
+    searchHint: "name / code / category",
+    columns: [
+      {key: "code", label: "Code", width: "145px"},
+      {key: "name", label: "Product"},
+      {key: "cat", label: "Category", width: "160px", cls: "muted"},
+      {key: "gt", label: "Type", width: "110px", cls: "muted"},
+    ],
+    rows: () => PRODUCTS.map(p => ({
+      value: String(p.id),
+      code: p.code || "",
+      name: p.name || "",
+      cat: p.category__name || "",
+      gt: p.category__goods_type || "",
+    })),
+  });
+}
+sel.addEventListener("change", () => { if (sel.value) sel.form.submit(); });
+</script>
+{% endblock %}
