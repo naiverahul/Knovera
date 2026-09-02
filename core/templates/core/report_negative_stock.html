@@ -15,11 +15,11 @@
 </thead>
 <tbody>
 {% for r in rows %}
-<tr style="background:#fef2f2">
+<tr style="background:var(--danger-bg)">
   <td>{{ r.p.code }}</td>
   <td>{{ r.p.name }}</td>
   <td>{{ r.unit }} <small style="color:var(--muted)">({{ r.unit_name }})</small></td>
-  <td class="num" style="color:#b91c1c;font-weight:700">{{ r.qty|floatformat:3 }}</td>
+  <td class="num" style="color:var(--danger);font-weight:600">{{ r.qty|floatformat:3 }}</td>
 </tr>
 {% empty %}
 <tr><td colspan="4">No negative stock — all balances ≥ 0.</td></tr>

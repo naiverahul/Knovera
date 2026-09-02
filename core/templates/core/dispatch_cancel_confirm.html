@@ -9,16 +9,16 @@
   </p>
 
   {% if bill %}
-  <div style="background:#fef3c7;border:1px solid #fcd34d;border-radius:6px;padding:12px;margin:12px 0">
+  <div style="background:var(--warn-bg);border:1px solid var(--warn);border-radius:var(--radius-sm);padding:12px;margin:12px 0">
     <p style="margin:0 0 8px"><b>This slip is billed</b> (invoice {{ bill.bill_no }}, ₹{{ bill.grand_total|floatformat:2 }}).</p>
-    <p style="margin:0;color:#92400e;font-size:13px">
+    <p style="margin:0;color:var(--fg);font-size:13px">
       Cancelling the slip requires deleting that bill first. Confirm below to delete the bill and cancel the slip in one step.
     </p>
   </div>
   <form method="post">
     {% csrf_token %}
     <input type="hidden" name="delete_bill" value="1">
-    <button class="btn" type="submit" style="background:var(--red,#b91c1c)">Delete bill {{ bill.bill_no }} &amp; cancel slip</button>
+    <button class="btn danger" type="submit">Delete bill {{ bill.bill_no }} &amp; cancel slip</button>
     <a class="btn secondary" href="{% url 'report-dispatch' %}">Keep both</a>
   </form>
   <form method="post" action="{% url 'bill-delete' bill.pk %}" style="display:inline;margin-left:8px">
@@ -33,7 +33,7 @@
   </p>
   <form method="post">
     {% csrf_token %}
-    <button class="btn" type="submit" style="background:var(--red,#b91c1c)">Cancel slip</button>
+    <button class="btn danger" type="submit">Cancel slip</button>
     <a class="btn secondary" href="{% url 'report-dispatch' %}">Keep</a>
   </form>
   {% endif %}

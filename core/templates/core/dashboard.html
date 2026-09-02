@@ -29,7 +29,7 @@
   <div class="actions">
     <a class="btn secondary" href="{% url 'booking-new' %}">+ Book order</a>
     <a class="btn" href="{% url 'dispatch-new' %}">+ Dispatch slip</a>
-    <a class="btn secondary" href="{% url 'bill-new' %}">+ Bill</a>
+    <a class="btn dark" href="{% url 'bill-new' %}">+ Bill</a>
     <a class="btn secondary" href="{% url 'voucher-new' 'receipt' %}">+ Receipt</a>
     <a class="btn secondary" href="{% url 'production-new' %}">+ Production entry</a>
     {% if pending_slips %}<a class="btn secondary" href="{% url 'report-pending-slips' %}">{{ pending_slips }} slip(s) awaiting gate</a>{% endif %}
@@ -103,8 +103,11 @@
 <script>
 const sales = JSON.parse('{{ sales_chart|escapejs }}');
 if (sales.labels.length) {
+  const cs = getComputedStyle(document.documentElement);
+  const accent = cs.getPropertyValue("--accent").trim();
+  const rest = cs.getPropertyValue("--border").trim();
   const barColors = sales.values.map((_, i) =>
-    i === sales.values.length - 1 ? "#ff5600" : "#ead6c7"
+    i === sales.values.length - 1 ? accent : rest
   );
   new Chart(document.getElementById("salesChart"), {
     type: "bar",

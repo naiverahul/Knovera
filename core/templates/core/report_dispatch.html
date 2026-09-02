@@ -23,7 +23,7 @@
       <option value="unbilled" {% if billing_filter == 'unbilled' %}selected{% endif %}>Unbilled</option>
       <option value="billed" {% if billing_filter == 'billed' %}selected{% endif %}>Billed</option>
     </select></div>
-  <button class="btn" type="submit">Show</button>
+  <button class="btn secondary" type="submit">Show</button>
 </form>
 
 <table class="grid" id="dispatchReport">
@@ -67,7 +67,7 @@
      · <a href="{% url 'dispatch-edit' d.pk %}">edit</a>
      · <a href="{% url 'dispatch-print' d.pk %}">print</a>
     {% if not d.is_billed %} · <a href="{% url 'dispatch-make-bill' d.pk %}"><b>create bill</b></a>{% endif %}
-     · <a href="{% url 'dispatch-cancel' d.pk %}" style="color:#b91c1c">cancel</a>
+     · <a href="{% url 'dispatch-cancel' d.pk %}" style="color:var(--danger)">cancel</a>
     {% endif %}
   </td>
 </tr>

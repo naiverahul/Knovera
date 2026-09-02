@@ -4,12 +4,12 @@
 <div class="actions">
   <a class="btn secondary" href="{% url 'report-dispatch' %}">← Report</a>
   {% if dispatch.status != 'cancelled' %}
-  <a class="btn" href="{% url 'dispatch-edit' dispatch.pk %}">Edit</a>
+  <a class="btn dark" href="{% url 'dispatch-edit' dispatch.pk %}">Edit</a>
   <a class="btn secondary" href="{% url 'dispatch-print' dispatch.pk %}">Print</a>
   {% if not dispatch.is_billed %}
   <a class="btn secondary" href="{% url 'dispatch-make-bill' dispatch.pk %}">Create bill</a>
   {% endif %}
-  <a class="btn secondary" href="{% url 'dispatch-cancel' dispatch.pk %}" style="color:#b91c1c">Cancel slip</a>
+  <a class="btn secondary danger" href="{% url 'dispatch-cancel' dispatch.pk %}">Cancel slip</a>
   {% endif %}
 </div>
 

@@ -9,7 +9,7 @@
     <button class="btn" type="submit">Create dispatch slip</button>
   </form>
   {% endif %}
-  <a class="btn secondary" href="{% url 'booking-cancel' booking.pk %}" style="color:#b91c1c">Cancel booking</a>
+  <a class="btn secondary danger" href="{% url 'booking-cancel' booking.pk %}">Cancel booking</a>
   {% endif %}
   {% if booking.dispatch_id %}
   <a class="btn secondary" href="{% url 'dispatch-detail' booking.dispatch_id %}">Open slip {{ booking.dispatch.slip_no }}</a>

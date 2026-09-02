@@ -5,18 +5,9 @@
 <link rel="stylesheet" href="{% static 'core/lookup.css' %}">
 <style>
 .content{max-width:1180px}
-.intac-win{background:var(--border-soft);border:1px solid var(--border);border-radius:4px;box-shadow:0 2px 10px rgba(15,23,42,.08)}
-.intac-win-title{background:var(--table-head-bg);color:var(--table-head-text);padding:6px 12px;font-weight:400;font-size:13.5px}
+.intac-win{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-lg);overflow:hidden;}
+.intac-win-title{background:var(--graphite);color:var(--accent-on);padding:10px 16px;font:600 var(--text-sm)/1.2 var(--font-display);letter-spacing:var(--tracking-display)}
 .intac-bar{display:flex;align-items:center;gap:4px;padding:8px 10px;background:var(--surface-warm);border-bottom:1px solid var(--border);flex-wrap:wrap}
-.ibar{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:52px;padding:4px 6px;border:1px solid transparent;border-radius:4px;background:transparent;color:#111;font-size:11px;font-weight:600;text-decoration:none;cursor:pointer}
-.ibar:hover{background:var(--table-hover);border-color:var(--border);text-decoration:none;color:var(--cr)}
-.ibar .ii{width:26px;height:26px;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:12px;margin-bottom:2px;background:#fff;border:1px solid var(--border)}
-.ibar.new .ii{background:#dbeafe;border-color:#93c5fd}
-.ibar.edit .ii{background:var(--warn-bg);border-color:#fcd34d}
-.ibar.del .ii{background:var(--danger-bg);border-color:#fca5a5;color:#b91c1c;font-weight:800}
-.ibar.save .ii{background:var(--success-bg);border-color:#86efac}
-.ibar.print .ii{background:#ede9fe;border-color:#c4b5fd}
-.ibar.exit .ii{background:#fecaca;border-color:#f87171}
 .ibar:disabled,.ibar.disabled{opacity:.45;pointer-events:none}
 button.ibar{font-family:inherit}
 .en-body{padding:10px 12px 14px;background:var(--bg)}
@@ -25,48 +16,48 @@ button.ibar{font-family:inherit}
 .en-row label{font-size:12.5px;color:var(--muted);min-width:52px}
 .en-row input,.en-row select{padding:4px 6px;font-size:13px}
 .en-row #id_doc_no{width:90px}
-.en-box{background:#fff;border:1px solid var(--border);border-radius:4px;padding:10px;margin-bottom:8px}
+.en-box{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px;margin-bottom:8px}
 .entry-strip{display:grid;grid-template-columns:1.8fr 1.4fr 160px;gap:8px;align-items:end}
 .entry-strip label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}
 .entry-strip input,.entry-strip select{width:100%;padding:4px 6px;font-size:13px}
 .qty-wrap{display:flex;align-items:center;gap:6px}
 .qty-wrap input{flex:1}
-.qty-wrap .unit-tag{font-size:12px;font-weight:700;color:var(--cr);min-width:36px}
-#copyFrom{background:#fff8c4}
+.qty-wrap .unit-tag{font-size:12px;font-weight:600;color:var(--fg);min-width:36px}
+#copyFrom{background:color-mix(in srgb, var(--warn) 18%, var(--bg))}
 .en-actions{display:flex;align-items:center;gap:10px;margin:8px 0 10px;flex-wrap:wrap}
 .en-actions .remarks{flex:1;display:flex;align-items:center;gap:6px;min-width:220px}
 .en-actions .remarks input{flex:1;padding:4px 6px;font-size:13px}
-.lines-grid{width:100%;border-collapse:collapse;background:#fff;font-size:12.5px;border:1px solid #c5c0b8}
-.lines-grid th{background:var(--table-head-bg);color:var(--table-head-text);padding:5px 8px;text-align:left;font-weight:400;border:1px solid #3f352f}
-.lines-grid td{border:1px solid #c5c0b8;padding:4px 8px;vertical-align:middle}
+.lines-grid{width:100%;border-collapse:collapse;background:var(--bg);font-size:12.5px;border:1px solid var(--border)}
+.lines-grid th{background:var(--table-head-bg);color:var(--table-head-text);padding:5px 8px;text-align:left;font-weight:400;border:1px solid var(--border)}
+.lines-grid td{border:1px solid var(--border);padding:4px 8px;vertical-align:middle}
 .lines-grid .num{text-align:right;font-variant-numeric:tabular-nums}
 .lines-grid tr:hover{background:var(--surface-warm)}
 .unit-cell{color:var(--muted);font-size:11px;margin-left:4px}
 .hidden-forms{display:none}
-.btn-mini{padding:4px 10px;font-size:12px;border:1px solid var(--border);background:var(--table-hover);border-radius:4px;cursor:pointer;font-weight:600;color:var(--cr)}
+.btn-mini{padding:4px 10px;font-size:12px;border:1px solid var(--border);background:var(--table-hover);border-radius:var(--radius-sm);cursor:pointer;font-weight:600;color:var(--fg)}
 .btn-mini:hover{background:var(--border)}
-.errlist{color:#b91c1c;font-size:12px;margin:0 0 8px}
+.errlist{color:var(--danger);font-size:12px;margin:0 0 8px}
 .prod-pick{display:flex;align-items:center;gap:6px}
 .prod-pick select{flex:1;min-width:0}
-.profile-btn{width:28px;height:28px;border-radius:50%;border:1px solid var(--border);background:#fff;color:var(--cr);font:italic 700 13px/1 Georgia,serif;cursor:pointer;flex-shrink:0}
-.profile-btn:hover{background:var(--surface-warm);border-color:var(--cr)}
+.profile-btn{width:28px;height:28px;border-radius:50%;border:1px solid var(--border);background:var(--bg);color:var(--fg);font:500 13px/1 var(--font-mono);cursor:pointer;flex-shrink:0}
+.profile-btn:hover{background:var(--surface-warm);border-color:var(--fg)}
 .profile-btn:disabled{opacity:.4;cursor:not-allowed}
 .profile-overlay{display:none;position:fixed;inset:0;z-index:80;background:rgba(15,23,42,.35);align-items:center;justify-content:center;padding:16px}
 .profile-overlay.open{display:flex}
-.profile-panel{background:var(--bg);border:1px solid var(--border);border-radius:4px;box-shadow:0 16px 40px rgba(15,23,42,.25);width:min(860px,96vw);max-height:90vh;overflow:auto}
+.profile-panel{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);box-shadow:0 16px 40px rgba(15,23,42,.25);width:min(860px,96vw);max-height:90vh;overflow:auto}
 .profile-panel-title{background:var(--table-head-bg);color:var(--table-head-text);padding:6px 12px;font-size:13.5px}
-.profile-body{padding:12px 14px 14px;background:#fff}
-.profile-name{font-style:italic;font-weight:700;font-size:15px;margin:0 0 10px}
+.profile-body{padding:12px 14px 14px;background:var(--bg)}
+.profile-name{font-style:italic;font-weight:600;font-size:15px;margin:0 0 10px}
 .profile-prices{display:flex;gap:18px;flex-wrap:wrap;margin-bottom:12px;font-size:13px}
 .profile-prices label{color:var(--muted);margin-right:6px}
 .profile-sec{margin-bottom:12px}
-.profile-sec h4{margin:0 0 6px;font-size:12.5px;font-weight:700}
-.profile-empty{color:#2563eb;font-size:13px;padding:4px 0}
-.profile-stock{color:#b91c1c;font-weight:700;font-size:14px}
+.profile-sec h4{margin:0 0 6px;font-size:12.5px;font-weight:600}
+.profile-empty{color:var(--accent);font-size:13px;padding:4px 0}
+.profile-stock{color:var(--danger);font-weight:600;font-size:14px}
 .profile-foot{display:flex;justify-content:space-between;align-items:center;margin-top:10px}
 .profile-grid{width:100%;border-collapse:collapse;font-size:12px}
-.profile-grid th{background:var(--table-head-bg);color:var(--table-head-text);padding:4px 6px;font-weight:400;border:1px solid #3f352f;text-align:left}
-.profile-grid td{border:1px solid #c5c0b8;padding:3px 6px}
+.profile-grid th{background:var(--table-head-bg);color:var(--table-head-text);padding:4px 6px;font-weight:400;border:1px solid var(--border);text-align:left}
+.profile-grid td{border:1px solid var(--border);padding:3px 6px}
 .profile-grid .num{text-align:right;font-variant-numeric:tabular-nums}
 .profile-party{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;font-size:12.5px}
 .profile-party label{display:block;color:var(--muted);font-size:11px;margin-bottom:2px}
@@ -83,22 +74,22 @@ button.ibar{font-family:inherit}
     {{ form.non_field_errors }}
 
     <div class="intac-bar no-print">
-      <a class="ibar new" href="{% url 'production-new' %}" title="F2 New"><span class="ii">📄</span>New</a>
+      <a class="ibar new" href="{% url 'production-new' %}" title="F2 New"><span class="ii">NW</span>New</a>
       {% if entry %}
-      <a class="ibar edit" href="{% url 'production-edit' entry.pk %}?mode=edit" title="F3 Modify"><span class="ii">✎</span>Modify</a>
+      <a class="ibar edit" href="{% url 'production-edit' entry.pk %}?mode=edit" title="F3 Modify"><span class="ii">ED</span>Modify</a>
       <button class="ibar del" type="submit" form="entryDeleteForm" title="F4 Delete"
               onclick="return confirm('Delete production #{{ entry.doc_no }}? Stock will reverse.');"><span class="ii">✕</span>Delete</button>
       {% else %}
-      <span class="ibar edit disabled"><span class="ii">✎</span>Modify</span>
+      <span class="ibar edit disabled"><span class="ii">ED</span>Modify</span>
       <span class="ibar del disabled"><span class="ii">✕</span>Delete</span>
       {% endif %}
-      <button class="ibar save" type="submit" title="F5 Save"{% if readonly %} disabled{% endif %}><span class="ii">💾</span>Save</button>
+      <button class="ibar save" type="submit" title="F5 Save"{% if readonly %} disabled{% endif %}><span class="ii">SV</span>Save</button>
       {% if entry %}
-      <a class="ibar print" href="{% url 'production-print' entry.pk %}" title="F6 Print"><span class="ii">🖨</span>Print</a>
+      <a class="ibar print" href="{% url 'production-print' entry.pk %}" title="F6 Print"><span class="ii">PR</span>Print</a>
       {% else %}
-      <span class="ibar print disabled"><span class="ii">🖨</span>Print</span>
+      <span class="ibar print disabled"><span class="ii">PR</span>Print</span>
       {% endif %}
-      <a class="ibar exit" href="{% url 'production-list' %}" title="Esc Exit"><span class="ii">🚪</span>Exit</a>
+      <a class="ibar exit" href="{% url 'production-list' %}" title="Esc Exit"><span class="ii">EX</span>Exit</a>
     </div>
 
     <div class="en-body">

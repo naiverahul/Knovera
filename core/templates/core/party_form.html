@@ -2,19 +2,9 @@
 {% block topbar_title %}{{ window_title }}{% endblock %}
 {% block head %}
 <style>
-.intac-win{background:var(--border-soft);border:1px solid var(--border);border-radius:4px;max-width:980px;box-shadow:0 2px 10px rgba(15,23,42,.08)}
-.intac-win-title{background:var(--table-head-bg);color:var(--table-head-text);padding:6px 12px;font-weight:400;font-size:13.5px}
+.intac-win{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-lg);overflow:hidden;max-width:980px;}
+.intac-win-title{background:var(--graphite);color:var(--accent-on);padding:10px 16px;font:600 var(--text-sm)/1.2 var(--font-display);letter-spacing:var(--tracking-display)}
 .intac-bar{display:flex;align-items:center;gap:4px;padding:8px 10px;background:var(--surface-warm);border-bottom:1px solid var(--border);flex-wrap:wrap}
-.ibar{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:52px;padding:4px 6px;border:1px solid transparent;border-radius:4px;background:transparent;color:#111;font-size:11px;font-weight:600;text-decoration:none;cursor:pointer}
-.ibar:hover{background:var(--table-hover);border-color:var(--border);text-decoration:none;color:var(--cr)}
-.ibar .ii{width:26px;height:26px;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:12px;margin-bottom:2px;background:#fff;border:1px solid var(--border)}
-.ibar.new .ii{background:#dbeafe;border-color:#93c5fd}
-.ibar.edit .ii{background:var(--warn-bg);border-color:#fcd34d}
-.ibar.del .ii{background:var(--danger-bg);border-color:#fca5a5;color:#b91c1c;font-weight:800}
-.ibar.save .ii{background:var(--success-bg);border-color:#86efac}
-.ibar.print .ii{background:#e0e7ff;border-color:#a5b4fc}
-.ibar.view .ii{background:#f3e8ff;border-color:#d8b4fe}
-.ibar.exit .ii{background:#fecaca;border-color:#f87171}
 .ibar:disabled,.ibar.disabled{opacity:.45;pointer-events:none}
 button.ibar{font-family:inherit}
 .opening-box{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:12.5px}
@@ -34,7 +24,7 @@ button.ibar{font-family:inherit}
 .rtriple .mini input{width:56px;flex:none}
 .rtriple .codef{display:flex;align-items:center;gap:4px;flex:1}
 .rtriple .codef input{flex:1}
-.code-locked{background:var(--surface-warm)!important;color:var(--cr);font-weight:700;letter-spacing:.04em;cursor:not-allowed}
+.code-locked{background:var(--surface-warm)!important;color:var(--fg);font-weight:600;letter-spacing:.04em;cursor:not-allowed}
 .intac-foot{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid var(--border)}
 .intac-foot label{width:auto;font-size:12.5px}
 .intac-foot input,.intac-foot select{padding:4px 6px;width:auto}
@@ -57,9 +47,9 @@ button.ibar{font-family:inherit}
     <div style="display:none">{{ form.party_type }}</div>
 
   <div class="intac-bar no-print">
-    <a class="ibar new" href="{% url 'party-new' %}?type={{ kind }}" title="New"><span class="ii">📄</span>New</a>
+    <a class="ibar new" href="{% url 'party-new' %}?type={{ kind }}" title="New"><span class="ii">NW</span>New</a>
     {% if party %}
-    <a class="ibar edit" href="{% url 'party-edit' party.pk %}?type={{ kind }}&mode=edit" title="Modify"><span class="ii">✎</span>Edit</a>
+    <a class="ibar edit" href="{% url 'party-edit' party.pk %}?type={{ kind }}&mode=edit" title="Modify"><span class="ii">ED</span>Edit</a>
     {% if blockers %}
     <span class="ibar del disabled" title="{{ blockers|join:' ' }}"><span class="ii">✕</span>Delete</span>
     {% else %}
@@ -67,20 +57,20 @@ button.ibar{font-family:inherit}
             onclick="return confirm('Are you sure to delete {{ party.name|escapejs }}?');"><span class="ii">✕</span>Delete</button>
     {% endif %}
     {% else %}
-    <span class="ibar edit disabled" title="Save a customer first"><span class="ii">✎</span>Edit</span>
+    <span class="ibar edit disabled" title="Save a customer first"><span class="ii">ED</span>Edit</span>
     <span class="ibar del disabled"><span class="ii">✕</span>Delete</span>
     {% endif %}
 
-    <button class="ibar save" type="submit" title="Save"{% if readonly %} disabled{% endif %}><span class="ii">💾</span>Save</button>
+    <button class="ibar save" type="submit" title="Save"{% if readonly %} disabled{% endif %}><span class="ii">SV</span>Save</button>
 
     {% if party %}
-    <a class="ibar print" href="{% url 'party-print' party.pk %}" title="Print"><span class="ii">🖨</span>Print</a>
+    <a class="ibar print" href="{% url 'party-print' party.pk %}" title="Print"><span class="ii">PR</span>Print</a>
     {% else %}
-    <span class="ibar print disabled"><span class="ii">🖨</span>Print</span>
+    <span class="ibar print disabled"><span class="ii">PR</span>Print</span>
     {% endif %}
 
-    <a class="ibar view" href="{% url 'party-list' %}?type={{ kind }}" title="Back to list"><span class="ii">🔍</span>View</a>
-    <a class="ibar exit" href="{% url 'dashboard' %}" title="Exit"><span class="ii">🚪</span>Exit</a>
+    <a class="ibar view" href="{% url 'party-list' %}?type={{ kind }}" title="Back to list"><span class="ii">LS</span>View</a>
+    <a class="ibar exit" href="{% url 'dashboard' %}" title="Exit"><span class="ii">EX</span>Exit</a>
 
     <div class="opening-box">
       <label for="id_opening_amount">Opening</label>
@@ -148,7 +138,7 @@ button.ibar{font-family:inherit}
     </div>
 
     {% for field in form %}
-      {% if field.errors %}<div style="color:#b91c1c;font-size:12.5px;margin-top:4px">{{ field.label }}: {{ field.errors|striptags }}</div>{% endif %}
+      {% if field.errors %}<div style="color:var(--danger);font-size:12.5px;margin-top:4px">{{ field.label }}: {{ field.errors|striptags }}</div>{% endif %}
     {% endfor %}
   </div>
   </form>
@@ -159,7 +149,7 @@ button.ibar{font-family:inherit}
   <div class="hint-bar no-print">
     Toolbar: <b>New</b> blank form · <b>Edit</b> modify · <b>Delete</b> only if no linked bills, purchases, slips, or other records ·
     <b>Save</b> · <b>Print</b> · <b>View</b> search list · <b>Exit</b>
-    {% if blockers %}<br><span style="color:#b91c1c">Cannot delete yet: {{ blockers|join:" " }}</span>{% endif %}
+    {% if blockers %}<br><span style="color:var(--danger)">Cannot delete yet: {{ blockers|join:" " }}</span>{% endif %}
   </div>
 </div>
 

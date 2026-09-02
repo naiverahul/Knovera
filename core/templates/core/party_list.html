@@ -2,15 +2,15 @@
 {% block topbar_title %}{% if kind == 'supplier' %}Suppliers{% else %}Customers{% endif %} — View{% endblock %}
 {% block head %}
 <style>
-.view-win{background:var(--surface-warm);border:1px solid var(--border);border-radius:4px;max-width:1100px}
+.view-win{background:var(--surface-warm);border:1px solid var(--border);border-radius:var(--radius-sm);max-width:1100px}
 .view-title{background:var(--table-head-bg);color:var(--table-head-text);padding:6px 12px;font-weight:400}
-.view-filters{display:flex;gap:10px;flex-wrap:wrap;align-items:end;padding:10px 12px;background:#e5e7eb;border-bottom:1px solid var(--border)}
-.view-filters label{display:block;font-size:11.5px;color:#4b5563;margin-bottom:2px}
+.view-filters{display:flex;gap:10px;flex-wrap:wrap;align-items:end;padding:10px 12px;background:var(--surface);border-bottom:1px solid var(--border)}
+.view-filters label{display:block;font-size:11.5px;color:var(--fg-2);margin-bottom:2px}
 .view-filters input,.view-filters select{padding:5px 7px;min-width:120px}
 .view-filters .grow{flex:1;min-width:200px}
 .view-filters .grow input{width:100%}
 .view-actions{display:flex;gap:8px;align-items:center}
-.help-note{font-size:11px;color:#6b7280;margin-top:2px}
+.help-note{font-size:11px;color:var(--muted);margin-top:2px}
 </style>
 {% endblock %}
 {% block content %}
@@ -33,7 +33,7 @@
       <div class="help-note">( Search on Name / Code / Address / Mobile )</div>
     </div>
     <div class="view-actions">
-      <button class="btn small" type="submit">Search</button>
+      <button class="btn small secondary" type="submit">Search</button>
       <a class="btn small secondary" href="{% url 'party-list' %}?type={{ kind }}">Clear All</a>
       <a class="btn small" href="{% url 'party-new' %}?type={{ kind }}">New {% if kind == 'supplier' %}Supplier{% else %}Customer{% endif %} (F2)</a>
       <a class="btn small secondary" href="{% url 'dashboard' %}">Back</a>

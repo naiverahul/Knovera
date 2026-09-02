@@ -20,17 +20,17 @@
 .entry-strip .lk-field{padding:4px 6px;font-size:13px}
 .chg-entry .lk-field{padding:3px 5px;font-size:12.5px}
 
-.lk-overlay{display:none;position:fixed;inset:0;z-index:120;background:rgba(17,17,17,.35);
+.lk-overlay{display:none;position:fixed;inset:0;z-index:120;background:rgba(0,0,0,.4);
   align-items:flex-start;justify-content:center;padding:8vh 16px 16px}
 .lk-overlay.open{display:flex}
 .lk-panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);width:100%;max-width:780px;
-  box-shadow:var(--elev-clay);display:flex;flex-direction:column;max-height:80vh}
+  box-shadow:var(--elev-card);display:flex;flex-direction:column;max-height:80vh}
 .lk-head{display:flex;align-items:center;justify-content:space-between;gap:10px;
-  background:var(--table-head-bg);color:var(--table-head-text);padding:8px 12px;
-  font-weight:400;font-size:var(--text-sm);border-radius:var(--radius-md) var(--radius-md) 0 0}
+  background:var(--graphite);color:var(--accent-on);padding:10px 14px;
+  font:600 var(--text-sm) var(--font-display);border-radius:var(--radius-md) var(--radius-md) 0 0}
 .lk-head .lk-count{font-weight:400;font-size:11.5px;opacity:.9}
-.lk-head button{border:1px solid rgba(255,255,255,.45);background:rgba(255,255,255,.15);color:var(--table-head-text);
-  border-radius:var(--radius-sm);padding:3px 10px;font-size:12px;cursor:pointer;width:auto}
+.lk-head button{border:1.5px solid var(--accent-on);background:transparent;color:var(--accent-on);border-radius:var(--radius-pill);
+  padding:4px 12px;font-size:12px;cursor:pointer;width:auto}
 .lk-search{padding:10px 12px 8px;display:flex;gap:8px;align-items:center}
 .lk-search input{flex:1;padding:6px 9px;font-size:13.5px}
 .lk-tablewrap{overflow:auto;padding:0 12px;flex:1}
@@ -45,4 +45,4 @@
 .lk-table tr.clear td{font-style:italic;color:var(--muted)}
 .lk-empty{padding:18px 10px;text-align:center;color:var(--muted);font-size:13px}
 .lk-foot{padding:7px 12px 10px;font-size:11.5px;color:var(--muted);display:flex;justify-content:space-between;gap:10px}
-.lk-foot kbd{background:var(--border-soft);border-radius:3px;padding:0 4px;font-size:11px}
+.lk-foot kbd{font-size:11px}
