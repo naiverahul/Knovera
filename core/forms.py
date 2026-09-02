@@ -2,6 +2,8 @@ from django import forms
 from django.forms import inlineformset_factory
 from decimal import Decimal
 
+from django.utils import timezone
+
 from .models import (
     BomLine,
     Bill,
@@ -12,20 +14,20 @@ from .models import (
     CompanyProfile,
     Dispatch,
     DispatchLine,
-    EntryBatch,
     Party,
     PartyVoucher,
     PartyVoucherBillAdjust,
     PartyVoucherLine,
     Product,
     ProductCategory,
+    ProductionEntry,
+    ProductionEntryLine,
     Purchase,
     PurchaseAccount,
     PurchaseChargeAccount,
     PurchaseChargeLine,
     PurchaseLine,
     Unit,
-    WeighLine,
     normalize_vehicle_number,
     vehicle_number_validator,
 )
@@ -518,60 +520,31 @@ class BillFormatForm(forms.ModelForm):
         return name
 
 
-class BatchOpenForm(forms.ModelForm):
-    MODE_MACHINE = "machine"
-    MODE_MANUAL = "manual"
-
-    entry_method = forms.ChoiceField(
-        choices=[
-            (MODE_MACHINE, "Weighing machine (scale PRINT)"),
-            (MODE_MANUAL, "Manual entry"),
-        ],
-        initial=MODE_MACHINE,
-        widget=forms.RadioSelect,
-    )
-    units = forms.IntegerField(
-        required=False, min_value=1,
-        widget=forms.NumberInput(attrs={"min": "1", "step": "1"}),
-    )
-    weight_kg = forms.DecimalField(
-        required=False, min_value=Decimal("0.001"),
-        max_digits=10, decimal_places=3,
-        widget=forms.NumberInput(attrs={"min": "0.001", "step": "0.001"}),
-    )
-    is_remainder = forms.BooleanField(required=False)
-    manual_reason = forms.CharField(required=False, max_length=40)
-
+class ProductionEntryForm(forms.ModelForm):
     class Meta:
-        model = EntryBatch
-        fields = ["product", "station", "default_units_per_print"]
+        model = ProductionEntry
+        fields = ["doc_no", "entry_date", "remarks"]
         widgets = {
-            "default_units_per_print": forms.NumberInput(attrs={"min": "1", "step": "1"}),
+            "doc_no": forms.NumberInput(attrs={"min": "1"}),
+            "entry_date": forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
+            "remarks": forms.TextInput(attrs={"maxlength": "200"}),
         }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["product"].queryset = (
-            Product.objects.filter(is_active=True).select_related("unit").order_by("name")
-        )
-        self.fields["product"].empty_label = "— Select product —"
-
-    def clean(self):
-        cleaned = super().clean()
-        if cleaned.get("entry_method") == self.MODE_MANUAL:
-            if not cleaned.get("units"):
-                self.add_error("units", "Enter how many units.")
-            if not cleaned.get("weight_kg"):
-                self.add_error("weight_kg", "Enter weight in kg.")
-            if not (cleaned.get("manual_reason") or "").strip():
-                cleaned["manual_reason"] = "manual"
-        return cleaned
+        self.fields["doc_no"].required = False
+        self.fields["remarks"].required = False
+        if not self.instance.pk and not self.initial.get("doc_no"):
+            self.fields["doc_no"].initial = ProductionEntry.next_doc_no()
+        if not self.instance.pk and not self.initial.get("entry_date"):
+            self.fields["entry_date"].initial = timezone.localdate()
 
 
-class ManualWeighForm(forms.ModelForm):
-    class Meta:
-        model = WeighLine
-        fields = ["units", "weight_kg", "is_remainder", "manual_reason"]
+ProductionEntryLineFormSet = inlineformset_factory(
+    ProductionEntry, ProductionEntryLine,
+    fields=["product", "qty", "actual_kg", "rate", "sort_order"],
+    extra=0, can_delete=True,
+)
 
 
 class CompanyProfileForm(forms.ModelForm):

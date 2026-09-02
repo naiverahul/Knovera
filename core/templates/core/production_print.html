@@ -1,0 +1,50 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Print Production #{{ entry.doc_no }}{% endblock %}
+{% block head %}
+<style>
+@media print {
+  .no-print, .menubar, .titlebar, .toolbar, .hint-bar { display:none !important; }
+  body { background:#fff; }
+  .content { max-width:none; margin:0; padding:0; }
+}
+.print-sheet{background:#fff;border:1px solid var(--border);padding:24px 28px;max-width:860px;margin:0 auto;font-size:13px}
+.print-sheet h1{margin:0 0 4px;font-size:18px;color:var(--cr)}
+.print-sheet .meta{color:var(--muted);margin-bottom:16px}
+.print-sheet table{width:100%;border-collapse:collapse;margin-top:12px}
+.print-sheet th,.print-sheet td{border-bottom:1px solid #e5e7eb;padding:6px 8px;text-align:left}
+.print-sheet th{background:var(--surface-warm);color:var(--cr)}
+.print-sheet .num{text-align:right;font-variant-numeric:tabular-nums}
+.print-sheet .total{font-weight:700;border-top:2px solid var(--table-head-bg)}
+</style>
+{% endblock %}
+{% block content %}
+<div class="actions no-print" style="margin-bottom:12px">
+  <button class="btn" type="button" onclick="window.print()">Print</button>
+  <a class="btn secondary" href="{% url 'production-edit' entry.pk %}">Back</a>
+</div>
+<div class="print-sheet">
+  <h1>{{ company.name }}</h1>
+  <div class="meta">PRODUCTION ENTRY · Doc. # {{ entry.doc_no }} · {{ entry.entry_date|date:"d/m/Y" }}</div>
+  {% if entry.remarks %}<p>Remarks: {{ entry.remarks }}</p>{% endif %}
+  <table>
+    <thead><tr>
+      <th>Product</th>
+      <th class="num">Qty</th>
+      <th class="num">Actual kg</th>
+      <th class="num">Required kg</th>
+      <th class="num">Rate</th>
+    </tr></thead>
+    <tbody>
+    {% for ln in entry.lines.all %}
+      <tr>
+        <td>{{ ln.product.name }} <span style="color:var(--muted)">{{ ln.product.code }}</span></td>
+        <td class="num">{{ ln.qty }} {% if ln.product.unit %}{{ ln.product.unit.code }}{% endif %}</td>
+        <td class="num">{% if ln.actual_kg %}{{ ln.actual_kg }}{% endif %}</td>
+        <td class="num">{{ ln.required_kg }}</td>
+        <td class="num">{{ ln.rate|floatformat:2 }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

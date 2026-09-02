@@ -25,7 +25,7 @@ def weigh_line_notification(sender, instance: WeighLine, created, **kwargs):
         f"Entry: {batch.product.name}",
         f"{instance.units} units, {instance.weight_kg} kg "
         f"({instance.entry_mode}) — batch #{batch.pk}, total {batch.total_units} units",
-        link=reverse("batch-detail", args=[batch.pk]),
+        link=reverse("production-list"),
     )
 
 

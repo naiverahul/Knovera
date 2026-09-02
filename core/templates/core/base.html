@@ -621,11 +621,12 @@ input:focus,select:focus,textarea:focus{
         {% if "purchases" in access_keys %}<a href="{% url 'purchase-list' %}">Purchase</a>{% endif %}
         {% if "bills" in access_keys %}<a href="{% url 'bill-list' %}">Sales / Bill</a>{% endif %}
         {% if "dispatch" in access_keys or "report.dispatch" in access_keys %}<a href="{% url 'report-dispatch' %}">Challan / Dispatch</a>{% endif %}
-        {% if "production" in access_keys %}<a href="{% url 'batch-list' %}">Production (Entry)</a>{% endif %}
+        {% if "production" in access_keys %}<a href="{% url 'production-list' %}">Production (Entry)</a>{% endif %}
         <div class="sep"></div>
         {% if "purchases" in access_keys %}<a href="{% url 'purchase-new' %}">New Purchase</a>{% endif %}
         {% if "bills" in access_keys %}<a href="{% url 'bill-new' %}">New Bill</a>{% endif %}
         {% if "dispatch" in access_keys %}<a href="{% url 'dispatch-new' %}">New Dispatch Slip</a>{% endif %}
+        {% if "production" in access_keys %}<a href="{% url 'production-new' %}">New Production Entry</a>{% endif %}
         {% if "bookings" in access_keys %}<a href="{% url 'booking-new' %}">Book Order</a>{% endif %}
         <div class="sep"></div>
         {% if "bookings" in access_keys %}<a href="{% url 'booking-list' %}">Bookings</a>{% endif %}
@@ -679,7 +680,7 @@ input:focus,select:focus,textarea:focus{
     {% if "payments" in access_keys %}<a class="tbtn" href="{% url 'voucher-new' 'payment' %}"><span class="ico">PY</span><span class="lbl">Payment</span></a>{% endif %}
     {% if "dispatch" in access_keys %}<a class="tbtn" href="{% url 'dispatch-new' %}"><span class="ico">CH</span><span class="lbl">Challan</span></a>{% endif %}
     {% if "bookings" in access_keys %}<a class="tbtn" href="{% url 'booking-new' %}"><span class="ico">BK</span><span class="lbl">Book</span></a>{% endif %}
-    {% if "production" in access_keys %}<a class="tbtn" href="{% url 'batch-list' %}"><span class="ico">EN</span><span class="lbl">Entry</span></a>{% endif %}
+    {% if "production" in access_keys %}<a class="tbtn" href="{% url 'production-new' %}"><span class="ico">EN</span><span class="lbl">Entry</span></a>{% endif %}
     {% if "report.sales" in access_keys %}<a class="tbtn" href="{% url 'report-sales' %}"><span class="ico">RP</span><span class="lbl">Report</span></a>{% endif %}
     {% if "gate" in access_keys %}<a class="tbtn" href="{% url 'gate-scan-page' %}"><span class="ico">GT</span><span class="lbl">Gate</span></a>{% endif %}
     {% if user.is_authenticated %}

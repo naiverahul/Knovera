@@ -31,22 +31,10 @@
     <a class="btn" href="{% url 'dispatch-new' %}">+ Dispatch slip</a>
     <a class="btn secondary" href="{% url 'bill-new' %}">+ Bill</a>
     <a class="btn secondary" href="{% url 'voucher-new' 'receipt' %}">+ Receipt</a>
-    <a class="btn secondary" href="{% url 'batch-list' %}">Production batches</a>
+    <a class="btn secondary" href="{% url 'production-new' %}">+ Production entry</a>
     {% if pending_slips %}<a class="btn secondary" href="{% url 'report-pending-slips' %}">{{ pending_slips }} slip(s) awaiting gate</a>{% endif %}
     {% if pending_bookings %}<a class="btn secondary" href="{% url 'booking-list' %}?status=reserved">{{ pending_bookings }} booking(s) reserved</a>{% endif %}
   </div>
-
-  {% if open_batches %}
-  <h2>Open production batches</h2>
-  <table class="grid"><thead><tr><th>#</th><th>Product</th><th>Station</th><th class="num">Units</th><th class="num">kg</th><th></th></tr></thead>
-  <tbody>
-  {% for b in open_batches %}
-  <tr><td>{{ b.pk }}</td><td>{{ b.product.name }}</td><td>{{ b.station }}</td>
-      <td class="num">{{ b.total_units }}</td><td class="num">{{ b.total_kg }}</td>
-      <td><a href="{% url 'batch-detail' b.pk %}">open</a></td></tr>
-  {% endfor %}
-  </tbody></table>
-  {% endif %}
 
   <h2>Sales — last 12 months</h2>
   <div class="chart-panel"><canvas id="salesChart" height="90"></canvas>
