@@ -26,7 +26,7 @@ Chrome brand: **Knovera**. Full token contract: [DESIGN.md](DESIGN.md).
 | Sales / bill | Voucher shell (New/Modify/Delete/Save/Details/Print), FY series `26-27/000001` (editable) + fixed `bill_uid`, multi-page A4 PDF formats, from scratch or from dispatch slip |
 | Dispatch slip | Series `DSyymm####`, party + transport + vehicle (validated), unique QR, gate scan reduces stock; slip ≠ bill |
 | Booking | Order hold / reserve overlay (`BKyymm####`); available = on-hand − reserved; convert to dispatch when ready |
-| Production | Batches, scale PRINT (10-unit default), remainder prompt, manual entry tagged `manual` |
+| Production | Batches; open as scale PRINT (10-unit default) **or** manual units+kg; remainder prompt; extra manual tagged `manual` |
 | Ledgers | Party ledger — date, particular, LF, debit, credit, running balance Dr/Cr, opening row, date filter, print |
 | Reports | Sales analysis, stock, negative stock, stock ledger, cost & margin, production loss, booking P&L, dispatch, pending gate slips, GST summary, backup health |
 | Company | Profile (GSTIN, address, FY serial settings), bill PDF format designer, user manager, 2FA, signed-in devices |
@@ -53,7 +53,7 @@ Chrome brand: **Knovera**. Full token contract: [DESIGN.md](DESIGN.md).
 - **Dispatch slip**: party, transport, vehicle (validated Indian format), product lines; print A4 slip with QR. Bill is a separate sales voucher (fetch-from-slip or create-bill on the row).
 - **Bill (sales voucher)**: toolbar New/Modify/Delete/Save/Details/Print, line entry strip, other-charges box, live totals. Customer chosen first; picker shows standard + that customer's customised products. Lines carry qty, unit, rate, Dis%, net rate and optional rate build-up (`1.814 * 410 = 743.74` rows that sum into the rate). Last-billed rate defaults per customer/product. Unit cost / margin hint (warns on loss, does not block save). Details holds consignee, G/R no., transporter, banker, weight, bags, CD %. GST split auto (CGST+SGST when party state = company state, else IGST); round-off; amount in words (Indian crore/lakh); A4 print.
 - **Bill PDF formats** (Company → Bill PDF Formats, Owner only): master of printable A4 layouts. Edit on the preview page — add a **text box** (move, resize, font, size, bold / italic / underline, alignment, colour, tokens like `{{company_name}}` or `Page {{page}} of {{pages}}`) or a **photo** (move, resize, crop by pan/zoom), drag band edges for header/footer height. Body fills the page and spills to a second sheet with header/footer repeated. Copy formats, mark one default, choose format on the sales voucher.
-- **Production**: open batch (product, station, units/PRINT default 10) → scale PRINTs stream in → close with remainder prompt; manual entry tagged `manual` with reason.
+- **Production**: open batch with **weighing machine** (scale PRINT, units/PRINT default 10) or **manual** (typed units + kg on the same form). Scale PRINTs stream in on an open batch; extra manual lines (remainder / over 100 kg) stay on the batch page, tagged `manual`.
 - **Booking**: reserve stock against an order (`BKyymm####`); create dispatch from booking; fulfilled on gate scan.
 
 ### Reports (all: date-range filter, print view, CSV export)

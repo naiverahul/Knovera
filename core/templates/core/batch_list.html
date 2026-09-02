@@ -1,14 +1,50 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block topbar_title %}Production{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'core/lookup.css' %}">
+<style>
+.mode-radios ul{list-style:none;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:16px}
+.mode-radios li{margin:0}
+.mode-radios label{display:flex;align-items:center;gap:6px;color:var(--fg);cursor:pointer;font-size:13.5px}
+.mode-hint{font-size:12px;color:var(--muted);margin:0 0 12px}
+.frow .errorlist{margin:4px 0 0;padding-left:16px;color:var(--danger);font-size:12.5px}
+</style>
+{% endblock %}
 {% block content %}
 <h1>Production batches</h1>
 
-<form method="post" action="{% url 'batch-open' %}" class="panel" style="margin-bottom:18px">{% csrf_token %}
+<form method="post" action="{% url 'batch-open' %}" class="panel" id="openBatchForm" style="margin-bottom:18px">{% csrf_token %}
   <h2 style="margin-top:0">Open a batch</h2>
-  <div class="frow"><label>Product</label><div>{{ open_form.product }}</div></div>
-  <div class="frow"><label>Station</label><div>{{ open_form.station }}</div></div>
-  <div class="frow"><label>Units per PRINT</label><div>{{ open_form.default_units_per_print }}</div></div>
-  <div class="frow"><label></label><div><button class="btn" type="submit">Open batch — scale goes live</button></div></div>
+  {{ open_form.non_field_errors }}
+  <div class="frow"><label>Entry method</label>
+    <div class="mode-radios">{{ open_form.entry_method }}{{ open_form.entry_method.errors }}</div>
+  </div>
+  <p class="mode-hint" id="modeHint">Scale PRINT posts into this batch. Manual is for over 100 kg, small lots, or no scale.</p>
+  <div class="frow"><label>Product</label>
+    <div>{{ open_form.product }}{{ open_form.product.errors }}</div>
+  </div>
+  <div class="frow"><label>Station</label>
+    <div>{{ open_form.station }}{{ open_form.station.errors }}</div>
+  </div>
+  <div class="frow" id="rowPrintUnits"><label>Units per PRINT</label>
+    <div>{{ open_form.default_units_per_print }}{{ open_form.default_units_per_print.errors }}</div>
+  </div>
+  <div class="frow" id="rowManualUnits" hidden><label>Units</label>
+    <div>{{ open_form.units }}{{ open_form.units.errors }}</div>
+  </div>
+  <div class="frow" id="rowManualKg" hidden><label>Weight kg</label>
+    <div>{{ open_form.weight_kg }}{{ open_form.weight_kg.errors }}</div>
+  </div>
+  <div class="frow" id="rowManualRem" hidden><label>Remainder?</label>
+    <div>{{ open_form.is_remainder }} leftover units at batch end</div>
+  </div>
+  <div class="frow" id="rowManualReason" hidden><label>Reason</label>
+    <div>{{ open_form.manual_reason }}{{ open_form.manual_reason.errors }}</div>
+  </div>
+  <div class="frow"><label></label>
+    <div><button class="btn" type="submit" id="openBtn">Open batch — scale goes live</button></div>
+  </div>
 </form>
 
 <table class="grid">
@@ -25,4 +61,63 @@
 {% empty %}<tr><td colspan="9">No batches yet — open one above.</td></tr>{% endfor %}
 </tbody>
 </table>
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'core/lookup.js' %}"></script>
+<script>
+(function () {
+  const PRODUCTS = {{ products_json|safe }};
+  const PMAP = Object.fromEntries(PRODUCTS.map(p => [String(p.id), p]));
+  const prod = document.getElementById("id_product");
+  if (window.Lookup && prod) {
+    Lookup.attach(prod, {
+      title: "Product",
+      placeholder: "— Select product —",
+      searchHint: "name / code / HSN",
+      columns: [
+        {key: "code", label: "Code", width: "145px"},
+        {key: "name", label: "Product"},
+        {key: "unit", label: "Unit", width: "60px", cls: "muted"},
+        {key: "hsn", label: "HSN", width: "85px", cls: "muted"},
+      ],
+      rows: () => Array.from(prod.options).filter(o => o.value).map(o => {
+        const p = PMAP[o.value] || {};
+        return {
+          value: o.value,
+          code: p.code || "",
+          name: p.name || o.textContent.trim(),
+          unit: p.unit__code || "",
+          hsn: p.hsn_code || "",
+        };
+      }),
+    });
+  }
+
+  const hint = document.getElementById("modeHint");
+  const btn = document.getElementById("openBtn");
+  const machineRows = ["rowPrintUnits"];
+  const manualRows = ["rowManualUnits", "rowManualKg", "rowManualRem", "rowManualReason"];
+
+  function syncMode() {
+    const method = document.querySelector('input[name="entry_method"]:checked')?.value || "machine";
+    const manual = method === "manual";
+    machineRows.forEach(id => { const el = document.getElementById(id); if (el) el.hidden = manual; });
+    manualRows.forEach(id => { const el = document.getElementById(id); if (el) el.hidden = !manual; });
+    if (hint) {
+      hint.textContent = manual
+        ? "Typed units + kg. Tagged manual. Same stock write as a scale PRINT."
+        : "Scale PRINT posts into this batch. Manual is for over 100 kg, small lots, or no scale.";
+    }
+    if (btn) {
+      btn.textContent = manual
+        ? "Open batch & save manual entry"
+        : "Open batch — scale goes live";
+    }
+  }
+  document.querySelectorAll('input[name="entry_method"]').forEach(el => {
+    el.addEventListener("change", syncMode);
+  });
+  syncMode();
+})();
+</script>
 {% endblock %}

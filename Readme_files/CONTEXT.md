@@ -2,6 +2,46 @@
 
 UI display name **Knovera** (`STOCKFLOW_APP_NAME`). Product still Orflax Stockflow in repo docs and GST copy.
 
+## What shipped (to 2 Sep 2026)
+
+Built and in-repo:
+
+- Masters: parties (immutable `CUST…` / `SUP…`), GSTIN, transport, bank; products / BOM / customised SKUs; units; categories; rate card + rate sheet.
+- Purchases (supplier voucher + raw stock in + price book upsert), receipts/payments (INTAC-style + bill-adjust).
+- Production batches: **weighing machine** (open → scale PRINT `POST /api/scale/print/`) or **manual** (open + first `WeighLine` in one POST on `/production/`). Extra manual lines still on batch detail (`batch-manual`). `WeighLine.entry_mode` = `machine` | `manual`.
+- Dispatch report + detail + gate two-step QR; bill↔dispatch 1:1; sales voucher fetch-slip / blank-bill; FY bill numbers + bill PDF formats; rate engine.
+- Raw-material price book (`RawMaterialPrice`) → weighted avg / BOM unit cost; cost & margin report; low-stock alerts.
+- Booking / reserve overlay (`Booking` + available check); booking P&L; sale **and** purchase booking (`Booking.kind`, migration `0032`); bill/purchase lines can point at `booking_line`.
+- Negative stock report, reports/charts, company profile, user manager (feature/report/notification grants, `0030`), 2FA + signed-in devices, login lockout, CSP.
+- Clay/Intercom chrome, dashboard split panes, in-app + ntfy, backup pipeline, smoke tests, bulk e-invoice JSON.
+- **Lookup** search pane (`core/static/core/lookup.js` + `lookup.css`): INTAC-style overlay over a hidden `<select>`. Type name/code, ↑↓ Enter Esc. Used for product / customer / supplier / account / bank pickers (see below). Do **not** add Select2/TomSelect.
+- Purchase line rate-calc snapshot (`0031`).
+- Stock qty = one number in `Product.unit` (`core/stock.py`). Ledger still stores `delta_units` + `delta_kg`; writers fill the matching column. Uncommitted migration `0033` (3-decimal dispatch/ledger qty) may sit in the working tree with dashboard / product / dispatch / stock-report display updates.
+
+Still open:
+
+- Real RS-232 scale agent at the station (API exists).
+- Live GSTZen IRN (`gstzen.py` not present).
+- `backup.sh` Token auth for `/api/backup/report/`.
+- Warehouse pilot; production polish from live use.
+
+## Lookup — one picker for every master
+
+`Lookup.attach(select, {title, columns, rows, searchHint, placeholder})`. The `<select>` stays in the form and still posts; the overlay is only how you choose.
+
+| Screen | Lookup picks |
+| --- | --- |
+| Production open | Product |
+| Bill | Customer, product, charges A/c, PDF format |
+| Purchase | Supplier, PUR A/c, category, product, charges |
+| Dispatch | Customer + line product |
+| Booking | Party + product |
+| Product form | Customised party + BOM raw material |
+| Stock ledger | Product filter |
+| Receipt / payment | Account (party + PUR A/c) + bank |
+
+Skip enum/`<select>`s (reason, status, UQC, add/less, before/after tax).
+
 ## Sales voucher flow (customer-first)
 
 - **New bill** always starts with a choice: **Fetch from Dispatch slip** or **Make new bill** (`bill_new_choice.html`). A bill always has `Bill.dispatch` (blank-bill path creates a stub slip).
@@ -26,8 +66,10 @@ Tick **features** (screens), **reports**, and **notifications** per user. Search
 | Area | Where |
 | --- | --- |
 | Models / business rules | `core/models.py` |
+| Stock qty (unit-canonical) | `core/stock.py` |
 | Forms | `core/forms.py` |
 | Web UI | `core/views.py` + `core/templates/core/` |
+| Master picker (search pane) | `core/static/core/lookup.js` + `lookup.css` |
 | Auth / 2FA / devices | `core/views_auth.py`, `core/totp.py`, `core/two_factor_policy.py` |
 | Grants | `core/access.py` + `core/middleware.py` |
 | API (scale / gate / bill / backup / booking) | `core/api.py` |
@@ -41,11 +83,13 @@ Tick **features** (screens), **reports**, and **notifications** per user. Search
 | Smoke test | `scripts/smoke_test.py` |
 | 2FA merge guard | `scripts/check_2fa_merge.sh` + `dev/README.md` |
 
+**Production templates:** `batch_list.html` (open: machine vs manual + product Lookup), `batch_detail.html` (lines + extra manual form). URLs: `batch-list`, `batch-open`, `batch-manual`, `batch-close`, `batch-lines-json`.
+
 **Dispatch templates:** `report_dispatch.html` (grid), `dispatch_detail.html` (lines), `dispatch_form.html` (entry/edit), `dispatch_cancel_confirm.html`, `gate_scan.html`, `print_docs.html` (slip only).
 
 **Booking templates:** `booking_list.html`, `booking_form.html`, `booking_detail.html`, `booking_cancel_confirm.html`, `report_booking_pnl.html`.
 
-Migrations through **`0030`** (`0022`–`0025` dispatch/billing link, `0026` in-app `AppNotification`, `0027` `RawMaterialPrice`, `0028` `Booking` / `BookingLine`, `0029` two-factor + devices, `0030` user access grants). Interim filing: **Utility → Bulk e-invoice JSON** downloads NIC INV-01 ZIP for portal bulk upload; live GSTZen IRN comes later (`EINVOICE_PLAN.md`).
+Migrations through **`0032`** (`0022`–`0025` dispatch/billing link, `0026` in-app `AppNotification`, `0027` `RawMaterialPrice`, `0028` `Booking` / `BookingLine`, `0029` two-factor + devices, `0030` user access grants, `0031` purchase line rate-calc, `0032` booking kind + bill/purchase ↔ booking_line). Uncommitted: **`0033`** stock qty 3-decimal. Interim filing: **Utility → Bulk e-invoice JSON** downloads NIC INV-01 ZIP for portal bulk upload; live GSTZen IRN comes later (`EINVOICE_PLAN.md`).
 
 ## Notifications (in-app + ntfy)
 
@@ -65,7 +109,7 @@ Migrations through **`0030`** (`0022`–`0025` dispatch/billing link, `0026` in-
 
 ## Booking (order hold — not dispatch)
 
-- Stand-alone from challan/bill. `Booking` + `BookingLine`. Slip no `BK{yymm}{seq}`.
+- Stand-alone from challan/bill. `Booking` + `BookingLine`. Slip no `BK{yymm}{seq}`. `kind` = sale (customer) or purchase (supplier).
 - **Reserve** is an overlay: `available = on_hand − reserved`. No `StockLedger` row. Dispatch still allows negative; booking **refuses** qty above available (409 + shortfalls).
 - **Save & reserve** via `/booking/new/` (JS → `POST /api/booking/`). Default rate = `unit_cost` (BOM / purchase avg), else rate-engine, else `sale_rate`. Override stored on the line.
 - **Create dispatch** copies lines to a normal slip; hold stays until **gate**, then booking → Fulfilled and overlay drops (physical stock-out once).
@@ -95,9 +139,10 @@ Session auth + CSRF. No HTTP Basic.
 - **Dispatch Report** — filters including billing status (unbilled / billed); slip links to detail; one-click create bill.
 - **Negative Stock** — products with ledger balance &lt; 0 (over-dispatch allowed).
 - **Cost &amp; Margin** — sale rate vs weighted avg / BOM unit cost.
-- **Stock Report** — on-hand with negative row highlight.
+- **Stock Report** — on-hand with negative row highlight; machine vs manual production split.
 - **Pending Gate Slips** — draft slips not yet gated.
 - **Booking Profit / Loss** — booked rate vs billed sold rate.
+- **Stock ledger** — every movement; product filter is Lookup.
 
 There is no separate "pending challan book" report — unbilled gated slips are the Dispatch Report **unbilled** filter plus **New bill → Fetch from Dispatch slip**.
 
@@ -108,9 +153,3 @@ There is no separate "pending challan book" report — unbilled gated slips are 
 ## Hardware intent
 
 RS-232 heavy-duty scale (~150 kg) + A4 printer + mini PC + UPS; gate phone for QR. **No** label printers / per-unit barcodes. See BUY.md.
-
-## Status snapshot (30 Aug 2026)
-
-Built and in-repo: masters (parties with immutable codes, GSTIN, transport, bank), products/BOM/customised SKUs, purchases, vouchers, production batches, **dispatch report + detail + gate two-step QR**, **bill↔dispatch 1:1**, sales voucher with fetch-slip / blank-bill paths, FY bill numbers + bill PDF formats, rate engine, **raw-material price book** (`RawMaterialPrice` from purchases → weighted avg / BOM unit cost), cost & margin report, low-stock alerts (`CompanyProfile.low_stock_threshold`), **booking / reserve overlay** (`Booking` + available stock check), booking P&amp;L, negative stock report, reports/charts, company profile, user manager, 2FA + signed-in devices, login lockout, CSP, Clay/Intercom chrome, dashboard split panes, in-app + ntfy notifications, backup pipeline, smoke tests, bulk e-invoice JSON.
-
-Still open: real RS-232 scale agent at the station, live GSTZen IRN (`gstzen.py` not present), `backup.sh` Token auth for `/api/backup/report/`, warehouse pilot, production polish from live use.

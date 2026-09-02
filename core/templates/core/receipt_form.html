@@ -1,6 +1,8 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block topbar_title %}{{ window_title }}{% endblock %}
 {% block head %}
+<link rel="stylesheet" href="{% static 'core/lookup.css' %}">
 <style>
 .content{max-width:1100px}
 .intac-win{background:var(--border-soft);border:1px solid var(--border);border-radius:4px;box-shadow:0 2px 10px rgba(15,23,42,.08)}
@@ -43,20 +45,8 @@ button.ibar{font-family:inherit}
 .hidden-forms{display:none}
 .btn-mini{padding:4px 10px;font-size:12px;border:1px solid var(--border);background:var(--table-hover);border-radius:4px;cursor:pointer;font-weight:600;color:var(--cr)}
 .btn-mini:hover{background:var(--border)}
-.help-overlay{display:none;position:fixed;inset:0;z-index:90;background:rgba(15,23,42,.35);align-items:center;justify-content:center;padding:16px}
-.help-overlay.open{display:flex}
-.help-panel{background:var(--bg);border:1px solid var(--border);border-radius:6px;box-shadow:0 16px 40px rgba(15,23,42,.25);max-width:860px;width:100%;max-height:90vh;overflow:auto}
-.help-title{display:flex;justify-content:space-between;align-items:center;background:var(--table-head-bg);color:var(--table-head-text);padding:8px 12px;font-weight:400;font-size:13.5px}
-.help-title button{border:1px solid rgba(255,255,255,.45);background:rgba(255,255,255,.15);color:#fff;border-radius:4px;padding:4px 10px;font-size:12px;cursor:pointer}
-.help-body{padding:12px 14px}
-.help-filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
-.help-filters input,.help-filters select{padding:4px 6px;font-size:13px}
-.help-filters .grow{flex:1;min-width:140px}
-.help-table{width:100%;border-collapse:collapse;font-size:12.5px;background:#fff}
-.help-table th{background:#e5e7eb;padding:5px 8px;text-align:left}
-.help-table td{padding:5px 8px;border-bottom:1px solid #e5e7eb;cursor:pointer}
-.help-table tr:hover td,.help-table tr.sel td{background:var(--table-hover)}
-.help-table .muted{color:var(--muted);font-size:11.5px}
+.entry-row .lk-field{padding:4px 6px;font-size:13px}
+.bank-add .lk-field{min-width:180px;padding:4px 6px;font-size:13px}
 .bank-add{display:inline-flex;gap:6px;align-items:center}
 .bill-grid input{width:100%;padding:2px 4px;font-size:12.5px;border:1px solid var(--border)}
 .bill-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:10px 0 4px;flex-wrap:wrap}
@@ -135,7 +125,9 @@ button.ibar{font-family:inherit}
       <div class="entry-row">
         <div>
           <label>Account</label>
-          <input type="text" id="accountDisplay" readonly placeholder="Click to pick account…" style="cursor:pointer;background:#fff" {% if readonly %}disabled{% endif %}>
+          <select id="accountPick" {% if readonly %}disabled{% endif %}>
+            <option value="">— pick account —</option>
+          </select>
           <input type="hidden" id="accountKey">
         </div>
         <div>
@@ -192,37 +184,10 @@ button.ibar{font-family:inherit}
   {% endif %}
   <div class="hint-bar no-print">F2 New · F3 Modify · F4 Delete · F5 Save · F6 Print Voucher · F7 Print {{ vtype|title }} · Esc Exit · Cheque no optional · Bill Adjust optional (on account OK)</div>
 </div>
-
-<div class="help-overlay" id="helpOverlay">
-  <div class="help-panel">
-    <div class="help-title">
-      <span>HELP — Account (default / customer / supplier)</span>
-      <button type="button" id="helpClose">Back</button>
-    </div>
-    <div class="help-body">
-      <div class="help-filters">
-        <input class="grow" id="helpQ" placeholder="Search on Name / Code / Address / Mobile">
-        <input id="helpCode" placeholder="Code" style="width:100px">
-        <select id="helpType">
-          <option value="">All types</option>
-          <option value="default">Default</option>
-          <option value="customer">Customer</option>
-          <option value="supplier">Supplier</option>
-          <option value="both">Both</option>
-        </select>
-        <label style="font-size:12px"><input type="checkbox" id="helpOnCode"> Help on Code</label>
-        <button type="button" class="btn-mini" id="helpClear">Clear All</button>
-      </div>
-      <table class="help-table" id="helpTable">
-        <thead><tr><th>Name</th><th>Code</th><th>Type</th><th>Address</th></tr></thead>
-        <tbody></tbody>
-      </table>
-    </div>
-  </div>
-</div>
 {% endblock %}
 
 {% block scripts %}
+<script src="{% static 'core/lookup.js' %}"></script>
 <script>
 (function () {
   const READONLY = {{ readonly|yesno:"true,false" }};
@@ -243,7 +208,7 @@ button.ibar{font-family:inherit}
   const adjForms = document.getElementById("adjForms");
   const totalEl = document.getElementById("totalAmount");
   const adjEl = document.getElementById("adjAmount");
-  const accountDisplay = document.getElementById("accountDisplay");
+  const accountPick = document.getElementById("accountPick");
   const accountKey = document.getElementById("accountKey");
   const entryAmount = document.getElementById("entryAmount");
   const noteEl = document.getElementById("id_note");
@@ -257,7 +222,9 @@ button.ibar{font-family:inherit}
     const dep = document.querySelector("input[name=deposit]:checked");
     const isBank = dep && dep.value === "bank";
     bankBlock.style.opacity = isBank ? "1" : ".45";
-    document.getElementById("id_bank").disabled = READONLY || !isBank;
+    const bank = document.getElementById("id_bank");
+    bank.disabled = READONLY || !isBank;
+    if (window.Lookup) Lookup.sync(bank);
     document.getElementById("cashBal").style.display = isBank ? "none" : "";
   }
 
@@ -416,8 +383,10 @@ button.ibar{font-family:inherit}
   }
 
   function addLineFromEntry() {
-    const key = accountKey.value;
-    const name = accountDisplay.value;
+    const key = accountPick.value;
+    const name = accountPick.options[accountPick.selectedIndex]
+      ? accountPick.options[accountPick.selectedIndex].textContent.trim()
+      : "";
     const amount = entryAmount.value;
     if (!key || !amount) {
       alert("Pick account and enter amount.");
@@ -469,7 +438,7 @@ button.ibar{font-family:inherit}
 
   async function maybeLoadBills() {
     const partyLine = [...lines].reverse().find(l => l.key.startsWith("party:"));
-    const key = accountKey.value;
+    const key = accountPick.value || accountKey.value;
     if (partyLine) {
       await loadBillsForParty(partyLine.key.split(":")[1]);
       return;
@@ -485,64 +454,47 @@ button.ibar{font-family:inherit}
     document.getElementById("id_party").value = "";
   }
 
-  /* HELP overlay */
-  const overlay = document.getElementById("helpOverlay");
-  const helpBody = document.querySelector("#helpTable tbody");
-
-  function openHelp() {
-    if (READONLY) return;
-    overlay.classList.add("open");
-    document.getElementById("helpQ").focus();
-    renderHelp();
-  }
-  function closeHelp() { overlay.classList.remove("open"); }
-
-  function renderHelp() {
-    const q = (document.getElementById("helpQ").value || "").toLowerCase();
-    const code = (document.getElementById("helpCode").value || "").toLowerCase();
-    const typ = document.getElementById("helpType").value;
-    const onCode = document.getElementById("helpOnCode").checked;
-    helpBody.innerHTML = "";
-    CATALOG.filter(row => {
-      if (typ && row.type !== typ) return false;
-      if (code && !(row.code || "").toLowerCase().includes(code)) return false;
-      if (!q) return true;
-      const blob = onCode
-        ? (row.code || "")
-        : `${row.name} ${row.code} ${row.address || ""} ${row.mobile || ""}`;
-      return blob.toLowerCase().includes(q);
-    }).forEach(row => {
-      const tr = document.createElement("tr");
-      tr.innerHTML = `<td>${escapeHtml(row.name)}</td><td>${escapeHtml(row.code || "")}</td>
-        <td class="muted">${escapeHtml(row.type)}</td><td class="muted">${escapeHtml(row.address || "")}</td>`;
-      tr.addEventListener("click", () => {
-        accountKey.value = row.key;
-        accountDisplay.value = row.name;
-        closeHelp();
-        if (row.key.startsWith("party:")) {
-          loadBillsForParty(row.key.split(":")[1]);
-        } else {
-          bills.length = 0;
-          renderBills();
-          document.getElementById("id_party").value = "";
-        }
-      });
-      helpBody.appendChild(tr);
-    });
-  }
-
-  accountDisplay.addEventListener("click", openHelp);
-  document.getElementById("helpClose").addEventListener("click", closeHelp);
-  ["helpQ","helpCode","helpType","helpOnCode"].forEach(id => {
-    document.getElementById(id).addEventListener("input", renderHelp);
-    document.getElementById(id).addEventListener("change", renderHelp);
+  CATALOG.forEach(row => {
+    const o = document.createElement("option");
+    o.value = row.key;
+    o.textContent = row.name;
+    accountPick.appendChild(o);
   });
-  document.getElementById("helpClear").addEventListener("click", () => {
-    document.getElementById("helpQ").value = "";
-    document.getElementById("helpCode").value = "";
-    document.getElementById("helpType").value = "";
-    document.getElementById("helpOnCode").checked = false;
-    renderHelp();
+  if (window.Lookup) {
+    Lookup.attach(accountPick, {
+      title: "Account",
+      placeholder: "— pick account —",
+      searchHint: "name / code / city / GSTIN",
+      columns: [
+        {key: "code", label: "Code", width: "130px"},
+        {key: "name", label: "Name"},
+        {key: "type", label: "Type", width: "110px", cls: "muted"},
+        {key: "city", label: "City", width: "130px", cls: "muted"},
+        {key: "address", label: "Address", cls: "muted"},
+      ],
+      rows: () => CATALOG.map(row => ({
+        value: row.key,
+        code: row.code || "",
+        name: row.name,
+        type: row.type === "default" ? "PUR A/c" : row.type,
+        city: row.city || "",
+        address: row.address || "",
+        search: `${row.mobile || ""} ${row.gstin || ""}`,
+      })),
+    });
+    const bank = document.getElementById("id_bank");
+    if (bank) {
+      Lookup.attach(bank, {
+        title: "Bank",
+        placeholder: "— select —",
+        searchHint: "name / code",
+        columns: [{key: "name", label: "Bank"}],
+      });
+    }
+  }
+  accountPick.addEventListener("change", () => {
+    accountKey.value = accountPick.value || "";
+    maybeLoadBills();
   });
 
   document.getElementById("btnAddBank")?.addEventListener("click", () => {
@@ -556,7 +508,7 @@ button.ibar{font-family:inherit}
     if (READONLY) { e.preventDefault(); return; }
     if (!lines.length) {
       // auto-add current entry row if filled
-      if (accountKey.value && entryAmount.value) addLineFromEntry();
+      if ((accountPick.value || accountKey.value) && entryAmount.value) addLineFromEntry();
     }
     if (!lines.length) {
       e.preventDefault();

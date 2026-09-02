@@ -22,6 +22,7 @@ button.ibar{font-family:inherit}
 .intac-row{display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap}
 .intac-row label{display:inline-block;width:100px;font-size:12.5px;color:var(--muted);flex:none}
 .intac-row input,.intac-row select{flex:1;padding:4px 6px;font-size:13px;min-width:120px}
+.intac-row .lk-field{flex:1;min-width:180px;padding:4px 6px;font-size:13px}
 .code-locked{background:var(--surface-warm)!important;color:var(--cr);font-weight:700;letter-spacing:.04em;cursor:not-allowed}
 .ptabs{display:flex;gap:0;border-bottom:1px solid var(--border);margin:0 0 12px;background:#eef2f7}
 .ptab{padding:8px 16px;font-size:12.5px;font-weight:700;color:#475569;border:1px solid transparent;border-bottom:none;cursor:pointer;background:transparent}
@@ -230,6 +231,37 @@ button.ibar{font-family:inherit}
   const unitMap = {{ unit_map_json|safe }};
   const PRODUCTS = {{ products_json|safe }};
   const PROD_MAP = Object.fromEntries(PRODUCTS.map(p => [String(p.id), p]));
+  const PARTIES = {{ parties_json|safe }};
+  const PARTY_MAP = Object.fromEntries(PARTIES.map(p => [String(p.id), p]));
+
+  if (window.Lookup && partySel) {
+    Lookup.attach(partySel, {
+      title: "Party",
+      placeholder: "— Select customer or supplier —",
+      searchHint: "name / code / city / GSTIN",
+      columns: [
+        {key: "code", label: "Code", width: "130px"},
+        {key: "name", label: "Name"},
+        {key: "type", label: "Type", width: "110px", cls: "muted"},
+        {key: "city", label: "City", width: "130px", cls: "muted"},
+        {key: "gstin", label: "GSTIN", width: "165px", cls: "muted"},
+      ],
+      rows: () => Array.from(partySel.options).filter(o => o.value).map(o => {
+        const p = PARTY_MAP[o.value] || {};
+        const type = p.party_type === "both" ? "Customer & supplier"
+          : p.party_type === "supplier" ? "Supplier"
+          : p.party_type === "customer" ? "Customer" : "";
+        return {
+          value: o.value,
+          code: p.code || "",
+          name: p.name || o.textContent.trim(),
+          type,
+          city: p.city || "",
+          gstin: p.gstin || "",
+        };
+      }),
+    });
+  }
 
   function syncType() {
     const t = locked
@@ -237,7 +269,10 @@ button.ibar{font-family:inherit}
       : (typeSel ? typeSel.value : "standard");
     const custom = t === "customised";
     if (partyRow) partyRow.style.display = custom ? "" : "none";
-    if (partySel && !custom) partySel.value = "";
+    if (partySel && !custom) {
+      partySel.value = "";
+      if (window.Lookup) Lookup.sync(partySel);
+    }
     if (!locked && codeEl) codeEl.value = custom ? nextCpro : nextSpro;
   }
   if (typeSel) typeSel.addEventListener("change", syncType);

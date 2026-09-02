@@ -1987,3 +1987,102 @@ class StockQtyUnitConsistencyTests(TestCase):
         )
         self.assertFalse(slip.ensure_implied_bom(user=self.user))
 
+
+@override_settings(REQUIRE_OWNER_2FA=False)
+class ProductionAndLookupTests(TestCase):
+    def setUp(self):
+        from django.contrib.auth.models import User
+
+        Unit.ensure_standards()
+        self.user = User.objects.create_user("prod-owner", password="x", is_superuser=True)
+        self.client.force_login(self.user)
+        self.nos = Unit.objects.get(code="NOS")
+        self.product = Product.objects.create(
+            name="Copper 16 No.", unit=self.nos, hsn_code="740811",
+        )
+
+    def test_production_page_has_both_modes_and_product_search(self):
+        r = self.client.get("/production/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "core/lookup.js")
+        self.assertContains(r, "Weighing machine (scale PRINT)")
+        self.assertContains(r, "Manual entry")
+        self.assertContains(r, 'title: "Product"')
+        self.assertContains(r, "Copper 16 No.")
+        self.assertContains(r, "Open batch — scale goes live")
+        self.assertContains(r, "Open batch & save manual entry")
+
+    def test_open_machine_batch_has_no_weigh_line(self):
+        from .models import EntryBatch, WeighLine
+
+        r = self.client.post("/production/open/", {
+            "entry_method": "machine",
+            "product": self.product.pk,
+            "station": "PRINT",
+            "default_units_per_print": "10",
+        })
+        self.assertEqual(r.status_code, 302)
+        batch = EntryBatch.objects.get()
+        self.assertEqual(batch.product_id, self.product.pk)
+        self.assertEqual(batch.station, "PRINT")
+        self.assertEqual(WeighLine.objects.count(), 0)
+
+    def test_open_manual_batch_writes_line_and_stock(self):
+        from .models import EntryBatch, WeighLine
+
+        r = self.client.post("/production/open/", {
+            "entry_method": "manual",
+            "product": self.product.pk,
+            "station": "desk",
+            "default_units_per_print": "10",
+            "units": "3",
+            "weight_kg": "12.5",
+            "manual_reason": "over_100kg",
+        })
+        self.assertEqual(r.status_code, 302)
+        batch = EntryBatch.objects.get()
+        line = WeighLine.objects.get()
+        self.assertEqual(line.batch_id, batch.pk)
+        self.assertEqual(line.units, 3)
+        self.assertEqual(line.weight_kg, Decimal("12.500"))
+        self.assertEqual(line.entry_mode, EntryMode.MANUAL)
+        self.assertEqual(self.product.on_hand, Decimal("3"))
+        self.assertIn(f"/production/{batch.pk}/", r.url)
+
+    def test_open_manual_without_weight_stays_on_form(self):
+        from .models import EntryBatch
+
+        r = self.client.post("/production/open/", {
+            "entry_method": "manual",
+            "product": self.product.pk,
+            "station": "desk",
+            "default_units_per_print": "10",
+            "units": "3",
+        })
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Enter weight in kg")
+        self.assertFalse(EntryBatch.objects.exists())
+
+    def test_dispatch_customer_opens_search_pane(self):
+        r = self.client.get("/dispatch/new/")
+        self.assertContains(r, 'title: "Customer"')
+        self.assertContains(r, "name / code / city / GSTIN")
+
+    def test_product_form_party_opens_search_pane(self):
+        r = self.client.get("/products/new/")
+        self.assertContains(r, 'title: "Party"')
+        self.assertContains(r, "— Select customer or supplier —")
+
+    def test_stock_ledger_product_opens_search_pane(self):
+        r = self.client.get("/reports/stock-ledger/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "core/lookup.js")
+        self.assertContains(r, 'title: "Product"')
+
+    def test_receipt_account_opens_search_pane(self):
+        r = self.client.get("/vouchers/receipt/new/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "core/lookup.js")
+        self.assertContains(r, 'title: "Account"')
+        self.assertContains(r, 'title: "Bank"')
+
