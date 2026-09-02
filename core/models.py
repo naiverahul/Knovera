@@ -944,11 +944,6 @@ class ProductionEntryLine(models.Model):
         max_digits=12, decimal_places=3,
         validators=[MinValueValidator(Decimal("0.001"))],
     )
-    actual_kg = models.DecimalField(
-        max_digits=12, decimal_places=3, null=True, blank=True,
-        validators=[MinValueValidator(Decimal("0.001"))],
-    )
-    rate = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
     stock_posted = models.BooleanField(default=False)
     sort_order = models.PositiveSmallIntegerField(default=0)
 
@@ -958,27 +953,10 @@ class ProductionEntryLine(models.Model):
     def __str__(self):
         return f"{self.product.code} × {self.qty}"
 
-    @property
-    def required_kg(self) -> Decimal:
-        from .stock import StockQty
-
-        if StockQty.is_weight(self.product):
-            return self.qty
-        uw = getattr(self.product, "unit_weight_kg", None)
-        if uw:
-            return (self.qty * uw).quantize(Decimal("0.001"))
-        return Decimal("0")
-
     def _stock_deltas(self):
         from .stock import StockQty
 
-        stock_qty = self.qty
-        if self.actual_kg is not None and StockQty.is_weight(self.product):
-            stock_qty = self.actual_kg
-        du, dk = StockQty.to_deltas(self.product, stock_qty)
-        if self.actual_kg is not None and not StockQty.is_weight(self.product):
-            dk = self.actual_kg
-        return du, dk
+        return StockQty.to_deltas(self.product, self.qty)
 
     def post_stock(self):
         if self.stock_posted:
@@ -1038,21 +1016,16 @@ class ProductionEntryLine(models.Model):
     def save(self, *args, **kwargs):
         posting = kwargs.pop("post_stock", True)
         was_posted = False
-        old_product_id = old_qty = old_actual = None
+        old_product_id = old_qty = None
         if self.pk:
             prev = type(self).objects.filter(pk=self.pk).values(
-                "stock_posted", "product_id", "qty", "actual_kg",
+                "stock_posted", "product_id", "qty",
             ).first()
             if prev:
                 was_posted = prev["stock_posted"]
                 old_product_id = prev["product_id"]
                 old_qty = prev["qty"]
-                old_actual = prev["actual_kg"]
-        changed = (
-            old_product_id != self.product_id
-            or old_qty != self.qty
-            or old_actual != self.actual_kg
-        )
+        changed = old_product_id != self.product_id or old_qty != self.qty
         if was_posted and changed:
             old = type(self).objects.get(pk=self.pk)
             old.reverse_stock()

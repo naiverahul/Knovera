@@ -1087,31 +1087,35 @@ def purchase_charge_list(request):
 def _production_product_meta():
     from .stock import StockQty
 
-    costs = costing.unit_costs_for(
-        Product.objects.filter(is_active=True).select_related("unit", "category")
-        .prefetch_related("bom_lines", "price_history")
-    )
     products = []
     for p in (
         Product.objects.filter(is_active=True)
         .select_related("unit")
+        .prefetch_related("bom_lines__raw_material__unit")
         .annotate(
             su=Coalesce(Sum("ledger_rows__delta_units"), DEC0),
             sk=Coalesce(Sum("ledger_rows__delta_kg"), DEC0),
         )
         .order_by("name")
     ):
-        unit_code = p.unit.code if p.unit_id else "NOS"
+        unit_code = StockQty.unit_code(p)
         products.append({
             "id": p.pk,
             "name": p.name,
             "code": p.code or "",
             "hsn": p.hsn_code or "",
             "unit": unit_code,
-            "is_weight": StockQty.is_weight(p),
-            "unit_weight_kg": str(p.unit_weight_kg) if p.unit_weight_kg else "",
             "on_hand": float(StockQty.from_deltas(p, p.su, p.sk)),
-            "unit_cost": str(costs.get(p.pk) or Decimal("0")),
+            "bom": [
+                {
+                    "raw_id": b.raw_material_id,
+                    "name": b.raw_material.name,
+                    "code": b.raw_material.code or "",
+                    "unit": StockQty.unit_code(b.raw_material),
+                    "qty_per_unit": str(b.qty_per_unit),
+                }
+                for b in p.bom_lines.all()
+            ],
         })
     return products
 
@@ -1128,12 +1132,7 @@ def _copy_docs_payload(exclude_pk=None):
             "date": e.entry_date.strftime("%d/%m/%Y"),
             "remarks": e.remarks,
             "lines": [
-                {
-                    "product": ln.product_id,
-                    "qty": str(ln.qty),
-                    "actual_kg": str(ln.actual_kg) if ln.actual_kg is not None else "",
-                    "rate": str(ln.rate),
-                }
+                {"product": ln.product_id, "qty": str(ln.qty)}
                 for ln in e.lines.all()
             ],
         })
@@ -1217,11 +1216,35 @@ def production_delete(request, pk):
 
 @office
 def production_print(request, pk):
+    from .stock import StockQty
+
     entry = get_object_or_404(
-        ProductionEntry.objects.prefetch_related("lines__product__unit"), pk=pk,
+        ProductionEntry.objects.prefetch_related(
+            "lines__product__unit",
+            "lines__product__bom_lines__raw_material__unit",
+        ), pk=pk,
     )
+    blocks = []
+    for ln in entry.lines.all():
+        boms = []
+        for bom in ln.product.bom_lines.all():
+            rm = bom.raw_material
+            unit = StockQty.unit_code(rm)
+            boms.append({
+                "name": rm.name,
+                "code": rm.code or "",
+                "qty": bom.qty_per_unit,
+                "required": (bom.qty_per_unit * ln.qty).quantize(Decimal("0.0001")),
+                "unit": unit,
+            })
+        blocks.append({
+            "product": ln.product,
+            "qty": ln.qty,
+            "unit": StockQty.unit_code(ln.product),
+            "boms": boms,
+        })
     return render(request, "core/production_print.html", {
-        "entry": entry, "company": CompanyProfile.get(),
+        "entry": entry, "company": CompanyProfile.get(), "blocks": blocks,
     })
 
 

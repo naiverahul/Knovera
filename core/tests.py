@@ -2025,7 +2025,13 @@ class ProductionAndLookupTests(TestCase):
         self.assertContains(r, "Copper 16 No.")
         self.assertContains(r, "Copy from")
         self.assertContains(r, "Add New Product")
+        self.assertContains(r, "Qty / 1 unit")
+        self.assertNotContains(r, "Actual kg")
         self.assertNotContains(r, "Weighing machine")
+        self.assertNotContains(r, 'id="eRate"')
+        self.assertNotContains(r, 'id="eActual"')
+        self.assertNotContains(r, "Saving increases finished stock")
+        self.assertNotContains(r, "consumes BOM")
 
     def test_save_manual_entry_writes_stock(self):
         from .models import ProductionEntry, ProductionEntryLine
@@ -2040,8 +2046,6 @@ class ProductionAndLookupTests(TestCase):
             "lines-MAX_NUM_FORMS": "1000",
             "lines-0-product": str(self.product.pk),
             "lines-0-qty": "3",
-            "lines-0-actual_kg": "12.5",
-            "lines-0-rate": "0",
             "lines-0-sort_order": "0",
         })
         self.assertEqual(r.status_code, 302)
@@ -2050,7 +2054,6 @@ class ProductionAndLookupTests(TestCase):
         line = ProductionEntryLine.objects.get()
         self.assertEqual(line.product_id, self.product.pk)
         self.assertEqual(line.qty, Decimal("3.000"))
-        self.assertEqual(line.actual_kg, Decimal("12.500"))
         self.assertEqual(self.product.on_hand, Decimal("3"))
         self.assertTrue(
             StockLedger.objects.filter(
@@ -2094,6 +2097,19 @@ class ProductionAndLookupTests(TestCase):
         self.assertContains(r, '"doc_no": 260')
         self.assertContains(r, "prior")
 
+    def test_form_json_includes_bom_qty_per_unit(self):
+        kg = Unit.objects.get(code="KG")
+        raw = Product.objects.create(name="RESIN", unit=kg)
+        BomLine.objects.create(
+            finished_product=self.product, raw_material=raw, qty_per_unit=Decimal("0.472"),
+        )
+        r = self.client.get("/production/new/")
+        self.assertContains(r, "RESIN")
+        self.assertContains(r, '"qty_per_unit":')
+        self.assertContains(r, "0.472")
+        self.assertContains(r, '"unit": "KG"')
+        self.assertContains(r, "Qty / 1 unit")
+
     def test_voucher_consumes_bom(self):
         from .models import ProductionEntry, ProductionEntryLine
 
@@ -2106,6 +2122,12 @@ class ProductionAndLookupTests(TestCase):
         ProductionEntryLine.objects.create(entry=entry, product=self.product, qty=Decimal("4"))
         self.assertEqual(self.product.on_hand, Decimal("4"))
         self.assertEqual(raw.on_hand, Decimal("-10.0"))
+        r = self.client.get(f"/production/{entry.pk}/print/")
+        self.assertContains(r, "Copper rod")
+        self.assertContains(r, "Qty / 1 unit")
+        self.assertContains(r, "2.5")
+        self.assertContains(r, "KG")
+        self.assertNotContains(r, "Actual kg")
 
     def test_dispatch_customer_opens_search_pane(self):
         r = self.client.get("/dispatch/new/")
