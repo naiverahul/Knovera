@@ -405,7 +405,7 @@ class DispatchLineForm(forms.ModelForm):
         model = DispatchLine
         fields = ["product", "units", "weight_kg"]
         widgets = {
-            "units": forms.NumberInput(attrs={"step": "0.01", "min": "0.01"}),
+            "units": forms.NumberInput(attrs={"step": "0.001", "min": "0.001"}),
             "weight_kg": forms.NumberInput(attrs={"step": "0.001", "min": "0"}),
         }
 

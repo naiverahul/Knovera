@@ -1,8 +1,10 @@
 """Orflax Stockflow core models.
 
 Stock truth lives in StockLedger (append-only). Everything else references it.
+Qty identity is Product.unit — see core.stock.StockQty. Writers fill one ledger
+column; readers expose a single qty + unit. Rows are never rewritten.
 Entry: weigh lines add finished stock and auto-consume raw materials per BOM.
-Dispatch: gate QR scan removes finished stock. Bills are separate documents.
+Dispatch: gate QR scan (or auto from bill) removes stock in the product's unit.
 """
 
 from datetime import timedelta
@@ -290,12 +292,26 @@ class Product(models.Model):
         agg = self.ledger_rows.aggregate(w=models.Sum("delta_kg"))
         return agg["w"] or Decimal("0")
 
+    def qty_to_deltas(self, qty) -> tuple[Decimal, Decimal]:
+        """Qty in this product's unit → ledger columns."""
+        from .stock import StockQty
+
+        return StockQty.to_deltas(self, qty)
+
+    @property
+    def stock_qty(self) -> Decimal:
+        """On-hand in this product's unit. Weight SKUs: kg, with units fallback for legacy rows."""
+        from .stock import StockQty
+
+        if StockQty.is_weight(self):
+            agg = self.ledger_rows.aggregate(q=models.Sum(StockQty.ledger_qty_sum()))
+            return agg["q"] or Decimal("0")
+        return self.stock_units
+
     @property
     def on_hand(self) -> Decimal:
-        """Balance in the product's stock unit: kg for weight units, else units."""
-        if self.unit_id and self.unit.is_weight:
-            return self.stock_kg
-        return self.stock_units
+        """Balance in the product's own unit (KG, NOS, …)."""
+        return self.stock_qty
 
     def reserved_qty(self) -> Decimal:
         """Qty still held by reserved *sale* bookings (booked − billed). Overlay — not ledger."""
@@ -348,7 +364,9 @@ class BomLine(models.Model):
     """Composition: raw material consumed per ONE unit of the finished product.
 
     ``qty_per_unit`` is in the raw material's own unit (KG, NOS, MTR, …).
-    Production entry (and optionally other flows) auto-deducts this × finished units.
+    Production entry deducts this × finished units. Dispatch / bill also
+    deducts it × billed qty when those finished units were never produced
+    (box of copper: 1 BOX out → composition KG of copper out).
     """
 
     finished_product = models.ForeignKey(
@@ -377,13 +395,13 @@ class BomLine(models.Model):
         u = self.raw_material.unit.code if self.raw_material_id and self.raw_material.unit_id else "?"
         return f"{self.finished_product.code}: {self.qty_per_unit} {u} {self.raw_material.code}/unit"
 
-    def consume_deltas(self, finished_units) -> tuple[Decimal, Decimal]:
-        """Return (delta_units, delta_kg) to apply to raw stock for this many finished units."""
-        qty = self.qty_per_unit * Decimal(finished_units)
-        unit = self.raw_material.unit
-        if unit and unit.is_weight:
-            return Decimal("0"), -qty
-        return -qty, Decimal("0")
+    def consume_deltas(self, finished_qty) -> tuple[Decimal, Decimal]:
+        """Raw ledger deltas for this many finished units (finished product's unit)."""
+        from .stock import StockQty
+
+        qty = self.qty_per_unit * Decimal(finished_qty)
+        du, dk = StockQty.to_deltas(self.raw_material, qty)
+        return -du, -dk
 
 
 class CompanyProfile(models.Model):
@@ -728,7 +746,7 @@ class StockLedger(models.Model):
         RAW_PURCHASE = "raw_purchase", "Raw material received"
 
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="ledger_rows")
-    delta_units = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
+    delta_units = models.DecimalField(max_digits=12, decimal_places=3, default=Decimal("0"))
     delta_kg = models.DecimalField(max_digits=12, decimal_places=3, default=Decimal("0"))
     reason = models.CharField(max_length=20, choices=Reason.choices)
     entry_mode = models.CharField(max_length=10, choices=EntryMode.choices, default=EntryMode.MACHINE)
@@ -743,7 +761,19 @@ class StockLedger(models.Model):
         indexes = [models.Index(fields=["product", "created_at"])]
 
     def __str__(self):
-        return f"{self.product.code} {self.delta_units:+}u {self.delta_kg:+}kg ({self.reason})"
+        return f"{self.product.code} {self.qty:+} {self.unit_code} ({self.reason})"
+
+    @property
+    def qty(self) -> Decimal:
+        from .stock import StockQty
+
+        return StockQty.from_deltas(self.product, self.delta_units, self.delta_kg)
+
+    @property
+    def unit_code(self) -> str:
+        from .stock import StockQty
+
+        return StockQty.unit_code(self.product)
 
 
 class EntryBatch(models.Model):
@@ -958,27 +988,68 @@ class Dispatch(models.Model):
         if self.vehicle_number:
             vehicle_number_validator(self.vehicle_number)
 
+    @staticmethod
+    def implied_issue_qty(on_hand, qty) -> Decimal:
+        """Finished qty not covered by on-hand (sale of unproduced boxes/kg)."""
+        on_hand = Decimal(on_hand or 0)
+        qty = Decimal(qty or 0)
+        if qty <= 0:
+            return Decimal("0")
+        if on_hand <= 0:
+            return qty
+        short = qty - on_hand
+        return short if short > 0 else Decimal("0")
+
+    def _post_bom_consumption(self, product, finished_qty, user=None):
+        """Explode composition: deduct raw in each raw's own unit."""
+        qty = Decimal(finished_qty or 0)
+        if qty <= 0:
+            return
+        for bom in product.bom_lines.select_related("raw_material", "raw_material__unit"):
+            du, dk = bom.consume_deltas(qty)
+            StockLedger.objects.create(
+                product=bom.raw_material,
+                delta_units=du,
+                delta_kg=dk,
+                reason=StockLedger.Reason.RAW_CONSUMPTION,
+                entry_mode=EntryMode.MANUAL,
+                dispatch=self,
+                created_by=user,
+                note=f"BOM for {product.code} × {qty}",
+            )
+
     @transaction.atomic
     def gate_scan(self, user=None, confirm_method=""):
         """Mark material dispatched. Idempotent. Publishes the slip.
 
-        Reduces finished stock by each line's qty (product unit). Negative stock
-        is allowed — over-dispatch is reported under Reports → Negative Stock.
+        Reduces finished stock by each line's qty (that product's unit).
+        If composition exists and those units were not produced, also deducts
+        raw materials in each raw's unit (1 BOX → N KG copper).
+        Negative stock is allowed — over-dispatch is reported under Reports → Negative Stock.
         """
         if self.gated_at is not None:
             return False
         if self.status == self.Status.CANCELLED:
             raise ValidationError("Dispatch is cancelled; cannot gate.")
-        for line in self.lines.select_related("product"):
+        from .stock import StockQty
+
+        for line in self.lines.select_related("product", "product__unit").prefetch_related(
+            "product__bom_lines__raw_material__unit",
+        ):
+            implied = self.implied_issue_qty(line.product.on_hand, line.units)
+            du, dk = StockQty.to_deltas(line.product, line.units)
+            if line.weight_kg is not None and not StockQty.is_weight(line.product):
+                dk = line.weight_kg
             StockLedger.objects.create(
                 product=line.product,
-                delta_units=-line.units,
-                delta_kg=-(line.weight_kg or Decimal("0")),
+                delta_units=-du,
+                delta_kg=-dk,
                 reason=StockLedger.Reason.DISPATCH,
                 entry_mode=EntryMode.MANUAL,
                 dispatch=self,
                 created_by=user,
             )
+            self._post_bom_consumption(line.product, implied, user=user)
         self.gated_at = timezone.now()
         self.gated_by = user
         if confirm_method and confirm_method in self.GateConfirm.values:
@@ -988,6 +1059,37 @@ class Dispatch(models.Model):
         self.save()
         Booking.fulfill_for_dispatch(self)
         return True
+
+    def ensure_implied_bom(self, user=None) -> bool:
+        """Post missing composition consumption for an already-gated slip. Idempotent."""
+        if self.gated_at is None:
+            return False
+        if StockLedger.objects.filter(
+            dispatch=self, reason=StockLedger.Reason.RAW_CONSUMPTION,
+        ).exists():
+            return False
+        from collections import defaultdict
+        from .stock import StockQty
+
+        dispatched = defaultdict(lambda: Decimal("0"))
+        products = {}
+        for line in self.lines.select_related("product", "product__unit"):
+            dispatched[line.product_id] += line.units
+            products[line.product_id] = line.product
+        posted = False
+        for pid, qty in dispatched.items():
+            product = products[pid]
+            led_qty = Decimal("0")
+            for row in StockLedger.objects.filter(
+                dispatch=self, product_id=pid, reason=StockLedger.Reason.DISPATCH,
+            ).select_related("product", "product__unit"):
+                led_qty += StockQty.from_deltas(row.product, row.delta_units, row.delta_kg)
+            qty_before = product.on_hand - led_qty
+            implied = self.implied_issue_qty(qty_before, qty)
+            if implied > 0:
+                self._post_bom_consumption(product, implied, user=user)
+                posted = True
+        return posted
 
     def mark_billed(self):
         """Billed slips are always published."""
@@ -1009,9 +1111,13 @@ class Dispatch(models.Model):
                 "Cannot cancel a billed slip — delete the linked sales bill first."
             )
         if reverse_stock and self.gated_at is not None:
-            # Reverse every DISPATCH ledger row for this slip (restore stock).
+            # Reverse DISPATCH and composition rows for this slip (restore stock).
             for row in StockLedger.objects.filter(
-                dispatch=self, reason=StockLedger.Reason.DISPATCH,
+                dispatch=self,
+                reason__in=[
+                    StockLedger.Reason.DISPATCH,
+                    StockLedger.Reason.RAW_CONSUMPTION,
+                ],
             ):
                 StockLedger.objects.create(
                     product=row.product,
@@ -1032,7 +1138,7 @@ class Dispatch(models.Model):
 class DispatchLine(models.Model):
     dispatch = models.ForeignKey(Dispatch, on_delete=models.CASCADE, related_name="lines")
     product = models.ForeignKey(Product, on_delete=models.PROTECT)
-    units = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))])
+    units = models.DecimalField(max_digits=12, decimal_places=3, validators=[MinValueValidator(Decimal("0.001"))])
     weight_kg = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
     # Optional; not entered on the dispatch form — used only if converting slip → bill.
     rate = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
@@ -2028,16 +2134,9 @@ class PurchaseLine(models.Model):
 
     def _stock_deltas(self):
         """Map qty into units and/or kg based on product unit."""
-        delta_units = Decimal("0")
-        delta_kg = Decimal("0")
-        unit = self.product.unit
-        if unit and unit.is_weight:
-            delta_kg = self.qty
-        else:
-            delta_units = self.qty
-            if self.product.unit_weight_kg:
-                delta_kg = (self.qty * self.product.unit_weight_kg).quantize(Decimal("0.001"))
-        return delta_units, delta_kg
+        from .stock import StockQty
+
+        return StockQty.to_deltas(self.product, self.qty)
 
     def post_stock(self):
         if self.stock_posted:
@@ -2654,7 +2753,9 @@ class Bill(models.Model):
         """
         if not self.pk:
             raise ValidationError("Save the bill before ensuring a dispatch slip.")
-        product_lines = list(self.lines.filter(product__isnull=False).select_related("product"))
+        product_lines = list(
+            self.lines.filter(product__isnull=False).select_related("product", "product__unit")
+        )
         if not product_lines:
             raise ValidationError("Add bill lines before creating a dispatch slip.")
 
@@ -2682,12 +2783,16 @@ class Bill(models.Model):
             dispatch.notes = f"Auto from bill {self.bill_no}"
         dispatch.status = Dispatch.Status.PUBLISHED
         dispatch.save()
+        from .stock import StockQty
+
         dispatch.lines.all().delete()
         for line in product_lines:
+            weight_kg = line.units if StockQty.is_weight(line.product) else None
             DispatchLine.objects.create(
                 dispatch=dispatch,
                 product=line.product,
                 units=line.units,
+                weight_kg=weight_kg,
                 rate=line.rate,
             )
         if dispatch.gated_at is None:
@@ -2695,6 +2800,8 @@ class Bill(models.Model):
                 user=user or self.created_by,
                 confirm_method=Dispatch.GateConfirm.BILL,
             )
+        else:
+            dispatch.ensure_implied_bom(user=user or self.created_by)
         return dispatch
 
     def delete_blockers(self) -> list[str]:

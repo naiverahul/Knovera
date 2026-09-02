@@ -12,19 +12,18 @@
   <button class="btn small secondary" type="button" onclick="print()">Print</button>
 </div>
 <table class="grid" id="sGrid">
-<thead><tr><th>Code</th><th>Product</th><th>Unit</th><th class="num">Units</th><th class="num">kg</th>
+<thead><tr><th>Code</th><th>Product</th><th>Unit</th><th class="num">Qty</th>
 <th class="num">Machine kg in</th><th class="num">Manual kg in</th><th class="num">Value ₹</th></tr></thead>
 <tbody>
 {% for r in rows %}
 <tr{% if r.negative %} style="background:#fef2f2"{% endif %}>
   <td>{{ r.p.code }}</td><td>{{ r.p.name }}</td>
   <td>{{ r.unit }}</td>
-  <td class="num"{% if r.units < 0 %} style="color:#b91c1c;font-weight:700"{% endif %}>{{ r.units|floatformat:2 }}</td>
-  <td class="num"{% if r.kg < 0 %} style="color:#b91c1c;font-weight:700"{% endif %}>{{ r.kg|floatformat:1 }}</td>
+  <td class="num"{% if r.qty < 0 %} style="color:#b91c1c;font-weight:700"{% endif %}>{{ r.qty|floatformat:3 }}</td>
   <td class="num">{{ r.machine_kg|floatformat:1 }}</td>
   <td class="num">{{ r.manual_kg|floatformat:1 }}</td>
   <td class="num">{{ r.value|floatformat:0 }}</td></tr>
-{% empty %}<tr><td colspan="8">No products.</td></tr>{% endfor %}
+{% empty %}<tr><td colspan="7">No products.</td></tr>{% endfor %}
 </tbody>
 </table>
 <p style="color:var(--muted)">Machine vs manual shows how much production weight came from the scale (accurate) vs typed entries. Red rows = negative balance (allowed).</p>
