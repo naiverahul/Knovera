@@ -4,18 +4,9 @@
 {% block head %}
 <link rel="stylesheet" href="{% static 'core/lookup.css' %}">
 <style>
-.intac-win{background:var(--border-soft);border:1px solid var(--border);border-radius:4px;max-width:980px;box-shadow:0 2px 10px rgba(15,23,42,.08)}
-.intac-win-title{background:var(--table-head-bg);color:var(--table-head-text);padding:6px 12px;font-weight:400;font-size:13.5px}
+.intac-win{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-lg);overflow:hidden;max-width:980px;}
+.intac-win-title{background:var(--graphite);color:var(--accent-on);padding:10px 16px;font:600 var(--text-sm)/1.2 var(--font-display);letter-spacing:var(--tracking-display)}
 .intac-bar{display:flex;align-items:center;gap:4px;padding:8px 10px;background:var(--surface-warm);border-bottom:1px solid var(--border);flex-wrap:wrap}
-.ibar{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:52px;padding:4px 6px;border:1px solid transparent;border-radius:4px;background:transparent;color:#111;font-size:11px;font-weight:600;text-decoration:none;cursor:pointer}
-.ibar:hover{background:var(--table-hover);border-color:var(--border);text-decoration:none;color:var(--cr)}
-.ibar .ii{width:26px;height:26px;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:12px;margin-bottom:2px;background:#fff;border:1px solid var(--border)}
-.ibar.new .ii{background:#dbeafe;border-color:#93c5fd}
-.ibar.edit .ii{background:var(--warn-bg);border-color:#fcd34d}
-.ibar.del .ii{background:var(--danger-bg);border-color:#fca5a5;color:#b91c1c;font-weight:800}
-.ibar.save .ii{background:var(--success-bg);border-color:#86efac}
-.ibar.view .ii{background:#f3e8ff;border-color:#d8b4fe}
-.ibar.exit .ii{background:#fecaca;border-color:#f87171}
 .ibar:disabled,.ibar.disabled{opacity:.45;pointer-events:none}
 button.ibar{font-family:inherit}
 .intac-body{padding:12px 14px 16px;background:var(--bg)}
@@ -23,23 +14,23 @@ button.ibar{font-family:inherit}
 .intac-row label{display:inline-block;width:100px;font-size:12.5px;color:var(--muted);flex:none}
 .intac-row input,.intac-row select{flex:1;padding:4px 6px;font-size:13px;min-width:120px}
 .intac-row .lk-field{flex:1;min-width:180px;padding:4px 6px;font-size:13px}
-.code-locked{background:var(--surface-warm)!important;color:var(--cr);font-weight:700;letter-spacing:.04em;cursor:not-allowed}
-.ptabs{display:flex;gap:0;border-bottom:1px solid var(--border);margin:0 0 12px;background:#eef2f7}
-.ptab{padding:8px 16px;font-size:12.5px;font-weight:700;color:#475569;border:1px solid transparent;border-bottom:none;cursor:pointer;background:transparent}
-.ptab.active{background:#fff;color:var(--cr);border-color:var(--border);border-radius:4px 4px 0 0;margin-bottom:-1px}
+.code-locked{background:var(--surface-warm)!important;color:var(--fg);font-weight:600;letter-spacing:.04em;cursor:not-allowed}
+.ptabs{display:flex;gap:0;border-bottom:1px solid var(--border);margin:0 0 12px;background:var(--surface)}
+.ptab{padding:8px 16px;font-size:12.5px;font-weight:600;color:var(--fg-2);border:1px solid transparent;border-bottom:none;cursor:pointer;background:transparent}
+.ptab.active{background:var(--bg);color:var(--fg);border-color:var(--border);border-radius:var(--radius-sm) var(--radius-sm) 0 0;margin-bottom:-1px}
 .ptab-panel{display:none}
 .ptab-panel.active{display:block}
 .hint{font-size:12px;color:var(--muted);margin:0 0 10px}
 .comp-grid input,.comp-grid select{width:100%;padding:4px 6px}
 .comp-grid .lk-field{padding:4px 6px;font-size:13px}
-.unit-chip{display:inline-block;min-width:48px;padding:4px 8px;background:var(--cr-bg);border:1px solid var(--border);border-radius:4px;font-weight:700;color:var(--cr);font-size:12px;text-align:center}
-.add-unit-btn{padding:4px 8px;font-size:12px;font-weight:600;border:1px solid var(--border);background:var(--table-hover);border-radius:4px;cursor:pointer;color:var(--cr)}
-.bom-remove{border:1px solid #fca5a5;background:var(--danger-bg);color:#b91c1c;border-radius:4px;width:32px;height:28px;font-weight:800;cursor:pointer}
-.bom-remove:hover{background:#fecaca}
+.unit-chip{display:inline-block;min-width:48px;padding:4px 8px;background:var(--cr-bg);border:1px solid var(--border);border-radius:var(--radius-sm);font-weight:600;color:var(--fg);font-size:12px;text-align:center}
+.add-unit-btn{padding:4px 8px;font-size:12px;font-weight:600;border:1px solid var(--border);background:var(--table-hover);border-radius:var(--radius-sm);cursor:pointer;color:var(--fg)}
+.bom-remove{border:1px solid var(--danger);background:var(--danger-bg);color:var(--danger);border-radius:var(--radius-sm);width:32px;height:28px;font-weight:600;cursor:pointer}
+.bom-remove:hover{background:var(--danger-bg)}
 .bom-row.bom-gone{display:none}
 .unit-modal{display:none;position:fixed;inset:0;background:rgba(15,23,42,.35);z-index:50;align-items:center;justify-content:center}
 .unit-modal.open{display:flex}
-.unit-modal .box{background:#fff;padding:16px;border-radius:6px;width:min(360px,92vw);box-shadow:0 8px 30px rgba(0,0,0,.15)}
+.unit-modal .box{background:var(--bg);padding:16px;border-radius:var(--radius-sm);width:min(360px,92vw);box-shadow:var(--elev-card)}
 .btn.small{padding:6px 12px;font-size:12.5px}
 .rate-formula{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--muted);white-space:nowrap}</style>
 {% endblock %}
@@ -52,9 +43,9 @@ button.ibar{font-family:inherit}
     {{ form.non_field_errors }}
 
   <div class="intac-bar no-print">
-    <a class="ibar new" href="{% url 'product-new' %}" title="New (F2)"><span class="ii">📄</span>New</a>
+    <a class="ibar new" href="{% url 'product-new' %}" title="New (F2)"><span class="ii">NW</span>New</a>
     {% if product %}
-    <a class="ibar edit" href="{% url 'product-edit' product.pk %}?mode=edit" title="Modify"><span class="ii">✎</span>Edit</a>
+    <a class="ibar edit" href="{% url 'product-edit' product.pk %}?mode=edit" title="Modify"><span class="ii">ED</span>Edit</a>
     {% if blockers %}
     <span class="ibar del disabled" title="{{ blockers|join:' ' }}"><span class="ii">✕</span>Delete</span>
     {% else %}
@@ -62,16 +53,16 @@ button.ibar{font-family:inherit}
             onclick="return confirm('Are you sure to delete {{ product.name|escapejs }}?');"><span class="ii">✕</span>Delete</button>
     {% endif %}
     {% else %}
-    <span class="ibar edit disabled"><span class="ii">✎</span>Edit</span>
+    <span class="ibar edit disabled"><span class="ii">ED</span>Edit</span>
     <span class="ibar del disabled"><span class="ii">✕</span>Delete</span>
     {% endif %}
 
-    <button class="ibar save" type="submit" title="Save"{% if readonly %} disabled{% endif %}><span class="ii">💾</span>Save</button>
-    <a class="ibar view" href="{% url 'product-list' %}" title="Back to list"><span class="ii">🔍</span>View</a>
+    <button class="ibar save" type="submit" title="Save"{% if readonly %} disabled{% endif %}><span class="ii">SV</span>Save</button>
+    <a class="ibar view" href="{% url 'product-list' %}" title="Back to list"><span class="ii">LS</span>View</a>
     {% if product %}
     <a class="ibar" href="{% url 'product-price-history' product.pk %}" title="Purchase price history"><span class="ii">₹</span>Prices</a>
     {% endif %}
-    <a class="ibar exit" href="{% url 'dashboard' %}" title="Exit"><span class="ii">🚪</span>Exit</a>
+    <a class="ibar exit" href="{% url 'dashboard' %}" title="Exit"><span class="ii">EX</span>Exit</a>
   </div>
 
   <div class="intac-body">
@@ -149,7 +140,7 @@ button.ibar{font-family:inherit}
       </table>
       {% if not readonly %}
       <div style="margin-top:10px">
-        <button type="button" class="btn small" id="bomAddRow">+ Add raw material</button>
+        <button type="button" class="btn small secondary" id="bomAddRow">+ Add raw material</button>
       </div>
       {% endif %}
     </div>
@@ -203,7 +194,7 @@ button.ibar{font-family:inherit}
         <button class="btn" type="submit">Save unit</button>
         <button class="btn secondary" type="button" id="closeUnitModal">Cancel</button>
       </div>
-      <p id="unitAjaxErr" style="color:#b91c1c;font-size:12px"></p>
+      <p id="unitAjaxErr" style="color:var(--danger);font-size:12px"></p>
     </form>
   </div>
 </div>

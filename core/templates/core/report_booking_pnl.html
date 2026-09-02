@@ -21,7 +21,7 @@
 </thead>
 <tbody>
 {% for r in rows %}
-<tr{% if r.margin_total != None and r.margin_total < 0 %} style="background:#fef2f2"{% endif %}>
+<tr{% if r.margin_total != None and r.margin_total < 0 %} style="background:var(--danger-bg)"{% endif %}>
   <td><a href="{% url 'booking-detail' r.booking.pk %}">{{ r.booking.booking_no }}</a></td>
   <td>{{ r.booking.booking_date|date:"d/m/Y" }}</td>
   <td>{{ r.booking.party.name }}</td>
@@ -32,7 +32,7 @@
   <td class="num">{% if r.sold_rate != None %}{{ r.sold_rate }}{% else %}—{% endif %}</td>
   <td>{{ r.bill_no|default:"—" }}</td>
   <td class="num">{% if r.margin_unit != None %}{{ r.margin_unit }}{% else %}—{% endif %}</td>
-  <td class="num"{% if r.margin_total != None and r.margin_total < 0 %} style="color:#b91c1c;font-weight:700"{% endif %}>
+  <td class="num"{% if r.margin_total != None and r.margin_total < 0 %} style="color:var(--danger);font-weight:600"{% endif %}>
     {% if r.margin_total != None %}{{ r.margin_total }}{% else %}—{% endif %}
   </td>
 </tr>

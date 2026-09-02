@@ -26,7 +26,7 @@
 </thead>
 <tbody>
 {% for r in rows %}
-<tr{% if r.margin < 0 %} style="background:#fef2f2"{% endif %}>
+<tr{% if r.margin < 0 %} style="background:var(--danger-bg)"{% endif %}>
   <td>{{ r.p.code }}</td>
   <td>{{ r.p.name }}</td>
   <td>{% if r.p.unit %}{{ r.p.unit.code }}{% else %}—{% endif %}</td>
@@ -35,7 +35,7 @@
   <td class="num">{% if r.bom %}{{ r.bom }}{% else %}—{% endif %}</td>
   <td class="num">{{ r.unit_cost }}</td>
   <td class="num">{{ r.sale }}</td>
-  <td class="num"{% if r.margin < 0 %} style="color:#b91c1c;font-weight:700"{% endif %}>{{ r.margin }}</td>
+  <td class="num"{% if r.margin < 0 %} style="color:var(--danger);font-weight:600"{% endif %}>{{ r.margin }}</td>
   <td class="no-print"><a href="{% url 'product-price-history' r.p.pk %}">prices</a></td>
 </tr>
 {% empty %}

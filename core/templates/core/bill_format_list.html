@@ -24,7 +24,7 @@
       <td class="num">{{ f.bills.count }}</td>
       <td>{{ f.updated_at|date:"d/m/y H:i" }}</td>
       <td style="white-space:nowrap">
-        <a class="btn small" href="{% url 'bill-format-design' f.pk %}">Design</a>
+        <a class="btn small secondary" href="{% url 'bill-format-design' f.pk %}">Design</a>
         <form method="post" action="{% url 'bill-format-action' f.pk 'duplicate' %}" style="display:inline">{% csrf_token %}
           <button class="btn small secondary" type="submit">Copy</button></form>
         {% if not f.is_default %}

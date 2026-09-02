@@ -11,10 +11,10 @@
 <th class="num">Machine kg in</th><th class="num">Manual kg in</th><th class="num">Value ₹</th></tr></thead>
 <tbody>
 {% for r in rows %}
-<tr{% if r.negative %} style="background:#fef2f2"{% endif %}>
+<tr{% if r.negative %} style="background:var(--danger-bg)"{% endif %}>
   <td>{{ r.p.code }}</td><td>{{ r.p.name }}</td>
   <td>{{ r.unit }}</td>
-  <td class="num"{% if r.qty < 0 %} style="color:#b91c1c;font-weight:700"{% endif %}>{{ r.qty|floatformat:3 }}</td>
+  <td class="num"{% if r.qty < 0 %} style="color:var(--danger);font-weight:600"{% endif %}>{{ r.qty|floatformat:3 }}</td>
   <td class="num">{{ r.machine_kg|floatformat:1 }}</td>
   <td class="num">{{ r.manual_kg|floatformat:1 }}</td>
   <td class="num">{{ r.value|floatformat:0 }}</td></tr>

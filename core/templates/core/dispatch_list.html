@@ -28,7 +28,7 @@
     <a href="{% url 'dispatch-edit' d.pk %}"><b>edit</b></a> ·
     <a href="{% url 'dispatch-print' d.pk %}">print</a>
     {% if not d.is_billed %} · <a href="{% url 'dispatch-make-bill' d.pk %}"><b>create bill</b></a>{% endif %}
-     · <a href="{% url 'dispatch-cancel' d.pk %}" style="color:#b91c1c">cancel</a>
+     · <a href="{% url 'dispatch-cancel' d.pk %}" style="color:var(--danger)">cancel</a>
     {% else %}
     <span class="pill cancelled">Cancelled</span>
     {% endif %}

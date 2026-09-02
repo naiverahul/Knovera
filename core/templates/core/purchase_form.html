@@ -5,19 +5,9 @@
 <link rel="stylesheet" href="{% static 'core/lookup.css' %}">
 <style>
 .content{max-width:1180px}
-.intac-win{background:var(--border-soft);border:1px solid var(--border);border-radius:4px;box-shadow:0 2px 10px rgba(15,23,42,.08)}
-.intac-win-title{background:var(--table-head-bg);color:var(--table-head-text);padding:6px 12px;font-weight:400;font-size:13.5px}
+.intac-win{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-lg);overflow:hidden;}
+.intac-win-title{background:var(--graphite);color:var(--accent-on);padding:10px 16px;font:600 var(--text-sm)/1.2 var(--font-display);letter-spacing:var(--tracking-display)}
 .intac-bar{display:flex;align-items:center;gap:4px;padding:8px 10px;background:var(--surface-warm);border-bottom:1px solid var(--border);flex-wrap:wrap}
-.ibar{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:52px;padding:4px 6px;border:1px solid transparent;border-radius:4px;background:transparent;color:#111;font-size:11px;font-weight:600;text-decoration:none;cursor:pointer}
-.ibar:hover{background:var(--table-hover);border-color:var(--border);text-decoration:none;color:var(--cr)}
-.ibar .ii{width:26px;height:26px;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:12px;margin-bottom:2px;background:#fff;border:1px solid var(--border)}
-.ibar.new .ii{background:#dbeafe;border-color:#93c5fd}
-.ibar.edit .ii{background:var(--warn-bg);border-color:#fcd34d}
-.ibar.del .ii{background:var(--danger-bg);border-color:#fca5a5;color:#b91c1c;font-weight:800}
-.ibar.save .ii{background:var(--success-bg);border-color:#86efac}
-.ibar.exit .ii{background:#fecaca;border-color:#f87171}
-.ibar.det .ii{background:#e0e7ff;border-color:#a5b4fc}
-.ibar.det.active{background:var(--table-hover);border-color:var(--border);color:var(--cr)}
 .ibar:disabled,.ibar.disabled{opacity:.45;pointer-events:none}
 button.ibar{font-family:inherit}
 .pur-body{padding:10px 12px 14px;background:var(--bg)}
@@ -27,30 +17,30 @@ button.ibar{font-family:inherit}
 .pur-row input,.pur-row select{flex:1;min-width:0;padding:4px 6px;font-size:13px}
 .pur-flags{display:flex;flex-direction:column;gap:4px;font-size:12.5px;padding-top:2px}
 .pur-flags label{display:flex;align-items:center;gap:6px;min-width:0}
-.entry-strip{display:grid;grid-template-columns:2.2fr 70px 70px 70px 90px auto;gap:6px;align-items:end;background:#fff;border:1px solid var(--border);border-radius:4px;padding:8px;margin-bottom:8px}
+.entry-strip{display:grid;grid-template-columns:2.2fr 70px 70px 70px 90px auto;gap:6px;align-items:end;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px;margin-bottom:8px}
 .entry-strip label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}
 .entry-strip input,.entry-strip select{width:100%;padding:4px 6px;font-size:13px}
 .entry-meta{display:grid;grid-template-columns:1fr 120px;gap:8px;margin:0 0 8px;padding:0 2px}
 .entry-meta label{font-size:11px;color:var(--muted)}
 .entry-meta input,.entry-meta textarea{width:100%;padding:4px 6px;font-size:13px}
-.lines-grid,.chg-grid,#rpTable{width:100%;border-collapse:collapse;background:#fff;font-size:12.5px;border:1px solid #c5c0b8}
-.lines-grid th,.chg-grid th,#rpTable th{background:var(--table-head-bg);color:var(--table-head-text);padding:5px 8px;text-align:left;font-weight:400;border:1px solid #3f352f}
-.lines-grid td,.chg-grid td,#rpTable td{border:1px solid #c5c0b8;padding:4px 8px;vertical-align:middle}
+.lines-grid,.chg-grid,#rpTable{width:100%;border-collapse:collapse;background:var(--bg);font-size:12.5px;border:1px solid var(--border)}
+.lines-grid th,.chg-grid th,#rpTable th{background:var(--table-head-bg);color:var(--table-head-text);padding:5px 8px;text-align:left;font-weight:400;border:1px solid var(--border)}
+.lines-grid td,.chg-grid td,#rpTable td{border:1px solid var(--border);padding:4px 8px;vertical-align:middle}
 #rpTable .rp-val{width:100%;border:0;background:transparent;padding:2px 4px;font-size:12.5px;text-align:right;border-radius:0;box-shadow:none}
-#rpTable .rp-val:focus{outline:none;border:0;box-shadow:inset 0 0 0 2px var(--accent);background:#fff}
+#rpTable .rp-val:focus{outline:none;border:0;box-shadow:inset 0 0 0 2px var(--accent);background:var(--bg)}
 .lines-grid .num,.chg-grid .num{text-align:right;font-variant-numeric:tabular-nums}
 .lines-grid tr:hover,.chg-grid tr:hover{background:var(--surface-warm)}
-.lines-grid .row-del,.chg-grid .row-del{color:#b91c1c;cursor:pointer;border:0;background:transparent;font-weight:700}
+.lines-grid .row-del,.chg-grid .row-del{color:var(--danger);cursor:pointer;border:0;background:transparent;font-weight:600}
 .pur-lower{display:grid;grid-template-columns:1.35fr 320px;gap:12px;margin-top:10px}
-.chg-box{background:#fff;border:1px solid var(--border);border-radius:4px;padding:8px}
-.chg-box h3{margin:0 0 6px;font-size:12.5px;color:var(--cr)}
+.chg-box{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px}
+.chg-box h3{margin:0 0 6px;font-size:12.5px;color:var(--fg)}
 .chg-entry{display:grid;grid-template-columns:1.4fr 70px 100px 80px 90px auto;gap:5px;align-items:end;margin-bottom:8px}
 .chg-entry label{display:block;font-size:10.5px;color:var(--muted);margin-bottom:1px}
 .chg-entry input,.chg-entry select{width:100%;padding:3px 5px;font-size:12.5px}
-.summary{background:#fff;border:1px solid var(--border);border-radius:4px;padding:10px 12px}
-.summary h3{margin:0 0 8px;font-size:13px;color:var(--cr)}
-.summary .srow{display:flex;justify-content:space-between;gap:10px;padding:3px 0;font-size:13px;border-bottom:1px dotted #e5e7eb}
-.summary .srow.total{font-weight:700;border-bottom:0;border-top:2px solid var(--table-head-bg);margin-top:6px;padding-top:8px;font-size:14px}
+.summary{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px}
+.summary h3{margin:0 0 8px;font-size:13px;color:var(--fg)}
+.summary .srow{display:flex;justify-content:space-between;gap:10px;padding:3px 0;font-size:13px;border-bottom:1px dotted var(--border-soft)}
+.summary .srow.total{font-weight:600;border-bottom:0;border-top:2px solid var(--table-head-bg);margin-top:6px;padding-top:8px;font-size:14px}
 .summary .srow input[type=number]{width:110px;padding:3px 6px;font-size:13px;text-align:right}
 .pur-row #id_gst_percent{max-width:90px;flex:0 0 90px}
 .pur-row #id_purchase_account{flex:1;min-width:160px}
@@ -61,7 +51,7 @@ button.ibar{font-family:inherit}
 }
 .details-overlay.open{display:flex}
 .details-panel{
-  display:block;background:var(--bg);border:1px solid var(--border);border-radius:6px;
+  display:block;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);
   box-shadow:0 16px 40px rgba(15,23,42,.25);max-width:820px;width:100%;max-height:90vh;overflow:auto;
 }
 .details-panel-title{
@@ -70,7 +60,7 @@ button.ibar{font-family:inherit}
 }
 .details-panel-title button{
   appearance:none;border:1px solid rgba(255,255,255,.45);background:rgba(255,255,255,.15);
-  color:#fff;border-radius:4px;padding:4px 10px;font-size:12px;font-weight:600;cursor:pointer;
+  color:var(--accent-on);border-radius:var(--radius-sm);padding:4px 10px;font-size:12px;font-weight:600;cursor:pointer;
 }
 .details-panel-title button:hover{background:rgba(255,255,255,.28)}
 .details-panel-body{padding:14px 16px 16px}
@@ -82,18 +72,18 @@ button.ibar{font-family:inherit}
 .details-grid .pair input[type=date]{flex:0 0 140px}
 .hint-bar{font-size:12px;color:var(--muted);padding:8px 12px 10px;border-top:1px solid var(--border);background:var(--surface-warm)}
 .hidden-forms{display:none}
-.btn-mini{padding:4px 10px;font-size:12px;border:1px solid var(--border);background:var(--table-hover);border-radius:4px;cursor:pointer;font-weight:600;color:var(--cr)}
+.btn-mini{padding:4px 10px;font-size:12px;border:1px solid var(--border);background:var(--table-hover);border-radius:var(--radius-sm);cursor:pointer;font-weight:600;color:var(--fg)}
 .btn-mini:hover{background:var(--border)}
 .supplier-hint{font-size:11.5px;color:var(--muted);margin-top:-2px;margin-bottom:6px}
-.comp-box{background:#fff;border:1px dashed var(--border);border-radius:4px;padding:7px 8px;margin-bottom:8px}
-.comp-box h4{margin:0 0 5px;font-size:11.5px;color:var(--cr);font-weight:700}
-.comp-list{margin-top:5px;font-size:11.5px;color:#334155}
+.comp-box{background:var(--bg);border:1px dashed var(--border);border-radius:var(--radius-sm);padding:7px 8px;margin-bottom:8px}
+.comp-box h4{margin:0 0 5px;font-size:11.5px;color:var(--fg);font-weight:600}
+.comp-list{margin-top:5px;font-size:11.5px;color:var(--fg-2)}
 .comp-list .crow{display:flex;gap:8px;align-items:center;padding:1px 0;flex-wrap:wrap}
 .comp-list .crow b{font-variant-numeric:tabular-nums}
-.lines-grid .sub{font-size:11px;color:#475569}
-.lines-grid .row-edit{color:var(--cr);cursor:pointer;border:0;background:transparent;font-weight:700}
+.lines-grid .sub{font-size:11px;color:var(--fg-2)}
+.lines-grid .row-edit{color:var(--fg);cursor:pointer;border:0;background:transparent;font-weight:600}
 .rp-from{font-size:10.5px;color:var(--muted)}
-.rp-from.vendor{color:var(--cr);font-weight:700}
+.rp-from.vendor{color:var(--fg);font-weight:600}
 @media (max-width:900px){
   .pur-head,.pur-lower,.details-grid,.entry-strip,.chg-entry{grid-template-columns:1fr}
 }
@@ -108,18 +98,18 @@ button.ibar{font-family:inherit}
     {{ form.non_field_errors }}
 
     <div class="intac-bar no-print">
-      <a class="ibar new" href="{% url 'purchase-new' %}" title="F2 New"><span class="ii">📄</span>New</a>
+      <a class="ibar new" href="{% url 'purchase-new' %}" title="F2 New"><span class="ii">NW</span>New</a>
       {% if purchase %}
-      <a class="ibar edit" href="{% url 'purchase-edit' purchase.pk %}?mode=edit" title="F3 Modify"><span class="ii">✎</span>Modify</a>
+      <a class="ibar edit" href="{% url 'purchase-edit' purchase.pk %}?mode=edit" title="F3 Modify"><span class="ii">ED</span>Modify</a>
       <button class="ibar del" type="submit" form="purchaseDeleteForm" title="F4 Delete"
               onclick="return confirm('Delete purchase {{ purchase.purchase_no|escapejs }}? Stock will reverse.');"><span class="ii">✕</span>Delete</button>
       {% else %}
-      <span class="ibar edit disabled"><span class="ii">✎</span>Modify</span>
+      <span class="ibar edit disabled"><span class="ii">ED</span>Modify</span>
       <span class="ibar del disabled"><span class="ii">✕</span>Delete</span>
       {% endif %}
-      <button class="ibar save" type="submit" title="F5 Save"{% if readonly %} disabled{% endif %}><span class="ii">💾</span>Save</button>
-      <button class="ibar det" type="button" id="btnDetails" title="Purchase Details — GR, Order, Transport…"><span class="ii">📋</span>Details</button>
-      <a class="ibar exit" href="{% url 'purchase-list' %}" title="Esc Exit"><span class="ii">🚪</span>Exit</a>
+      <button class="ibar save" type="submit" title="F5 Save"{% if readonly %} disabled{% endif %}><span class="ii">SV</span>Save</button>
+      <button class="ibar det" type="button" id="btnDetails" title="Purchase Details — GR, Order, Transport…"><span class="ii">DT</span>Details</button>
+      <a class="ibar exit" href="{% url 'purchase-list' %}" title="Esc Exit"><span class="ii">EX</span>Exit</a>
     </div>
 
     <div class="pur-body">
@@ -186,8 +176,8 @@ button.ibar{font-family:inherit}
           <tbody id="rpBody"></tbody>
         </table>
         <div style="margin-top:6px;display:flex;gap:10px;align-items:center">
-          <span id="rpRate" style="color:var(--cr);font-weight:700"></span>
-          <span id="rpErr" style="color:#b91c1c;font-size:12px"></span>
+          <span id="rpRate" style="color:var(--fg);font-weight:600"></span>
+          <span id="rpErr" style="color:var(--danger);font-size:12px"></span>
         </div>
       </div>
       {% endif %}
@@ -603,9 +593,9 @@ function renderLines(){
     tqty += Number(ln.qty)||0;
     const p = PRODUCTS.find(x => String(x.id) === String(ln.product)) || {};
     const tr = document.createElement("tr");
-    if(i === editIdx) tr.style.background = "#ecfeff";
+    if(i === editIdx) tr.style.background = "color-mix(in srgb, var(--accent) 10%, var(--bg))";
     tr.innerHTML = `<td>${sn}</td>
-      <td>${p.name || ln.product} <span style="color:var(--meta);font-size:11px">${p.code||""}</span>${ln.booking_line ? ` <span style="color:var(--cr);font-size:11px">booking</span>` : ""}${rateCalcSubRows(ln)}</td>
+      <td>${p.name || ln.product} <span style="color:var(--meta);font-size:11px">${p.code||""}</span>${ln.booking_line ? ` <span style="color:var(--fg);font-size:11px">booking</span>` : ""}${rateCalcSubRows(ln)}</td>
       <td class="num">${Number(ln.qty).toFixed(2)}</td>
       <td class="num">${money(ln.rate)}</td>
       <td class="num">${money(ln.discount_percent)}</td>
@@ -829,7 +819,7 @@ function renderRatePanel(){
     const formula = isInput ? "—" : (r.expression || "—");
     tr.innerHTML = `
       <td class="rp-from${isVendor ? " vendor" : ""}">${esc(src)}</td>
-      <td>${esc(r.name)}${r.is_rate ? ' <b style="color:var(--cr)">(rate)</b>' : ""}</td>
+      <td>${esc(r.name)}${r.is_rate ? ' <b style="color:var(--fg)">(rate)</b>' : ""}</td>
       <td style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--muted)">${esc(formula)}</td>
       <td style="text-align:right">${valCell}</td>
       <td style="color:var(--muted)">${esc(r.unit || "")}</td>`;

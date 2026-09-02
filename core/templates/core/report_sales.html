@@ -39,10 +39,12 @@
 <script src="{% static 'core/chart.umd.js' %}"></script>
 <script>
 const c = JSON.parse('{{ chart|escapejs }}');
+const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+const accentSoft = `color-mix(in srgb, ${accent} 12%, transparent)`;
 if (c.labels.length) new Chart(document.getElementById("mChart"), {
   type: "line",
   data: { labels: c.labels, datasets: [{ label: "Sales ₹", data: c.values,
-    borderColor: "#ff5600", backgroundColor: "rgba(255, 86, 0, 0.12)", fill: true, tension: .25 }] },
+    borderColor: accent, backgroundColor: accentSoft, fill: true, tension: .25 }] },
   options: { plugins: { legend: { display: false } } }
 });
 </script>

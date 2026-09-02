@@ -2,24 +2,16 @@
 {% block topbar_title %}Bank Account{% endblock %}
 {% block head %}
 <style>
-.intac-win{background:var(--border-soft);border:1px solid var(--border);border-radius:4px;max-width:720px;box-shadow:0 2px 10px rgba(15,23,42,.08)}
-.intac-win-title{background:var(--table-head-bg);color:var(--table-head-text);padding:6px 12px;font-weight:400;font-size:13.5px}
+.intac-win{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-lg);overflow:hidden;max-width:720px;}
+.intac-win-title{background:var(--graphite);color:var(--accent-on);padding:10px 16px;font:600 var(--text-sm)/1.2 var(--font-display);letter-spacing:var(--tracking-display)}
 .intac-bar{display:flex;align-items:center;gap:4px;padding:8px 10px;background:var(--surface-warm);border-bottom:1px solid var(--border);flex-wrap:wrap}
-.ibar{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:52px;padding:4px 6px;border:1px solid transparent;border-radius:4px;background:transparent;color:#111;font-size:11px;font-weight:600;text-decoration:none;cursor:pointer}
-.ibar:hover{background:var(--table-hover);border-color:var(--border);text-decoration:none;color:var(--cr)}
-.ibar .ii{width:26px;height:26px;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:12px;margin-bottom:2px;background:#fff;border:1px solid var(--border)}
-.ibar.new .ii{background:#dbeafe;border-color:#93c5fd}
-.ibar.edit .ii{background:var(--warn-bg);border-color:#fcd34d}
-.ibar.del .ii{background:var(--danger-bg);border-color:#fca5a5;color:#b91c1c;font-weight:800}
-.ibar.save .ii{background:var(--success-bg);border-color:#86efac}
-.ibar.exit .ii{background:#fecaca;border-color:#f87171}
 .ibar:disabled,.ibar.disabled{opacity:.45;pointer-events:none}
 button.ibar{font-family:inherit}
 .intac-body{padding:14px 16px 16px;background:var(--bg)}
 .intac-row{display:flex;align-items:center;gap:8px;margin-bottom:8px}
 .intac-row label{min-width:120px;font-size:12.5px;color:var(--muted)}
 .intac-row input,.intac-row select{flex:1;padding:4px 6px;font-size:13px}
-.code-locked{background:var(--surface-warm)!important;color:var(--cr);font-weight:700;letter-spacing:.04em;cursor:not-allowed}
+.code-locked{background:var(--surface-warm)!important;color:var(--fg);font-weight:600;letter-spacing:.04em;cursor:not-allowed}
 .hint-bar{font-size:12px;color:var(--muted);padding:8px 14px 10px;border-top:1px solid var(--border);background:var(--surface-warm)}
 </style>
 {% endblock %}
@@ -30,9 +22,9 @@ button.ibar{font-family:inherit}
     {% csrf_token %}
     {{ form.non_field_errors }}
     <div class="intac-bar no-print">
-      <a class="ibar new" href="{% url 'bank-new' %}" title="F2 New"><span class="ii">📄</span>New</a>
+      <a class="ibar new" href="{% url 'bank-new' %}" title="F2 New"><span class="ii">NW</span>New</a>
       {% if bank %}
-      <a class="ibar edit" href="{% url 'bank-edit' bank.pk %}?mode=edit" title="F3 Modify"><span class="ii">✎</span>Modify</a>
+      <a class="ibar edit" href="{% url 'bank-edit' bank.pk %}?mode=edit" title="F3 Modify"><span class="ii">ED</span>Modify</a>
       {% if blockers %}
       <span class="ibar del disabled" title="{{ blockers|join:' ' }}"><span class="ii">✕</span>Delete</span>
       {% else %}
@@ -40,11 +32,11 @@ button.ibar{font-family:inherit}
               onclick="return confirm('Delete bank {{ bank.name|escapejs }}?');"><span class="ii">✕</span>Delete</button>
       {% endif %}
       {% else %}
-      <span class="ibar edit disabled"><span class="ii">✎</span>Modify</span>
+      <span class="ibar edit disabled"><span class="ii">ED</span>Modify</span>
       <span class="ibar del disabled"><span class="ii">✕</span>Delete</span>
       {% endif %}
-      <button class="ibar save" type="submit" title="F5 Save"{% if readonly %} disabled{% endif %}><span class="ii">💾</span>Save</button>
-      <a class="ibar exit" href="{% url 'bank-list' %}" title="Esc Exit"><span class="ii">🚪</span>Exit</a>
+      <button class="ibar save" type="submit" title="F5 Save"{% if readonly %} disabled{% endif %}><span class="ii">SV</span>Save</button>
+      <a class="ibar exit" href="{% url 'bank-list' %}" title="Esc Exit"><span class="ii">EX</span>Exit</a>
     </div>
     <div class="intac-body">
       <div class="intac-row">
@@ -64,7 +56,7 @@ button.ibar{font-family:inherit}
         </label>
       </div>
       {% for field in form %}
-        {% if field.errors %}<div style="color:#b91c1c;font-size:12.5px">{{ field.label }}: {{ field.errors|striptags }}</div>{% endif %}
+        {% if field.errors %}<div style="color:var(--danger);font-size:12.5px">{{ field.label }}: {{ field.errors|striptags }}</div>{% endif %}
       {% endfor %}
     </div>
   </form>
@@ -72,7 +64,7 @@ button.ibar{font-family:inherit}
   <form method="post" action="{% url 'bank-delete' bank.pk %}" id="bankDeleteForm">{% csrf_token %}</form>
   {% endif %}
   <div class="hint-bar">Code BNK###### immutable · Account = your label for Receipt/Payment dropdown · details print on slips
-    {% if blockers %}<br><span style="color:#b91c1c">Cannot delete yet: {{ blockers|join:" " }}</span>{% endif %}
+    {% if blockers %}<br><span style="color:var(--danger)">Cannot delete yet: {{ blockers|join:" " }}</span>{% endif %}
   </div>
 </div>
 {% endblock %}

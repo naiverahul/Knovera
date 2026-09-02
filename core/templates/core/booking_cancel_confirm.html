@@ -4,7 +4,7 @@
 <h1>Cancel booking {{ booking.booking_no }}?</h1>
 <p>Party: <b>{{ booking.party.name }}</b>. Reserved qty will be released (available again). No ledger stock-out to reverse.</p>
 {% if booking.dispatch_id %}
-<p style="background:#fef3c7;border:1px solid #fcd34d;border-radius:6px;padding:10px;font-size:13px">
+<p style="background:var(--warn-bg);border:1px solid var(--warn);border-radius:var(--radius-sm);padding:10px;font-size:13px">
   Linked slip {{ booking.dispatch.slip_no }} stays on file. Unlink happens on cancel — cancel the slip separately if needed.
 </p>
 {% endif %}

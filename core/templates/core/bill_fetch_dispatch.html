@@ -2,19 +2,19 @@
 {% block topbar_title %}Fetch from Dispatch{% endblock %}
 {% block head %}
 <style>
-.fetch-win{background:#fff;border:1px solid var(--border);border-radius:6px;overflow:hidden;max-width:960px;margin:0 auto;
-  box-shadow:0 2px 12px rgba(15,23,42,.08)}
-.fetch-title{background:var(--table-head-bg);color:var(--table-head-text);padding:10px 16px;font-weight:400;
+.fetch-win{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-lg);overflow:hidden;max-width:960px;margin:0 auto;
+  box-shadow:0 2px 12px rgba(0,0,0,.08)}
+.fetch-title{background:var(--graphite);color:var(--accent-on);padding:10px 16px;font:600 var(--text-sm) var(--font-display);
   display:flex;justify-content:space-between;align-items:center;gap:10px}
 .fetch-body{padding:14px 16px 18px}
-.lines-mini{font-size:12px;color:#475569;max-width:320px}
+.lines-mini{font-size:12px;color:var(--fg-2);max-width:320px}
 </style>
 {% endblock %}
 {% block content %}
 <div class="fetch-win">
   <div class="fetch-title">
     <span>Fetch from Dispatch slip</span>
-    <a class="btn secondary" style="background:#fff;color:var(--cr);border:0" href="{% url 'bill-new' %}">← Back</a>
+    <a class="btn small secondary" style="color:var(--accent-on);border-color:var(--accent-on)" href="{% url 'bill-new' %}">← Back</a>
   </div>
   <div class="fetch-body">
     <p style="color:var(--muted);margin:0 0 12px">Unbilled slips only. Selecting one creates the sales bill from its item lines.</p>
