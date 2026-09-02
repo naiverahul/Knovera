@@ -109,6 +109,7 @@ URL_FEATURES = {
     "product-category-list": "categories",
     "product-category-new": "rate_sheets",
     "product-category-delete": "rate_sheets",
+    "product-category-goods-type": "rate_sheets",
     "rate-sheet-design": "rate_sheets",
     "rate-sheet-save": "rate_sheets",
     "rate-card": "rate_card",

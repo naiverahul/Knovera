@@ -985,7 +985,7 @@ def purchase_form(request, pk=None):
         )
     )
     categories = list(
-        ProductCategory.objects.filter(is_active=True).values("id", "name", "code")
+        ProductCategory.objects.filter(is_active=True).values("id", "name", "code", "goods_type")
     )
     charge_accounts = list(
         PurchaseChargeAccount.objects.filter(is_active=True).values(
@@ -1760,8 +1760,9 @@ def booking_form(request, pk=None):
         )
     )
     products = list(
-        Product.objects.filter(is_active=True).select_related("unit").values(
+        Product.objects.filter(is_active=True).select_related("unit", "category").values(
             "id", "name", "code", "unit__code", "hsn_code",
+            "category_id", "category__name", "category__goods_type",
         )
     )
     return render(request, "core/booking_form.html", {
@@ -2607,6 +2608,13 @@ def user_delete(request, pk):
 # ---------------------------------------------------------------- rate engine
 
 
+def _goods_type_from_post(request, *, default=""):
+    raw = (request.POST.get("goods_type") or "").strip()
+    if raw in ProductCategory.GoodsType.values:
+        return raw
+    return default
+
+
 @office
 def category_list(request):
     cats = ProductCategory.objects.annotate(
@@ -2622,21 +2630,46 @@ def category_new(request):
     from django.utils.text import slugify
 
     name = (request.POST.get("name") or "").strip() if request.method == "POST" else ""
+    goods_type = (
+        _goods_type_from_post(request, default=ProductCategory.GoodsType.RAW_MATERIAL)
+        if request.method == "POST"
+        else ProductCategory.GoodsType.RAW_MATERIAL
+    )
+    ctx = {
+        "name": name,
+        "goods_type": goods_type,
+        "goods_type_choices": ProductCategory.GoodsType.choices,
+    }
     if request.method != "POST":
-        return render(request, "core/category_form.html", {"name": name})
+        return render(request, "core/category_form.html", ctx)
     if not name:
         messages.error(request, "Category name is required.")
-        return render(request, "core/category_form.html", {"name": name})
+        return render(request, "core/category_form.html", ctx)
     code = slugify(name)[:40] or "category"
     base, n = code, 2
     while ProductCategory.objects.filter(models.Q(code=code) | models.Q(name__iexact=name)).exists():
         if ProductCategory.objects.filter(name__iexact=name).exists():
             messages.error(request, f"Category '{name}' already exists.")
-            return render(request, "core/category_form.html", {"name": name})
+            return render(request, "core/category_form.html", ctx)
         code = f"{base}-{n}"
         n += 1
-    cat = ProductCategory.objects.create(name=name, code=code)
+    cat = ProductCategory.objects.create(name=name, code=code, goods_type=goods_type)
     return redirect("rate-sheet-design", pk=cat.pk)
+
+
+@owner
+def category_set_goods_type(request, pk):
+    cat = get_object_or_404(ProductCategory, pk=pk)
+    if request.method != "POST":
+        return redirect("rate-sheet-design", pk=pk)
+    gt = _goods_type_from_post(request)
+    if not gt:
+        messages.error(request, "Pick Raw Material or Finished Goods.")
+        return redirect("rate-sheet-design", pk=pk)
+    cat.goods_type = gt
+    cat.save(update_fields=["goods_type"])
+    messages.success(request, "Goods Type saved.")
+    return redirect("rate-sheet-design", pk=pk)
 
 
 @owner
@@ -2686,6 +2719,7 @@ def rate_sheet_designer(request, pk):
     return render(request, "core/rate_sheet_designer.html", {
         "category": cat,
         "definition_json": json.dumps(_category_definition(cat)),
+        "goods_type_choices": ProductCategory.GoodsType.choices,
     })
 
 

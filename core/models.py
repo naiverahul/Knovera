@@ -164,7 +164,8 @@ class Unit(models.Model):
 class Product(models.Model):
     """SKU master. Standard (catalog) or customised (linked to one customer/supplier).
 
-    Any product can be produced and/or purchased/consumed as raw — no finished/raw split.
+    Any product can be produced and/or purchased. Raw vs finished lives on
+    ``ProductCategory.goods_type``, not on the SKU.
     Unique business key is ``code``: SPRO######## or CPRO######## (immutable, up to 1 crore each).
     """
 
@@ -3330,7 +3331,13 @@ class ProductCategory(models.Model):
     Owns named rate variables + formulas. The engine in ``core/rate_engine.py``
     evaluates the formulas as a dependency chain; the formula flagged
     ``is_rate`` feeds the bill-line rate.
+
+    ``goods_type`` is a booking/stock label only. It does not change rate math.
     """
+
+    class GoodsType(models.TextChoices):
+        RAW_MATERIAL = "raw_material", "Raw Material"
+        FINISHED_GOODS = "finished_goods", "Finished Goods"
 
     name = models.CharField(max_length=80, unique=True)
     code = models.SlugField(
@@ -3338,6 +3345,14 @@ class ProductCategory(models.Model):
         help_text="Stable identifier, e.g. copper-cable. Auto-slugged from name.",
     )
     description = models.CharField(max_length=200, blank=True)
+    goods_type = models.CharField(
+        max_length=20,
+        choices=GoodsType.choices,
+        blank=True,
+        default="",
+        db_index=True,
+        help_text="Raw Material or Finished Goods. Unused by the rate engine.",
+    )
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -3347,6 +3362,24 @@ class ProductCategory(models.Model):
 
     def __str__(self):
         return self.name
+
+    def as_api(self) -> dict:
+        return {
+            "id": self.pk,
+            "name": self.name,
+            "code": self.code,
+            "goods_type": self.goods_type or "",
+        }
+
+    @staticmethod
+    def proposed_goods_type(name: str) -> str:
+        """Conservative name hint for existing rows. Empty = operator must pick."""
+        key = (name or "").strip().upper()
+        if "FINISHED" in key:
+            return ProductCategory.GoodsType.FINISHED_GOODS
+        if key in {"COPER", "COPPER"}:
+            return ProductCategory.GoodsType.RAW_MATERIAL
+        return ""
 
     def delete_blockers(self) -> list[str]:
         count = self.products.count()

@@ -308,8 +308,17 @@ def full_eval(category, product=None, overrides: dict | None = None) -> dict:
         (r["value"] for r in results if r["is_rate"] and r["value"] is not None),
         None,
     )
+    if hasattr(category, "as_api"):
+        cat_info = category.as_api()
+    else:
+        cat_info = {
+            "id": category.pk,
+            "code": category.code,
+            "name": category.name,
+            "goods_type": "",
+        }
     return {
-        "category": {"id": category.pk, "code": category.code, "name": category.name},
+        "category": cat_info,
         "inputs": meta,
         "results": results,
         "rate": rate,

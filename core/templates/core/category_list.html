@@ -14,7 +14,7 @@
 <table class="grid" id="cats">
   <thead>
     <tr>
-      <th>Name</th><th>Code</th><th class="num">Products</th>
+      <th>Name</th><th>Code</th><th>Goods Type</th><th class="num">Products</th>
       <th class="num">Variables</th><th class="num">Formulas</th><th>Status</th><th></th>
     </tr>
   </thead>
@@ -23,6 +23,7 @@
     <tr>
       <td><a href="{% url 'rate-sheet-design' c.pk %}">{{ c.name }}</a></td>
       <td>{{ c.code }}</td>
+      <td>{% if c.goods_type %}{{ c.get_goods_type_display }}{% else %}<span style="color:var(--muted)">—</span>{% endif %}</td>
       <td class="num">{{ c.n_products }}</td>
       <td class="num">{{ c.n_variables }}</td>
       <td class="num">{{ c.n_formulas }}</td>
@@ -36,7 +37,7 @@
       </td>
     </tr>
     {% empty %}
-    <tr><td colspan="7" style="color:var(--muted)">No categories yet. Use + New category, then define variables and formulas in the Rate Sheet.</td></tr>
+    <tr><td colspan="8" style="color:var(--muted)">No categories yet. Use + New category, then define variables and formulas in the Rate Sheet.</td></tr>
     {% endfor %}
   </tbody>
 </table>

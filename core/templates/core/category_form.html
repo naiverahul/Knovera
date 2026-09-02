@@ -7,11 +7,21 @@
   <div class="frow">
     <label for="id_name">Name</label>
     <div>
-      <input id="id_name" name="name" value="{{ name }}" required autofocus
+    <input id="id_name" name="name" value="{{ name }}" required autofocus
              placeholder="e.g. Copper Cable" maxlength="80">
     </div>
   </div>
-  <p style="color:var(--muted);font-size:12.5px;margin:0 0 14px">Code is generated from the name. Next step: Rate Sheet for variables and formulas.</p>
+  <div class="frow">
+    <label for="id_goods_type">Goods Type</label>
+    <div>
+      <select id="id_goods_type" name="goods_type" required>
+        {% for value, label in goods_type_choices %}
+        <option value="{{ value }}" {% if goods_type == value %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
+  <p style="color:var(--muted);font-size:12.5px;margin:0 0 14px">Code is generated from the name. Goods Type is for booking later — it does not change the Rate Sheet. Next step: Rate Sheet for variables and formulas.</p>
   <button class="btn" type="submit">Create + open Rate Sheet</button>
   <a class="btn secondary" href="{% url 'product-category-list' %}">Cancel</a>
 </form>

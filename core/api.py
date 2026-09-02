@@ -295,6 +295,9 @@ def booking_default_rate(request):
         "sale_rate": _dec(q["sale_rate"]),
         "rate_engine": _dec(q["rate_engine"]) if q["rate_engine"] is not None else None,
         "default_rate": _dec(q["default_rate"]),
+        "category_id": q.get("category_id"),
+        "category": q.get("category") or "",
+        "goods_type": q.get("goods_type") or "",
     })
 
 

@@ -23,12 +23,27 @@
 .rs-hint{color:var(--muted);font-size:12.5px;max-width:860px;margin-bottom:10px}
 #saveErrors{color:var(--danger);white-space:pre-line;font-size:13px;margin:8px 0}
 .rs-badge{font-size:11px;background:var(--surface-warm);color:var(--fg-2);padding:1px 8px;border-radius:9px}
+.rs-meta{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
+.rs-meta label{font-size:12.5px;color:var(--muted)}
+.rs-meta select{padding:4px 8px;font:inherit}
 #rateOut{font-size:16px;font-weight:600;color:var(--fg-2)}
 </style>
 {% endblock %}
 {% block content %}
 <div class="rs-wrap">
 <h1>Rate Sheet — {{ category.name }} <span class="rs-badge">{{ category.code }}</span></h1>
+<form method="post" action="{% url 'product-category-goods-type' category.pk %}" class="rs-meta">{% csrf_token %}
+  <label for="id_goods_type">Goods Type</label>
+  <select id="id_goods_type" name="goods_type" required>
+    {% if not category.goods_type %}
+    <option value="" selected>— Pick —</option>
+    {% endif %}
+    {% for value, label in goods_type_choices %}
+    <option value="{{ value }}" {% if category.goods_type == value %}selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <button class="btn small secondary" type="submit">Save Goods Type</button>
+</form>
 <p class="rs-hint">
   Works like your Excel price sheet, but rows have <b>names</b> instead of cell numbers
   (codes are generated automatically from the name). Define <b>inputs</b> (top table), then

@@ -114,6 +114,7 @@ def booking_quote(product, reserved_override=None) -> dict:
         default = engine
     else:
         default = (product.sale_rate or ZERO).quantize(Decimal("0.01"))
+    cat = product.category if product.category_id else None
     return {
         "product_id": product.pk,
         "code": product.code,
@@ -128,6 +129,9 @@ def booking_quote(product, reserved_override=None) -> dict:
         "sale_rate": product.sale_rate or ZERO,
         "rate_engine": engine,
         "default_rate": default,
+        "category_id": product.category_id,
+        "category": cat.name if cat is not None else "",
+        "goods_type": (cat.goods_type or "") if cat is not None else "",
     }
 
 
