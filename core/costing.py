@@ -47,7 +47,32 @@ def unit_cost(product, as_of=None) -> Decimal:
 
 
 def latest_purchase_rate(product):
-    row = product.price_history.order_by("-effective_from", "-id").first()
+    """Unit rate of the latest stock-in purchase invoice for this product.
+
+    Purchase voucher lines are the source of truth. The price book can lag
+    (missing row after a migrate, or a later-dated market quote) so last-buy
+    must not be ``RawMaterialPrice`` ordered by ``effective_from`` alone.
+    """
+    from .models import Purchase, PurchaseLine
+
+    rate = (
+        PurchaseLine.objects.filter(
+            product=product,
+            purchase__doc_type=Purchase.DocType.INVOICE,
+        )
+        .order_by("-purchase__purchase_date", "-purchase_id", "-id")
+        .values_list("rate", flat=True)
+        .first()
+    )
+    if rate is not None:
+        return Decimal(rate).quantize(Q4)
+    row = (
+        product.price_history.filter(source="purchase")
+        .order_by("-effective_from", "-id")
+        .first()
+    )
+    if row is None:
+        row = product.price_history.order_by("-effective_from", "-id").first()
     return row.rate if row else None
 
 

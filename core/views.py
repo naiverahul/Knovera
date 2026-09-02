@@ -139,6 +139,38 @@ def _booking_draw_items(formset, qty_field):
 
 # ---------------------------------------------------------------- dashboard
 
+def _monthly_chart(qs, date_field, amount_expr):
+    today = timezone.localdate()
+    start = (today.replace(day=1) - timedelta(days=365)).replace(day=1)
+    rows = (
+        qs.filter(**{f"{date_field}__gte": start})
+        .annotate(m=TruncMonth(date_field))
+        .values("m")
+        .annotate(total=Sum(amount_expr))
+        .order_by("m")
+    )
+    return {
+        "labels": [r["m"].strftime("%b %y") for r in rows if r["m"]],
+        "values": [float(r["total"] or 0) for r in rows if r["m"]],
+    }
+
+
+def _receivables_payables():
+    """Split party ledger nets: customer Dr → AR, supplier Cr → AP."""
+    receivables = Decimal("0")
+    payables = Decimal("0")
+    parties = Party.objects.filter(is_active=True).prefetch_related(
+        "bills", "purchases", "vouchers", "voucher_lines__voucher",
+    )
+    for party in parties:
+        bal = party.current_balance
+        if bal > 0 and party.is_customer:
+            receivables += bal
+        elif bal < 0 and party.is_supplier:
+            payables += -bal
+    return receivables, payables
+
+
 @office
 def dashboard(request):
     today = timezone.localdate()
@@ -150,22 +182,12 @@ def dashboard(request):
     finished = Product.objects.filter(is_active=True).select_related("unit")
     stock_value = sum((p.on_hand * p.sale_rate for p in finished), Decimal("0"))
 
-    customers = Party.objects.filter(party_type__in=["customer", "both"], is_active=True)
-    receivables = sum((p.current_balance for p in customers), Decimal("0"))
+    receivables, payables = _receivables_payables()
 
-    # 12-month sales for the chart
-    start = (today.replace(day=1) - timedelta(days=365)).replace(day=1)
-    sales_rows = (
-        Bill.objects.filter(bill_date__gte=start)
-        .annotate(m=TruncMonth("bill_date"))
-        .values("m")
-        .annotate(total=Sum(Bill.signed_total_expr()))
-        .order_by("m")
+    sales_chart = _monthly_chart(Bill.objects.all(), "bill_date", Bill.signed_total_expr())
+    purchase_chart = _monthly_chart(
+        Purchase.objects.all(), "purchase_date", Purchase.signed_expr("grand_total"),
     )
-    sales_chart = {
-        "labels": [r["m"].strftime("%b %y") for r in sales_rows],
-        "values": [float(r["total"]) for r in sales_rows],
-    }
 
     top_customers = (
         Bill.objects.filter(bill_date__gte=today - timedelta(days=365))
@@ -174,7 +196,7 @@ def dashboard(request):
         .order_by("-total")[:5]
     )
 
-    recent = StockLedger.objects.select_related("product", "product__unit")[:12]
+    recent = StockLedger.objects.select_related("product", "product__unit")[:6]
     last_backup = BackupRun.objects.filter(result=BackupRun.Result.SUCCESS).first()
     backup_age_h = None
     if last_backup:
@@ -215,8 +237,10 @@ def dashboard(request):
 
     return render(request, "core/dashboard.html", {
         "prod_today": prod_today, "dispatches_today": dispatches_today,
-        "stock_value": stock_value, "receivables": receivables,
-        "sales_chart": json.dumps(sales_chart), "top_customers": top_customers,
+        "stock_value": stock_value, "receivables": receivables, "payables": payables,
+        "sales_chart": json.dumps(sales_chart),
+        "purchase_chart": json.dumps(purchase_chart),
+        "top_customers": top_customers,
         "recent": recent, "backup_age_h": backup_age_h,
         "pending_slips": pending_slips,
         "cost_rows": cost_rows, "low_stock": low_stock, "low_threshold": low_threshold,
