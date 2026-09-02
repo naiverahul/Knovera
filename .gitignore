@@ -7,3 +7,4 @@ db.sqlite3
 *.sha256
 
 tmp/
+.gstack/

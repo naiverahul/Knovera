@@ -104,25 +104,24 @@ assert resin.stock_kg == Decimal("500") - Decimal("57.5"), resin.stock_kg
 assert fiber.stock_kg == Decimal("300") - Decimal("27.6"), fiber.stock_kg
 print("ENTRY + BOM DEDUCTION OK:", sheet.stock_units, "units;", resin.stock_kg, "kg resin left")
 
-# Booking reserve is overlay — ledger stays put until gate
+# Booking reserve is overlay — ledger stays put until gate. Over-commit is allowed.
 bk = Booking.create_reserved(
     party=party,
     lines=[{"product_id": sheet.pk, "qty": "5", "rate": "35"}],
 )
-assert bk.status == Booking.Status.RESERVED, bk.status
+assert bk.status == Booking.Status.CONFIRMED, bk.status
 assert sheet.on_hand == Decimal("23"), sheet.on_hand
 assert sheet.available_qty() == Decimal("18"), sheet.available_qty()
-try:
-    Booking.create_reserved(
-        party=party,
-        lines=[{"product_id": sheet.pk, "qty": "20", "rate": "35"}],
-    )
-    raise SystemExit("FAIL: booking over available stock was accepted")
-except Exception as e:
-    print("BOOKING SHORTFALL OK:", type(e).__name__)
+over = Booking.create_reserved(
+    party=party,
+    lines=[{"product_id": sheet.pk, "qty": "20", "rate": "35"}],
+)
+assert over.status == Booking.Status.CONFIRMED, over.status
+assert sheet.available_qty() == Decimal("0"), sheet.available_qty()
+over.cancel_booking()
 bk.cancel_booking()
 assert sheet.available_qty() == Decimal("23"), sheet.available_qty()
-print("BOOKING RESERVE/CANCEL OK:", bk.booking_no)
+print("BOOKING CONFIRM/OVERCOMMIT/CANCEL OK:", bk.booking_no)
 
 # Machine limit: >100 kg machine PRINT must be rejected
 b2 = EntryBatch.objects.create(product=sheet, station="weigh2")

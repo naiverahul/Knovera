@@ -1083,7 +1083,7 @@ class RawMaterialPriceBookTests(TestCase):
         self.assertEqual(RawMaterialPrice.objects.get(purchase_line=line).rate, Decimal("15.0000"))
 
     def test_latest_purchase_rate_follows_invoice_not_stale_price_book(self):
-        from .costing import latest_purchase_rate
+        from .costing import latest_purchase, latest_purchase_rate
         from .models import RawMaterialPrice
 
         old = self._buy("10", "100")
@@ -1102,6 +1102,9 @@ class RawMaterialPriceBookTests(TestCase):
             source=RawMaterialPrice.Source.MARKET,
         )
         self.assertEqual(latest_purchase_rate(self.resin), Decimal("1374.0000"))
+        rate, when = latest_purchase(self.resin)
+        self.assertEqual(rate, Decimal("1374.0000"))
+        self.assertEqual(when, timezone.localdate())
 
     def test_latest_purchase_rate_same_day_uses_newer_voucher(self):
         from .costing import latest_purchase_rate
@@ -1207,6 +1210,13 @@ class BookingReserveTests(TestCase):
         self.assertEqual(self.client.get(reverse("booking-new")).status_code, 200)
         self.assertContains(self.client.get(reverse("booking-new")), "Confirm booking")
         self.assertContains(self.client.get(reverse("booking-new")), "Finished goods")
+        page = self.client.get(reverse("booking-new"))
+        self.assertContains(page, 'class="kind-radios"')
+        self.assertRegex(
+            page.content.decode(),
+            r'class="kind-radios">[\s\S]*name="kind" value="sale"'
+            r'[\s\S]*name="kind" value="purchase"[\s\S]*</div>',
+        )
         self.assertEqual(self.client.get(reverse("booking-list")).status_code, 200)
         self.assertContains(self.client.get(reverse("booking-list")), "Material shortage")
         dash = self.client.get(reverse("material-dashboard"))
@@ -2349,8 +2359,34 @@ class ProductionAndLookupTests(TestCase):
         self.assertContains(r, "Payables")
         self.assertContains(r, "Purchases — last 12 months")
         self.assertContains(r, "dashActivityToggle")
+        self.assertContains(r, "Hide recent stock activity")
+        self.assertContains(r, "dash-activity-heading")
+        self.assertContains(r, "Last buy date")
+        self.assertNotContains(r, "This month")
         self.assertNotContains(r, "Open production batches")
         self.assertNotContains(r, "Production batches")
+
+    def test_dashboard_raw_cost_table_shows_last_buy_date(self):
+        kg = Unit.objects.get(code="KG")
+        resin = Product.objects.create(name="Resin", unit=kg)
+        BomLine.objects.create(
+            finished_product=self.product, raw_material=resin, qty_per_unit=Decimal("1"),
+        )
+        supplier = Party.objects.create(name="Raw Co", party_type="supplier", state_code="27")
+        buy_date = timezone.localdate() - timedelta(days=3)
+        PurchaseLine.objects.create(
+            purchase=Purchase.objects.create(party=supplier, purchase_date=buy_date),
+            product=resin, qty=Decimal("10"), rate=Decimal("1374"),
+        )
+        r = self.client.get("/")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(len(r.context["cost_rows"]), 1)
+        row = r.context["cost_rows"][0]
+        self.assertEqual(row["last"], Decimal("1374.0000"))
+        self.assertEqual(row["last_date"], buy_date)
+        self.assertNotIn("month_avg", row)
+        self.assertContains(r, buy_date.strftime("%d/%m/%Y"))
+        self.assertNotContains(r, "This month")
 
     def test_dashboard_payables_purchase_chart_and_six_stock_rows(self):
         customer = Party.objects.create(name="AR Co", party_type="customer", state_code="27")

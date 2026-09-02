@@ -211,7 +211,6 @@ def dashboard(request):
         Product.objects.filter(used_in_boms__isnull=False, is_active=True)
         .values_list("id", flat=True)
     )
-    month_start = today.replace(day=1)
     cost_rows = []
     for p in (
         Product.objects.filter(id__in=raw_ids, price_history__isnull=False)
@@ -220,10 +219,9 @@ def dashboard(request):
         .prefetch_related("price_history")[:8]
     ):
         avg = costing.average_raw_cost(p)
-        month_avg = costing.average_raw_cost(p, date_from=month_start)
-        last = costing.latest_purchase_rate(p)
+        last, last_date = costing.latest_purchase(p)
         cost_rows.append({
-            "p": p, "avg": avg, "month_avg": month_avg, "last": last,
+            "p": p, "avg": avg, "last": last, "last_date": last_date,
             "on_hand": p.on_hand,
         })
     low_threshold = CompanyProfile.get().low_stock_threshold or Decimal("0")
