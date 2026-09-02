@@ -63,3 +63,18 @@ class StockQty:
             default=models.F("delta_kg"),
             output_field=models.DecimalField(max_digits=14, decimal_places=3),
         )
+
+    @classmethod
+    def row_qty_expr(cls):
+        """Ledger qty in product.unit — safe to aggregate across mixed SKUs."""
+        from django.db import models
+
+        return models.Case(
+            models.When(
+                models.Q(product__unit__is_weight=True) & ~models.Q(delta_kg=ZERO),
+                then=models.F("delta_kg"),
+            ),
+            models.When(product__unit__is_weight=True, then=models.F("delta_units")),
+            default=models.F("delta_units"),
+            output_field=models.DecimalField(max_digits=14, decimal_places=3),
+        )

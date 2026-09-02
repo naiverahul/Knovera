@@ -1424,6 +1424,10 @@ class UserAccessGrantTests(TestCase):
     def test_report_grant_is_separate(self):
         self.client.force_login(self.staff)
         self.assertEqual(self.client.get("/reports/stock/").status_code, 200)
+        self.assertEqual(self.client.get("/reports/stock-summary/").status_code, 200)
+        self.assertEqual(self.client.get("/reports/stock-value/").status_code, 200)
+        self.assertEqual(self.client.get("/reports/stock-ledger/").status_code, 302)
+        self.assertEqual(self.client.get("/reports/negative-stock/").status_code, 302)
         self.assertEqual(self.client.get("/reports/sales/").status_code, 302)
 
     def test_notifications_only_show_granted_kinds(self):
@@ -1863,7 +1867,7 @@ class StockQtyUnitConsistencyTests(TestCase):
         self.assertEqual(row.unit_code, "NOS")
         self.assertEqual(sheet.on_hand, Decimal("-20"))
 
-    def test_stock_ledger_page_shows_one_qty_column(self):
+    def test_stock_ledger_page_shows_running_balance(self):
         from django.urls import reverse
         from .models import Purchase, PurchaseLine
 
@@ -1874,11 +1878,22 @@ class StockQtyUnitConsistencyTests(TestCase):
         self.client.force_login(self.user)
         r = self.client.get(reverse("report-stock-ledger"))
         self.assertEqual(r.status_code, 200)
-        self.assertContains(r, ">Qty<")
-        self.assertContains(r, ">Unit<")
+        self.assertContains(r, "Select product")
         self.assertNotContains(r, "Δ Units")
         self.assertNotContains(r, "Δ kg")
-        self.assertContains(r, "KG")
+        today = timezone.localdate()
+        r = self.client.get(reverse("report-stock-ledger"), {
+            "product": self.raw.pk,
+            "from": (today - timedelta(days=1)).isoformat(),
+            "to": today.isoformat(),
+        })
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, ">Receipts<")
+        self.assertContains(r, ">Issue<")
+        self.assertContains(r, ">Balance<")
+        self.assertContains(r, "Op Bal")
+        self.assertContains(r, "10.000")
+        self.assertContains(r, "Balance =")
 
     def test_box_dispatch_deducts_copper_kg_from_composition(self):
         from .models import Dispatch, DispatchLine, Purchase, PurchaseLine
@@ -2151,4 +2166,121 @@ class ProductionAndLookupTests(TestCase):
         self.assertContains(r, "core/lookup.js")
         self.assertContains(r, 'title: "Account"')
         self.assertContains(r, 'title: "Bank"')
+
+
+@override_settings(REQUIRE_OWNER_2FA=False)
+class StockReportsTests(TestCase):
+    def setUp(self):
+        from django.contrib.auth.models import User
+
+        Unit.ensure_standards()
+        self.kg = Unit.objects.get(code="KG")
+        CompanyProfile.objects.create(
+            name="ORFLAX", gstin="27AAAAA0000A1Z5", state_code="27",
+            low_stock_threshold=Decimal("50"),
+        )
+        self.supplier = Party.objects.create(
+            name="MHT 16", party_type="supplier", state_code="27", gstin="27FFFFF5555F1Z5",
+        )
+        self.customer = Party.objects.create(
+            name="VKS GRG", party_type="customer", state_code="27", gstin="27EEEEE4444E1Z5",
+        )
+        self.raw = Product.objects.create(
+            name="Copper 16 No.", unit=self.kg, sale_rate=Decimal("70"),
+        )
+        self.user = User.objects.create_user("stock-rep", password="x", is_superuser=True)
+        self.client.force_login(self.user)
+
+    def _buy(self, qty, rate="70"):
+        from .models import Purchase, PurchaseLine
+
+        PurchaseLine.objects.create(
+            purchase=Purchase.objects.create(party=self.supplier),
+            product=self.raw, qty=Decimal(qty), rate=Decimal(rate),
+        )
+
+    def test_menu_nests_negative_stock_under_stock_reports(self):
+        r = self.client.get("/")
+        self.assertEqual(r.status_code, 200)
+        html = r.content.decode()
+        self.assertIn("Stock Reports", html)
+        self.assertIn("menu-flyout", html)
+        self.assertIn("Stock Ledger", html)
+        self.assertIn("Value Analysis", html)
+        self.assertIn("Aging Report", html)
+        self.assertIn("Negative Stock", html)
+        self.assertNotIn(">Stock Report<", html)
+        flyout = html.split("menu-flyout", 1)[1]
+        self.assertIn("Negative Stock", flyout)
+
+    def test_stock_on_hand_has_no_negative_stock_button(self):
+        r = self.client.get("/reports/stock/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Stock on hand")
+        self.assertNotContains(r, "Negative stock")
+
+    def test_summary_splits_opening_receipts_issued(self):
+        from .models import Dispatch, DispatchLine
+
+        self._buy("100")
+        slip = Dispatch(
+            party=self.customer, transport_name="Self", vehicle_number="MH12AB1234",
+        )
+        slip.save()
+        DispatchLine.objects.create(dispatch=slip, product=self.raw, units=Decimal("40"))
+        slip.gate_scan(user=self.user)
+        today = timezone.localdate()
+        r = self.client.get("/reports/stock-summary/", {
+            "from": today.isoformat(), "to": today.isoformat(),
+        })
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Stock summary")
+        self.assertContains(r, "Op Bal")
+        self.assertContains(r, "100.00")
+        self.assertContains(r, "40.00")
+        self.assertContains(r, "60.00")
+
+    def test_value_analysis_uses_qty_times_rate(self):
+        self._buy("10", "70")
+        r = self.client.get("/reports/stock-value/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Value analysis")
+        self.assertContains(r, "10.00")
+        self.assertContains(r, "700.00")
+
+    def test_under_and_negative_are_separate(self):
+        from .models import EntryMode
+
+        self._buy("10")
+        r = self.client.get("/reports/stock-under/", {"below": "50"})
+        self.assertContains(r, "Copper 16 No.")
+        StockLedger.objects.create(
+            product=self.raw, delta_units=Decimal("0"), delta_kg=Decimal("-20"),
+            reason=StockLedger.Reason.ADJUSTMENT, entry_mode=EntryMode.MANUAL,
+        )
+        r = self.client.get("/reports/stock-under/", {"below": "50"})
+        self.assertNotContains(r, "Copper 16 No.")
+        r = self.client.get("/reports/negative-stock/")
+        self.assertContains(r, "Copper 16 No.")
+
+    def test_day_book_and_aging_render(self):
+        self._buy("25")
+        r = self.client.get("/reports/stock-day-book/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Stock day book")
+        self.assertContains(r, "Copper 16 No.")
+        self.assertContains(r, "25.00")
+        r = self.client.get("/reports/stock-aging/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Stock aging")
+        self.assertContains(r, "Copper 16 No.")
+        self.assertContains(r, "0–30")
+
+    def test_over_stock_filters_above_qty(self):
+        self._buy("80")
+        r = self.client.get("/reports/stock-over/", {"above": "50"})
+        self.assertContains(r, "Copper 16 No.")
+        r = self.client.get("/reports/stock-over/", {"above": "90"})
+        self.assertNotContains(r, "Copper 16 No.")
+
 

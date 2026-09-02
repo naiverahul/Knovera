@@ -1174,7 +1174,7 @@ class Dispatch(models.Model):
         Reduces finished stock by each line's qty (that product's unit).
         If composition exists and those units were not produced, also deducts
         raw materials in each raw's unit (1 BOX → N KG copper).
-        Negative stock is allowed — over-dispatch is reported under Reports → Negative Stock.
+        Negative stock is allowed — over-dispatch is reported under Reports → Stock Reports → Negative Stock.
         """
         if self.gated_at is not None:
             return False

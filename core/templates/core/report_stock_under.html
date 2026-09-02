@@ -1,0 +1,39 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Under stock{% endblock %}
+{% block content %}
+<h1>Under stock</h1>
+<form class="filters no-print" method="get">
+  <div><label>Qty below</label><input type="number" name="below" step="0.001" value="{{ below }}"></div>
+  <div><label>Category</label>
+    <select name="category">
+      <option value="">All</option>
+      {% for c in categories %}<option value="{{ c.pk }}" {% if sel_category == c.pk|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <button class="btn small" type="submit">Ok</button>
+  <button class="btn small secondary" type="button" onclick="print()">Print</button>
+</form>
+{% if threshold_unset %}
+<p style="color:var(--muted)">Set a qty below, or Company → low-stock threshold, then Ok.</p>
+{% endif %}
+<table class="grid">
+<thead><tr>
+  <th>Code</th><th>Product</th><th>Unit</th><th class="num">Qty</th>
+</tr></thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  <td>{{ r.p.code }}</td>
+  <td>{{ r.p.name }}</td>
+  <td>{{ r.unit }}</td>
+  <td class="num">{{ r.qty|floatformat:3 }}</td>
+</tr>
+{% empty %}
+{% if not threshold_unset %}
+<tr><td colspan="4">No products below {{ below }}.</td></tr>
+{% endif %}
+{% endfor %}
+</tbody>
+</table>
+<p style="color:var(--muted)">On-hand ≥ 0 and below the qty. Negatives live in Negative stock.</p>
+{% endblock %}

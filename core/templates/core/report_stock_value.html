@@ -1,0 +1,44 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Value analysis{% endblock %}
+{% block content %}
+<h1>Value analysis as on {{ as_of|date:"d/m/Y" }}</h1>
+<form class="filters no-print" method="get">
+  <div><label>Date</label><input type="date" name="as_of" value="{{ as_of|date:'Y-m-d' }}"></div>
+  <div><label>Category</label>
+    <select name="category">
+      <option value="">All</option>
+      {% for c in categories %}<option value="{{ c.pk }}" {% if sel_category == c.pk|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <button class="btn small" type="submit">Ok</button>
+  <button class="btn small secondary" type="button" onclick="print()">Print</button>
+</form>
+<table class="grid">
+<thead><tr>
+  <th>Code</th><th>Product name</th>
+  <th class="num">Quantity</th><th class="num">Rate</th><th class="num">Value ₹</th>
+</tr></thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  <td>{{ r.p.code }}</td>
+  <td>{{ r.p.name }}</td>
+  <td class="num"{% if r.qty < 0 %} style="color:var(--danger)"{% endif %}>{{ r.qty|floatformat:2 }}</td>
+  <td class="num">{{ r.rate|floatformat:2 }}</td>
+  <td class="num">{{ r.value|floatformat:2 }}</td>
+</tr>
+{% empty %}
+<tr><td colspan="5">No stock as of this date.</td></tr>
+{% endfor %}
+{% if rows %}
+<tr class="total">
+  <td></td><td>Total :</td>
+  <td class="num">{{ tot_qty|floatformat:2 }}</td>
+  <td></td>
+  <td class="num">{{ tot_val|floatformat:2 }}</td>
+</tr>
+{% endif %}
+</tbody>
+</table>
+<p style="color:var(--muted)">Rate = last purchase in the price book, else the product sale rate.</p>
+{% endblock %}

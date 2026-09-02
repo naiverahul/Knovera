@@ -80,7 +80,7 @@ from .models import (
     TwoFactorDevice,
     Unit,
 )
-from . import costing, rate_engine
+from . import costing, rate_engine, stock_reports
 
 DEC0 = Value(Decimal("0"), output_field=DecimalField())
 
@@ -2008,7 +2008,6 @@ def report_sales(request):
 def report_stock(request):
     products = Product.objects.filter(is_active=True).select_related("unit")
     rows = []
-    neg_count = 0
     for p in products:
         machine_kg = p.ledger_rows.filter(
             reason=StockLedger.Reason.PRODUCTION, entry_mode=EntryMode.MACHINE
@@ -2018,8 +2017,6 @@ def report_stock(request):
         ).aggregate(w=Coalesce(Sum("delta_kg"), DEC0))["w"]
         qty = p.stock_qty
         negative = qty < 0
-        if negative:
-            neg_count += 1
         rows.append({
             "p": p, "qty": qty,
             "unit": p.unit.code if p.unit_id else "NOS",
@@ -2028,7 +2025,7 @@ def report_stock(request):
             "negative": negative,
         })
     return render(request, "core/report_stock.html", {
-        "rows": rows, "neg_count": neg_count,
+        "rows": rows,
     })
 
 
@@ -2051,29 +2048,145 @@ def report_negative_stock(request):
     return render(request, "core/report_negative_stock.html", {"rows": rows})
 
 
-@office
-def report_stock_ledger(request):
-    date_from, date_to = _date_range(request, default_days=30)
-    qs = StockLedger.objects.select_related("product", "product__unit").filter(created_at__date__range=(date_from, date_to))
-    product_id = request.GET.get("product")
-    if product_id:
-        qs = qs.filter(product_id=product_id)
-    reason = request.GET.get("reason")
-    if reason:
-        qs = qs.filter(reason=reason)
-    products = Product.objects.filter(is_active=True).select_related("unit").order_by("name")
-    products_payload = [
+def _product_lookup_payload(products):
+    return [
         {
             "id": p.pk, "name": p.name, "code": p.code or "",
             "hsn": p.hsn_code or "", "unit": p.unit.code if p.unit_id else "",
         }
         for p in products
     ]
+
+
+def _party_lookup_payload(parties):
+    return [
+        {
+            "id": p.pk, "name": p.name, "code": p.code or "",
+            "city": p.city or "", "gstin": p.gstin or "",
+        }
+        for p in parties
+    ]
+
+
+@office
+def report_stock_ledger(request):
+    date_from, date_to = stock_reports.parse_period(request)
+    product_id = (request.GET.get("product") or "").strip()
+    product = (
+        Product.objects.filter(pk=product_id).select_related("unit").first()
+        if product_id.isdigit() else None
+    )
+    products = Product.objects.filter(is_active=True).select_related("unit").order_by("name")
+    ledger = None
+    prev_id = next_id = None
+    if product:
+        ledger = stock_reports.ledger_for_product(product, date_from, date_to)
+        prev_id, next_id = stock_reports.product_nav(product)
     return render(request, "core/report_stock_ledger.html", {
-        "rows": qs[:1000], "products": products, "reasons": StockLedger.Reason.choices,
+        "product": product,
+        "ledger": ledger,
+        "products": products,
         "date_from": date_from, "date_to": date_to,
-        "sel_product": product_id or "", "sel_reason": reason or "",
-        "products_json": json.dumps(products_payload, default=str),
+        "sel_product": str(product.pk) if product else "",
+        "prev_id": prev_id, "next_id": next_id,
+        "products_json": json.dumps(_product_lookup_payload(products), default=str),
+    })
+
+
+@office
+def report_stock_summary(request):
+    date_from, date_to = stock_reports.parse_period(request)
+    category_id = (request.GET.get("category") or "").strip()
+    cat = int(category_id) if category_id.isdigit() else None
+    data = stock_reports.stock_summary(date_from, date_to, cat)
+    return render(request, "core/report_stock_summary.html", {
+        **data,
+        "date_from": date_from, "date_to": date_to,
+        "categories": stock_reports.categories(),
+        "sel_category": category_id,
+    })
+
+
+@office
+def report_stock_day_book(request):
+    date_from, date_to = stock_reports.parse_period(request)
+    category_id = (request.GET.get("category") or "").strip()
+    party_id = (request.GET.get("party") or "").strip()
+    cat = int(category_id) if category_id.isdigit() else None
+    pid = int(party_id) if party_id.isdigit() else None
+    data = stock_reports.day_book(date_from, date_to, cat, pid)
+    parties = Party.objects.order_by("name")
+    return render(request, "core/report_stock_day_book.html", {
+        **data,
+        "date_from": date_from, "date_to": date_to,
+        "categories": stock_reports.categories(),
+        "sel_category": category_id,
+        "parties": parties,
+        "sel_party": party_id,
+        "parties_json": json.dumps(_party_lookup_payload(parties), default=str),
+    })
+
+
+@office
+def report_stock_value(request):
+    as_of = stock_reports.parse_as_of(request)
+    category_id = (request.GET.get("category") or "").strip()
+    cat = int(category_id) if category_id.isdigit() else None
+    data = stock_reports.value_analysis(as_of, cat)
+    return render(request, "core/report_stock_value.html", {
+        **data,
+        "as_of": as_of,
+        "categories": stock_reports.categories(),
+        "sel_category": category_id,
+    })
+
+
+@office
+def report_stock_under(request):
+    profile = CompanyProfile.get()
+    default = profile.low_stock_threshold or Decimal("0")
+    below = stock_reports.parse_decimal(request.GET.get("below"), default)
+    if "below" not in request.GET:
+        below = default
+    category_id = (request.GET.get("category") or "").strip()
+    cat = int(category_id) if category_id.isdigit() else None
+    rows = stock_reports.under_stock(below, cat) if below > 0 else []
+    return render(request, "core/report_stock_under.html", {
+        "rows": rows, "below": below,
+        "categories": stock_reports.categories(),
+        "sel_category": category_id,
+        "threshold_unset": below <= 0,
+    })
+
+
+@office
+def report_stock_over(request):
+    above = stock_reports.parse_decimal(request.GET.get("above"), Decimal("0"))
+    category_id = (request.GET.get("category") or "").strip()
+    cat = int(category_id) if category_id.isdigit() else None
+    rows = stock_reports.over_stock(above, cat)
+    return render(request, "core/report_stock_over.html", {
+        "rows": rows, "above": above,
+        "categories": stock_reports.categories(),
+        "sel_category": category_id,
+    })
+
+
+@office
+def report_stock_aging(request):
+    as_of = stock_reports.parse_as_of(request)
+    buckets = stock_reports.parse_buckets(request)
+    category_id = (request.GET.get("category") or "").strip()
+    cat = int(category_id) if category_id.isdigit() else None
+    value_wise = request.GET.get("mode") == "value"
+    data = stock_reports.aging_report(as_of, buckets, cat, value_wise)
+    return render(request, "core/report_stock_aging.html", {
+        **data,
+        "as_of": as_of,
+        "buckets": buckets,
+        "value_wise": value_wise,
+        "categories": stock_reports.categories(),
+        "sel_category": category_id,
     })
 
 

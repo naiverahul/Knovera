@@ -1,0 +1,93 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block topbar_title %}Stock day book{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'core/lookup.css' %}">
+<style>
+.filters .lk-field{min-width:220px;max-width:380px;padding:4px 6px;font-size:13px}
+</style>
+{% endblock %}
+{% block content %}
+<h1>Stock day book {{ date_from|date:"d/m/Y" }} To {{ date_to|date:"d/m/Y" }}</h1>
+<form class="filters no-print" method="get">
+  <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
+  <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
+  <div><label>Category</label>
+    <select name="category">
+      <option value="">All</option>
+      {% for c in categories %}<option value="{{ c.pk }}" {% if sel_category == c.pk|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div><label>Party</label>
+    <select name="party" id="id_party">
+      <option value="">All</option>
+      {% for p in parties %}<option value="{{ p.pk }}" {% if sel_party == p.pk|stringformat:"s" %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <button class="btn small" type="submit">Go</button>
+  <button class="btn small secondary" type="button" onclick="print()">Print</button>
+</form>
+<table class="grid">
+<thead><tr>
+  <th>Date</th><th>Doc No</th><th>Product</th>
+  <th class="num">Receipt</th><th class="num">Issue</th>
+  <th class="num">Rate</th><th>Party</th><th>Remarks</th>
+</tr></thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  <td>{{ r.date|date:"d/m/Y" }}</td>
+  <td>{{ r.doc_no }}</td>
+  <td>{{ r.product.name }}</td>
+  <td class="num">{% if r.receipt %}{{ r.receipt|floatformat:2 }}{% endif %}</td>
+  <td class="num">{% if r.issue %}{{ r.issue|floatformat:2 }}{% endif %}</td>
+  <td class="num">{% if r.rate %}{{ r.rate|floatformat:2 }}{% endif %}</td>
+  <td>{{ r.party }}</td>
+  <td>{{ r.remarks }}</td>
+</tr>
+{% empty %}
+<tr><td colspan="8">No movements for this filter.</td></tr>
+{% endfor %}
+{% if rows %}
+<tr class="total">
+  <td>Total :</td><td></td><td></td>
+  <td class="num">{{ total_in|floatformat:2 }}</td>
+  <td class="num">{{ total_out|floatformat:2 }}</td>
+  <td></td><td></td><td></td>
+</tr>
+{% endif %}
+</tbody>
+</table>
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'core/lookup.js' %}"></script>
+<script>
+(function () {
+  const PARTIES = {{ parties_json|safe }};
+  const MAP = Object.fromEntries(PARTIES.map(p => [String(p.id), p]));
+  const el = document.getElementById("id_party");
+  if (!window.Lookup || !el) return;
+  Lookup.attach(el, {
+    title: "Party",
+    placeholder: "All parties",
+    searchHint: "name / code / city / GSTIN",
+    columns: [
+      {key: "code", label: "Code", width: "120px"},
+      {key: "name", label: "Party"},
+      {key: "city", label: "City", width: "110px", cls: "muted"},
+      {key: "gstin", label: "GSTIN", width: "140px", cls: "muted"},
+    ],
+    rows: () => Array.from(el.options).filter(o => o.value).map(o => {
+      const p = MAP[o.value] || {};
+      return {
+        value: o.value,
+        code: p.code || "",
+        name: p.name || o.textContent.trim(),
+        city: p.city || "",
+        gstin: p.gstin || "",
+      };
+    }),
+  });
+})();
+</script>
+{% endblock %}
