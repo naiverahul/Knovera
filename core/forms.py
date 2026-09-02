@@ -387,7 +387,8 @@ class DispatchForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.fields["party"].queryset = Party.objects.filter(
             party_type__in=[Party.Type.CUSTOMER, Party.Type.BOTH], is_active=True
-        )
+        ).order_by("name")
+        self.fields["party"].empty_label = "— select customer —"
         # Manual challan entry still needs transport + Indian vehicle no.
         self.fields["transport_name"].required = True
         self.fields["vehicle_number"].required = True
@@ -518,13 +519,53 @@ class BillFormatForm(forms.ModelForm):
 
 
 class BatchOpenForm(forms.ModelForm):
+    MODE_MACHINE = "machine"
+    MODE_MANUAL = "manual"
+
+    entry_method = forms.ChoiceField(
+        choices=[
+            (MODE_MACHINE, "Weighing machine (scale PRINT)"),
+            (MODE_MANUAL, "Manual entry"),
+        ],
+        initial=MODE_MACHINE,
+        widget=forms.RadioSelect,
+    )
+    units = forms.IntegerField(
+        required=False, min_value=1,
+        widget=forms.NumberInput(attrs={"min": "1", "step": "1"}),
+    )
+    weight_kg = forms.DecimalField(
+        required=False, min_value=Decimal("0.001"),
+        max_digits=10, decimal_places=3,
+        widget=forms.NumberInput(attrs={"min": "0.001", "step": "0.001"}),
+    )
+    is_remainder = forms.BooleanField(required=False)
+    manual_reason = forms.CharField(required=False, max_length=40)
+
     class Meta:
         model = EntryBatch
         fields = ["product", "station", "default_units_per_print"]
+        widgets = {
+            "default_units_per_print": forms.NumberInput(attrs={"min": "1", "step": "1"}),
+        }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["product"].queryset = Product.objects.filter(is_active=True)
+        self.fields["product"].queryset = (
+            Product.objects.filter(is_active=True).select_related("unit").order_by("name")
+        )
+        self.fields["product"].empty_label = "— Select product —"
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get("entry_method") == self.MODE_MANUAL:
+            if not cleaned.get("units"):
+                self.add_error("units", "Enter how many units.")
+            if not cleaned.get("weight_kg"):
+                self.add_error("weight_kg", "Enter weight in kg.")
+            if not (cleaned.get("manual_reason") or "").strip():
+                cleaned["manual_reason"] = "manual"
+        return cleaned
 
 
 class ManualWeighForm(forms.ModelForm):

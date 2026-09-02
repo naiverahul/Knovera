@@ -10,6 +10,7 @@
 .stock-hint{display:block;font-size:11px;color:var(--muted);margin-top:2px}
 .stock-hint.neg{color:#b91c1c;font-weight:600}
 #dispatchLines .lk-field{min-width:240px;max-width:480px;padding:4px 6px;font-size:13px}
+.frow .lk-field{max-width:520px}
 </style>
 {% endblock %}
 {% block content %}
@@ -72,6 +73,35 @@
 <script src="{% static 'core/lookup.js' %}"></script>
 <script>
 (function () {
+  const PARTIES = {{ parties_json|safe }};
+  const party = document.getElementById("id_party");
+  if (window.Lookup && party) {
+    const pmap = {};
+    PARTIES.forEach(p => { pmap[String(p.id)] = p; });
+    Lookup.attach(party, {
+      title: "Customer",
+      placeholder: "— select customer —",
+      searchHint: "name / code / city / GSTIN",
+      columns: [
+        {key: "code", label: "Code", width: "130px"},
+        {key: "name", label: "Name"},
+        {key: "city", label: "City", width: "130px", cls: "muted"},
+        {key: "gstin", label: "GSTIN", width: "165px", cls: "muted"},
+      ],
+      rows: () => Array.from(party.options).filter(o => o.value).map(o => {
+        const p = pmap[o.value] || {};
+        return {
+          value: o.value,
+          code: p.code || "",
+          name: p.name || o.textContent.trim(),
+          city: p.city || "",
+          gstin: p.gstin || "",
+          search: p.address || "",
+        };
+      }),
+    });
+  }
+
   const META = {{ product_meta_json|safe }};
   const body = document.getElementById("dispatchBody");
   const addBtn = document.getElementById("dlineAdd");

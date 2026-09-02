@@ -1,13 +1,23 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block topbar_title %}Stock ledger{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'core/lookup.css' %}">
+<style>
+.filters .lk-field{min-width:240px;max-width:420px;padding:4px 6px;font-size:13px}
+</style>
+{% endblock %}
 {% block content %}
 <h1>Stock ledger (every movement)</h1>
 <form class="filters no-print" method="get">
   <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
   <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
-  <div><label>Product</label><select name="product"><option value="">All</option>
-    {% for p in products %}<option value="{{ p.pk }}" {% if sel_product == p.pk|stringformat:"s" %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
-  </select></div>
+  <div><label>Product</label>
+    <select name="product" id="id_product">
+      <option value="">All</option>
+      {% for p in products %}<option value="{{ p.pk }}" {% if sel_product == p.pk|stringformat:"s" %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+    </select>
+  </div>
   <div><label>Reason</label><select name="reason"><option value="">All</option>
     {% for val, label in reasons %}<option value="{{ val }}" {% if sel_reason == val %}selected{% endif %}>{{ label }}</option>{% endfor %}
   </select></div>
@@ -27,4 +37,36 @@
 {% empty %}<tr><td colspan="7">No movements for this filter.</td></tr>{% endfor %}
 </tbody>
 </table>
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'core/lookup.js' %}"></script>
+<script>
+(function () {
+  const PRODUCTS = {{ products_json|safe }};
+  const PMAP = Object.fromEntries(PRODUCTS.map(p => [String(p.id), p]));
+  const prod = document.getElementById("id_product");
+  if (!window.Lookup || !prod) return;
+  Lookup.attach(prod, {
+    title: "Product",
+    placeholder: "All products",
+    searchHint: "name / code / HSN",
+    columns: [
+      {key: "code", label: "Code", width: "145px"},
+      {key: "name", label: "Product"},
+      {key: "unit", label: "Unit", width: "60px", cls: "muted"},
+      {key: "hsn", label: "HSN", width: "85px", cls: "muted"},
+    ],
+    rows: () => Array.from(prod.options).filter(o => o.value).map(o => {
+      const p = PMAP[o.value] || {};
+      return {
+        value: o.value,
+        code: p.code || "",
+        name: p.name || o.textContent.trim(),
+        unit: p.unit || "",
+        hsn: p.hsn || "",
+      };
+    }),
+  });
+})();
+</script>
 {% endblock %}

@@ -13,7 +13,7 @@ from decimal import Decimal
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
-from django.db import models, transaction
+from django.db import IntegrityError, models, transaction
 from django.db.models.deletion import ProtectedError
 from django.db.models import Count, DecimalField, F, Sum, Value
 from django.db.models.functions import Coalesce, TruncMonth
@@ -468,6 +468,11 @@ def product_form(request, pk=None):
         "window_title": "Products",
         "unit_map_json": json.dumps(unit_map),
         "products_json": json.dumps(raw_products, default=str),
+        "parties_json": json.dumps(list(
+            Party.objects.filter(is_active=True).order_by("name").values(
+                "id", "name", "code", "city", "gstin", "party_type",
+            )
+        ), default=str),
         "categories_json": json.dumps(categories_json),
         "rate_values_json": json.dumps(rate_values),
         "unit_form": UnitForm(),
@@ -1081,27 +1086,64 @@ def purchase_charge_list(request):
 
 # ---------------------------------------------------------------- production
 
+def _production_page_context(open_form):
+    products = list(
+        Product.objects.filter(is_active=True).select_related("unit").values(
+            "id", "name", "code", "hsn_code", "unit__code",
+        )
+    )
+    return {
+        "batches": EntryBatch.objects.select_related("product")[:200],
+        "open_form": open_form,
+        "products_json": json.dumps(products, default=str),
+    }
+
+
 @office
 def batch_list(request):
-    batches = EntryBatch.objects.select_related("product")[:200]
-    open_form = BatchOpenForm()
-    return render(request, "core/batch_list.html", {"batches": batches, "open_form": open_form})
+    return render(request, "core/batch_list.html", _production_page_context(BatchOpenForm()))
 
 
 @office
 def batch_open(request):
-    if request.method == "POST":
-        form = BatchOpenForm(request.POST)
-        if form.is_valid():
-            batch = form.save(commit=False)
-            batch.opened_by = request.user
-            try:
-                batch.save()
-                messages.success(request, f"Batch #{batch.pk} open for {batch.product.name}. Scale PRINT is live.")
-            except Exception:
-                messages.error(request, "A batch is already open on that station. Close it first.")
-        else:
-            messages.error(request, "Could not open batch — check the form.")
+    if request.method != "POST":
+        return redirect("batch-list")
+    form = BatchOpenForm(request.POST)
+    if not form.is_valid():
+        messages.error(request, "Could not open batch — check the form.")
+        return render(request, "core/batch_list.html", _production_page_context(form))
+    batch = form.save(commit=False)
+    batch.opened_by = request.user
+    try:
+        with transaction.atomic():
+            batch.save()
+            if form.cleaned_data["entry_method"] == BatchOpenForm.MODE_MANUAL:
+                line = WeighLine(
+                    batch=batch,
+                    units=form.cleaned_data["units"],
+                    weight_kg=form.cleaned_data["weight_kg"],
+                    is_remainder=bool(form.cleaned_data.get("is_remainder")),
+                    manual_reason=form.cleaned_data.get("manual_reason") or "manual",
+                    entry_mode=EntryMode.MANUAL,
+                    created_by=request.user,
+                )
+                line.save()
+                messages.success(
+                    request,
+                    f"Batch #{batch.pk} open. Manual entry saved: "
+                    f"{line.units} units, {line.weight_kg} kg.",
+                )
+                return redirect("batch-detail", pk=batch.pk)
+            messages.success(
+                request,
+                f"Batch #{batch.pk} open for {batch.product.name}. Scale PRINT is live.",
+            )
+    except IntegrityError:
+        messages.error(request, "A batch is already open on that station. Close it first.")
+        return render(request, "core/batch_list.html", _production_page_context(form))
+    except ValidationError as exc:
+        messages.error(request, "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc))
+        return render(request, "core/batch_list.html", _production_page_context(form))
     return redirect("batch-list")
 
 
@@ -1233,9 +1275,15 @@ def dispatch_form(request, pk=None):
             "on_hand": float(StockQty.from_deltas(p, p.su, p.sk)),
         }
 
+    parties = list(
+        Party.objects.filter(
+            party_type__in=[Party.Type.CUSTOMER, Party.Type.BOTH], is_active=True,
+        ).order_by("name").values("id", "name", "code", "city", "gstin", "address")
+    )
     return render(request, "core/dispatch_form.html", {
         "form": form, "formset": formset, "dispatch": dispatch,
         "product_meta_json": json.dumps(product_meta),
+        "parties_json": json.dumps(parties, default=str),
     })
 
 
@@ -1970,11 +2018,19 @@ def report_stock_ledger(request):
     reason = request.GET.get("reason")
     if reason:
         qs = qs.filter(reason=reason)
-    products = Product.objects.filter(is_active=True)
+    products = Product.objects.filter(is_active=True).select_related("unit").order_by("name")
+    products_payload = [
+        {
+            "id": p.pk, "name": p.name, "code": p.code or "",
+            "hsn": p.hsn_code or "", "unit": p.unit.code if p.unit_id else "",
+        }
+        for p in products
+    ]
     return render(request, "core/report_stock_ledger.html", {
         "rows": qs[:1000], "products": products, "reasons": StockLedger.Reason.choices,
         "date_from": date_from, "date_to": date_to,
         "sel_product": product_id or "", "sel_reason": reason or "",
+        "products_json": json.dumps(products_payload, default=str),
     })
 
 
