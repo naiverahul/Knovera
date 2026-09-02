@@ -127,6 +127,7 @@ URL_FEATURES = {
     "production-edit": "production",
     "production-delete": "production",
     "production-print": "production",
+    "production-profile": "production",
     "dispatch-list": "dispatch",
     "dispatch-new": "dispatch",
     "dispatch-detail": "dispatch",

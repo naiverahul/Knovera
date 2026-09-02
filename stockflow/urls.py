@@ -72,6 +72,7 @@ urlpatterns = [
 
     path("production/", views.production_list, name="production-list"),
     path("production/new/", views.production_form, name="production-new"),
+    path("production/profile/<int:pk>/", views.production_product_profile, name="production-profile"),
     path("production/<int:pk>/", views.production_form, name="production-edit"),
     path("production/<int:pk>/delete/", views.production_delete, name="production-delete"),
     path("production/<int:pk>/print/", views.production_print, name="production-print"),

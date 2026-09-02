@@ -2041,6 +2041,9 @@ class ProductionAndLookupTests(TestCase):
         self.assertContains(r, "Copy from")
         self.assertContains(r, "Add New Product")
         self.assertContains(r, "Qty / 1 unit")
+        self.assertContains(r, 'id="btnProfile"')
+        self.assertContains(r, "Details of Last Sales")
+        self.assertContains(r, "Current Stock")
         self.assertNotContains(r, "Actual kg")
         self.assertNotContains(r, "Weighing machine")
         self.assertNotContains(r, 'id="eRate"')
@@ -2076,6 +2079,46 @@ class ProductionAndLookupTests(TestCase):
             ).exists()
         )
         self.assertIn(f"/production/{entry.pk}/", r.url)
+        view = self.client.get(r.url)
+        self.assertEqual(view.status_code, 200)
+        self.assertContains(view, "Production Entry Screen")
+        self.assertContains(view, "Copper 16 No.")
+
+    def test_saved_entry_view_mode_renders_when_other_docs_exist(self):
+        from .models import ProductionEntry, ProductionEntryLine
+
+        other = ProductionEntry.objects.create(doc_no=1)
+        ProductionEntryLine.objects.create(entry=other, product=self.product, qty=Decimal("1"))
+        entry = ProductionEntry.objects.create(doc_no=2)
+        ProductionEntryLine.objects.create(entry=entry, product=self.product, qty=Decimal("2"))
+        r = self.client.get(f"/production/{entry.pk}/?mode=view")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Production Entry Screen")
+
+    def test_product_profile_shows_last_buy_and_sell(self):
+        customer = Party.objects.create(name="ORFLAX", party_type="customer", state_code="27")
+        supplier = Party.objects.create(name="Resin Co", party_type="supplier", state_code="27")
+        PurchaseLine.objects.create(
+            purchase=Purchase.objects.create(party=supplier),
+            product=self.product, qty=Decimal("10"), rate=Decimal("40"),
+        )
+        bill = Bill.objects.create(party=customer)
+        BillLine.objects.create(
+            bill=bill, product=self.product, description=self.product.name,
+            units=Decimal("2"), rate=Decimal("55"), discount_percent=Decimal("10"),
+        )
+        r = self.client.get(f"/production/profile/{self.product.pk}/")
+        self.assertEqual(r.status_code, 200)
+        data = r.json()
+        self.assertEqual(data["name"], "Copper 16 No.")
+        self.assertEqual(len(data["purchases"]), 1)
+        self.assertEqual(data["purchases"][0]["party"], "Resin Co")
+        self.assertEqual(data["purchases"][0]["rate"], "40.00")
+        self.assertEqual(len(data["sales"]), 1)
+        self.assertEqual(data["sales"][0]["party"], "ORFLAX")
+        self.assertEqual(data["sales"][0]["rate"], "55.00")
+        self.assertEqual(data["sales"][0]["rate_per"], "49.50")
+        self.assertIn("on_hand", data)
 
     def test_save_without_lines_stays_on_form(self):
         from .models import ProductionEntry

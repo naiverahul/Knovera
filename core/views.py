@@ -72,6 +72,7 @@ from .models import (
     Purchase,
     PurchaseAccount,
     PurchaseChargeAccount,
+    PurchaseLine,
     RateCardEntry,
     RateFormula,
     RateVariable,
@@ -1121,11 +1122,11 @@ def _production_product_meta():
 
 
 def _copy_docs_payload(exclude_pk=None):
-    qs = ProductionEntry.objects.prefetch_related("lines__product").order_by("-entry_date", "-doc_no")[:80]
+    qs = ProductionEntry.objects.prefetch_related("lines__product").order_by("-entry_date", "-doc_no")
     if exclude_pk:
         qs = qs.exclude(pk=exclude_pk)
     docs = []
-    for e in qs:
+    for e in qs[:80]:
         docs.append({
             "id": e.pk,
             "doc_no": e.doc_no,
@@ -1198,6 +1199,68 @@ def production_form(request, pk=None):
         "copy_docs_json": json.dumps(_copy_docs_payload(exclude_pk=entry.pk if entry else None), default=str),
         "next_doc_no": ProductionEntry.next_doc_no() if entry is None else entry.doc_no,
     })
+
+
+def _profile_line(doc_no, date, party, product_name, qty, rate, disc):
+    disc = disc or Decimal("0")
+    net = (rate or Decimal("0")) * (Decimal("1") - disc / Decimal("100"))
+    return {
+        "doc_no": doc_no or "",
+        "date": date.strftime("%d/%m/%Y") if date else "",
+        "party": party or "",
+        "product": product_name or "",
+        "qty": str(qty or 0),
+        "rate": str(rate or 0),
+        "disc": str(disc),
+        "rate_per": str(net.quantize(Decimal("0.01"))),
+    }
+
+
+def _product_profile_payload(product):
+    from .stock import StockQty
+
+    sales = [
+        _profile_line(
+            ln.bill.bill_no, ln.bill.bill_date, ln.bill.party.name,
+            ln.description or product.name, ln.units, ln.rate, ln.discount_percent,
+        )
+        for ln in (
+            BillLine.objects.filter(product=product)
+            .select_related("bill__party")
+            .order_by("-bill__bill_date", "-bill__id", "-id")[:8]
+        )
+    ]
+    purchases = [
+        _profile_line(
+            ln.purchase.purchase_no, ln.purchase.purchase_date, ln.purchase.party.name,
+            ln.product.name, ln.qty, ln.rate, ln.discount_percent,
+        )
+        for ln in (
+            PurchaseLine.objects.filter(product=product)
+            .select_related("purchase__party")
+            .order_by("-purchase__purchase_date", "-purchase__id", "-id")[:5]
+        )
+    ]
+    return {
+        "ok": True,
+        "id": product.pk,
+        "name": product.name,
+        "code": product.code or "",
+        "unit": StockQty.unit_code(product),
+        "sales_price": str(product.sale_rate or Decimal("0")),
+        "cost_price": str(costing.unit_cost(product)),
+        "kg": str(product.unit_weight_kg) if product.unit_weight_kg is not None else "",
+        "on_hand": str(product.on_hand),
+        "purchases": purchases,
+        "sales": sales,
+    }
+
+
+@office
+def production_product_profile(request, pk):
+    """INTAC product profile: last buy/sell + on-hand. Used from production entry."""
+    product = get_object_or_404(Product.objects.select_related("unit"), pk=pk)
+    return JsonResponse(_product_profile_payload(product))
 
 
 @office

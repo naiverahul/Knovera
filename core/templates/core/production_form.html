@@ -46,7 +46,32 @@ button.ibar{font-family:inherit}
 .btn-mini{padding:4px 10px;font-size:12px;border:1px solid var(--border);background:var(--table-hover);border-radius:4px;cursor:pointer;font-weight:600;color:var(--cr)}
 .btn-mini:hover{background:var(--border)}
 .errlist{color:#b91c1c;font-size:12px;margin:0 0 8px}
-@media (max-width:900px){.entry-strip{grid-template-columns:1fr}}
+.prod-pick{display:flex;align-items:center;gap:6px}
+.prod-pick select{flex:1;min-width:0}
+.profile-btn{width:28px;height:28px;border-radius:50%;border:1px solid var(--border);background:#fff;color:var(--cr);font:italic 700 13px/1 Georgia,serif;cursor:pointer;flex-shrink:0}
+.profile-btn:hover{background:var(--surface-warm);border-color:var(--cr)}
+.profile-btn:disabled{opacity:.4;cursor:not-allowed}
+.profile-overlay{display:none;position:fixed;inset:0;z-index:80;background:rgba(15,23,42,.35);align-items:center;justify-content:center;padding:16px}
+.profile-overlay.open{display:flex}
+.profile-panel{background:var(--bg);border:1px solid var(--border);border-radius:4px;box-shadow:0 16px 40px rgba(15,23,42,.25);width:min(860px,96vw);max-height:90vh;overflow:auto}
+.profile-panel-title{background:var(--table-head-bg);color:var(--table-head-text);padding:6px 12px;font-size:13.5px}
+.profile-body{padding:12px 14px 14px;background:#fff}
+.profile-name{font-style:italic;font-weight:700;font-size:15px;margin:0 0 10px}
+.profile-prices{display:flex;gap:18px;flex-wrap:wrap;margin-bottom:12px;font-size:13px}
+.profile-prices label{color:var(--muted);margin-right:6px}
+.profile-sec{margin-bottom:12px}
+.profile-sec h4{margin:0 0 6px;font-size:12.5px;font-weight:700}
+.profile-empty{color:#2563eb;font-size:13px;padding:4px 0}
+.profile-stock{color:#b91c1c;font-weight:700;font-size:14px}
+.profile-foot{display:flex;justify-content:space-between;align-items:center;margin-top:10px}
+.profile-grid{width:100%;border-collapse:collapse;font-size:12px}
+.profile-grid th{background:var(--table-head-bg);color:var(--table-head-text);padding:4px 6px;font-weight:400;border:1px solid #3f352f;text-align:left}
+.profile-grid td{border:1px solid #c5c0b8;padding:3px 6px}
+.profile-grid .num{text-align:right;font-variant-numeric:tabular-nums}
+.profile-party{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;font-size:12.5px}
+.profile-party label{display:block;color:var(--muted);font-size:11px;margin-bottom:2px}
+.profile-party .val{border:1px solid var(--border);padding:4px 6px;min-height:22px;background:var(--surface-warm)}
+@media (max-width:900px){.entry-strip,.profile-party{grid-template-columns:1fr}}
 </style>
 {% endblock %}
 {% block content %}
@@ -90,7 +115,10 @@ button.ibar{font-family:inherit}
         <div class="entry-strip" id="entryStrip">
           <div>
             <label>Product</label>
-            <select id="eProduct"{% if readonly %} disabled{% endif %}><option value="">— select product —</option></select>
+            <div class="prod-pick">
+              <select id="eProduct"{% if readonly %} disabled{% endif %}><option value="">— select product —</option></select>
+              <button type="button" class="profile-btn" id="btnProfile" title="Profile — last purchase, last sales, current stock">i</button>
+            </div>
           </div>
           {% if not readonly %}
           <div>
@@ -142,6 +170,40 @@ button.ibar{font-family:inherit}
   <form method="post" action="{% url 'production-delete' entry.pk %}" id="entryDeleteForm">{% csrf_token %}</form>
   {% endif %}
 </div>
+
+<div class="profile-overlay" id="profileOverlay" aria-hidden="true">
+  <div class="profile-panel" role="dialog" aria-labelledby="profileTitle">
+    <div class="profile-panel-title" id="profileTitle">Profile</div>
+    <div class="profile-body">
+      <p class="profile-name" id="pfName"></p>
+      <div class="profile-prices">
+        <div><label>Sales Price</label><span id="pfSale">0</span></div>
+        <div><label>Cost Price</label><span id="pfCost">0</span></div>
+        <div><label>KG</label><span id="pfKg"></span></div>
+      </div>
+      <div class="profile-sec">
+        <h4>Details of Last Purchase</h4>
+        <div id="pfPurchases"></div>
+      </div>
+      <div class="profile-sec">
+        <h4>Details of Last Sales</h4>
+        <div id="pfSales"></div>
+      </div>
+      <div class="profile-sec">
+        <h4>Details of Current Party</h4>
+        <div class="profile-party">
+          <div><label>Party Name</label><div class="val" id="pfParty"></div></div>
+          <div><label>Invoice# &amp; Date</label><div class="val" id="pfInvoice"></div></div>
+          <div><label>Rate</label><div class="val" id="pfPartyRate"></div></div>
+        </div>
+      </div>
+      <div class="profile-foot">
+        <div class="profile-stock" id="pfStock">Current Stock : 0</div>
+        <button type="button" class="btn-mini" id="btnProfileBack">Back</button>
+      </div>
+    </div>
+  </div>
+</div>
 {% endblock %}
 {% block scripts %}
 <script src="{% static 'core/lookup.js' %}"></script>
@@ -149,7 +211,9 @@ button.ibar{font-family:inherit}
 const PRODUCTS = {{ products_json|safe }};
 const COPY = {{ copy_docs_json|safe }};
 const READONLY = {{ readonly|yesno:"true,false" }};
+const PROFILE_URL = "{% url 'production-profile' 0 %}";
 const existingLines = [];
+const profileCache = {};
 
 function qtyf(n, places){
   const x = Number(n);
@@ -310,6 +374,70 @@ document.addEventListener("DOMContentLoaded", () => {
     renderBom();
   });
 
+  function esc(s){
+    return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  }
+  function profileRows(rows){
+    if(!rows || !rows.length) return "";
+    const body = rows.map(r => `<tr>
+      <td>${esc(r.doc_no)}</td><td>${esc(r.date)}</td><td>${esc(r.party)}</td>
+      <td>${esc(r.product)}</td><td class="num">${esc(r.qty)}</td>
+      <td class="num">${esc(r.rate)}</td><td class="num">${esc(r.disc)}</td>
+      <td class="num">${esc(r.rate_per)}</td></tr>`).join("");
+    return `<table class="profile-grid"><thead><tr>
+      <th>Doc#</th><th>Date</th><th>Customer</th><th>Product</th>
+      <th class="num">Quantity</th><th class="num">Rate</th><th class="num">Disc</th><th class="num">Rate Per</th>
+    </tr></thead><tbody>${body}</tbody></table>`;
+  }
+  function fillProfile(data){
+    document.getElementById("pfName").textContent = data.name || "";
+    document.getElementById("pfSale").textContent = data.sales_price || "0";
+    document.getElementById("pfCost").textContent = data.cost_price || "0";
+    document.getElementById("pfKg").textContent = data.kg || "";
+    const buys = document.getElementById("pfPurchases");
+    buys.innerHTML = data.purchases && data.purchases.length
+      ? profileRows(data.purchases)
+      : `<div class="profile-empty">No Purchase</div>`;
+    const sales = document.getElementById("pfSales");
+    sales.innerHTML = data.sales && data.sales.length
+      ? profileRows(data.sales)
+      : `<div class="profile-empty">No Sales</div>`;
+    const last = (data.sales && data.sales[0]) || {};
+    document.getElementById("pfParty").textContent = last.party || "";
+    document.getElementById("pfInvoice").textContent = last.doc_no
+      ? `${last.doc_no}  ${last.date || ""}`.trim() : "";
+    document.getElementById("pfPartyRate").textContent = last.rate || "";
+    document.getElementById("pfStock").textContent = `Current Stock : ${data.on_hand || "0"}`;
+  }
+  function closeProfile(){
+    const ov = document.getElementById("profileOverlay");
+    ov.classList.remove("open");
+    ov.setAttribute("aria-hidden", "true");
+  }
+  async function openProfile(){
+    const id = document.getElementById("eProduct")?.value;
+    if(!id){ alert("Select a product."); return; }
+    const ov = document.getElementById("profileOverlay");
+    ov.classList.add("open");
+    ov.setAttribute("aria-hidden", "false");
+    if(profileCache[id]){ fillProfile(profileCache[id]); return; }
+    document.getElementById("pfName").textContent = "Loading…";
+    try {
+      const r = await fetch(PROFILE_URL.replace("/0/", `/${id}/`), {headers: {"X-Requested-With": "XMLHttpRequest"}});
+      if(!r.ok) throw new Error("profile");
+      const data = await r.json();
+      profileCache[id] = data;
+      fillProfile(data);
+    } catch (err) {
+      document.getElementById("pfName").textContent = "Could not load profile.";
+    }
+  }
+  document.getElementById("btnProfile")?.addEventListener("click", openProfile);
+  document.getElementById("btnProfileBack")?.addEventListener("click", closeProfile);
+  document.getElementById("profileOverlay")?.addEventListener("mousedown", e => {
+    if(e.target.id === "profileOverlay") closeProfile();
+  });
+
   document.getElementById("entryForm")?.addEventListener("submit", e => {
     if(READONLY){ e.preventDefault(); return; }
     const product = document.getElementById("eProduct")?.value;
@@ -328,7 +456,12 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.addEventListener("keydown", e => {
-    if(e.key === "Escape"){ location.href = "{% url 'production-list' %}"; return; }
+    if(e.key === "Escape"){
+      const ov = document.getElementById("profileOverlay");
+      if(ov && ov.classList.contains("open")){ e.preventDefault(); closeProfile(); return; }
+      location.href = "{% url 'production-list' %}";
+      return;
+    }
     if(e.key === "F2"){ e.preventDefault(); location.href = "{% url 'production-new' %}"; }
     {% if entry %}
     if(e.key === "F3"){ e.preventDefault(); location.href = "{% url 'production-edit' entry.pk %}?mode=edit"; }
