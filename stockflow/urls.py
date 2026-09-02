@@ -70,12 +70,11 @@ urlpatterns = [
     path("purchases/accounts/", views.purchase_account_list, name="purchase-accounts"),
     path("purchases/charges/", views.purchase_charge_list, name="purchase-charges"),
 
-    path("production/", views.batch_list, name="batch-list"),
-    path("production/open/", views.batch_open, name="batch-open"),
-    path("production/<int:pk>/", views.batch_detail, name="batch-detail"),
-    path("production/<int:pk>/manual/", views.batch_manual_line, name="batch-manual"),
-    path("production/<int:pk>/close/", views.batch_close, name="batch-close"),
-    path("production/<int:pk>/lines.json", views.batch_lines_json, name="batch-lines-json"),
+    path("production/", views.production_list, name="production-list"),
+    path("production/new/", views.production_form, name="production-new"),
+    path("production/<int:pk>/", views.production_form, name="production-edit"),
+    path("production/<int:pk>/delete/", views.production_delete, name="production-delete"),
+    path("production/<int:pk>/print/", views.production_print, name="production-print"),
 
     path("dispatch/", views.dispatch_list, name="dispatch-list"),
     path("dispatch/new/", views.dispatch_form, name="dispatch-new"),

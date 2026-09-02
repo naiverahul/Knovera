@@ -2001,67 +2001,111 @@ class ProductionAndLookupTests(TestCase):
             name="Copper 16 No.", unit=self.nos, hsn_code="740811",
         )
 
-    def test_production_page_has_both_modes_and_product_search(self):
+    def test_production_list_is_voucher_not_batch(self):
         r = self.client.get("/production/")
         self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Production Entry")
+        self.assertNotContains(r, "Weighing machine")
+        self.assertNotContains(r, "Open a batch")
+        self.assertContains(r, "New production (F2)")
+
+    def test_dashboard_links_to_production_entry(self):
+        r = self.client.get("/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Production entry")
+        self.assertNotContains(r, "Open production batches")
+        self.assertNotContains(r, "Production batches")
+
+    def test_production_form_has_product_search_and_copy_from(self):
+        r = self.client.get("/production/new/")
+        self.assertEqual(r.status_code, 200)
         self.assertContains(r, "core/lookup.js")
-        self.assertContains(r, "Weighing machine (scale PRINT)")
-        self.assertContains(r, "Manual entry")
+        self.assertContains(r, "Production Entry Screen")
         self.assertContains(r, 'title: "Product"')
         self.assertContains(r, "Copper 16 No.")
-        self.assertContains(r, "Open batch — scale goes live")
-        self.assertContains(r, "Open batch & save manual entry")
+        self.assertContains(r, "Copy from")
+        self.assertContains(r, "Add New Product")
+        self.assertNotContains(r, "Weighing machine")
 
-    def test_open_machine_batch_has_no_weigh_line(self):
-        from .models import EntryBatch, WeighLine
+    def test_save_manual_entry_writes_stock(self):
+        from .models import ProductionEntry, ProductionEntryLine
 
-        r = self.client.post("/production/open/", {
-            "entry_method": "machine",
-            "product": self.product.pk,
-            "station": "PRINT",
-            "default_units_per_print": "10",
+        r = self.client.post("/production/new/", {
+            "doc_no": "260",
+            "entry_date": timezone.localdate().isoformat(),
+            "remarks": "desk",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-product": str(self.product.pk),
+            "lines-0-qty": "3",
+            "lines-0-actual_kg": "12.5",
+            "lines-0-rate": "0",
+            "lines-0-sort_order": "0",
         })
         self.assertEqual(r.status_code, 302)
-        batch = EntryBatch.objects.get()
-        self.assertEqual(batch.product_id, self.product.pk)
-        self.assertEqual(batch.station, "PRINT")
-        self.assertEqual(WeighLine.objects.count(), 0)
-
-    def test_open_manual_batch_writes_line_and_stock(self):
-        from .models import EntryBatch, WeighLine
-
-        r = self.client.post("/production/open/", {
-            "entry_method": "manual",
-            "product": self.product.pk,
-            "station": "desk",
-            "default_units_per_print": "10",
-            "units": "3",
-            "weight_kg": "12.5",
-            "manual_reason": "over_100kg",
-        })
-        self.assertEqual(r.status_code, 302)
-        batch = EntryBatch.objects.get()
-        line = WeighLine.objects.get()
-        self.assertEqual(line.batch_id, batch.pk)
-        self.assertEqual(line.units, 3)
-        self.assertEqual(line.weight_kg, Decimal("12.500"))
-        self.assertEqual(line.entry_mode, EntryMode.MANUAL)
+        entry = ProductionEntry.objects.get()
+        self.assertEqual(entry.doc_no, 260)
+        line = ProductionEntryLine.objects.get()
+        self.assertEqual(line.product_id, self.product.pk)
+        self.assertEqual(line.qty, Decimal("3.000"))
+        self.assertEqual(line.actual_kg, Decimal("12.500"))
         self.assertEqual(self.product.on_hand, Decimal("3"))
-        self.assertIn(f"/production/{batch.pk}/", r.url)
+        self.assertTrue(
+            StockLedger.objects.filter(
+                product=self.product, reason=StockLedger.Reason.PRODUCTION,
+            ).exists()
+        )
+        self.assertIn(f"/production/{entry.pk}/", r.url)
 
-    def test_open_manual_without_weight_stays_on_form(self):
-        from .models import EntryBatch
+    def test_save_without_lines_stays_on_form(self):
+        from .models import ProductionEntry
 
-        r = self.client.post("/production/open/", {
-            "entry_method": "manual",
-            "product": self.product.pk,
-            "station": "desk",
-            "default_units_per_print": "10",
-            "units": "3",
+        r = self.client.post("/production/new/", {
+            "doc_no": "1",
+            "entry_date": timezone.localdate().isoformat(),
+            "lines-TOTAL_FORMS": "0",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
         })
         self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "Enter weight in kg")
-        self.assertFalse(EntryBatch.objects.exists())
+        self.assertContains(r, "Add at least one product line")
+        self.assertFalse(ProductionEntry.objects.exists())
+
+    def test_delete_reverses_stock(self):
+        from .models import ProductionEntry, ProductionEntryLine
+
+        entry = ProductionEntry.objects.create(doc_no=1, created_by=self.user)
+        ProductionEntryLine.objects.create(entry=entry, product=self.product, qty=Decimal("5"))
+        self.assertEqual(self.product.on_hand, Decimal("5"))
+        r = self.client.post(f"/production/{entry.pk}/delete/")
+        self.assertEqual(r.status_code, 302)
+        self.assertFalse(ProductionEntry.objects.exists())
+        self.assertEqual(self.product.on_hand, Decimal("0"))
+
+    def test_copy_from_lists_previous_docs(self):
+        from .models import ProductionEntry, ProductionEntryLine
+
+        entry = ProductionEntry.objects.create(doc_no=260, remarks="prior")
+        ProductionEntryLine.objects.create(entry=entry, product=self.product, qty=Decimal("2"))
+        r = self.client.get("/production/new/")
+        self.assertContains(r, '"doc_no": 260')
+        self.assertContains(r, "prior")
+
+    def test_voucher_consumes_bom(self):
+        from .models import ProductionEntry, ProductionEntryLine
+
+        kg = Unit.objects.get(code="KG")
+        raw = Product.objects.create(name="Copper rod", unit=kg)
+        BomLine.objects.create(
+            finished_product=self.product, raw_material=raw, qty_per_unit=Decimal("2.5"),
+        )
+        entry = ProductionEntry.objects.create(doc_no=3, created_by=self.user)
+        ProductionEntryLine.objects.create(entry=entry, product=self.product, qty=Decimal("4"))
+        self.assertEqual(self.product.on_hand, Decimal("4"))
+        self.assertEqual(raw.on_hand, Decimal("-10.0"))
 
     def test_dispatch_customer_opens_search_pane(self):
         r = self.client.get("/dispatch/new/")

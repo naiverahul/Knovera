@@ -350,6 +350,7 @@ class Product(models.Model):
 
         _n(self.ledger_rows.all(), "stock movement", "stock movements")
         _n(self.entry_batches.all(), "production batch", "production batches")
+        _n(self.production_lines.all(), "production entry line")
         _n(self.dispatchline_set.all(), "dispatch line")
         _n(self.booking_lines.all(), "booking line")
         _n(self.purchaseline_set.all(), "purchase line")
@@ -751,6 +752,10 @@ class StockLedger(models.Model):
     reason = models.CharField(max_length=20, choices=Reason.choices)
     entry_mode = models.CharField(max_length=10, choices=EntryMode.choices, default=EntryMode.MACHINE)
     weigh_line = models.ForeignKey("WeighLine", null=True, blank=True, on_delete=models.SET_NULL)
+    production_line = models.ForeignKey(
+        "ProductionEntryLine", null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="ledger_rows",
+    )
     dispatch = models.ForeignKey("Dispatch", null=True, blank=True, on_delete=models.SET_NULL)
     note = models.CharField(max_length=200, blank=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
@@ -889,6 +894,177 @@ class WeighLine(models.Model):
                 created_by=self.created_by,
                 note=f"BOM for {product.code} × {self.units}",
             )
+
+
+class ProductionEntry(models.Model):
+    """INTAC production voucher: one document, many product lines. Manual stock-in."""
+
+    doc_no = models.PositiveIntegerField(unique=True)
+    entry_date = models.DateField(default=timezone.localdate)
+    remarks = models.CharField(max_length=200, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-entry_date", "-doc_no"]
+        verbose_name = "production entry"
+        verbose_name_plural = "production entries"
+
+    def __str__(self):
+        return f"Production #{self.doc_no}"
+
+    @classmethod
+    def next_doc_no(cls) -> int:
+        last = cls.objects.aggregate(m=models.Max("doc_no"))["m"]
+        return (last or 0) + 1
+
+    def save(self, *args, **kwargs):
+        if not self.doc_no:
+            self.doc_no = self.next_doc_no()
+        super().save(*args, **kwargs)
+
+    def reverse_stock(self, user=None):
+        for line in self.lines.all():
+            line.reverse_stock(user=user or self.created_by)
+
+    @transaction.atomic
+    def delete(self, *args, **kwargs):
+        self.reverse_stock()
+        super().delete(*args, **kwargs)
+
+
+class ProductionEntryLine(models.Model):
+    """One product on a manual production voucher. Posts FG in + BOM consume."""
+
+    entry = models.ForeignKey(ProductionEntry, on_delete=models.CASCADE, related_name="lines")
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="production_lines")
+    qty = models.DecimalField(
+        max_digits=12, decimal_places=3,
+        validators=[MinValueValidator(Decimal("0.001"))],
+    )
+    actual_kg = models.DecimalField(
+        max_digits=12, decimal_places=3, null=True, blank=True,
+        validators=[MinValueValidator(Decimal("0.001"))],
+    )
+    rate = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
+    stock_posted = models.BooleanField(default=False)
+    sort_order = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["sort_order", "id"]
+
+    def __str__(self):
+        return f"{self.product.code} × {self.qty}"
+
+    @property
+    def required_kg(self) -> Decimal:
+        from .stock import StockQty
+
+        if StockQty.is_weight(self.product):
+            return self.qty
+        uw = getattr(self.product, "unit_weight_kg", None)
+        if uw:
+            return (self.qty * uw).quantize(Decimal("0.001"))
+        return Decimal("0")
+
+    def _stock_deltas(self):
+        from .stock import StockQty
+
+        stock_qty = self.qty
+        if self.actual_kg is not None and StockQty.is_weight(self.product):
+            stock_qty = self.actual_kg
+        du, dk = StockQty.to_deltas(self.product, stock_qty)
+        if self.actual_kg is not None and not StockQty.is_weight(self.product):
+            dk = self.actual_kg
+        return du, dk
+
+    def post_stock(self):
+        if self.stock_posted:
+            return
+        du, dk = self._stock_deltas()
+        StockLedger.objects.create(
+            product=self.product,
+            delta_units=du,
+            delta_kg=dk,
+            reason=StockLedger.Reason.PRODUCTION,
+            entry_mode=EntryMode.MANUAL,
+            production_line=self,
+            note=f"Production #{self.entry.doc_no}",
+            created_by=self.entry.created_by,
+        )
+        for bom in self.product.bom_lines.select_related("raw_material", "raw_material__unit"):
+            cdu, cdk = bom.consume_deltas(self.qty)
+            StockLedger.objects.create(
+                product=bom.raw_material,
+                delta_units=cdu,
+                delta_kg=cdk,
+                reason=StockLedger.Reason.RAW_CONSUMPTION,
+                entry_mode=EntryMode.MANUAL,
+                production_line=self,
+                created_by=self.entry.created_by,
+                note=f"BOM for {self.product.code} × {self.qty}",
+            )
+        self.stock_posted = True
+        type(self).objects.filter(pk=self.pk).update(stock_posted=True)
+
+    def reverse_stock(self, user=None):
+        if not self.stock_posted:
+            return
+        rows = list(
+            self.ledger_rows.filter(
+                reason__in=[
+                    StockLedger.Reason.PRODUCTION,
+                    StockLedger.Reason.RAW_CONSUMPTION,
+                ]
+            )
+        )
+        for row in rows:
+            StockLedger.objects.create(
+                product=row.product,
+                delta_units=-row.delta_units,
+                delta_kg=-row.delta_kg,
+                reason=StockLedger.Reason.ADJUSTMENT,
+                entry_mode=EntryMode.MANUAL,
+                note=f"Reverse production #{self.entry.doc_no}",
+                created_by=user or self.entry.created_by,
+            )
+        StockLedger.objects.filter(pk__in=[r.pk for r in rows]).update(production_line=None)
+        self.stock_posted = False
+        type(self).objects.filter(pk=self.pk).update(stock_posted=False)
+
+    @transaction.atomic
+    def save(self, *args, **kwargs):
+        posting = kwargs.pop("post_stock", True)
+        was_posted = False
+        old_product_id = old_qty = old_actual = None
+        if self.pk:
+            prev = type(self).objects.filter(pk=self.pk).values(
+                "stock_posted", "product_id", "qty", "actual_kg",
+            ).first()
+            if prev:
+                was_posted = prev["stock_posted"]
+                old_product_id = prev["product_id"]
+                old_qty = prev["qty"]
+                old_actual = prev["actual_kg"]
+        changed = (
+            old_product_id != self.product_id
+            or old_qty != self.qty
+            or old_actual != self.actual_kg
+        )
+        if was_posted and changed:
+            old = type(self).objects.get(pk=self.pk)
+            old.reverse_stock()
+            self.stock_posted = False
+        super().save(*args, **kwargs)
+        if posting and not self.stock_posted:
+            self.post_stock()
+
+    @transaction.atomic
+    def delete(self, *args, **kwargs):
+        self.reverse_stock()
+        super().delete(*args, **kwargs)
 
 
 class Dispatch(models.Model):

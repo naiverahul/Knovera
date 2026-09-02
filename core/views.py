@@ -13,7 +13,7 @@ from decimal import Decimal
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, models, transaction
+from django.db import models, transaction
 from django.db.models.deletion import ProtectedError
 from django.db.models import Count, DecimalField, F, Sum, Value
 from django.db.models.functions import Coalesce, TruncMonth
@@ -25,7 +25,6 @@ from django.utils import timezone
 from .einvoice import build_payload, preflight
 
 from .forms import (
-    BatchOpenForm,
     BillChargeFormSet,
     BillForm,
     BillFormatForm,
@@ -35,11 +34,12 @@ from .forms import (
     CompanyProfileForm,
     DispatchForm,
     DispatchLineFormSet,
-    ManualWeighForm,
     PartyForm,
     PartyVoucherBillAdjustFormSet,
     PartyVoucherLineFormSet,
     ProductForm,
+    ProductionEntryForm,
+    ProductionEntryLineFormSet,
     PurchaseAccountForm,
     PurchaseChargeAccountForm,
     PurchaseChargeFormSet,
@@ -60,7 +60,6 @@ from .models import (
     Booking,
     CompanyProfile,
     Dispatch,
-    EntryBatch,
     EntryMode,
     Party,
     PartyVoucher,
@@ -68,6 +67,7 @@ from .models import (
     PartyVoucherLine,
     Product,
     ProductCategory,
+    ProductionEntry,
     ProductRateValue,
     Purchase,
     PurchaseAccount,
@@ -79,7 +79,6 @@ from .models import (
     StockLedger,
     TwoFactorDevice,
     Unit,
-    WeighLine,
 )
 from . import costing, rate_engine
 
@@ -180,7 +179,6 @@ def dashboard(request):
     if last_backup:
         backup_age_h = int((timezone.now() - last_backup.started_at).total_seconds() // 3600)
 
-    open_batches = EntryBatch.objects.filter(status=EntryBatch.Status.OPEN).select_related("product")
     pending_slips = Dispatch.objects.filter(
         status=Dispatch.Status.DRAFT, gated_at__isnull=True
     ).count()
@@ -219,7 +217,7 @@ def dashboard(request):
         "stock_value": stock_value, "receivables": receivables,
         "sales_chart": json.dumps(sales_chart), "top_customers": top_customers,
         "recent": recent, "backup_age_h": backup_age_h,
-        "open_batches": open_batches, "pending_slips": pending_slips,
+        "pending_slips": pending_slips,
         "cost_rows": cost_rows, "low_stock": low_stock, "low_threshold": low_threshold,
         "pending_bookings": Booking.objects.filter(status=Booking.Status.RESERVED).count(),
     })
@@ -1086,122 +1084,144 @@ def purchase_charge_list(request):
 
 # ---------------------------------------------------------------- production
 
-def _production_page_context(open_form):
-    products = list(
-        Product.objects.filter(is_active=True).select_related("unit").values(
-            "id", "name", "code", "hsn_code", "unit__code",
-        )
+def _production_product_meta():
+    from .stock import StockQty
+
+    costs = costing.unit_costs_for(
+        Product.objects.filter(is_active=True).select_related("unit", "category")
+        .prefetch_related("bom_lines", "price_history")
     )
-    return {
-        "batches": EntryBatch.objects.select_related("product")[:200],
-        "open_form": open_form,
-        "products_json": json.dumps(products, default=str),
-    }
-
-
-@office
-def batch_list(request):
-    return render(request, "core/batch_list.html", _production_page_context(BatchOpenForm()))
-
-
-@office
-def batch_open(request):
-    if request.method != "POST":
-        return redirect("batch-list")
-    form = BatchOpenForm(request.POST)
-    if not form.is_valid():
-        messages.error(request, "Could not open batch — check the form.")
-        return render(request, "core/batch_list.html", _production_page_context(form))
-    batch = form.save(commit=False)
-    batch.opened_by = request.user
-    try:
-        with transaction.atomic():
-            batch.save()
-            if form.cleaned_data["entry_method"] == BatchOpenForm.MODE_MANUAL:
-                line = WeighLine(
-                    batch=batch,
-                    units=form.cleaned_data["units"],
-                    weight_kg=form.cleaned_data["weight_kg"],
-                    is_remainder=bool(form.cleaned_data.get("is_remainder")),
-                    manual_reason=form.cleaned_data.get("manual_reason") or "manual",
-                    entry_mode=EntryMode.MANUAL,
-                    created_by=request.user,
-                )
-                line.save()
-                messages.success(
-                    request,
-                    f"Batch #{batch.pk} open. Manual entry saved: "
-                    f"{line.units} units, {line.weight_kg} kg.",
-                )
-                return redirect("batch-detail", pk=batch.pk)
-            messages.success(
-                request,
-                f"Batch #{batch.pk} open for {batch.product.name}. Scale PRINT is live.",
-            )
-    except IntegrityError:
-        messages.error(request, "A batch is already open on that station. Close it first.")
-        return render(request, "core/batch_list.html", _production_page_context(form))
-    except ValidationError as exc:
-        messages.error(request, "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc))
-        return render(request, "core/batch_list.html", _production_page_context(form))
-    return redirect("batch-list")
-
-
-@office
-def batch_detail(request, pk):
-    batch = get_object_or_404(EntryBatch.objects.select_related("product"), pk=pk)
-    manual_form = ManualWeighForm()
-    return render(request, "core/batch_detail.html", {"batch": batch, "manual_form": manual_form})
-
-
-@office
-def batch_manual_line(request, pk):
-    batch = get_object_or_404(EntryBatch, pk=pk)
-    if request.method == "POST":
-        form = ManualWeighForm(request.POST)
-        if form.is_valid():
-            line = form.save(commit=False)
-            line.batch = batch
-            line.entry_mode = EntryMode.MANUAL
-            if not line.manual_reason:
-                line.manual_reason = "manual"
-            line.created_by = request.user
-            try:
-                line.save()
-                messages.success(request, f"Manual entry saved: {line.units} units, {line.weight_kg} kg.")
-            except ValidationError as exc:
-                messages.error(request, "; ".join(exc.messages))
-    return redirect("batch-detail", pk=pk)
-
-
-@office
-def batch_close(request, pk):
-    batch = get_object_or_404(EntryBatch, pk=pk)
-    if request.method == "POST" and batch.status == EntryBatch.Status.OPEN:
-        batch.close()
-        messages.success(
-            request,
-            f"Batch #{batch.pk} closed: {batch.total_units} units, {batch.total_kg} kg. "
-            "Remainder units? Use manual entry on the batch page before opening the next batch.",
+    products = []
+    for p in (
+        Product.objects.filter(is_active=True)
+        .select_related("unit")
+        .annotate(
+            su=Coalesce(Sum("ledger_rows__delta_units"), DEC0),
+            sk=Coalesce(Sum("ledger_rows__delta_kg"), DEC0),
         )
-    return redirect("batch-detail", pk=pk)
+        .order_by("name")
+    ):
+        unit_code = p.unit.code if p.unit_id else "NOS"
+        products.append({
+            "id": p.pk,
+            "name": p.name,
+            "code": p.code or "",
+            "hsn": p.hsn_code or "",
+            "unit": unit_code,
+            "is_weight": StockQty.is_weight(p),
+            "unit_weight_kg": str(p.unit_weight_kg) if p.unit_weight_kg else "",
+            "on_hand": float(StockQty.from_deltas(p, p.su, p.sk)),
+            "unit_cost": str(costs.get(p.pk) or Decimal("0")),
+        })
+    return products
+
+
+def _copy_docs_payload(exclude_pk=None):
+    qs = ProductionEntry.objects.prefetch_related("lines__product").order_by("-entry_date", "-doc_no")[:80]
+    if exclude_pk:
+        qs = qs.exclude(pk=exclude_pk)
+    docs = []
+    for e in qs:
+        docs.append({
+            "id": e.pk,
+            "doc_no": e.doc_no,
+            "date": e.entry_date.strftime("%d/%m/%Y"),
+            "remarks": e.remarks,
+            "lines": [
+                {
+                    "product": ln.product_id,
+                    "qty": str(ln.qty),
+                    "actual_kg": str(ln.actual_kg) if ln.actual_kg is not None else "",
+                    "rate": str(ln.rate),
+                }
+                for ln in e.lines.all()
+            ],
+        })
+    return docs
 
 
 @office
-def batch_lines_json(request, pk):
-    """Polled by the batch page so PRINTs appear live."""
-    batch = get_object_or_404(EntryBatch, pk=pk)
-    lines = [
-        {
-            "id": l.pk, "units": l.units, "kg": str(l.weight_kg),
-            "mode": l.entry_mode, "remainder": l.is_remainder,
-            "at": timezone.localtime(l.created_at).strftime("%H:%M:%S"),
-        }
-        for l in batch.weigh_lines.all()[:100]
-    ]
-    return JsonResponse({
-        "status": batch.status, "lines": lines,
-        "total_units": batch.total_units, "total_kg": str(batch.total_kg),
+def production_list(request):
+    entries = (
+        ProductionEntry.objects.prefetch_related("lines__product")
+        .annotate(line_count=Count("lines"), total_qty=Coalesce(Sum("lines__qty"), DEC0))[:300]
+    )
+    return render(request, "core/production_list.html", {"entries": entries})
+
+
+@office
+def production_form(request, pk=None):
+    entry = get_object_or_404(
+        ProductionEntry.objects.prefetch_related("lines__product"), pk=pk,
+    ) if pk else None
+
+    mode = request.GET.get("mode") or ("edit" if entry is None else "view")
+    if entry and "mode" not in request.GET and request.method == "GET":
+        mode = "view"
+    readonly = mode == "view"
+
+    form = ProductionEntryForm(request.POST or None, instance=entry)
+    formset = ProductionEntryLineFormSet(request.POST or None, instance=entry, prefix="lines")
+
+    if request.method == "POST" and not readonly:
+        if form.is_valid() and formset.is_valid():
+            alive = [f for f in formset.forms if f.cleaned_data and not f.cleaned_data.get("DELETE")]
+            if not alive:
+                form.add_error(None, "Add at least one product line.")
+            else:
+                is_new = entry is None
+                obj = form.save(commit=False)
+                if is_new:
+                    obj.created_by = request.user
+                obj.save()
+                formset.instance = obj
+                formset.save()
+                if is_new:
+                    n = obj.lines.count()
+                    qty = obj.lines.aggregate(s=Coalesce(Sum("qty"), DEC0))["s"]
+                    from .notify import push
+                    push(
+                        "entry",
+                        f"Production #{obj.doc_no}",
+                        f"{n} line(s), {qty} qty",
+                        link=reverse("production-edit", args=[obj.pk]),
+                    )
+                messages.success(request, f"Production #{obj.doc_no} saved; stock updated.")
+                return redirect(f"{reverse('production-edit', args=[obj.pk])}?mode=view")
+
+    return render(request, "core/production_form.html", {
+        "form": form,
+        "formset": formset,
+        "entry": entry,
+        "mode": mode,
+        "readonly": readonly,
+        "products_json": json.dumps(_production_product_meta(), default=str),
+        "copy_docs_json": json.dumps(_copy_docs_payload(exclude_pk=entry.pk if entry else None), default=str),
+        "next_doc_no": ProductionEntry.next_doc_no() if entry is None else entry.doc_no,
+    })
+
+
+@office
+def production_delete(request, pk):
+    entry = get_object_or_404(ProductionEntry, pk=pk)
+    no = entry.doc_no
+    return _safe_delete(
+        request, entry,
+        blockers=[],
+        fail_url=reverse("production-edit", args=[pk]),
+        ok_url="production-list",
+        ok_message=f"Deleted production #{no}; stock reversed.",
+        label=f"production #{no}",
+    )
+
+
+@office
+def production_print(request, pk):
+    entry = get_object_or_404(
+        ProductionEntry.objects.prefetch_related("lines__product__unit"), pk=pk,
+    )
+    return render(request, "core/production_print.html", {
+        "entry": entry, "company": CompanyProfile.get(),
     })
 
 

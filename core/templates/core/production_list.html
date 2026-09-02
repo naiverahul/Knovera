@@ -1,0 +1,29 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Production Entry{% endblock %}
+{% block content %}
+<h1>Production Entry</h1>
+<div class="actions">
+  <a class="btn" href="{% url 'production-new' %}">+ New production (F2)</a>
+  <input class="filterbox" data-filter="#enGrid" placeholder="Search doc / remarks / product… ( / )">
+</div>
+<table class="grid" id="enGrid">
+<thead><tr><th>Doc. #</th><th>Date</th><th>Remarks</th>
+<th class="num">Lines</th><th class="num">Qty</th></tr></thead>
+<tbody>
+{% for e in entries %}
+<tr>
+  <td><a href="{% url 'production-edit' e.pk %}">{{ e.doc_no }}</a></td>
+  <td>{{ e.entry_date|date:"d/m/Y" }}</td>
+  <td>{{ e.remarks }}</td>
+  <td class="num">{{ e.line_count }}</td>
+  <td class="num">{{ e.total_qty }}</td>
+</tr>
+{% empty %}<tr><td colspan="5">No production entries yet — press F2.</td></tr>{% endfor %}
+</tbody>
+</table>
+{% endblock %}
+{% block scripts %}<script>
+document.addEventListener("keydown", e => {
+  if (e.key === "F2") location.href = "{% url 'production-new' %}";
+});
+</script>{% endblock %}

@@ -19,6 +19,8 @@ from .models import (
     PartyVoucherBillAdjust,
     PartyVoucherLine,
     Product,
+    ProductionEntry,
+    ProductionEntryLine,
     Purchase,
     PurchaseAccount,
     PurchaseChargeAccount,
@@ -138,6 +140,18 @@ class EntryBatchAdmin(admin.ModelAdmin):
     list_display = ("id", "product", "station", "status", "total_units", "total_kg", "opened_at", "closed_at")
     list_filter = ("status", "product")
     inlines = [WeighLineInline]
+
+
+class ProductionEntryLineInline(admin.TabularInline):
+    model = ProductionEntryLine
+    extra = 0
+
+
+@admin.register(ProductionEntry)
+class ProductionEntryAdmin(admin.ModelAdmin):
+    list_display = ("doc_no", "entry_date", "remarks", "created_at")
+    search_fields = ("doc_no", "remarks")
+    inlines = [ProductionEntryLineInline]
 
 
 class DispatchLineInline(admin.TabularInline):
