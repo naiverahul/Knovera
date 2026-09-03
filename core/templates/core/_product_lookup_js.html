@@ -1,0 +1,20 @@
+<script>
+function attachProductLookup(el, products) {
+  if (!window.Lookup || !el) return;
+  const MAP = Object.fromEntries((products || []).map(p => [String(p.id), p]));
+  Lookup.attach(el, {
+    title: "Product",
+    placeholder: (el.options[0] && !el.options[0].value) ? el.options[0].textContent.trim() : "All",
+    searchHint: "name / code / HSN",
+    columns: [
+      {key: "code", label: "Code", width: "130px"},
+      {key: "name", label: "Product"},
+      {key: "hsn", label: "HSN", width: "90px", cls: "muted"},
+    ],
+    rows: () => Array.from(el.options).filter(o => o.value).map(o => {
+      const p = MAP[o.value] || {};
+      return {value: o.value, code: p.code || "", name: p.name || o.textContent.trim(), hsn: p.hsn || ""};
+    }),
+  });
+}
+</script>

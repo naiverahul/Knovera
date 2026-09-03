@@ -831,6 +831,22 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
           </div>
         </div>
         {% endif %}
+        {% if "report.purchase" in access_keys %}
+        <div class="has-sub">
+          <button type="button">Purchase Analysis <span class="caret">▸</span></button>
+          <div class="menu-flyout">
+            <a href="{% url 'report-purchase' %}">Purchase Book</a>
+            <a href="{% url 'report-purchase-register' %}">Purchase Register</a>
+            <a href="{% url 'report-purchase-product' %}">Product Wise <span class="sc">Ctrl+F2</span></a>
+            <a href="{% url 'report-purchase-party' %}">Vendor Wise</a>
+            <a href="{% url 'report-purchase-party-product' %}">Party Product wise</a>
+            <a href="{% url 'report-purchase-st2' %}">ST-2 Register</a>
+            <a href="{% url 'report-purchase-st2' %}?rtype=summary">ST-2 Summary</a>
+            <a href="{% url 'report-purchase-debit-book' %}">Debit Book</a>
+            <a href="{% url 'report-purchase-journal-credit' %}">Journal Credit Book</a>
+          </div>
+        </div>
+        {% endif %}
         {% if "report.stock" in access_keys or "report.stock_ledger" in access_keys or "report.negative_stock" in access_keys %}
         <div class="has-sub">
           <button type="button">Stock Reports <span class="caret">▸</span></button>
@@ -942,6 +958,11 @@ document.addEventListener("keydown", e => {
   if ((e.ctrlKey || e.metaKey) && e.key === "F1") {
     e.preventDefault();
     {% if "report.sales" in access_keys %}location.href = "{% url 'report-sales-product' %}";{% endif %}
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key === "F2") {
+    e.preventDefault();
+    {% if "report.purchase" in access_keys %}location.href = "{% url 'report-purchase-product' %}";{% endif %}
     return;
   }
   if (e.key === "Escape") {
