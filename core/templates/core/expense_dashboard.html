@@ -1,0 +1,118 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block topbar_title %}Expense dashboard{% endblock %}
+{% block content %}
+<h1>Expenses</h1>
+{% include "core/_expense_nav.html" %}
+<p style="color:var(--muted);margin:-4px 0 14px;font-size:13px">
+  {{ k.today|date:"F Y" }} — what the business spent, where, who was paid, and why.
+  Click a figure to open the ledger.
+</p>
+
+<div class="cards">
+  <a class="card" href="{% url 'expense-ledger' %}?{{ drill }}"><div class="label">Total this month</div>
+    <div class="value">₹{{ k.total_month|floatformat:0 }}</div></a>
+  <a class="card" href="{% url 'expense-ledger' %}?from={{ k.today|date:'Y-m-d' }}&to={{ k.today|date:'Y-m-d' }}"><div class="label">Today</div>
+    <div class="value">₹{{ k.total_today|floatformat:0 }}</div></a>
+  <a class="card" href="{% url 'expense-ledger' %}?from={{ k.today|date:'Y' }}-01-01&to={{ k.today|date:'Y-m-d' }}"><div class="label">This year</div>
+    <div class="value">₹{{ k.total_year|floatformat:0 }}</div></a>
+  <a class="card {% if k.pending_n %}warn{% endif %}" href="{% url 'expense-ledger' %}?status=pending"><div class="label">Pending ({{ k.pending_n }})</div>
+    <div class="value">₹{{ k.pending|floatformat:0 }}</div></a>
+  <a class="card {% if k.overdue_n %}bad{% endif %}" href="{% url 'expense-ledger' %}?status=overdue"><div class="label">Overdue ({{ k.overdue_n }})</div>
+    <div class="value">₹{{ k.overdue|floatformat:0 }}</div></a>
+</div>
+
+<div class="cards">
+  <a class="card" href="{% url 'expense-ledger' %}?{{ drill }}&category=raw_material"><div class="label">Raw material</div>
+    <div class="value">₹{{ k.raw_material|floatformat:0 }}</div></a>
+  <a class="card" href="{% url 'expense-ledger' %}?{{ drill }}&category=freight"><div class="label">Freight</div>
+    <div class="value">₹{{ k.freight|floatformat:0 }}</div></a>
+  <a class="card" href="{% url 'expense-ledger' %}?{{ drill }}&category=electricity"><div class="label">Electricity</div>
+    <div class="value">₹{{ k.electricity|floatformat:0 }}</div></a>
+  <a class="card" href="{% url 'expense-ledger' %}?{{ drill }}&category=employee_salary"><div class="label">Employee salary</div>
+    <div class="value">₹{{ k.salary|floatformat:0 }}</div></a>
+  <a class="card" href="{% url 'expense-ledger' %}?{{ drill }}&category=dihadi"><div class="label">Dihadi</div>
+    <div class="value">₹{{ k.dihadi|floatformat:0 }}</div></a>
+  <a class="card" href="{% url 'expense-ledger' %}?{{ drill }}&category=sales_commission"><div class="label">Sales commission</div>
+    <div class="value">₹{{ k.commission|floatformat:0 }}</div></a>
+  <a class="card" href="{% url 'expense-ledger' %}?{{ drill }}&category=other_operating"><div class="label">Other expenses</div>
+    <div class="value">₹{{ k.other_operating|floatformat:0 }}</div></a>
+</div>
+
+<div class="actions" style="flex-wrap:wrap">
+  {% if "electricity" in access_keys %}<a class="btn" href="{% url 'electricity-new' %}">+ Electricity bill</a>{% endif %}
+  {% if "employees" in access_keys %}
+  <a class="btn secondary" href="{% url 'employee-new' %}">+ Employee</a>
+  <a class="btn secondary" href="{% url 'salary-new' %}">Enter salary</a>
+  <a class="btn secondary" href="{% url 'dihadi-new' %}">+ Dihadi</a>
+  {% endif %}
+  {% if "expenses" in access_keys %}<a class="btn secondary" href="{% url 'other-expense-new' %}">+ Other expense</a>{% endif %}
+  {% if "sales_persons" in access_keys %}
+  <a class="btn secondary" href="{% url 'salesperson-new' %}">+ Sales person</a>
+  <a class="btn secondary" href="{% url 'commission-new' %}">Enter commission</a>
+  {% endif %}
+  <a class="btn dark" href="{% url 'expense-report' %}">Expense report</a>
+</div>
+
+<div class="dash-charts" style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:18px 0">
+  <div><h2>Monthly expense trend</h2>
+    <div class="chart-panel"><canvas id="cTrend" height="90"></canvas></div></div>
+  <div><h2>Expense by category (this month)</h2>
+    <div class="chart-panel"><canvas id="cCat" height="90"></canvas></div></div>
+  <div><h2>Purchase vs operating</h2>
+    <div class="chart-panel"><canvas id="cPo" height="90"></canvas></div></div>
+  <div><h2>Salary vs other operating</h2>
+    <div class="chart-panel"><canvas id="cSal" height="90"></canvas></div></div>
+  <div><h2>Freight trend</h2>
+    <div class="chart-panel"><canvas id="cFr" height="90"></canvas></div></div>
+  <div><h2>Electricity trend</h2>
+    <div class="chart-panel"><canvas id="cEl" height="90"></canvas></div></div>
+</div>
+
+<h2>This month by category
+  <a href="{% url 'expense-category-summary' %}?{{ drill }}" style="font-size:var(--text-xs);font-weight:400;margin-left:8px">full summary</a>
+</h2>
+<table class="grid" style="max-width:520px">
+<thead><tr><th>Category</th><th class="num">Amount ₹</th></tr></thead>
+<tbody>
+{% for code, label, amt in cat_rows %}
+<tr><td><a href="{% url 'expense-ledger' %}?{{ drill }}&category={{ code }}">{{ label }}</a></td>
+    <td class="num">{{ amt|floatformat:2 }}</td></tr>
+{% empty %}<tr><td colspan="2">No expenses this month.</td></tr>
+{% endfor %}
+<tr><th>Total</th><th class="num">{{ k.total_month|floatformat:2 }}</th></tr>
+</tbody>
+</table>
+<style>.cards a.card{text-decoration:none;color:inherit;display:block}</style>
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'core/chart.umd.js' %}"></script>
+<script>
+const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+const soft = `color-mix(in srgb, ${accent} 12%, transparent)`;
+function lineChart(id, data, label) {
+  const c = JSON.parse(data);
+  if (!c.labels.length) return;
+  new Chart(document.getElementById(id), {
+    type: "line",
+    data: { labels: c.labels, datasets: [{ label, data: c.values, borderColor: accent, backgroundColor: soft, fill: true, tension: .25 }] },
+    options: { plugins: { legend: { display: false } } }
+  });
+}
+function doughnut(id, data) {
+  const c = JSON.parse(data);
+  if (!c.labels.length) return;
+  new Chart(document.getElementById(id), {
+    type: "doughnut",
+    data: { labels: c.labels, datasets: [{ data: c.values }] },
+    options: { plugins: { legend: { position: "bottom" } } }
+  });
+}
+lineChart("cTrend", '{{ trend|escapejs }}', "Expense ₹");
+doughnut("cCat", '{{ by_cat|escapejs }}');
+doughnut("cPo", '{{ purchase_vs|escapejs }}');
+doughnut("cSal", '{{ salary_vs|escapejs }}');
+lineChart("cFr", '{{ freight_trend|escapejs }}', "Freight ₹");
+lineChart("cEl", '{{ elec_trend|escapejs }}', "Electricity ₹");
+</script>
+{% endblock %}

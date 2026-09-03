@@ -527,13 +527,13 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
   font:500 11px/18px var(--font-mono);letter-spacing:.04em;text-transform:uppercase;
   color:var(--fg);background:var(--surface-2);
 }
-.pill.open,.pill.draft,.pill.manual,.pill.backup,.pill.reserved,.pill.confirmed,.pill.partial,.pill.no_pendrive,.pill-warn{
-  background:var(--warn-bg);color:var(--fg);box-shadow:inset 0 0 0 1px var(--warn);
-}
-.pill.closed,.pill.gated,.pill.published,.pill.dispatch,.pill.billed,.pill.success,.pill.fulfilled,.pill-ok{
+.pill.paid,.pill.closed,.pill.gated,.pill.published,.pill.dispatch,.pill.billed,.pill.success,.pill.fulfilled,.pill-ok{
   background:var(--success-bg);color:var(--fg);box-shadow:inset 0 0 0 1px var(--success);
 }
-.pill.cancelled,.pill.failure,.pill.stock{
+.pill.pending,.pill.upcoming,.pill.due,.pill.partially_paid,.pill.open,.pill.draft,.pill.manual,.pill.backup,.pill.reserved,.pill.confirmed,.pill.partial,.pill.no_pendrive,.pill-warn{
+  background:var(--warn-bg);color:var(--fg);box-shadow:inset 0 0 0 1px var(--warn);
+}
+.pill.overdue,.pill.cancelled,.pill.failure,.pill.stock,.pill.electricity,.pill.salary{
   background:var(--danger-bg);color:var(--danger);box-shadow:inset 0 0 0 1px var(--danger);
 }
 .pill.machine,.pill.entry{
@@ -646,6 +646,8 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
         {% if "dispatch" in notif_kinds %}<a href="{% url 'notifications' %}?kind=dispatch">Dispatch / gate</a>{% endif %}
         {% if "backup" in notif_kinds %}<a href="{% url 'notifications' %}?kind=backup">Backup</a>{% endif %}
         {% if "stock" in notif_kinds %}<a href="{% url 'notifications' %}?kind=stock">Low stock</a>{% endif %}
+        {% if "electricity" in notif_kinds %}<a href="{% url 'notifications' %}?kind=electricity">Electricity bills</a>{% endif %}
+        {% if "salary" in notif_kinds %}<a href="{% url 'notifications' %}?kind=salary">Salary</a>{% endif %}
         <div class="sep"></div>
         <a href="{% url 'notifications' %}?unread=1">Unread only</a>
       </div>
@@ -758,6 +760,28 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
       </div>
     </div>
 
+    {% if "expenses" in access_keys or "electricity" in access_keys or "employees" in access_keys or "sales_persons" in access_keys or "report.expenses" in access_keys %}
+    <div class="menu">
+      <button type="button">Expenses ▾</button>
+      <div class="menu-panel">
+        {% if "expenses" in access_keys or "report.expenses" in access_keys %}<a href="{% url 'expense-dashboard' %}">Dashboard</a>{% endif %}
+        {% if "expenses" in access_keys or "report.expenses" in access_keys %}<a href="{% url 'expense-ledger' %}">Expense Ledger</a>{% endif %}
+        {% if "electricity" in access_keys %}<a href="{% url 'electricity-list' %}">Electricity</a>{% endif %}
+        {% if "employees" in access_keys %}<a href="{% url 'employee-list' %}">Employees</a>{% endif %}
+        {% if "employees" in access_keys %}<a href="{% url 'salary-dashboard' %}">Salary</a>{% endif %}
+        {% if "employees" in access_keys %}<a href="{% url 'dihadi-list' %}">Dihadi</a>{% endif %}
+        {% if "sales_persons" in access_keys %}<a href="{% url 'salesperson-list' %}">Sales Persons</a>{% endif %}
+        {% if "sales_persons" in access_keys %}<a href="{% url 'commission-list' %}">Commission</a>{% endif %}
+        {% if "expenses" in access_keys %}<a href="{% url 'other-expense-list' %}">Other Expenses</a>{% endif %}
+        {% if "expenses" in access_keys or "report.expenses" in access_keys %}
+        <div class="sep"></div>
+        <a href="{% url 'expense-report' %}">Expense Report</a>
+        <a href="{% url 'expense-category-summary' %}">Category Summary</a>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+
     <div class="menu">
       <button type="button">Reports ▾</button>
       <div class="menu-panel">
@@ -818,6 +842,7 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
         {% if "report.dispatch" in access_keys or "dispatch" in access_keys %}<a href="{% url 'report-dispatch' %}">Dispatch Report</a>{% endif %}
         {% if "report.pending_slips" in access_keys %}<a href="{% url 'report-pending-slips' %}">Pending Gate Slips</a>{% endif %}
         {% if "report.gst" in access_keys %}<a href="{% url 'report-gst' %}">GST Summary</a>{% endif %}
+        {% if "report.expenses" in access_keys or "expenses" in access_keys %}<a href="{% url 'expense-report' %}">Expense Report</a>{% endif %}
         {% if "report.backups" in access_keys %}<a href="{% url 'report-backups' %}">Backup Health</a>{% endif %}
       </div>
     </div>
@@ -847,6 +872,7 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
     {% if "dispatch" in access_keys %}<a class="tbtn" href="{% url 'dispatch-new' %}"><span class="ico">CH</span><span class="lbl">Challan</span></a>{% endif %}
     {% if "bookings" in access_keys %}<a class="tbtn" href="{% url 'booking-new' %}"><span class="ico">BK</span><span class="lbl">Book</span></a>{% endif %}
     {% if "production" in access_keys %}<a class="tbtn" href="{% url 'production-new' %}"><span class="ico">EN</span><span class="lbl">Entry</span></a>{% endif %}
+    {% if "expenses" in access_keys or "report.expenses" in access_keys %}<a class="tbtn" href="{% url 'expense-dashboard' %}"><span class="ico">EP</span><span class="lbl">Expense</span></a>{% endif %}
     {% if "report.sales" in access_keys %}<a class="tbtn" href="{% url 'report-sales' %}"><span class="ico">RP</span><span class="lbl">Report</span></a>{% endif %}
     {% if "gate" in access_keys %}<a class="tbtn" href="{% url 'gate-scan-page' %}"><span class="ico">GT</span><span class="lbl">Gate</span></a>{% endif %}
     {% if user.is_authenticated %}

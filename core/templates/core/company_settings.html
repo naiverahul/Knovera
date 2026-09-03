@@ -14,7 +14,7 @@ the portal will not accept the free-text address block. Invoices keep printing t
 <p style="color:var(--muted)">Sales bills are numbered <b>{{ next_bill_no }}</b> — financial year from the bill date plus the next serial.
 The number stays editable on the voucher; each bill also keeps a fixed internal id that never changes.
 Print layouts live in <a href="{% url 'bill-format-list' %}">Bill PDF Formats</a> — build as many as you need and pick one per bill.</p>
-<p style="color:var(--muted)"><b>Low-stock alert below</b> (0 = off) fires an in-app + ntfy notification when on-hand
-(kg for weight units, else units) drops under that number after a stock-out. See
-<a href="{% url 'report-cost-margin' %}">Cost &amp; Margin</a> for purchase-price averages.</p>
+<p style="color:var(--muted)"><b>Salary periods</b> split monthly pay in two (default 1–15 and 16–end).
+Day <b>0</b> on period 2 / due date means last day of the month. Reminder days drive electricity and salary
+notifications — they do not spam; each bill gets one upcoming, one due-today, and one overdue notice.</p>
 {% endblock %}

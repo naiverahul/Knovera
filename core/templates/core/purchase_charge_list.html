@@ -35,6 +35,7 @@
         <div><label>B/A Tax</label>{{ form.before_after }}</div>
         <div><label>Add/Less</label>{{ form.add_less }}</div>
         <div><label>Tax?</label><div style="padding-top:4px">{{ form.is_tax }}</div></div>
+        <div><label>Expense ledger</label>{{ form.expense_kind }}</div>
         <div><label>Active</label><div style="padding-top:4px">{{ form.is_active }}</div></div>
         <div><button class="btn" type="submit">{% if edit_obj %}Update{% else %}Add{% endif %}</button></div>
       </div>
@@ -48,7 +49,7 @@
 
     <table class="grid">
       <thead>
-        <tr><th>Name</th><th class="num">%</th><th>B/A Tax</th><th>Add/Less</th><th>Tax</th><th>Active</th><th></th></tr>
+        <tr><th>Name</th><th class="num">%</th><th>B/A Tax</th><th>Add/Less</th><th>Tax</th><th>Expense</th><th>Active</th><th></th></tr>
       </thead>
       <tbody>
       {% for a in accounts %}
@@ -58,11 +59,12 @@
           <td>{{ a.get_before_after_display }}</td>
           <td>{{ a.get_add_less_display }}</td>
           <td>{% if a.is_tax %}Yes{% else %}—{% endif %}</td>
+          <td>{{ a.get_expense_kind_display }}</td>
           <td>{% if a.is_active %}Yes{% else %}No{% endif %}</td>
           <td><a href="?edit={{ a.pk }}">Edit</a></td>
         </tr>
       {% empty %}
-        <tr><td colspan="7">No charge accounts yet.</td></tr>
+        <tr><td colspan="8">No charge accounts yet.</td></tr>
       {% endfor %}
       </tbody>
     </table>

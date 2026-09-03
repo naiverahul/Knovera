@@ -1,0 +1,38 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Employee{% endblock %}
+{% block content %}
+<h1>{% if obj %}{{ obj.employee_no }} {{ obj.name }}{% else %}New employee{% endif %}</h1>
+{% include "core/_expense_nav.html" %}
+<form method="post" class="panel" id="empForm">{% csrf_token %}
+  {{ form.non_field_errors }}
+  {% for field in form %}
+  <div class="frow" data-field="{{ field.name }}"><label>{{ field.label }}</label><div>{{ field }}{{ field.help_text|default:'' }}{{ field.errors }}</div></div>
+  {% endfor %}
+  <div class="frow"><label></label><div>
+    <button class="btn" type="submit">Save</button>
+    <a class="btn secondary" href="{% url 'employee-list' %}">Back</a>
+  </div></div>
+</form>
+{% if obj and obj.status != 'left' %}
+<form method="post" action="{% url 'employee-leave' obj.pk %}" class="panel" style="margin-top:12px" onsubmit="return confirm('Mark this employee Left? Salary history is kept.');">
+  {% csrf_token %}
+  <div class="frow"><label>Leave on</label><div><input type="date" name="leaving_date" required></div></div>
+  <div class="frow"><label>Reason</label><div><input type="text" name="leaving_reason"></div></div>
+  <div class="frow"><label></label><div><button class="btn secondary" type="submit">Mark Left</button></div></div>
+</form>
+{% endif %}
+<script>
+function toggleEmp() {
+  const type = document.getElementById("id_employment_type");
+  const sal = document.getElementById("id_salary_type");
+  const dihadi = type && type.value === "dihadi";
+  document.querySelector('[data-field="daily_wage"]').style.display = (dihadi || (sal && sal.value === "daily")) ? "" : "none";
+  document.querySelector('[data-field="monthly_salary"]').style.display = dihadi ? "none" : "";
+}
+["id_employment_type","id_salary_type"].forEach(id => {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener("change", toggleEmp);
+});
+toggleEmp();
+</script>
+{% endblock %}

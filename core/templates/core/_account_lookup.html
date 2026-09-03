@@ -1,0 +1,8 @@
+<div><label>Account</label>
+  <select name="party" id="id_party"{% if lookup_autosubmit %} onchange="this.form.submit()"{% endif %}>
+    <option value="">{{ lookup_placeholder|default:"— All —" }}</option>
+    {% for p in customers %}
+    <option value="{{ p.id }}" {% if party and party.pk == p.pk or party_id == p.id|stringformat:"s" %}selected{% endif %}>{{ p.name }} ({{ p.code }})</option>
+    {% endfor %}
+  </select>
+</div>

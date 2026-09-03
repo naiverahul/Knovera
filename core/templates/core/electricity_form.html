@@ -1,0 +1,23 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Electricity bill{% endblock %}
+{% block content %}
+<h1>{% if obj %}{{ obj.bill_no }}{% else %}New electricity bill{% endif %}</h1>
+{% include "core/_expense_nav.html" %}
+<form method="post" class="panel">{% csrf_token %}
+  {{ form.non_field_errors }}
+  {% for field in form %}
+  <div class="frow"><label>{{ field.label }}</label><div>{{ field }}{{ field.errors }}</div></div>
+  {% endfor %}
+  <div class="frow"><label></label><div>
+    <button class="btn" type="submit">Save</button>
+    <a class="btn secondary" href="{% url 'electricity-list' %}">Cancel</a>
+    {% if obj and obj.payment_status != 'cancelled' %}
+    <button class="btn secondary" type="submit" form="cancelBill">Cancel bill</button>
+    {% endif %}
+  </div></div>
+</form>
+{% if obj %}
+<form id="cancelBill" method="post" action="{% url 'electricity-cancel' obj.pk %}" onsubmit="return confirm('Cancel this bill? It stays in history.');">{% csrf_token %}</form>
+{% endif %}
+<p style="color:var(--muted)">Saved bills appear on the Expense Ledger as Electricity · source Electricity Bill. Do not re-enter them as Other Expense.</p>
+{% endblock %}

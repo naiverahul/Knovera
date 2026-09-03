@@ -1,0 +1,42 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Expense category summary{% endblock %}
+{% block content %}
+<h1>Expense category summary{% if print_mode %} — {{ company.name }}{% endif %}</h1>
+{% if not print_mode %}{% include "core/_expense_nav.html" %}{% endif %}
+<p style="font-size:15px;margin:0 0 12px">{{ date_from|date:"F Y" }}{% if date_from != date_to %} · {{ date_from|date:"d/m/Y" }} – {{ date_to|date:"d/m/Y" }}{% endif %}</p>
+
+<form class="filters no-print" method="get">
+  <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
+  <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
+  <div><label>Date basis</label>
+    <select name="basis">
+      <option value="expense" {% if basis == 'expense' %}selected{% endif %}>Expense date</option>
+      <option value="payment" {% if basis == 'payment' %}selected{% endif %}>Payment date</option>
+    </select>
+  </div>
+  <div><label>Group</label>
+    <select name="group">
+      <option value="">All</option>
+      <option value="purchase" {% if group == 'purchase' %}selected{% endif %}>Purchase costs</option>
+      <option value="operating" {% if group == 'operating' %}selected{% endif %}>Operating expenses</option>
+    </select>
+  </div>
+  <button class="btn small" type="submit">Apply</button>
+  <a class="btn small secondary" href="?from={{ date_from|date:'Y-m-d' }}&to={{ date_to|date:'Y-m-d' }}&print=1" target="_blank">Print</a>
+</form>
+
+<table class="grid" style="max-width:560px">
+<thead><tr><th>Category</th><th>Type</th><th class="num">Amount ₹</th></tr></thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  <td><a href="{% url 'expense-ledger' %}?from={{ date_from|date:'Y-m-d' }}&to={{ date_to|date:'Y-m-d' }}&basis={{ basis }}&category={{ r.code }}">{{ r.label }}</a></td>
+  <td>{% if r.group == 'purchase' %}Purchase cost{% else %}Operating{% endif %}</td>
+  <td class="num">{{ r.amount|floatformat:2 }}</td>
+</tr>
+{% endfor %}
+<tr><th colspan="2">Total</th><th class="num">{{ grand|floatformat:2 }}</th></tr>
+</tbody>
+</table>
+<p style="color:var(--muted);font-size:12.5px">Click a category to see the bills, salary rows or other entries behind the number.</p>
+{% endblock %}

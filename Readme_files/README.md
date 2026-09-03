@@ -2,7 +2,8 @@
 
 Accounting + factory system: masters, receipts/payments, purchases, GST billing, dispatch slips with gate-QR, production weigh-in, booking/reserve, stock, reports with graphs. One Django monolith. Live data = Postgres on the factory ECS/EC2 box. Aurora is backup/DR only. Push via self-hosted ntfy. Verified dumps to instance volume (+ optional pen drive / S3). Bill PDFs are not stored — Print regenerates from bill + format rows.
 
-Chrome brand defaults to **Knovera** (`STOCKFLOW_APP_NAME`). Clay + Intercom design: [DESIGN.md](DESIGN.md).
+- Chrome brand: **Knovera** (`STOCKFLOW_APP_NAME`). Clay + Intercom design: [DESIGN.md](DESIGN.md).
+- Search pane (not OS dropdowns): [SEARCH_MENU.md](SEARCH_MENU.md)
 
 - Session / handoff: [CONTEXT.md](CONTEXT.md)
 - Product rules: [SPEC.md](SPEC.md)

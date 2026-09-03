@@ -2,7 +2,8 @@
 
 Fire-and-forget for ntfy: a failed push must never block a weigh or a gate scan.
 In-app rows always persist (even when NTFY_BASE_URL is empty).
-Topics: <prefix>-entry, <prefix>-dispatch, <prefix>-backup, <prefix>-stock.
+Topics: <prefix>-entry, <prefix>-dispatch, <prefix>-backup, <prefix>-stock,
+        <prefix>-electricity, <prefix>-salary.
 """
 
 import logging
@@ -41,7 +42,7 @@ def _record(kind: str, title: str, message: str, priority: str, link: str) -> No
 
 
 def push(kind: str, title: str, message: str, priority: str = "default", link: str = "") -> None:
-    """kind: entry | dispatch | backup | stock. Always writes AppNotification; ntfy if configured."""
+    """kind: entry | dispatch | backup | stock | electricity | salary. Always writes AppNotification; ntfy if configured."""
     _record(kind, title, message, priority, link)
     if not settings.NTFY_BASE_URL:
         return

@@ -1,0 +1,32 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Other expenses{% endblock %}
+{% block content %}
+<h1>Other expenses</h1>
+{% include "core/_expense_nav.html" %}
+<div class="actions">
+  <a class="btn" href="{% url 'other-expense-new' %}">+ Other expense</a>
+  <form method="get" style="display:flex;gap:6px;margin:0">
+    <label>From <input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></label>
+    <label>To <input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></label>
+    <input type="search" name="q" value="{{ q }}" placeholder="Detail">
+    <button class="btn secondary" type="submit">OK</button>
+  </form>
+</div>
+<table class="grid">
+<thead><tr><th>No.</th><th>Date</th><th>Detail</th><th>Paid to</th><th class="num">Amount ₹</th><th>Status</th></tr></thead>
+<tbody>
+{% for e in entries %}
+<tr>
+  <td><a href="{% url 'other-expense-edit' e.pk %}">{{ e.expense_no }}</a></td>
+  <td>{{ e.expense_date|date:"d/m/Y" }}</td>
+  <td>{{ e.detail }}</td>
+  <td>{{ e.paid_to_display }}</td>
+  <td class="num">{{ e.amount|floatformat:2 }}</td>
+  <td><span class="pill {{ e.ui_status }}">{{ e.ui_status }}</span></td>
+</tr>
+{% empty %}<tr><td colspan="6">No other expenses in this period.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+<p style="color:var(--muted);font-size:12.5px">Do not enter purchase freight, electricity, salary or commission here — those already flow from their own screens.</p>
+{% endblock %}

@@ -1,0 +1,33 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Sales persons{% endblock %}
+{% block content %}
+<h1>Sales persons</h1>
+{% include "core/_expense_nav.html" %}
+<div class="actions">
+  <a class="btn" href="{% url 'salesperson-new' %}">+ Sales person</a>
+  <form method="get" style="display:flex;gap:6px;margin:0">
+    <select name="status" onchange="this.form.submit()">
+      <option value="">All</option>
+      <option value="active" {% if status == 'active' %}selected{% endif %}>Active</option>
+      <option value="left" {% if status == 'left' %}selected{% endif %}>Left</option>
+    </select>
+    <input type="search" name="q" value="{{ q }}" placeholder="Name">
+    <button class="btn secondary" type="submit">Search</button>
+  </form>
+</div>
+<table class="grid">
+<thead><tr><th>ID</th><th>Name</th><th>Area</th><th>Commission</th><th>Status</th></tr></thead>
+<tbody>
+{% for p in people %}
+<tr>
+  <td><a href="{% url 'salesperson-edit' p.pk %}">{{ p.salesperson_no }}</a></td>
+  <td>{{ p.name }}</td>
+  <td>{{ p.area }}</td>
+  <td>{{ p.get_commission_type_display }} · {{ p.commission_rate }}</td>
+  <td><span class="pill {{ p.status }}">{{ p.get_status_display }}</span></td>
+</tr>
+{% empty %}<tr><td colspan="5">None yet.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endblock %}

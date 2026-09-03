@@ -1,0 +1,65 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}{{ title }}{% endblock %}
+{% block content %}
+<h1>{{ title }}</h1>
+{% include "core/_expense_nav.html" %}
+<div class="actions">
+  {% if kind == 'dihadi' %}
+  <a class="btn" href="{% url 'dihadi-new' %}">+ Dihadi entry</a>
+  {% else %}
+  <a class="btn" href="{% url 'salary-new' %}">+ Salary entry</a>
+  {% endif %}
+  <form method="get" style="display:flex;gap:6px;flex-wrap:wrap;margin:0">
+    {% if kind == 'dihadi' %}<input type="hidden" name="kind" value="dihadi">{% endif %}
+    <label>From <input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></label>
+    <label>To <input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></label>
+    <select name="status">
+      <option value="">All statuses</option>
+      <option value="upcoming" {% if status == 'upcoming' %}selected{% endif %}>Upcoming</option>
+      <option value="due" {% if status == 'due' %}selected{% endif %}>Due</option>
+      <option value="pending" {% if status == 'pending' %}selected{% endif %}>Pending</option>
+      <option value="overdue" {% if status == 'overdue' %}selected{% endif %}>Overdue</option>
+      <option value="paid" {% if status == 'paid' %}selected{% endif %}>Paid</option>
+      <option value="partially_paid" {% if status == 'partially_paid' %}selected{% endif %}>Partially paid</option>
+      <option value="cancelled" {% if status == 'cancelled' %}selected{% endif %}>Cancelled</option>
+    </select>
+    <select name="employee">
+      <option value="">All employees</option>
+      {% for e in employees %}<option value="{{ e.pk }}" {% if employee_id == e.pk|stringformat:'s' %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
+    </select>
+    <button class="btn secondary" type="submit">OK</button>
+  </form>
+  <a class="btn secondary" href="{% url 'salary-excel' %}?from={{ date_from|date:'Y-m-d' }}&to={{ date_to|date:'Y-m-d' }}{% if employee_id %}&employee={{ employee_id }}{% endif %}">Excel</a>
+</div>
+<table class="grid">
+<thead><tr><th>No.</th><th>Employee</th><th>Period</th><th class="num">Gross</th><th class="num">Net ₹</th><th>Due</th><th>Status</th><th></th></tr></thead>
+<tbody>
+{% for e in page %}
+<tr>
+  <td><a href="{% if kind == 'dihadi' %}{% url 'dihadi-edit' e.pk %}{% else %}{% url 'salary-edit' e.pk %}{% endif %}">{{ e.entry_no }}</a></td>
+  <td><a href="{% url 'employee-edit' e.employee_id %}">{{ e.employee.name }}</a></td>
+  <td>{{ e.period_start|date:"d/m/Y" }} – {{ e.period_end|date:"d/m/Y" }}</td>
+  <td class="num">{{ e.gross_salary|floatformat:2 }}</td>
+  <td class="num">{{ e.net_salary|floatformat:2 }}</td>
+  <td>{{ e.due_date|date:"d/m/Y" }}</td>
+  <td><span class="pill {{ e.ui_status }}">{{ e.ui_label }}</span></td>
+  <td>
+    {% if e.payment_status != 'paid' and e.payment_status != 'cancelled' %}
+    <form method="post" action="{% url 'salary-pay' e.pk %}" style="display:inline">{% csrf_token %}
+      <input type="hidden" name="payment_date" value="{% now 'Y-m-d' %}">
+      <button class="btn-mini" type="submit">Mark paid</button>
+    </form>
+    {% endif %}
+  </td>
+</tr>
+{% empty %}<tr><td colspan="8">No entries.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% if page.has_other_pages %}
+<p>Page {{ page.number }} / {{ page.paginator.num_pages }}
+{% if page.has_previous %}<a href="?page={{ page.previous_page_number }}&kind={{ kind }}&status={{ status }}">prev</a>{% endif %}
+{% if page.has_next %}<a href="?page={{ page.next_page_number }}&kind={{ kind }}&status={{ status }}">next</a>{% endif %}
+</p>
+{% endif %}
+{% endblock %}

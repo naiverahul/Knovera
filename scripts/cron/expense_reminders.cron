@@ -1,0 +1,2 @@
+# Daily expense reminders (electricity due + salary digest). Adjust paths.
+# 15 8 * * *  cd /opt/stockflow && .venv/bin/python manage.py expense_reminders

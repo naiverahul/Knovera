@@ -1,0 +1,88 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Salary dashboard{% endblock %}
+{% block content %}
+<h1>Salary</h1>
+{% include "core/_expense_nav.html" %}
+
+<div class="cards">
+  <a class="card {% if due_today_n %}warn{% endif %}" href="{% url 'salary-list' %}?status=due"><div class="label">Due today</div>
+    <div class="value">{{ due_today_n }}</div><div class="label">₹{{ due_today_amt|floatformat:0 }}</div></a>
+  <a class="card" href="{% url 'salary-list' %}?status=upcoming"><div class="label">Due this week</div>
+    <div class="value">{{ due_week_n }}</div></a>
+  <a class="card" href="{% url 'salary-list' %}?status=pending"><div class="label">Pending</div>
+    <div class="value">{{ pending_n }}</div></a>
+  <a class="card {% if overdue_n %}bad{% endif %}" href="{% url 'salary-list' %}?status=overdue"><div class="label">Overdue</div>
+    <div class="value">{{ overdue_n }}</div></a>
+  <a class="card" href="{% url 'salary-list' %}?status=paid"><div class="label">Paid this month</div>
+    <div class="value">₹{{ paid_month_amt|floatformat:0 }}</div><div class="label">{{ paid_month_n }} entries</div></a>
+  <a class="card" href="{% url 'expense-ledger' %}?category=employee_salary"><div class="label">Salary expense this month</div>
+    <div class="value">₹{{ salary_month|floatformat:0 }}</div></a>
+  <a class="card" href="{% url 'expense-ledger' %}?category=dihadi"><div class="label">Dihadi this month</div>
+    <div class="value">₹{{ dihadi_month|floatformat:0 }}</div></a>
+  <a class="card" href="{% url 'employee-list' %}?status=active"><div class="label">Active employees</div>
+    <div class="value">{{ active_n }}</div></a>
+  <a class="card" href="{% url 'employee-list' %}?status=left"><div class="label">Recently left</div>
+    <div class="value">{{ recent_left_n }}</div></a>
+</div>
+
+<div class="actions" style="flex-wrap:wrap">
+  <a class="btn" href="{% url 'salary-new' %}">Enter salary</a>
+  <a class="btn secondary" href="{% url 'salary-list' %}?status=pending">View pending</a>
+  <a class="btn secondary" href="{% url 'employee-list' %}">View employees</a>
+  <a class="btn secondary" href="{% url 'dihadi-new' %}">Add dihadi</a>
+  <a class="btn dark" href="{% url 'salary-excel' %}">Generate salary Excel</a>
+</div>
+
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+  <div>
+    <h2>Generate period salaries</h2>
+    <form method="post" class="panel">{% csrf_token %}
+      {{ gen.non_field_errors }}
+      {% for field in gen %}
+      <div class="frow"><label>{{ field.label }}</label><div>{{ field }}{{ field.errors }}</div></div>
+      {% endfor %}
+      <div class="frow"><label></label><div><button class="btn" type="submit">Generate</button></div></div>
+    </form>
+    <p style="color:var(--muted);font-size:12.5px">Creates pending rows for monthly employees employed in that half-month. Mid-month join/leave is pro-rated. Dihadi is entered separately.</p>
+  </div>
+  <div>
+    <h2>Overdue / pending</h2>
+    <table class="grid">
+    <thead><tr><th>Employee</th><th>Period</th><th class="num">Net ₹</th><th></th></tr></thead>
+    <tbody>
+    {% for e in overdue_list %}
+    <tr>
+      <td><a href="{% url 'salary-edit' e.pk %}">{{ e.employee.name }}</a></td>
+      <td>{{ e.period_start|date:"d/m" }}–{{ e.period_end|date:"d/m" }}</td>
+      <td class="num">{{ e.net_salary|floatformat:2 }}</td>
+      <td>
+        <form method="post" action="{% url 'salary-pay' e.pk %}">{% csrf_token %}
+          <input type="hidden" name="payment_date" value="{{ today|date:'Y-m-d' }}">
+          <input type="hidden" name="next" value="{% url 'salary-dashboard' %}">
+          <button class="btn-mini" type="submit">Mark paid</button>
+        </form>
+      </td>
+    </tr>
+    {% empty %}
+    {% for e in pending_list %}
+    <tr>
+      <td><a href="{% url 'salary-edit' e.pk %}">{{ e.employee.name }}</a></td>
+      <td>{{ e.period_start|date:"d/m" }}–{{ e.period_end|date:"d/m" }}</td>
+      <td class="num">{{ e.net_salary|floatformat:2 }}</td>
+      <td>
+        <form method="post" action="{% url 'salary-pay' e.pk %}">{% csrf_token %}
+          <input type="hidden" name="payment_date" value="{{ today|date:'Y-m-d' }}">
+          <input type="hidden" name="next" value="{% url 'salary-dashboard' %}">
+          <button class="btn-mini" type="submit">Mark paid</button>
+        </form>
+      </td>
+    </tr>
+    {% empty %}<tr><td colspan="4">Nothing pending.</td></tr>
+    {% endfor %}
+    {% endfor %}
+    </tbody>
+    </table>
+  </div>
+</div>
+<style>.cards a.card{text-decoration:none;color:inherit;display:block}</style>
+{% endblock %}

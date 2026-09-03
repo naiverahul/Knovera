@@ -1,0 +1,21 @@
+<div class="actions no-print" style="flex-wrap:wrap">
+  {% if "expenses" in access_keys or "report.expenses" in access_keys %}
+  <a class="btn small secondary" href="{% url 'expense-dashboard' %}">Dashboard</a>
+  <a class="btn small secondary" href="{% url 'expense-ledger' %}">Ledger</a>
+  {% endif %}
+  {% if "electricity" in access_keys %}<a class="btn small secondary" href="{% url 'electricity-list' %}">Electricity</a>{% endif %}
+  {% if "employees" in access_keys %}
+  <a class="btn small secondary" href="{% url 'employee-list' %}">Employees</a>
+  <a class="btn small secondary" href="{% url 'salary-dashboard' %}">Salary</a>
+  <a class="btn small secondary" href="{% url 'dihadi-list' %}">Dihadi</a>
+  {% endif %}
+  {% if "sales_persons" in access_keys %}
+  <a class="btn small secondary" href="{% url 'salesperson-list' %}">Sales persons</a>
+  <a class="btn small secondary" href="{% url 'commission-list' %}">Commission</a>
+  {% endif %}
+  {% if "expenses" in access_keys %}<a class="btn small secondary" href="{% url 'other-expense-list' %}">Other</a>{% endif %}
+  {% if "expenses" in access_keys or "report.expenses" in access_keys %}
+  <a class="btn small secondary" href="{% url 'expense-report' %}">Report</a>
+  <a class="btn small secondary" href="{% url 'expense-category-summary' %}">Summary</a>
+  {% endif %}
+</div>

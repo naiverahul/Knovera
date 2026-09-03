@@ -1,0 +1,31 @@
+{% load static %}
+<script src="{% static 'core/lookup.js' %}"></script>
+<script>
+(function () {
+  const PARTIES = {{ parties_json|default:"[]"|safe }};
+  const MAP = Object.fromEntries(PARTIES.map(p => [String(p.id), p]));
+  const el = document.getElementById("id_party");
+  if (!window.Lookup || !el) return;
+  Lookup.attach(el, {
+    title: "{{ lookup_title|default:'Account'|escapejs }}",
+    placeholder: "{{ lookup_placeholder|default:'All'|escapejs }}",
+    searchHint: "name / code / city / GSTIN",
+    columns: [
+      {key: "code", label: "Code", width: "120px"},
+      {key: "name", label: "Name"},
+      {key: "city", label: "City", width: "110px", cls: "muted"},
+      {key: "gstin", label: "GSTIN", width: "140px", cls: "muted"},
+    ],
+    rows: () => Array.from(el.options).filter(o => o.value).map(o => {
+      const p = MAP[o.value] || {};
+      return {
+        value: o.value,
+        code: p.code || "",
+        name: p.name || o.textContent.trim(),
+        city: p.city || "",
+        gstin: p.gstin || "",
+      };
+    }),
+  });
+})();
+</script>

@@ -1,0 +1,59 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}{{ title }}{% endblock %}
+{% block content %}
+<h1>{% if obj %}{{ obj.entry_no }}{% else %}{{ title }}{% endif %}</h1>
+{% include "core/_expense_nav.html" %}
+<form method="post" class="panel" id="salForm">{% csrf_token %}
+  <input type="hidden" name="kind" value="{{ kind }}">
+  {{ form.non_field_errors }}
+  {% for field in form %}
+  <div class="frow" data-field="{{ field.name }}"><label>{{ field.label }}</label><div>{{ field }}{{ field.errors }}</div></div>
+  {% endfor %}
+  <div class="frow"><label></label><div>
+    <button class="btn" type="submit">Save</button>
+    <a class="btn secondary" href="{% if kind == 'dihadi' %}{% url 'dihadi-list' %}{% else %}{% url 'salary-list' %}{% endif %}">Back</a>
+    {% if obj and obj.payment_status != 'cancelled' %}
+    <button class="btn secondary" type="submit" form="cancelSal">Cancel entry</button>
+    {% endif %}
+  </div></div>
+</form>
+{% if obj %}
+<form id="cancelSal" method="post" action="{% url 'salary-cancel' obj.pk %}" onsubmit="return confirm('Cancel this salary entry? History is kept.');">{% csrf_token %}</form>
+{% endif %}
+{% if kind != 'dihadi' %}
+<script>
+function preview() {
+  const emp = document.getElementById("id_employee");
+  const period = document.getElementById("id_period");
+  if (!emp || !emp.value) return;
+  const start = document.getElementById("id_period_start").value;
+  let year, month;
+  if (start) { year = start.slice(0,4); month = start.slice(5,7); }
+  else {
+    const t = new Date();
+    year = t.getFullYear(); month = String(t.getMonth()+1).padStart(2,"0");
+  }
+  const unpaid = document.getElementById("id_unpaid_days").value || 0;
+  fetch(`{% url 'salary-preview' %}?employee=${emp.value}&year=${year}&month=${month}&period=${period.value}&unpaid=${unpaid}`)
+    .then(r => r.json())
+    .then(d => {
+      if (d.error) return;
+      if (!document.getElementById("id_period_start").value) document.getElementById("id_period_start").value = d.period_start;
+      if (!document.getElementById("id_period_end").value) document.getElementById("id_period_end").value = d.period_end;
+      if (!document.getElementById("id_due_date").value) document.getElementById("id_due_date").value = d.due_date;
+      document.getElementById("id_days_worked").value = d.eligible_days;
+      if (!document.getElementById("id_gross_salary").value || document.getElementById("id_gross_salary").dataset.auto === "1") {
+        document.getElementById("id_gross_salary").value = d.gross;
+        document.getElementById("id_gross_salary").dataset.auto = "1";
+      }
+    });
+}
+["id_employee","id_period","id_unpaid_days"].forEach(id => {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener("change", preview);
+});
+preview();
+</script>
+{% endif %}
+<p style="color:var(--muted)">Paid salary posts to the Expense Ledger automatically. Advances and deductions reduce net; they are not a second expense.</p>
+{% endblock %}

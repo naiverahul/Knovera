@@ -404,6 +404,7 @@ class PurchaseChargeAccountForm(forms.ModelForm):
         model = PurchaseChargeAccount
         fields = [
             "name", "percent", "before_after", "add_less", "is_tax",
+            "expense_kind",
             "einv_treatment", "einv_hsn", "einv_gst_percent", "is_active", "sort_order",
         ]
         widgets = {
@@ -631,6 +632,10 @@ class CompanyProfileForm(forms.ModelForm):
             "city", "pin", "phone", "email", "state_code", "bank_details",
             "fy_start_month", "bill_number_digits", "bill_number_start",
             "low_stock_threshold",
+            "salary_p1_start_day", "salary_p1_end_day", "salary_p1_due_day",
+            "salary_p2_start_day", "salary_p2_end_day", "salary_p2_due_day",
+            "salary_p1_share_percent",
+            "electricity_reminder_days", "salary_reminder_days",
         ]
         widgets = {
             "address": forms.Textarea(attrs={"rows": 2}),
