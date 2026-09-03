@@ -1,0 +1,78 @@
+<script>
+function attachSalespersonLookup(el, people, title) {
+  if (!window.Lookup || !el) return;
+  const MAP = Object.fromEntries((people || []).map(p => [String(p.id), p]));
+  Lookup.attach(el, {
+    title: title || "Sales person",
+    placeholder: (el.options[0] && !el.options[0].value) ? el.options[0].textContent.trim() : "All",
+    searchHint: "name / code / area / mobile",
+    columns: [
+      {key: "code", label: "Code", width: "100px"},
+      {key: "name", label: "Name"},
+      {key: "area", label: "Area", width: "110px", cls: "muted"},
+      {key: "mobile", label: "Mobile", width: "120px", cls: "muted"},
+    ],
+    rows: () => Array.from(el.options).filter(o => o.value).map(o => {
+      const p = MAP[o.value] || {};
+      return {
+        value: o.value,
+        code: p.code || "",
+        name: p.name || o.textContent.trim(),
+        area: p.area || "",
+        mobile: p.mobile || "",
+      };
+    }),
+  });
+}
+function attachBillLookup(el, bills) {
+  if (!window.Lookup || !el) return;
+  const MAP = Object.fromEntries((bills || []).map(b => [String(b.id), b]));
+  Lookup.attach(el, {
+    title: "Sales bill",
+    placeholder: "— Select bill —",
+    searchHint: "bill no / party / amount",
+    columns: [
+      {key: "code", label: "Bill No", width: "130px"},
+      {key: "name", label: "Party"},
+      {key: "date", label: "Date", width: "110px", cls: "muted"},
+      {key: "amount", label: "Amount ₹", width: "110px", cls: "muted"},
+    ],
+    rows: () => Array.from(el.options).filter(o => o.value).map(o => {
+      const b = MAP[o.value] || {};
+      return {
+        value: o.value,
+        code: b.code || "",
+        name: b.name || o.textContent.trim(),
+        date: b.date || "",
+        amount: b.amount || "",
+        search: [b.code, b.name, b.amount, b.date].join(" "),
+      };
+    }),
+  });
+}
+function attachPartyLookup(el, parties, title) {
+  if (!window.Lookup || !el) return;
+  const MAP = Object.fromEntries((parties || []).map(p => [String(p.id), p]));
+  Lookup.attach(el, {
+    title: title || "Party",
+    placeholder: (el.options[0] && !el.options[0].value) ? el.options[0].textContent.trim() : "All",
+    searchHint: "name / code / city / GSTIN",
+    columns: [
+      {key: "code", label: "Code", width: "120px"},
+      {key: "name", label: "Name"},
+      {key: "city", label: "City", width: "110px", cls: "muted"},
+      {key: "gstin", label: "GSTIN", width: "140px", cls: "muted"},
+    ],
+    rows: () => Array.from(el.options).filter(o => o.value).map(o => {
+      const p = MAP[o.value] || {};
+      return {
+        value: o.value,
+        code: p.code || "",
+        name: p.name || o.textContent.trim(),
+        city: p.city || "",
+        gstin: p.gstin || "",
+      };
+    }),
+  });
+}
+</script>

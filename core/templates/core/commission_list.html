@@ -1,14 +1,22 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block topbar_title %}Commission{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'core/lookup.css' %}">
+<style>
+.actions .lk-field{min-width:200px;max-width:320px;padding:4px 6px;font-size:13px}
+</style>
+{% endblock %}
 {% block content %}
 <h1>Sales commission</h1>
 {% include "core/_expense_nav.html" %}
 <div class="actions">
   <a class="btn" href="{% url 'commission-new' %}">+ Commission</a>
+  <a class="btn secondary" href="{% url 'report-salesman-commission' %}">Sales Man Commission</a>
   <form method="get" style="display:flex;gap:6px;flex-wrap:wrap;margin:0">
     <label>From <input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></label>
     <label>To <input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></label>
-    <select name="salesperson">
+    <select name="salesperson" id="id_salesperson">
       <option value="">All</option>
       {% for s in salespersons %}<option value="{{ s.pk }}" {% if salesperson_id == s.pk|stringformat:'s' %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
     </select>
@@ -46,4 +54,11 @@
 {% endfor %}
 </tbody>
 </table>
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'core/lookup.js' %}"></script>
+{% include "core/_salesperson_lookup_js.html" %}
+<script>
+attachSalespersonLookup(document.getElementById("id_salesperson"), {{ salespersons_json|default:"[]"|safe }});
+</script>
 {% endblock %}

@@ -539,6 +539,12 @@ class CommissionEntry(models.Model):
         super().save(*args, **kwargs)
         from .expense import sync_commission_expense
         sync_commission_expense(self)
+        if (
+            self.bill_id and self.salesperson_id
+            and self.payment_status != PaymentStatus.CANCELLED
+        ):
+            from .models import Bill
+            Bill.objects.filter(pk=self.bill_id).update(salesman=self.salesperson.name)
 
     def _status_from_amounts(self) -> str:
         paid = self.amount_paid or Decimal("0")

@@ -2225,10 +2225,47 @@ class StockQtyUnitConsistencyTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, ">Receipts<")
         self.assertContains(r, ">Issue<")
+        self.assertContains(r, ">Returned Item<")
         self.assertContains(r, ">Balance<")
         self.assertContains(r, "Op Bal")
         self.assertContains(r, "10.000")
         self.assertContains(r, "Balance =")
+
+    def test_stock_ledger_puts_debit_note_in_returned_column(self):
+        from django.urls import reverse
+        from .models import Purchase, PurchaseLine
+
+        PurchaseLine.objects.create(
+            purchase=Purchase.objects.create(party=self.supplier),
+            product=self.raw, qty=Decimal("100"), rate=Decimal("10"),
+        )
+        note = Purchase.objects.create(
+            party=self.supplier, doc_type=Purchase.DocType.DEBIT_NOTE,
+        )
+        PurchaseLine.objects.create(
+            purchase=note, product=self.raw, qty=Decimal("15.500"),
+            rate=Decimal("12.50"), description="scrap return",
+        )
+        self.client.force_login(self.user)
+        today = timezone.localdate()
+        r = self.client.get(reverse("report-stock-ledger"), {
+            "product": self.raw.pk,
+            "from": (today - timedelta(days=1)).isoformat(),
+            "to": today.isoformat(),
+        })
+        self.assertEqual(r.status_code, 200)
+        ledger = r.context["ledger"]
+        ret_rows = [row for row in ledger["rows"] if row["returned"]]
+        self.assertEqual(len(ret_rows), 1)
+        self.assertEqual(ret_rows[0]["returned"], Decimal("15.500"))
+        self.assertEqual(ret_rows[0]["issue"], Decimal("0"))
+        self.assertEqual(ledger["total_returned"], Decimal("15.500"))
+        self.assertEqual(ledger["total_out"], Decimal("0"))
+        self.assertContains(r, "15.500")
+        self.assertContains(r, "Date returned")
+        self.assertContains(r, "scrap return")
+        self.assertContains(r, "12.50")
+        self.assertContains(r, "Returned Item")
 
     def test_box_dispatch_deducts_copper_kg_from_composition(self):
         from .models import Dispatch, DispatchLine, Purchase, PurchaseLine
@@ -3112,6 +3149,18 @@ class PurchaseVoucherKindsTests(TestCase):
             StockLedger.objects.filter(reason=StockLedger.Reason.PURCHASE_RETURN).exists()
         )
         self.assertTrue(any(row["debit"] == note.grand_total for row in self.supplier.ledger_rows()))
+
+    def test_debit_note_list_expands_returned_items(self):
+        r = self._post("debit")
+        self.assertEqual(r.status_code, 302, r.content[:500])
+        page = self.client.get("/purchases/?kind=debit")
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Returned Item")
+        self.assertContains(page, "Date returned")
+        self.assertContains(page, "Copper 16 No.")
+        self.assertContains(page, "10.000")
+        self.assertContains(page, "100.00")
+        self.assertContains(page, "copper")
 
     def test_debit_without_inventory_does_not_move_stock(self):
         self._post("invoice")

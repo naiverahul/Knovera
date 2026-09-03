@@ -119,6 +119,42 @@ def _qty_maps(product_ids, *, before=None, date_from=None, date_to=None):
     return totals, receipts, issued
 
 
+def _debit_note_no(note):
+    if not note or not note.startswith("Debit note "):
+        return ""
+    rest = note[11:].strip()
+    return rest.split()[0] if rest else ""
+
+
+def _item_detail(line):
+    parts = []
+    prod = getattr(line, "product", None)
+    if prod is not None:
+        if prod.code:
+            parts.append(prod.code)
+        parts.append(prod.name)
+        unit = prod.unit.code if getattr(prod, "unit_id", None) else ""
+        if unit:
+            parts.append(unit)
+    desc = (getattr(line, "description", None) or "").strip()
+    if desc and desc not in parts:
+        parts.append(desc)
+    return " · ".join(parts)
+
+
+def _purchase_lines(pur):
+    rows = []
+    for ln in pur.lines.all():
+        rows.append({
+            "date": pur.purchase_date,
+            "qty": ln.qty,
+            "item": _item_detail(ln),
+            "rate": ln.rate or ZERO,
+            "amount": ln.amount,
+        })
+    return rows
+
+
 def _purchase_index(notes):
     nos = set()
     for note in notes:
@@ -128,13 +164,16 @@ def _purchase_index(notes):
             nos.add(note[9:].strip())
         elif note.startswith("Reverse purchase "):
             nos.add(note[17:].strip())
+        token = _debit_note_no(note)
+        if token:
+            nos.add(token)
     if not nos:
         return {}
     out = {}
     qs = (
         Purchase.objects.filter(purchase_no__in=nos)
         .select_related("party")
-        .prefetch_related("lines")
+        .prefetch_related("lines__product", "lines__product__unit")
     )
     for pur in qs:
         rates = {ln.product_id: ln.rate or ZERO for ln in pur.lines.all()}
@@ -142,6 +181,7 @@ def _purchase_index(notes):
             "party": pur.party.name if pur.party_id else "",
             "party_id": pur.party_id,
             "rates": rates,
+            "lines": _purchase_lines(pur),
         }
     return out
 
@@ -193,6 +233,11 @@ def _ref(row, purchases, dispatch_rates):
         no = note[17:].strip()
         meta = purchases.get(no) or {}
         return f"Rev {no}", meta.get("party") or "", (meta.get("rates") or {}).get(row.product_id, sale)
+    token = _debit_note_no(note)
+    if token:
+        meta = purchases.get(token) or {}
+        rate = (meta.get("rates") or {}).get(row.product_id, sale)
+        return note, meta.get("party") or "", rate
     if row.weigh_line_id and getattr(row, "weigh_line", None) and row.weigh_line.batch_id:
         return f"Batch {row.weigh_line.batch_id}", "", sale
     return note or row.get_reason_display(), "", sale
@@ -233,19 +278,40 @@ def ledger_for_product(product, date_from, date_to):
     out = []
     total_in = ZERO
     total_out = ZERO
+    total_returned = ZERO
     for row in rows:
         q = _qty(row)
+        is_return = row.reason == StockLedger.Reason.PURCHASE_RETURN and q < 0
         rec = q if q > 0 else ZERO
-        iss = -q if q < 0 else ZERO
+        iss = ZERO if is_return else (-q if q < 0 else ZERO)
+        ret = -q if is_return else ZERO
         balance += q
         total_in += rec
         total_out += iss
+        total_returned += ret
         doc, party, rate = _ref(row, purchases, dispatch_rates)
+        when = timezone.localdate(row.created_at) if timezone.is_aware(row.created_at) else row.created_at.date()
+        token = _debit_note_no(row.note)
+        meta = purchases.get(token) or {}
+        return_lines = list(meta.get("lines") or []) if is_return else []
+        if is_return and not return_lines:
+            item = product.name
+            if product.code:
+                item = f"{product.code} · {product.name}"
+            return_lines = [{
+                "date": when,
+                "qty": ret,
+                "item": item,
+                "rate": rate or ZERO,
+                "amount": (ret * (rate or ZERO)).quantize(Decimal("0.01")),
+            }]
         out.append({
-            "date": timezone.localdate(row.created_at) if timezone.is_aware(row.created_at) else row.created_at.date(),
+            "date": when,
             "doc_no": doc,
             "receipts": rec,
             "issue": iss,
+            "returned": ret,
+            "return_lines": return_lines,
             "balance": balance,
             "rate": rate or ZERO,
             "party": party,
@@ -256,6 +322,7 @@ def ledger_for_product(product, date_from, date_to):
         "rows": out,
         "total_in": total_in,
         "total_out": total_out,
+        "total_returned": total_returned,
         "closing": balance,
     }
 

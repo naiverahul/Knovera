@@ -1,5 +1,26 @@
 {% extends "core/base.html" %}
 {% block topbar_title %}{{ title|default:"Purchases" }}{% endblock %}
+{% block head %}
+{% if kind == 'debit' %}
+<style>
+.return-drop > summary{
+  cursor:pointer;color:var(--link);list-style:none;
+}
+.return-drop > summary::-webkit-details-marker{display:none}
+.return-drop > summary::before{content:"▸ ";color:var(--muted)}
+.return-drop[open] > summary::before{content:"▾ "}
+.return-lines{
+  margin-top:8px;width:max(320px,100%);border-collapse:collapse;
+  font-size:12px;text-align:left;background:var(--surface);
+}
+.return-lines th,.return-lines td{
+  padding:4px 8px;border-top:1px solid var(--border-soft);font-weight:400;
+}
+.return-lines th{color:var(--muted);font-size:11px}
+.return-lines .num{text-align:right;font-family:var(--font-mono)}
+</style>
+{% endif %}
+{% endblock %}
 {% block content %}
 <h1>{{ title|default:"Purchase Voucher" }}</h1>
 <div class="actions">
@@ -10,6 +31,7 @@
 </div>
 <table class="grid" id="pGrid">
 <thead><tr><th>Type</th><th>No.</th><th>Date</th><th>Supplier</th><th>Invoice #</th>
+{% if kind == 'debit' %}<th>Returned Item</th>{% endif %}
 <th class="num">Amt</th><th class="num">Tax</th><th class="num">Bill Amt ₹</th><th></th></tr></thead>
 <tbody>
 {% for p in purchases %}
@@ -19,12 +41,35 @@
   <td>{{ p.purchase_date|date:"d/m/Y" }}</td>
   <td><a href="{% url 'party-ledger' p.party.pk %}">{{ p.party.name }}</a></td>
   <td>{{ p.supplier_bill_no }}</td>
+  {% if kind == 'debit' %}
+  <td>{% with lines=p.lines.all %}{% if lines %}
+    <details class="return-drop">
+      <summary>{% if lines|length == 1 %}{{ lines.0.product.name|default:lines.0.description|default:"1 item" }}{% else %}{{ lines|length }} items{% endif %}</summary>
+      <table class="return-lines">
+        <thead><tr>
+          <th>Date returned</th><th class="num">Quantity</th>
+          <th>Item detail</th><th class="num">Amt / item</th>
+        </tr></thead>
+        <tbody>
+        {% for ln in lines %}
+        <tr>
+          <td>{{ p.purchase_date|date:"d/m/Y" }}</td>
+          <td class="num">{{ ln.qty|floatformat:3 }}</td>
+          <td>{% if ln.product %}{% if ln.product.code %}{{ ln.product.code }} · {% endif %}{{ ln.product.name }}{% if ln.product.unit %} · {{ ln.product.unit.code }}{% endif %}{% endif %}{% if ln.description %}{% if ln.product %} · {% endif %}{{ ln.description }}{% endif %}</td>
+          <td class="num">{{ ln.rate|floatformat:2 }}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </details>
+  {% endif %}{% endwith %}</td>
+  {% endif %}
   <td class="num">{{ p.sub_total|floatformat:2 }}</td>
   <td class="num">{{ p.tax_amount|floatformat:2 }}</td>
   <td class="num">{{ p.grand_total|floatformat:2 }}</td>
   <td><a href="{% url 'purchase-print' p.pk %}">print</a></td>
 </tr>
-{% empty %}<tr><td colspan="9">No vouchers yet.</td></tr>{% endfor %}
+{% empty %}<tr><td colspan="{% if kind == 'debit' %}10{% else %}9{% endif %}">No vouchers yet.</td></tr>{% endfor %}
 </tbody>
 </table>
 {% endblock %}

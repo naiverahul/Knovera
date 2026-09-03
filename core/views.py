@@ -81,7 +81,7 @@ from .models import (
     TwoFactorDevice,
     Unit,
 )
-from . import ar_reports, booking_position, costing, rate_engine, stock_reports, supplier_reports
+from . import ar_reports, booking_position, costing, rate_engine, sales_reports, stock_reports, supplier_reports
 
 DEC0 = Value(Decimal("0"), output_field=DecimalField())
 
@@ -962,6 +962,8 @@ def purchase_list(request):
     purchases = Purchase.objects.select_related("party", "purchase_account")
     if kind in PURCHASE_KINDS:
         purchases = purchases.filter(doc_type=Purchase.kind_to_doc_type(kind))
+    if kind == "debit":
+        purchases = purchases.prefetch_related("lines__product", "lines__product__unit")
     return render(request, "core/purchase_list.html", {
         "purchases": purchases,
         "kind": kind,
@@ -3004,34 +3006,226 @@ def gate_scan_page(request):
 
 # ---------------------------------------------------------------- reports
 
-@office
-def report_sales(request):
-    date_from, date_to = _date_range(request, default_days=365)
-    bills = Bill.objects.filter(bill_date__range=(date_from, date_to))
-    signed = Bill.signed_total_expr()
-    by_party = bills.values("party__name").annotate(total=Sum(signed), n=Count("id")).order_by("-total")
-    by_product = (
-        bills.values("lines__description")
-        .annotate(units=Sum("lines__units"), total=Sum(F("lines__units") * F("lines__rate")))
-        .order_by("-total")
-    )
-    by_month = bills.annotate(m=TruncMonth("bill_date")).values("m").annotate(total=Sum(signed)).order_by("m")
-    chart = {
-        "labels": [r["m"].strftime("%b %y") for r in by_month],
-        "values": [float(r["total"] or 0) for r in by_month],
+def _sales_filter_ctx(request):
+    date_from, date_to = sales_reports.parse_period(request)
+    people = list(sales_reports.salespersons())
+    parties = list(sales_reports.customers())
+    sp = sales_reports.salesperson_from_request(request)
+    party = sales_reports.party_from_request(request)
+    return {
+        "date_from": date_from, "date_to": date_to,
+        "salespersons": people, "customers": parties,
+        "sp": sp, "party": party,
+        "sel_salesperson": str(sp.pk) if sp else "",
+        "party_id": str(party.pk) if party else "",
+        "salespersons_json": json.dumps(sales_reports.salesperson_lookup_payload(people), default=str),
+        "parties_json": json.dumps(_party_lookup_payload(parties), default=str),
+        "q": (request.GET.get("q") or "").strip(),
+        "group": "monthly" if request.GET.get("group") == "monthly" else "daily",
+        "note": (request.GET.get("note") or "sales").strip(),
     }
-    total = bills.aggregate(t=Coalesce(Sum(signed), DEC0))["t"]
+
+
+def _sales_book_response(request, *, title, note, doc_types=None, filename):
+    ctx = _sales_filter_ctx(request)
+    if ctx["note"] not in ("sales", "credit", "all") and note != "debit":
+        ctx["note"] = note
+    if note in ("credit", "debit"):
+        ctx["note"] = note
+    data = sales_reports.book(
+        ctx["date_from"], ctx["date_to"],
+        doc_types=doc_types, party=ctx["party"], sp=ctx["sp"],
+        q=ctx["q"], note=ctx["note"], group=ctx["group"],
+    )
     if request.GET.get("csv"):
         resp = HttpResponse(content_type="text/csv")
-        resp["Content-Disposition"] = "attachment; filename=sales.csv"
+        resp["Content-Disposition"] = f"attachment; filename={filename}"
         w = csv.writer(resp)
-        w.writerow(["Party", "Bills", "Total"])
-        for r in by_party:
-            w.writerow([r["party__name"], r["n"], r["total"]])
+        if data["group"] == "monthly":
+            w.writerow(["Month", "Bills", "Amount", "Tax", "Others", "Bill Amount"])
+            for r in data["rows"]:
+                w.writerow([
+                    r["period"].strftime("%b %Y") if r["period"] else "",
+                    r["n"], r["amount"], r["tax"], r["others"], r["bill_amount"],
+                ])
+        else:
+            w.writerow(["Date", "Bill No", "Party", "Amount", "Tax", "Others", "Bill Amount", "Sales Man"])
+            for r in data["rows"]:
+                w.writerow([
+                    r["date"], r["bill_no"], r["party"], r["amount"],
+                    r["tax"], r["others"], r["bill_amount"], r["salesman"],
+                ])
         return resp
-    return render(request, "core/report_sales.html", {
-        "by_party": by_party, "by_product": by_product, "chart": json.dumps(chart),
-        "date_from": date_from, "date_to": date_to, "total": total,
+    return render(request, "core/report_sales_book.html", {
+        **ctx, **data, "title": title, "book_note": note,
+    })
+
+
+@office
+def report_sales(request):
+    return _sales_book_response(
+        request, title="Sales Book", note="sales",
+        doc_types=sales_reports.SALES_DOC_TYPES, filename="sales-book.csv",
+    )
+
+
+@office
+def report_sales_invoice_register(request):
+    return _sales_book_response(
+        request, title="Sales Invoice Register", note="sales",
+        doc_types=sales_reports.SALES_DOC_TYPES, filename="invoice-register.csv",
+    )
+
+
+@office
+def report_sales_credit_book(request):
+    return _sales_book_response(
+        request, title="Credit Book", note="credit", filename="credit-book.csv",
+    )
+
+
+@office
+def report_sales_journal_debit(request):
+    return _sales_book_response(
+        request, title="Journal Debit Book", note="debit", filename="journal-debit-book.csv",
+    )
+
+
+@office
+def report_sales_product(request):
+    ctx = _sales_filter_ctx(request)
+    product = sales_reports.product_from_request(request)
+    products = Product.objects.filter(is_active=True).select_related("unit").order_by("name")
+    category_id = (request.GET.get("category") or "").strip()
+    cat = int(category_id) if category_id.isdigit() else None
+    goods_type = (request.GET.get("goods_type") or "").strip()
+    summary = request.GET.get("summary", "1") != "0"
+    bucket = (request.GET.get("bucket") or "").strip()
+    if bucket not in ("monthly", "quarterly"):
+        bucket = ""
+    data = sales_reports.product_wise(
+        ctx["date_from"], ctx["date_to"], party=ctx["party"], sp=ctx["sp"],
+        product=product, category_id=cat, goods_type=goods_type,
+        summary=summary, bucket=bucket,
+    )
+    return render(request, "core/report_sales_product.html", {
+        **ctx, **data,
+        "product": product, "products": products,
+        "sel_product": str(product.pk) if product else "",
+        "categories": ProductCategory.objects.filter(is_active=True).order_by("name"),
+        "sel_category": category_id, "goods_type": goods_type,
+        "summary": summary, "bucket": bucket,
+        "products_json": json.dumps(_product_lookup_payload(products), default=str),
+        "goods_type_choices": ProductCategory.GoodsType.choices,
+    })
+
+
+@office
+def report_sales_party(request):
+    ctx = _sales_filter_ctx(request)
+    state = (request.GET.get("state") or "").strip()
+    city = (request.GET.get("city") or "").strip()
+    min_amount = stock_reports.parse_decimal(request.GET.get("min_amount") or "0")
+    summary = request.GET.get("summary", "1") != "0"
+    bucket = (request.GET.get("bucket") or "").strip()
+    if bucket not in ("monthly", "quarterly"):
+        bucket = ""
+    data = sales_reports.party_wise(
+        ctx["date_from"], ctx["date_to"], party=ctx["party"], sp=ctx["sp"],
+        state=state, city=city, min_amount=min_amount, summary=summary, bucket=bucket,
+    )
+    states, cities = sales_reports.states_cities()
+    return render(request, "core/report_sales_party.html", {
+        **ctx, **data, "state": state, "city": city,
+        "min_amount": min_amount or "", "summary": summary, "bucket": bucket,
+        "states": states, "cities": cities,
+    })
+
+
+@office
+def report_sales_party_product(request):
+    ctx = _sales_filter_ctx(request)
+    product = sales_reports.product_from_request(request)
+    products = Product.objects.filter(is_active=True).select_related("unit").order_by("name")
+    layout = "party_item" if request.GET.get("layout") == "party_item" else "item_party"
+    summary = request.GET.get("summary", "1") != "0"
+    goods_type = (request.GET.get("goods_type") or "").strip()
+    data = sales_reports.party_product_wise(
+        ctx["date_from"], ctx["date_to"], party=ctx["party"], sp=ctx["sp"],
+        product=product, layout=layout, summary=summary,
+    )
+    return render(request, "core/report_sales_party_product.html", {
+        **ctx, **data, "product": product, "products": products,
+        "sel_product": str(product.pk) if product else "",
+        "layout": layout, "summary": summary, "goods_type": goods_type,
+        "products_json": json.dumps(_product_lookup_payload(products), default=str),
+        "goods_type_choices": ProductCategory.GoodsType.choices,
+    })
+
+
+@office
+def report_sales_forms_due(request):
+    as_of = stock_reports.parse_as_of(request)
+    party = sales_reports.party_from_request(request)
+    rows = ar_reports.load_invoice_rows(as_of=as_of, party=party, only_due=True)
+    totals = ar_reports.totals_of(rows, "amount", "received", "balance")
+    customers = list(sales_reports.customers().only("id", "name", "code", "city", "gstin"))
+    return render(request, "core/report_sales_forms_due.html", {
+        "as_of": as_of, "party": party, "rows": rows, "totals": totals,
+        "customers": customers, "party_id": str(party.pk) if party else "",
+        "parties_json": json.dumps(_party_lookup_payload(customers), default=str),
+    })
+
+
+@office
+def report_salesman_commission(request):
+    from django.core.exceptions import ValidationError
+    from django.db import IntegrityError
+    from .expense import assign_bill_commission
+
+    ctx = _sales_filter_ctx(request)
+    rtype = "summary" if request.GET.get("rtype") == "summary" else "detail"
+    if request.method == "POST":
+        sp = sales_reports.salesperson_from_request(request)
+        bill_id = (request.POST.get("bill") or "").strip()
+        bill = Bill.objects.filter(pk=bill_id).select_related("party").first() if bill_id.isdigit() else None
+        if sp is None:
+            messages.error(request, "Pick a sales person.")
+        elif bill is None:
+            messages.error(request, "Pick a sales bill.")
+        else:
+            try:
+                assign_bill_commission(
+                    sp, bill,
+                    commission_type=(request.POST.get("commission_type") or "").strip(),
+                    commission_rate=request.POST.get("commission_rate") or None,
+                    commission_amount=request.POST.get("commission_amount") or None,
+                    user=request.user,
+                )
+            except IntegrityError:
+                messages.error(request, "Commission for this sale is already recorded.")
+            except ValidationError as exc:
+                messages.error(request, "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc))
+            else:
+                messages.success(request, "Commission saved and posted to Expense Ledger.")
+        params = request.GET.urlencode()
+        url = reverse("report-salesman-commission")
+        return redirect(f"{url}?{params}" if params else url)
+
+    entries = list(sales_reports.commission_entries(
+        ctx["date_from"], ctx["date_to"], sp=ctx["sp"], party=ctx["party"],
+    ))
+    for e in entries:
+        e.ui_status = e.display_status()
+    summary = sales_reports.commission_summary(entries)
+    open_bills = (
+        sales_reports.unassigned_bills(ctx["date_from"], ctx["date_to"], ctx["sp"], party=ctx["party"])
+        if ctx["sp"] else sales_reports.assignable_bills(ctx["date_from"], ctx["date_to"], party=ctx["party"])
+    )
+    return render(request, "core/report_salesman_commission.html", {
+        **ctx, "rtype": rtype, "entries": entries, "summary": summary,
+        "open_bills": open_bills,
+        "bills_json": json.dumps(sales_reports.bill_lookup_payload(open_bills), default=str),
     })
 
 

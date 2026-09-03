@@ -1,0 +1,158 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block topbar_title %}SalesMan Commission{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'core/lookup.css' %}">
+<style>
+.filters .lk-field{min-width:220px;max-width:380px;padding:4px 6px;font-size:13px}
+.com-assign{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px 12px;align-items:end;margin:0 0 16px;padding:12px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--surface-warm)}
+.com-assign h2{grid-column:1/-1;margin:0;font-size:14px}
+.com-type{display:flex;gap:14px;align-items:center;height:32px;font-size:13px}
+</style>
+{% endblock %}
+{% block content %}
+<h1>SalesMan Commission {{ date_from|date:"d/m/Y" }} To {{ date_to|date:"d/m/Y" }}</h1>
+{% include "core/_sales_analysis_nav.html" %}
+<form class="filters no-print" method="get">
+  <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
+  <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
+  <div><label>SalesMan</label>
+    <select name="salesperson" id="id_salesperson" onchange="this.form.submit()">
+      <option value="">All</option>
+      {% for s in salespersons %}<option value="{{ s.pk }}" {% if sel_salesperson == s.pk|stringformat:"s" %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div><label>Party</label>
+    <select name="party" id="id_party" onchange="this.form.submit()">
+      <option value="">All</option>
+      {% for p in customers %}<option value="{{ p.pk }}" {% if party_id == p.pk|stringformat:"s" %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div><label>View</label>
+    <select name="rtype">
+      <option value="detail" {% if rtype != "summary" %}selected{% endif %}>Detail</option>
+      <option value="summary" {% if rtype == "summary" %}selected{% endif %}>Summary</option>
+    </select>
+  </div>
+  <button class="btn small" type="submit">Go</button>
+  <a class="btn small secondary" href="{% url 'salesperson-list' %}">Sales Man List</a>
+  <button class="btn small secondary" type="button" onclick="print()">Print</button>
+</form>
+
+<form method="post" class="com-assign no-print" action="{{ request.get_full_path }}">{% csrf_token %}
+  <h2>Connect a bill · commission posts to Expense Ledger</h2>
+  <div><label>SalesMan</label>
+    <select name="salesperson" id="id_assign_sp" required>
+      <option value="">— Select —</option>
+      {% for s in salespersons %}
+      <option value="{{ s.pk }}" data-ctype="{{ s.commission_type }}" data-rate="{{ s.commission_rate }}" {% if sel_salesperson == s.pk|stringformat:"s" %}selected{% endif %}>{{ s.name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div><label>Bill</label>
+    <select name="bill" id="id_bill" required>
+      <option value="">— Select bill —</option>
+      {% for b in open_bills %}
+      <option value="{{ b.pk }}" data-amount="{{ b.grand_total }}">{{ b.bill_no }} · {{ b.party.name }} · ₹{{ b.grand_total }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div>
+    <label>Commission</label>
+    <div class="com-type">
+      <label><input type="radio" name="commission_type" value="percent" checked> % of bill</label>
+      <label><input type="radio" name="commission_type" value="fixed"> Manual ₹</label>
+    </div>
+  </div>
+  <div id="rateWrap"><label>% of bill</label><input type="number" step="0.0001" name="commission_rate" id="id_rate" value=""></div>
+  <div id="amtWrap" hidden><label>Amount ₹</label><input type="number" step="0.01" name="commission_amount" id="id_amount" value=""></div>
+  <div><label>&nbsp;</label><button class="btn small" type="submit">Save commission</button></div>
+  <p style="grid-column:1/-1;margin:0;color:var(--muted);font-size:12.5px">Percent uses the whole bill amount. Manual is a flat rupee figure. One commission per sales person per bill.</p>
+</form>
+
+{% if rtype == "summary" %}
+<table class="grid">
+<thead><tr><th>Sales person</th><th class="num">Bills</th><th class="num">Sale ₹</th><th class="num">Commission ₹</th></tr></thead>
+<tbody>
+{% for r in summary.rows %}
+<tr>
+  <td>{{ r.salesperson.name }}</td>
+  <td class="num">{{ r.n }}</td>
+  <td class="num">{{ r.sale|floatformat:2 }}</td>
+  <td class="num">{{ r.commission|floatformat:2 }}</td>
+</tr>
+{% empty %}<tr><td colspan="4">No commission in period.</td></tr>{% endfor %}
+{% if summary.rows %}
+<tr class="total">
+  <td>Total :</td>
+  <td class="num">{{ summary.totals.n }}</td>
+  <td class="num">{{ summary.totals.sale|floatformat:2 }}</td>
+  <td class="num">{{ summary.totals.commission|floatformat:2 }}</td>
+</tr>
+{% endif %}
+</tbody>
+</table>
+{% else %}
+<table class="grid">
+<thead><tr><th>No.</th><th>Date</th><th>Sales person</th><th>Bill</th><th>Party</th><th class="num">Sale ₹</th><th class="num">Commission ₹</th><th>Status</th></tr></thead>
+<tbody>
+{% for e in entries %}
+<tr>
+  <td><a href="{% url 'commission-edit' e.pk %}">{{ e.entry_no }}</a></td>
+  <td>{{ e.sale_date|date:"d/m/Y" }}</td>
+  <td>{{ e.salesperson.name }}</td>
+  <td>{% if e.bill %}<a href="{% url 'bill-edit' e.bill.pk %}">{{ e.bill.bill_no }}</a>{% endif %}</td>
+  <td>{% if e.customer %}{{ e.customer.name }}{% endif %}</td>
+  <td class="num">{{ e.sale_amount|floatformat:2 }}</td>
+  <td class="num">{{ e.commission_amount|floatformat:2 }}</td>
+  <td><span class="pill {{ e.ui_status }}">{{ e.ui_status }}</span></td>
+</tr>
+{% empty %}<tr><td colspan="8">No commission in period. Connect a bill above.</td></tr>{% endfor %}
+</tbody>
+</table>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'core/lookup.js' %}"></script>
+{% include "core/_salesperson_lookup_js.html" %}
+<script>
+(function () {
+  const people = {{ salespersons_json|safe }};
+  const bills = {{ bills_json|safe }};
+  attachSalespersonLookup(document.getElementById("id_salesperson"), people);
+  attachSalespersonLookup(document.getElementById("id_assign_sp"), people, "Sales person");
+  attachBillLookup(document.getElementById("id_bill"), bills);
+  attachPartyLookup(document.getElementById("id_party"), {{ parties_json|safe }});
+
+  const spSel = document.getElementById("id_assign_sp");
+  const rateEl = document.getElementById("id_rate");
+  const amtEl = document.getElementById("id_amount");
+  const rateWrap = document.getElementById("rateWrap");
+  const amtWrap = document.getElementById("amtWrap");
+  function typeOf() {
+    const on = document.querySelector("input[name=commission_type]:checked");
+    return on ? on.value : "percent";
+  }
+  function paintType() {
+    const pct = typeOf() === "percent";
+    rateWrap.hidden = !pct;
+    amtWrap.hidden = pct;
+  }
+  function applySp() {
+    const opt = spSel && spSel.selectedOptions[0];
+    if (!opt || !opt.value) return;
+    const ctype = opt.dataset.ctype || "percent";
+    const rate = opt.dataset.rate || "";
+    const radio = document.querySelector("input[name=commission_type][value='" + (ctype === "fixed" ? "fixed" : "percent") + "']");
+    if (radio) radio.checked = true;
+    if (ctype === "percent") rateEl.value = rate;
+    else amtEl.value = rate;
+    paintType();
+  }
+  document.querySelectorAll("input[name=commission_type]").forEach(r => r.addEventListener("change", paintType));
+  if (spSel) spSel.addEventListener("change", applySp);
+  applySp();
+  paintType();
+})();
+</script>
+{% endblock %}

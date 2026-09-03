@@ -370,6 +370,70 @@ class CommissionAndOtherTests(ExpenseBase):
                 commission_amount=Decimal("50"),
             )
 
+    def test_assign_bill_percent_posts_expense_and_stamps_salesman(self):
+        from .expense import assign_bill_commission
+        from .models import Bill
+        sp = SalesPerson.objects.create(
+            name="Vijay", commission_type=SalesPerson.CommissionType.PERCENT,
+            commission_rate=Decimal("2"),
+        )
+        bill = Bill.objects.create(party=self.customer, grand_total=Decimal("10000"))
+        entry = assign_bill_commission(sp, bill, commission_type="percent", commission_rate=Decimal("2"))
+        self.assertEqual(entry.commission_amount, Decimal("200.00"))
+        self.assertEqual(entry.sale_amount, Decimal("10000"))
+        bill.refresh_from_db()
+        self.assertEqual(bill.salesman, "Vijay")
+        row = self.ledger(category=ExpenseCategory.SALES_COMMISSION).get()
+        self.assertEqual(row.amount, Decimal("200.00"))
+        self.assertEqual(row.salesperson_id, sp.pk)
+        self.assertEqual(row.source_type, ExpenseSource.COMMISSION)
+
+    def test_assign_bill_manual_amount(self):
+        from .expense import assign_bill_commission
+        from .models import Bill
+        sp = SalesPerson.objects.create(name="Vijay")
+        bill = Bill.objects.create(party=self.customer, grand_total=Decimal("8000"))
+        entry = assign_bill_commission(
+            sp, bill, commission_type="fixed", commission_amount=Decimal("350"),
+        )
+        self.assertEqual(entry.commission_amount, Decimal("350.00"))
+        self.assertEqual(self.ledger(category=ExpenseCategory.SALES_COMMISSION).get().amount, Decimal("350.00"))
+
+    @override_settings(REQUIRE_OWNER_2FA=False)
+    def test_sales_analysis_pages_and_commission_post(self):
+        from .models import Bill
+        sp = SalesPerson.objects.create(name="Vijay", commission_rate=Decimal("1"))
+        bill = Bill.objects.create(party=self.customer, grand_total=Decimal("5000"))
+        self.client.force_login(self.user)
+        for path in (
+            "/reports/sales/",
+            "/reports/sales/invoice-register/",
+            "/reports/sales/product/",
+            "/reports/sales/party/",
+            "/reports/sales/party-product/",
+            "/reports/sales/forms-due/",
+            "/reports/sales/credit-book/",
+            "/reports/sales/commission/",
+            "/reports/sales/journal-debit/",
+        ):
+            r = self.client.get(path)
+            self.assertEqual(r.status_code, 200, path)
+        r = self.client.get("/reports/sales/")
+        self.assertContains(r, "Sales Book")
+        self.assertContains(r, "Sales Man Commission")
+        r = self.client.post("/reports/sales/commission/", {
+            "salesperson": str(sp.pk),
+            "bill": str(bill.pk),
+            "commission_type": "percent",
+            "commission_rate": "2",
+        })
+        self.assertEqual(r.status_code, 302)
+        entry = CommissionEntry.objects.get(bill=bill, salesperson=sp)
+        self.assertEqual(entry.commission_amount, Decimal("100.00"))
+        self.assertTrue(self.ledger(source_id=entry.pk, category=ExpenseCategory.SALES_COMMISSION).exists())
+        bill.refresh_from_db()
+        self.assertEqual(bill.salesman, "Vijay")
+
     def test_other_expense_and_party_payee(self):
         o = OtherExpense.objects.create(
             detail="Stationery", amount=Decimal("1200"),

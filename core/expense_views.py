@@ -18,6 +18,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from . import expense as exp
+from . import sales_reports
 from .expense_excel import (
     expense_excel_response,
     group_salary_entries,
@@ -44,7 +45,7 @@ from .expense_models import (
     SalaryEntry,
     SalesPerson,
 )
-from .models import CompanyProfile, Party
+from .models import Bill, CompanyProfile, Party
 
 office = login_required
 PAGE = 50
@@ -571,11 +572,13 @@ def commission_list(request):
     qs = qs.filter(sale_date__gte=date_from, sale_date__lte=date_to)
     for c in qs[:400]:
         c.ui_status = c.display_status()
+    people = list(SalesPerson.objects.order_by("name"))
     return render(request, "core/commission_list.html", {
         "entries": qs[:400], "status": status,
         "date_from": date_from, "date_to": date_to,
-        "salespersons": SalesPerson.objects.order_by("name"),
+        "salespersons": people,
         "salesperson_id": sp or "",
+        "salespersons_json": json.dumps(sales_reports.salesperson_lookup_payload(people), default=str),
     })
 
 
@@ -598,7 +601,20 @@ def commission_form(request, pk=None):
         else:
             messages.success(request, f"Commission {entry.entry_no} saved.")
             return redirect("commission-list")
-    return render(request, "core/commission_form.html", {"form": form, "obj": obj})
+    people = list(sales_reports.salespersons())
+    bills = list(
+        Bill.objects.select_related("party").order_by("-bill_date", "-id")[:400]
+    )
+    customers = list(sales_reports.customers())
+    return render(request, "core/commission_form.html", {
+        "form": form, "obj": obj,
+        "salespersons_json": json.dumps(sales_reports.salesperson_lookup_payload(people), default=str),
+        "bills_json": json.dumps(sales_reports.bill_lookup_payload(bills), default=str),
+        "parties_json": json.dumps([
+            {"id": p.pk, "name": p.name, "code": p.code or "", "city": p.city or "", "gstin": p.gstin or ""}
+            for p in customers
+        ], default=str),
+    })
 
 
 @office
