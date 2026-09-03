@@ -7,6 +7,7 @@
 </p>
 <div class="actions no-print">
   <a class="btn" href="{% url 'booking-new' %}">+ Book order (F2)</a>
+  <a class="btn secondary" href="{% url 'report-booking-ledger' %}">Ledger</a>
   <a class="btn secondary" href="{% url 'material-dashboard' %}">Material</a>
   <a class="btn secondary" href="{% url 'report-booking-pnl' %}">Profit / loss</a>
 </div>
@@ -62,7 +63,7 @@
 <table class="grid">
 <thead>
 <tr>
-  <th>Booking</th><th>Customer</th><th>Product</th>
+  <th>ID</th><th>Kind</th><th>Party</th><th>Product</th>
   <th class="num">Qty</th><th class="num">Rate ₹</th>
   <th>Booked</th><th>Delivery</th>
   <th class="num">Finished</th><th class="num">To make</th>
@@ -73,6 +74,7 @@
 {% for r in rows %}
 <tr>
   <td><a href="{% url 'booking-detail' r.booking.pk %}"><b>{{ r.booking.booking_no }}</b></a></td>
+  <td>{% if r.booking.kind == 'purchase' %}Order{% else %}Booking{% endif %}</td>
   <td>{{ r.booking.party.name }}</td>
   <td>{% if r.line %}{{ r.line.product.name }}{% else %}—{% endif %}</td>
   <td class="num">{% if r.line %}{{ r.line.qty }}{% else %}—{% endif %}</td>
@@ -87,7 +89,7 @@
     {% if r.needs_material %}<span class="pill">short</span>{% endif %}</td>
 </tr>
 {% empty %}
-<tr><td colspan="12">No bookings in this range.</td></tr>
+<tr><td colspan="13">No bookings in this range.</td></tr>
 {% endfor %}
 </tbody>
 </table>

@@ -1367,6 +1367,9 @@ class Booking(models.Model):
 
     COMMITTED_STATUSES = (Status.CONFIRMED, Status.PARTIAL)
 
+    NO_PREFIX_SALE = "BK"
+    NO_PREFIX_PURCHASE = "PO"
+
     booking_no = models.CharField(max_length=20, unique=True, blank=True)
     party = models.ForeignKey(Party, on_delete=models.PROTECT, related_name="bookings")
     kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.SALE)
@@ -1390,16 +1393,99 @@ class Booking(models.Model):
     def __str__(self):
         return f"Booking {self.booking_no} → {self.party.name} [{self.kind}/{self.status}]"
 
+    @classmethod
+    def series_prefix(cls, kind, day=None) -> str:
+        day = day or timezone.localdate()
+        head = cls.NO_PREFIX_PURCHASE if kind == cls.Kind.PURCHASE else cls.NO_PREFIX_SALE
+        return f"{head}{day:%y%m}"
+
+    @classmethod
+    def next_booking_no(cls, kind=None, day=None) -> str:
+        """Sale ``BK26090001``, purchase ``PO26090001``. Serial restarts each calendar month."""
+        kind = kind or cls.Kind.SALE
+        prefix = cls.series_prefix(kind, day)
+        max_seq = 0
+        for no in cls.objects.filter(booking_no__startswith=prefix).values_list("booking_no", flat=True):
+            tail = (no or "")[len(prefix):]
+            if tail.isdigit():
+                max_seq = max(max_seq, int(tail))
+        seq = max_seq + 1
+        while True:
+            candidate = f"{prefix}{seq:04d}"
+            if not cls.objects.filter(booking_no=candidate).exists():
+                return candidate
+            seq += 1
+
+    @property
+    def document_title(self) -> str:
+        if self.kind == self.Kind.PURCHASE:
+            return "Order Summary"
+        return "Booking Summary"
+
+    @property
+    def id_label(self) -> str:
+        if self.kind == self.Kind.PURCHASE:
+            return "Order ID"
+        return "Booking ID"
+
+    @property
+    def grand_total(self) -> Decimal:
+        total = Decimal("0")
+        for line in self.lines.all():
+            total += line.amount
+        return total.quantize(Decimal("0.01"))
+
+    @property
+    def amount_in_words(self) -> str:
+        return rupees_in_words(self.grand_total)
+
+    @classmethod
+    def ledger_rows(
+        cls, date_from, date_to, *, kind="", party_id=None, product_id=None, status="",
+    ):
+        """One row per booking line for the booking ledger."""
+        qs = (
+            BookingLine.objects.filter(booking__booking_date__range=(date_from, date_to))
+            .select_related("booking__party", "product__unit")
+            .prefetch_related("bill_draws", "purchase_draws")
+            .order_by("booking__booking_date", "booking__booking_no", "id")
+        )
+        if kind in cls.Kind.values:
+            qs = qs.filter(booking__kind=kind)
+        if status in cls.Status.values:
+            qs = qs.filter(booking__status=status)
+        if party_id:
+            qs = qs.filter(booking__party_id=party_id)
+        if product_id:
+            qs = qs.filter(product_id=product_id)
+        rows = []
+        total_qty = total_drawn = total_remaining = total_amount = Decimal("0")
+        for ln in qs[:2000]:
+            drawn = ln.drawn_qty()
+            remaining = ln.remaining_qty()
+            amount = ln.amount
+            rows.append({
+                "booking": ln.booking,
+                "line": ln,
+                "drawn": drawn,
+                "remaining": remaining,
+                "amount": amount,
+            })
+            total_qty += ln.qty
+            total_drawn += drawn
+            total_remaining += remaining
+            total_amount += amount
+        return {
+            "rows": rows,
+            "total_qty": total_qty,
+            "total_drawn": total_drawn,
+            "total_remaining": total_remaining,
+            "total_amount": total_amount.quantize(Decimal("0.01")),
+        }
+
     def save(self, *args, **kwargs):
         if not self.booking_no:
-            today = timezone.localdate()
-            prefix = f"BK{today:%y%m}"
-            last = (
-                Booking.objects.filter(booking_no__startswith=prefix)
-                .order_by("-booking_no").values_list("booking_no", flat=True).first()
-            )
-            seq = int(last[len(prefix):]) + 1 if last else 1
-            self.booking_no = f"{prefix}{seq:04d}"
+            self.booking_no = self.next_booking_no(self.kind, self.booking_date)
         super().save(*args, **kwargs)
 
     @classmethod
@@ -1757,6 +1843,10 @@ class BookingLine(models.Model):
     def remaining_qty(self, **kwargs) -> Decimal:
         rem = self.qty - self.drawn_qty(**kwargs)
         return rem if rem > 0 else Decimal("0")
+
+    @property
+    def amount(self) -> Decimal:
+        return (self.qty * self.booked_rate).quantize(Decimal("0.01"))
 
 
 class BankAccount(models.Model):

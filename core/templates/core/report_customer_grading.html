@@ -1,0 +1,48 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Customer's Grading{% endblock %}
+{% block content %}
+<h1>Customer's Grading — {{ as_of|date:"d/m/Y" }}</h1>
+<form class="filters no-print" method="get">
+  <div><label>As on</label><input type="date" name="as_of" value="{{ as_of|date:'Y-m-d' }}"></div>
+  <button class="btn small" type="submit">Show</button>
+  <button class="btn small secondary" type="button" onclick="print()">Print</button>
+  <a class="btn small secondary" href="?as_of={{ as_of|date:'Y-m-d' }}&amp;csv=1">CSV</a>
+</form>
+<table class="grid">
+<thead>
+<tr>
+  <th>Party</th>
+  <th class="num">Sales</th>
+  <th class="num">Outstanding</th>
+  <th class="num">Credit limit</th>
+  <th class="num">Avg days</th>
+  <th>Last bill</th>
+  <th class="num">Days passed</th>
+</tr>
+</thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  <td>{{ r.party.name }}</td>
+  <td class="num">{{ r.sales|floatformat:2 }}</td>
+  <td class="num">{{ r.outstanding|floatformat:2 }}</td>
+  <td class="num">{{ r.credit_limit|floatformat:2 }}</td>
+  <td class="num">{{ r.avg_days|floatformat:2 }}</td>
+  <td>{% if r.last_bill %}{{ r.last_bill|date:"d/m/Y" }}{% endif %}</td>
+  <td class="num">{{ r.days_passed }}</td>
+</tr>
+{% empty %}
+<tr><td colspan="7">No customer sales in range.</td></tr>
+{% endfor %}
+{% if rows %}
+<tr class="total">
+  <td>Total :</td>
+  <td class="num">{{ totals.sales|floatformat:2 }}</td>
+  <td class="num">{{ totals.outstanding|floatformat:2 }}</td>
+  <td class="num">{{ totals.credit_limit|floatformat:2 }}</td>
+  <td colspan="3"></td>
+</tr>
+{% endif %}
+</tbody>
+</table>
+{% endblock %}

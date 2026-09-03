@@ -1,0 +1,79 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}{% firstof title "Customer Ledger" %}{% endblock %}
+{% block content %}
+{% if party %}
+<h1>{% firstof title "Customer Ledger" %} {{ date_from|date:"d/m/Y" }} To {{ date_to|date:"d/m/Y" }}</h1>
+<p><b>Balance:
+  {{ ledger.closing|floatformat:2 }}
+  {% if ledger.closing >= 0 %}Dr{% else %}Cr{% endif %}
+</b>
+ · {{ party.name }}
+ {% if party.city %}· {{ party.city }}{% endif %}
+ {% if party.gstin %}· GSTIN {{ party.gstin }}{% endif %}
+</p>
+{% else %}
+<h1>{% firstof title "Customer Ledger" %}</h1>
+<p style="color:var(--muted);margin:-6px 0 14px">Pick an account, or print the outstanding index below.</p>
+{% endif %}
+
+<form class="filters no-print" method="get">
+  <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
+  <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
+  <div><label>Account</label>
+    <select name="party" onchange="this.form.submit()">
+      <option value="">— All —</option>
+      {% for p in customers %}
+      <option value="{{ p.id }}" {% if party and party.id == p.id %}selected{% endif %}>{{ p.name }} ({{ p.code }})</option>
+      {% endfor %}
+    </select>
+  </div>
+  <button class="btn small" type="submit">Show</button>
+  <a class="btn small secondary" href="?all=1{% if party %}&amp;party={{ party.pk }}{% endif %}">All</a>
+  {% if prev_url %}<a class="btn small secondary" href="{{ prev_url }}">Previous</a>{% else %}<button class="btn small secondary" type="button" disabled>Previous</button>{% endif %}
+  {% if next_url %}<a class="btn small secondary" href="{{ next_url }}">Next</a>{% else %}<button class="btn small secondary" type="button" disabled>Next</button>{% endif %}
+  <button class="btn small secondary" type="button" onclick="print()">Print</button>
+  {% if party %}
+  <a class="btn small secondary" href="{% url 'party-edit' party.pk %}?type={% firstof alter_type 'customer' %}&amp;mode=view">Alter Ledger</a>
+  {% endif %}
+</form>
+
+{% if party and ledger %}
+<table class="grid">
+<thead><tr><th>Date</th><th>Particular</th><th>LF</th>
+<th class="num">Debit</th><th class="num">Credit</th><th class="num">Balance</th></tr></thead>
+<tbody>
+{% if ledger.show_opening %}
+<tr><td>{{ date_from|date:"d/m/Y" }}</td><td>Opening balance</td><td></td>
+    <td class="num"></td><td class="num"></td>
+    <td class="num">{{ ledger.opening|floatformat:2 }} {% if ledger.opening >= 0 %}Dr{% else %}Cr{% endif %}</td></tr>
+{% endif %}
+{% for r in ledger.rows %}
+<tr><td>{{ r.date|date:"d/m/Y" }}</td><td>{{ r.particular }}</td><td>{{ r.lf }}</td>
+    <td class="num">{% if r.debit %}{{ r.debit|floatformat:2 }}{% endif %}</td>
+    <td class="num">{% if r.credit %}{{ r.credit|floatformat:2 }}{% endif %}</td>
+    <td class="num">{{ r.balance|floatformat:2 }} {% if r.balance >= 0 %}Dr{% else %}Cr{% endif %}</td></tr>
+{% empty %}<tr><td colspan="6">No transactions in this period.</td></tr>{% endfor %}
+<tr class="total"><td colspan="3">Total :</td>
+  <td class="num">{{ ledger.total_dr|floatformat:2 }}</td>
+  <td class="num">{{ ledger.total_cr|floatformat:2 }}</td>
+  <td class="num">{{ ledger.closing|floatformat:2 }} {% if ledger.closing >= 0 %}Dr{% else %}Cr{% endif %}</td></tr>
+</tbody>
+</table>
+{% else %}
+<table class="grid">
+<thead><tr><th>A/c Name</th><th>Code</th><th class="num">Outstanding</th><th class="no-print"></th></tr></thead>
+<tbody>
+{% for r in index_rows %}
+<tr>
+  <td>{{ r.party.name }}</td>
+  <td>{{ r.party.code }}</td>
+  <td class="num">{{ r.balance|floatformat:2 }}</td>
+  <td class="no-print"><a href="?party={{ r.party.pk }}&amp;from={{ date_from|date:'Y-m-d' }}&amp;to={{ date_to|date:'Y-m-d' }}">Ledger</a></td>
+</tr>
+{% empty %}
+<tr><td colspan="4">No accounts.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+{% endblock %}

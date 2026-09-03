@@ -14,7 +14,8 @@ from django.utils import timezone
 from .einvoice import SCHEMA_VERSION, build_payload, preflight
 from . import rate_engine
 from .models import (
-    BankAccount, Bill, BillChargeLine, BillLine, BomLine, CompanyProfile, EntryMode, Party, PartyVoucher, Product,
+    BankAccount, Bill, BillChargeLine, BillLine, BomLine, CompanyProfile, EntryMode, Party, PartyVoucher,
+    PartyVoucherBillAdjust, Product,
     ProductCategory, ProductRateValue, Purchase, PurchaseChargeAccount, PurchaseLine,
     RateCardEntry,
     RateFormula, RateVariable, StockLedger, Unit,
@@ -1219,6 +1220,7 @@ class BookingReserveTests(TestCase):
         )
         self.assertEqual(self.client.get(reverse("booking-list")).status_code, 200)
         self.assertContains(self.client.get(reverse("booking-list")), "Material shortage")
+        self.assertContains(self.client.get(reverse("booking-list")), "Ledger")
         dash = self.client.get(reverse("material-dashboard"))
         self.assertEqual(dash.status_code, 200)
         self.assertContains(dash, "Pick any product")
@@ -1362,6 +1364,65 @@ class BookingReserveTests(TestCase):
         b.refresh_from_db()
         self.assertEqual(bl.remaining_qty(), Decimal("20"))
         self.assertEqual(b.status, Booking.Status.CONFIRMED)
+
+    def test_booking_ids_print_and_ledger(self):
+        from django.urls import reverse
+        from .models import Booking
+
+        sale = Booking.create_reserved(
+            party=self.customer,
+            lines=[{"product_id": self.sheet.pk, "qty": "2", "rate": "35"}],
+        )
+        self.assertRegex(sale.booking_no, r"^BK\d{8}$")
+        self.assertEqual(sale.document_title, "Booking Summary")
+        self.assertEqual(sale.id_label, "Booking ID")
+        sale2 = Booking.create_reserved(
+            party=self.customer,
+            lines=[{"product_id": self.sheet.pk, "qty": "1", "rate": "35"}],
+        )
+        self.assertEqual(int(sale2.booking_no[-4:]), int(sale.booking_no[-4:]) + 1)
+
+        supplier = Party.objects.create(
+            name="Mill2", party_type="supplier", state_code="27", gstin="27HHHHH7777H1Z5",
+        )
+        po = Booking.create_reserved(
+            party=supplier, kind=Booking.Kind.PURCHASE,
+            lines=[{"product_id": self.sheet.pk, "qty": "9", "rate": "12"}],
+        )
+        self.assertRegex(po.booking_no, r"^PO\d{8}$")
+        self.assertEqual(po.document_title, "Order Summary")
+        self.assertEqual(po.id_label, "Order ID")
+        self.assertEqual(po.lines.get().amount, Decimal("108.00"))
+        self.assertNotEqual(sale.booking_no[:2], po.booking_no[:2])
+
+        self.client.force_login(self.user)
+        form = self.client.get(reverse("booking-new"))
+        self.assertContains(form, "Booking ID")
+        self.assertContains(form, Booking.next_booking_no(Booking.Kind.SALE))
+        self.assertContains(form, Booking.next_booking_no(Booking.Kind.PURCHASE))
+
+        sale_print = self.client.get(reverse("booking-print", args=[sale.pk]))
+        self.assertEqual(sale_print.status_code, 200)
+        self.assertContains(sale_print, "BOOKING SUMMARY")
+        self.assertContains(sale_print, sale.booking_no)
+        self.assertContains(sale_print, "Buyer")
+
+        po_print = self.client.get(reverse("booking-print", args=[po.pk]))
+        self.assertContains(po_print, "ORDER SUMMARY")
+        self.assertContains(po_print, po.booking_no)
+
+        ledger = self.client.get(reverse("report-booking-ledger"))
+        self.assertEqual(ledger.status_code, 200)
+        self.assertContains(ledger, sale.booking_no)
+        self.assertContains(ledger, po.booking_no)
+        csv_resp = self.client.get(reverse("report-booking-ledger"), {"csv": "1"})
+        self.assertEqual(csv_resp.status_code, 200)
+        body = csv_resp.content.decode()
+        self.assertIn(sale.booking_no, body)
+        self.assertIn(po.booking_no, body)
+        filtered = self.client.get(reverse("report-booking-ledger"), {"kind": "purchase"})
+        self.assertContains(filtered, po.booking_no)
+        self.assertNotContains(filtered, sale.booking_no)
 
 
 @override_settings(REQUIRE_OWNER_2FA=False)
@@ -3243,6 +3304,331 @@ class MdbMoneyParseTests(SimpleTestCase):
         self.assertTrue(is_pvc_party("  jain chemicals "))
         self.assertFalse(is_pvc_party("MHT 16 NO."))
         self.assertFalse(is_pvc_party("VKS GRG"))
+
+
+@override_settings(REQUIRE_OWNER_2FA=False)
+class CustomerARReportsTests(TestCase):
+    """INTAC A/R screens under Reports → Customer Report."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+
+        Unit.ensure_standards()
+        CompanyProfile.objects.create(
+            name="ORFLAX", gstin="27AAAAA0000A1Z5", state_code="27",
+        )
+        self.today = timezone.localdate()
+        self.a = Party.objects.create(
+            name="AMIT CABLE", party_type="customer", state_code="27",
+            city="Delhi", credit_days=0, credit_limit=Decimal("500000"),
+        )
+        self.b = Party.objects.create(
+            name="RCC", party_type="customer", state_code="27",
+            city="Pune", credit_limit=Decimal("100000"),
+        )
+        self.old = Bill.objects.create(
+            party=self.a, bill_date=self.today - timedelta(days=45),
+            grand_total=Decimal("1000.00"), salesman="Ravi",
+        )
+        self.fresh = Bill.objects.create(
+            party=self.a, bill_date=self.today - timedelta(days=10),
+            grand_total=Decimal("400.00"), salesman="Ravi",
+        )
+        self.other = Bill.objects.create(
+            party=self.b, bill_date=self.today - timedelta(days=80),
+            grand_total=Decimal("2500.00"),
+        )
+        self.user = User.objects.create_user("ar-owner", password="x", is_superuser=True)
+        self.client.force_login(self.user)
+
+    def test_partial_receipt_and_credit_note_cut_balance(self):
+        from . import ar_reports
+
+        PartyVoucherBillAdjust.objects.create(
+            voucher=PartyVoucher.objects.create(
+                party=self.a, voucher_type=PartyVoucher.Type.RECEIPT,
+                amount=Decimal("300.00"),
+            ),
+            bill=self.old, bill_no=self.old.bill_no, bill_date=self.old.bill_date,
+            bill_amt=self.old.grand_total, due_amt=Decimal("1000.00"),
+            adjust_amt=Decimal("300.00"),
+        )
+        Bill.objects.create(
+            party=self.a, bill_date=self.today,
+            doc_type=Bill.DocType.CREDIT_NO_INV, against_bill=self.old,
+            grand_total=Decimal("100.00"),
+        )
+        rows = {r["bill"].pk: r for r in ar_reports.load_invoice_rows(as_of=self.today, party=self.a)}
+        self.assertEqual(rows[self.old.pk]["received"], Decimal("400.00"))
+        self.assertEqual(rows[self.old.pk]["balance"], Decimal("600.00"))
+        self.assertEqual(rows[self.fresh.pk]["balance"], Decimal("400.00"))
+
+    def test_on_account_receipt_fifo_auto_adjust(self):
+        from . import ar_reports
+
+        PartyVoucher.objects.create(
+            party=self.a, voucher_type=PartyVoucher.Type.RECEIPT,
+            amount=Decimal("1100.00"),
+        )
+        self.assertEqual(ar_reports.unadjusted_map()[self.a.pk], Decimal("1100.00"))
+        raw = ar_reports.load_invoice_rows(as_of=self.today, party=self.a)
+        self.assertEqual(sum((r["balance"] for r in raw), Decimal("0")), Decimal("1400.00"))
+        adj = ar_reports.load_invoice_rows(as_of=self.today, party=self.a, auto_adjust=True)
+        by_pk = {r["bill"].pk: r for r in adj}
+        self.assertNotIn(self.old.pk, by_pk)
+        self.assertEqual(by_pk[self.fresh.pk]["balance"], Decimal("300.00"))
+
+    def test_aging_buckets_and_min_days(self):
+        from . import ar_reports
+
+        rows = ar_reports.load_invoice_rows(as_of=self.today, party=self.a)
+        labels, aged = ar_reports.aging_invoice_rows(rows, (30, 60, 90, 120))
+        self.assertEqual(labels[0], "1 - 30")
+        self.assertEqual(labels[-1], "Or More")
+        cells = {r["bill"].pk: r["cells"] for r in aged}
+        self.assertEqual(cells[self.fresh.pk][0], Decimal("400.00"))
+        self.assertEqual(cells[self.old.pk][1], Decimal("1000.00"))
+        old_only = ar_reports.load_invoice_rows(as_of=self.today, min_days=30)
+        ids = {r["bill"].pk for r in old_only}
+        self.assertIn(self.old.pk, ids)
+        self.assertNotIn(self.fresh.pk, ids)
+
+    def test_grading_last_bill_and_outstanding(self):
+        from . import ar_reports
+
+        rows = {r["party"].pk: r for r in ar_reports.customer_grading(self.today)}
+        self.assertEqual(rows[self.a.pk]["sales"], Decimal("1400.00"))
+        self.assertEqual(rows[self.a.pk]["outstanding"], Decimal("1400.00"))
+        self.assertEqual(rows[self.a.pk]["last_bill"], self.fresh.bill_date)
+        self.assertEqual(rows[self.a.pk]["days_passed"], 10)
+        self.assertEqual(rows[self.a.pk]["credit_limit"], Decimal("500000.00"))
+
+    def test_menu_nests_customer_report(self):
+        r = self.client.get("/")
+        self.assertEqual(r.status_code, 200)
+        html = r.content.decode()
+        self.assertIn("Customer Report", html)
+        flyout = html.split("Customer Report", 1)[1]
+        for label in (
+            "Customer Ledger",
+            "Receivable Statement",
+            "Receivable Summary",
+            "Age Analysis",
+            "Invoice Wise Outstanding",
+            "Customer's Grading",
+            "All Customer Outstanding (Days)",
+        ):
+            self.assertIn(label, flyout)
+
+    def test_pages_render_and_csv(self):
+        urls = [
+            "/reports/customer-ledger/",
+            f"/reports/customer-ledger/?party={self.a.pk}",
+            f"/reports/receivable-statement/?party={self.a.pk}",
+            "/reports/receivable-summary/",
+            "/reports/receivable-summary/?rtype=aging",
+            f"/reports/age-analysis/?party={self.a.pk}",
+            "/reports/invoice-outstanding/",
+            "/reports/customer-grading/",
+            "/reports/customer-outstanding-days/",
+        ]
+        for url in urls:
+            with self.subTest(url=url):
+                r = self.client.get(url)
+                self.assertEqual(r.status_code, 200, url)
+        ledger = self.client.get(f"/reports/customer-ledger/?party={self.a.pk}")
+        self.assertContains(ledger, "AMIT CABLE")
+        stmt = self.client.get(f"/reports/receivable-statement/?party={self.a.pk}")
+        self.assertContains(stmt, "Unadjusted receipt")
+        self.assertContains(stmt, self.old.bill_no)
+        summary = self.client.get("/reports/receivable-summary/")
+        self.assertContains(summary, "RCC")
+        csv_r = self.client.get("/reports/invoice-outstanding/", {"csv": "1"})
+        self.assertEqual(csv_r.status_code, 200)
+        self.assertIn("text/csv", csv_r["Content-Type"])
+        self.assertIn(b"AMIT CABLE", csv_r.content)
+
+    def test_access_uses_customer_report_grant(self):
+        from django.contrib.auth.models import User
+
+        from .models import UserAccess
+
+        denied = User.objects.create_user("ar-sales", password="x")
+        UserAccess.objects.create(user=denied, keys=["report.sales"])
+        self.client.force_login(denied)
+        self.assertEqual(self.client.get("/reports/customer-ledger/").status_code, 302)
+        clerk = User.objects.create_user("ar-clerk", password="x")
+        UserAccess.objects.create(user=clerk, keys=["customers"])
+        self.client.force_login(clerk)
+        self.assertEqual(self.client.get("/reports/age-analysis/").status_code, 200)
+
+
+@override_settings(REQUIRE_OWNER_2FA=False)
+class SupplierAPReportsTests(TestCase):
+    """INTAC A/P screens under Reports → Supplier Report."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+
+        Unit.ensure_standards()
+        CompanyProfile.objects.create(
+            name="ORFLAX", gstin="27AAAAA0000A1Z5", state_code="27",
+        )
+        self.today = timezone.localdate()
+        self.a = Party.objects.create(
+            name="AMT 16 NO.", party_type="supplier", state_code="27",
+            city="Surat", credit_days=0,
+        )
+        self.b = Party.objects.create(
+            name="MHT 16 NO.", party_type="supplier", state_code="27",
+            city="Mumbai",
+        )
+        self.old = Purchase.objects.create(
+            party=self.a, purchase_date=self.today - timedelta(days=45),
+            grand_total=Decimal("1000.00"), supplier_bill_no="51", salesman="Amit",
+        )
+        self.fresh = Purchase.objects.create(
+            party=self.a, purchase_date=self.today - timedelta(days=10),
+            grand_total=Decimal("400.00"), supplier_bill_no="74", salesman="Amit",
+        )
+        self.other = Purchase.objects.create(
+            party=self.b, purchase_date=self.today - timedelta(days=80),
+            grand_total=Decimal("2500.00"), supplier_bill_no="12",
+        )
+        self.user = User.objects.create_user("ap-owner", password="x", is_superuser=True)
+        self.client.force_login(self.user)
+
+    def test_partial_payment_and_debit_note_cut_balance(self):
+        from . import supplier_reports
+
+        PartyVoucherBillAdjust.objects.create(
+            voucher=PartyVoucher.objects.create(
+                party=self.a, voucher_type=PartyVoucher.Type.PAYMENT,
+                amount=Decimal("300.00"),
+            ),
+            purchase=self.old, bill_no=self.old.purchase_no,
+            bill_date=self.old.purchase_date,
+            bill_amt=self.old.grand_total, due_amt=Decimal("1000.00"),
+            adjust_amt=Decimal("300.00"),
+        )
+        Purchase.objects.create(
+            party=self.a, purchase_date=self.today,
+            doc_type=Purchase.DocType.DEBIT_NO_INV, against_purchase=self.old,
+            grand_total=Decimal("100.00"),
+        )
+        rows = {
+            r["purchase"].pk: r
+            for r in supplier_reports.load_invoice_rows(as_of=self.today, party=self.a)
+        }
+        self.assertEqual(rows[self.old.pk]["received"], Decimal("400.00"))
+        self.assertEqual(rows[self.old.pk]["balance"], Decimal("600.00"))
+        self.assertEqual(rows[self.fresh.pk]["balance"], Decimal("400.00"))
+
+    def test_on_account_payment_fifo_auto_adjust(self):
+        from . import supplier_reports
+
+        PartyVoucher.objects.create(
+            party=self.a, voucher_type=PartyVoucher.Type.PAYMENT,
+            amount=Decimal("1100.00"),
+        )
+        self.assertEqual(supplier_reports.unadjusted_map()[self.a.pk], Decimal("1100.00"))
+        raw = supplier_reports.load_invoice_rows(as_of=self.today, party=self.a)
+        self.assertEqual(sum((r["balance"] for r in raw), Decimal("0")), Decimal("1400.00"))
+        adj = supplier_reports.load_invoice_rows(as_of=self.today, party=self.a, auto_adjust=True)
+        by_pk = {r["purchase"].pk: r for r in adj}
+        self.assertNotIn(self.old.pk, by_pk)
+        self.assertEqual(by_pk[self.fresh.pk]["balance"], Decimal("300.00"))
+
+    def test_aging_buckets_and_min_days(self):
+        from . import ar_reports
+        from . import supplier_reports
+
+        rows = supplier_reports.load_invoice_rows(as_of=self.today, party=self.a)
+        labels, aged = ar_reports.aging_invoice_rows(rows, (30, 60, 90, 120))
+        self.assertEqual(labels[0], "1 - 30")
+        self.assertEqual(labels[-1], "Or More")
+        cells = {r["purchase"].pk: r["cells"] for r in aged}
+        self.assertEqual(cells[self.fresh.pk][0], Decimal("400.00"))
+        self.assertEqual(cells[self.old.pk][1], Decimal("1000.00"))
+        old_only = supplier_reports.load_invoice_rows(as_of=self.today, min_days=30)
+        ids = {r["purchase"].pk for r in old_only}
+        self.assertIn(self.old.pk, ids)
+        self.assertNotIn(self.fresh.pk, ids)
+
+    def test_challan_is_not_payable(self):
+        from . import supplier_reports
+
+        Purchase.objects.create(
+            party=self.a, purchase_date=self.today,
+            doc_type=Purchase.DocType.CHALLAN, grand_total=Decimal("99.00"),
+        )
+        ids = {
+            r["purchase"].pk
+            for r in supplier_reports.load_invoice_rows(as_of=self.today, party=self.a)
+        }
+        self.assertIn(self.old.pk, ids)
+        self.assertEqual(
+            {r["purchase"].doc_type for r in supplier_reports.load_invoice_rows(as_of=self.today, party=self.a)},
+            {Purchase.DocType.INVOICE},
+        )
+
+    def test_menu_nests_supplier_report(self):
+        r = self.client.get("/")
+        self.assertEqual(r.status_code, 200)
+        html = r.content.decode()
+        self.assertIn("Supplier Report", html)
+        flyout = html.split("Supplier Report", 1)[1]
+        for label in (
+            "Supplier Ledger",
+            "Payable Statement",
+            "Payable Summary",
+            "Age Analysis",
+            "Invoice Wise Outstanding",
+            "All Supplier Outstanding (Days)",
+        ):
+            self.assertIn(label, flyout)
+
+    def test_pages_render_and_csv(self):
+        urls = [
+            "/reports/supplier-ledger/",
+            f"/reports/supplier-ledger/?party={self.a.pk}",
+            f"/reports/payable-statement/?party={self.a.pk}",
+            "/reports/payable-summary/",
+            "/reports/payable-summary/?rtype=aging",
+            f"/reports/supplier-age-analysis/?party={self.a.pk}",
+            "/reports/supplier-invoice-outstanding/",
+            "/reports/supplier-outstanding-days/",
+        ]
+        for url in urls:
+            with self.subTest(url=url):
+                r = self.client.get(url)
+                self.assertEqual(r.status_code, 200, url)
+        ledger = self.client.get(f"/reports/supplier-ledger/?party={self.a.pk}")
+        self.assertContains(ledger, "AMT 16 NO.")
+        self.assertContains(ledger, "Supplier Ledger")
+        stmt = self.client.get(f"/reports/payable-statement/?party={self.a.pk}")
+        self.assertContains(stmt, "Unadjusted Payment")
+        self.assertContains(stmt, "51")
+        summary = self.client.get("/reports/payable-summary/")
+        self.assertContains(summary, "MHT 16 NO.")
+        csv_r = self.client.get("/reports/supplier-invoice-outstanding/", {"csv": "1"})
+        self.assertEqual(csv_r.status_code, 200)
+        self.assertIn("text/csv", csv_r["Content-Type"])
+        self.assertIn(b"AMT 16 NO.", csv_r.content)
+
+    def test_access_uses_supplier_report_grant(self):
+        from django.contrib.auth.models import User
+
+        from .models import UserAccess
+
+        denied = User.objects.create_user("ap-sales", password="x")
+        UserAccess.objects.create(user=denied, keys=["report.sales"])
+        self.client.force_login(denied)
+        self.assertEqual(self.client.get("/reports/supplier-ledger/").status_code, 302)
+        clerk = User.objects.create_user("ap-clerk", password="x")
+        UserAccess.objects.create(user=clerk, keys=["suppliers"])
+        self.client.force_login(clerk)
+        self.assertEqual(self.client.get("/reports/supplier-age-analysis/").status_code, 200)
 
 
 class ChromeAppIconTests(SimpleTestCase):

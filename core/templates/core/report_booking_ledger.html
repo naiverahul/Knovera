@@ -1,0 +1,88 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Booking ledger{% endblock %}
+{% block content %}
+<h1>Booking ledger {{ date_from|date:"d/m/Y" }} To {{ date_to|date:"d/m/Y" }}</h1>
+<p style="color:var(--muted);margin:-6px 0 14px">
+  Every booked line. Customer slips use Booking ID <b>BK</b>; supplier slips use Order ID <b>PO</b>.
+  Remaining = booked − billed (sale) or booked − purchased (order).
+</p>
+<form method="get" class="panel no-print" style="margin-bottom:14px;display:flex;flex-wrap:wrap;gap:12px;align-items:end">
+  <div class="frow" style="margin:0"><label>From</label>
+    <input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
+  <div class="frow" style="margin:0"><label>To</label>
+    <input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
+  <div class="frow" style="margin:0"><label>Kind</label>
+    <select name="kind">
+      <option value="">All</option>
+      {% for val, label in kinds %}
+      <option value="{{ val }}" {% if kind_filter == val %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select></div>
+  <div class="frow" style="margin:0"><label>Status</label>
+    <select name="status">
+      <option value="">All</option>
+      {% for val, label in statuses %}
+      <option value="{{ val }}" {% if status_filter == val %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select></div>
+  <div class="frow" style="margin:0"><label>Party</label>
+    <select name="party">
+      <option value="">All</option>
+      {% for p in parties %}
+      <option value="{{ p.id }}" {% if party_id == p.id|stringformat:'s' %}selected{% endif %}>{{ p.name }} ({{ p.code }})</option>
+      {% endfor %}
+    </select></div>
+  <div class="frow" style="margin:0"><label>Product</label>
+    <select name="product">
+      <option value="">All</option>
+      {% for p in products %}
+      <option value="{{ p.id }}" {% if product_id == p.id|stringformat:'s' %}selected{% endif %}>{{ p.name }} ({{ p.code }})</option>
+      {% endfor %}
+    </select></div>
+  <button class="btn secondary" type="submit">Show</button>
+  <button class="btn secondary" type="button" onclick="print()">Print</button>
+  <a class="btn secondary" href="?from={{ date_from|date:'Y-m-d' }}&to={{ date_to|date:'Y-m-d' }}&kind={{ kind_filter }}&status={{ status_filter }}&party={{ party_id }}&product={{ product_id }}&csv=1">CSV</a>
+</form>
+<table class="grid">
+<thead>
+<tr>
+  <th>Date</th><th>ID</th><th>Kind</th><th>Party</th><th>Product</th>
+  <th class="num">Qty</th><th class="num">Drawn</th><th class="num">Remaining</th>
+  <th class="num">Rate ₹</th><th class="num">Amount ₹</th>
+  <th>Delivery</th><th>Status</th><th class="no-print"></th>
+</tr>
+</thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  <td>{{ r.booking.booking_date|date:"d/m/Y" }}</td>
+  <td><a href="{% url 'booking-detail' r.booking.pk %}"><b>{{ r.booking.booking_no }}</b></a></td>
+  <td>{% if r.booking.kind == 'purchase' %}Order{% else %}Booking{% endif %}</td>
+  <td>{{ r.booking.party.name }}</td>
+  <td>{{ r.line.product.name }}</td>
+  <td class="num">{{ r.line.qty }}</td>
+  <td class="num">{{ r.drawn }}</td>
+  <td class="num">{{ r.remaining }}</td>
+  <td class="num">{{ r.line.booked_rate }}</td>
+  <td class="num">{{ r.amount }}</td>
+  <td>{% if r.booking.required_date %}{{ r.booking.required_date|date:"d/m/Y" }}{% else %}—{% endif %}</td>
+  <td><span class="pill {{ r.booking.status }}">{{ r.booking.get_status_display }}</span></td>
+  <td class="no-print"><a href="{% url 'booking-print' r.booking.pk %}">Print</a></td>
+</tr>
+{% empty %}
+<tr><td colspan="13">No bookings in this range.</td></tr>
+{% endfor %}
+{% if rows %}
+<tr class="total">
+  <td colspan="5">Total</td>
+  <td class="num">{{ total_qty }}</td>
+  <td class="num">{{ total_drawn }}</td>
+  <td class="num">{{ total_remaining }}</td>
+  <td></td>
+  <td class="num">{{ total_amount }}</td>
+  <td colspan="3"></td>
+</tr>
+{% endif %}
+</tbody>
+</table>
+{% endblock %}

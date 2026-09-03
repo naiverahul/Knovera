@@ -21,6 +21,8 @@
   {% if booking.dispatch_id %}
   <a class="btn secondary" href="{% url 'dispatch-detail' booking.dispatch_id %}">Open slip {{ booking.dispatch.slip_no }}</a>
   {% endif %}
+  <a class="btn secondary" href="{% url 'booking-print' booking.pk %}">Print {{ booking.document_title }}</a>
+  <a class="btn secondary" href="{% url 'report-booking-ledger' %}">Ledger</a>
   <a class="btn secondary" href="{% url 'material-dashboard' %}">Material</a>
 </div>
 
@@ -28,7 +30,8 @@
   <h1 style="margin-top:0">{{ booking.booking_no }}
     <span class="pill {{ booking.status }}">{{ booking.get_status_display }}</span>
   </h1>
-  <p style="margin:4px 0"><b>Party:</b> {{ booking.party.name }} ({{ booking.party.code }})</p>
+  <p style="margin:4px 0"><b>{{ booking.document_title }}</b> · <b>{{ booking.id_label }}:</b> {{ booking.booking_no }}</p>
+  <p style="margin:4px 0"><b>{% if booking.kind == 'purchase' %}Supplier{% else %}Customer{% endif %}:</b> {{ booking.party.name }} ({{ booking.party.code }})</p>
   <p style="margin:4px 0"><b>Kind:</b> {{ booking.get_kind_display }}</p>
   <p style="margin:4px 0"><b>Date:</b> {{ booking.booking_date|date:"d/m/Y" }}
     {% if booking.required_date %}· <b>Delivery:</b> {{ booking.required_date|date:"d/m/Y" }}{% endif %}</p>

@@ -753,6 +753,7 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
         {% if "bookings" in access_keys %}<a href="{% url 'booking-new' %}">Book Order</a>{% endif %}
         <div class="sep"></div>
         {% if "bookings" in access_keys %}<a href="{% url 'booking-list' %}">Bookings</a>{% endif %}
+        {% if "bookings" in access_keys %}<a href="{% url 'report-booking-ledger' %}">Booking Ledger</a>{% endif %}
         {% if "bookings" in access_keys %}<a href="{% url 'material-dashboard' %}">Material</a>{% endif %}
       </div>
     </div>
@@ -761,8 +762,33 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
       <button type="button">Reports ▾</button>
       <div class="menu-panel">
         <div class="hint">Accounts</div>
-        {% if "report.customer_ledger" in access_keys or "customers" in access_keys %}<a href="{% url 'party-list' %}?type=customer">Customer Ledger</a>{% endif %}
-        {% if "report.supplier_ledger" in access_keys or "suppliers" in access_keys %}<a href="{% url 'party-list' %}?type=supplier">Supplier Ledger</a>{% endif %}
+        {% if "report.customer_ledger" in access_keys or "customers" in access_keys %}
+        <div class="has-sub">
+          <button type="button">Customer Report <span class="caret">▸</span></button>
+          <div class="menu-flyout">
+            <a href="{% url 'report-customer-ledger' %}">Customer Ledger</a>
+            <a href="{% url 'report-receivable-statement' %}">Receivable Statement</a>
+            <a href="{% url 'report-receivable-summary' %}">Receivable Summary</a>
+            <a href="{% url 'report-age-analysis' %}">Age Analysis</a>
+            <a href="{% url 'report-invoice-outstanding' %}">Invoice Wise Outstanding</a>
+            <a href="{% url 'report-customer-grading' %}">Customer's Grading</a>
+            <a href="{% url 'report-customer-outstanding-days' %}">All Customer Outstanding (Days)</a>
+          </div>
+        </div>
+        {% endif %}
+        {% if "report.supplier_ledger" in access_keys or "suppliers" in access_keys %}
+        <div class="has-sub">
+          <button type="button">Supplier Report <span class="caret">▸</span></button>
+          <div class="menu-flyout">
+            <a href="{% url 'report-supplier-ledger' %}">Supplier Ledger</a>
+            <a href="{% url 'report-payable-statement' %}">Payable Statement</a>
+            <a href="{% url 'report-payable-summary' %}">Payable Summary</a>
+            <a href="{% url 'report-supplier-age-analysis' %}">Age Analysis</a>
+            <a href="{% url 'report-supplier-invoice-outstanding' %}">Invoice Wise Outstanding</a>
+            <a href="{% url 'report-supplier-outstanding-days' %}">All Supplier Outstanding (Days)</a>
+          </div>
+        </div>
+        {% endif %}
         <div class="sep"></div>
         <div class="hint">Analysis</div>
         {% if "report.sales" in access_keys %}<a href="{% url 'report-sales' %}">Sales Analysis</a>{% endif %}
@@ -786,6 +812,7 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
         {% endif %}
         {% if "report.loss" in access_keys %}<a href="{% url 'report-loss' %}">Production Loss</a>{% endif %}
         {% if "report.cost_margin" in access_keys %}<a href="{% url 'report-cost-margin' %}">Cost &amp; Margin</a>{% endif %}
+        {% if "bookings" in access_keys %}<a href="{% url 'report-booking-ledger' %}">Booking Ledger</a>{% endif %}
         {% if "report.booking_pnl" in access_keys %}<a href="{% url 'report-booking-pnl' %}">Booking Profit / Loss</a>{% endif %}
         <div class="sep"></div>
         {% if "report.dispatch" in access_keys or "dispatch" in access_keys %}<a href="{% url 'report-dispatch' %}">Dispatch Report</a>{% endif %}
