@@ -7,7 +7,7 @@ import io
 import json
 import re
 import zipfile
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.contrib import messages
@@ -81,7 +81,7 @@ from .models import (
     TwoFactorDevice,
     Unit,
 )
-from . import booking_position, costing, rate_engine, stock_reports
+from . import ar_reports, booking_position, costing, rate_engine, stock_reports, supplier_reports
 
 DEC0 = Value(Decimal("0"), output_field=DecimalField())
 
@@ -2058,6 +2058,8 @@ def booking_form(request, pk=None):
         "default_rate_url": reverse("booking-default-rate"),
         "create_url": reverse("booking-create"),
         "rate_eval_url": reverse("rate-eval"),
+        "next_sale_no": Booking.next_booking_no(Booking.Kind.SALE),
+        "next_purchase_no": Booking.next_booking_no(Booking.Kind.PURCHASE),
     })
 
 
@@ -2137,6 +2139,622 @@ def booking_to_dispatch(request, pk):
             "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc),
         )
         return redirect("booking-detail", pk=pk)
+
+
+@office
+def booking_print(request, pk):
+    booking = get_object_or_404(
+        Booking.objects.select_related("party", "created_by").prefetch_related(
+            "lines__product__unit", "lines__bill_draws", "lines__purchase_draws",
+        ),
+        pk=pk,
+    )
+    lines = list(booking.lines.all())
+    total_qty = sum((ln.qty for ln in lines), Decimal("0"))
+    return render(request, "core/booking_print.html", {
+        "booking": booking,
+        "company": CompanyProfile.get(),
+        "lines": lines,
+        "total_qty": total_qty,
+        "total_amount": booking.grand_total,
+    })
+
+
+@office
+def report_booking_ledger(request):
+    date_from, date_to = _date_range(request, default_days=30)
+    kind_filter = (request.GET.get("kind") or "").strip()
+    status_filter = (request.GET.get("status") or "").strip()
+    party_id = (request.GET.get("party") or "").strip()
+    product_id = (request.GET.get("product") or "").strip()
+    ledger = Booking.ledger_rows(
+        date_from, date_to,
+        kind=kind_filter,
+        party_id=int(party_id) if party_id.isdigit() else None,
+        product_id=int(product_id) if product_id.isdigit() else None,
+        status=status_filter,
+    )
+    if request.GET.get("csv") == "1":
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow([
+            "date", "booking_no", "kind", "party", "party_code", "product", "product_code",
+            "qty", "drawn", "remaining", "rate", "amount", "status", "delivery",
+        ])
+        for r in ledger["rows"]:
+            b, ln = r["booking"], r["line"]
+            writer.writerow([
+                b.booking_date, b.booking_no, b.kind, b.party.name, b.party.code,
+                ln.product.name, ln.product.code, ln.qty, r["drawn"], r["remaining"],
+                ln.booked_rate, r["amount"], b.status,
+                b.required_date or "",
+            ])
+        resp = HttpResponse(buf.getvalue(), content_type="text/csv")
+        resp["Content-Disposition"] = (
+            f'attachment; filename="booking-ledger-{date_from}-to-{date_to}.csv"'
+        )
+        return resp
+    parties = Party.objects.filter(is_active=True).order_by("name").values("id", "name", "code")[:400]
+    products = Product.objects.filter(is_active=True).order_by("name").values("id", "name", "code")[:400]
+    return render(request, "core/report_booking_ledger.html", {
+        "rows": ledger["rows"],
+        "total_qty": ledger["total_qty"],
+        "total_drawn": ledger["total_drawn"],
+        "total_remaining": ledger["total_remaining"],
+        "total_amount": ledger["total_amount"],
+        "date_from": date_from,
+        "date_to": date_to,
+        "kind_filter": kind_filter,
+        "status_filter": status_filter,
+        "party_id": party_id,
+        "product_id": product_id,
+        "kinds": Booking.Kind.choices,
+        "statuses": Booking.Status.choices,
+        "parties": parties,
+        "products": products,
+    })
+
+
+def _flag(request, name):
+    return request.GET.get(name) in ("1", "on", "true", "yes")
+
+
+def _get_customer(request):
+    raw = (request.GET.get("party") or "").strip()
+    if not raw.isdigit():
+        return None
+    return ar_reports.customers_qs().filter(pk=int(raw)).first()
+
+
+def _ar_nav(request, party):
+    customers = list(ar_reports.customers_qs().only("id", "name", "code"))
+    prev_url = next_url = None
+    if party is not None:
+        ids = [p.pk for p in customers]
+        if party.pk in ids:
+            i = ids.index(party.pk)
+            q = request.GET.copy()
+            if i:
+                q["party"] = str(ids[i - 1])
+                prev_url = "?" + q.urlencode()
+            if i + 1 < len(ids):
+                q["party"] = str(ids[i + 1])
+                next_url = "?" + q.urlencode()
+    return customers, prev_url, next_url
+
+
+def _ar_csv(filename, headers, rows):
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(headers)
+    writer.writerows(rows)
+    resp = HttpResponse(buf.getvalue(), content_type="text/csv")
+    resp["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return resp
+
+
+@office
+def report_customer_ledger(request):
+    date_from, date_to = stock_reports.parse_period(request, fy=True)
+    if _flag(request, "all"):
+        date_from = date(2000, 1, 1)
+    party = _get_customer(request)
+    customers, prev_url, next_url = _ar_nav(request, party)
+    ledger = None
+    if party is not None:
+        ledger = ar_reports.ledger_period(party, date_from, date_to)
+    else:
+        as_of = date_to
+        outstanding = {
+            r["party"].pk: r["balance"]
+            for r in ar_reports.party_summary(ar_reports.load_invoice_rows(as_of=as_of))
+        }
+        index_rows = [
+            {"party": p, "balance": outstanding.get(p.pk, ar_reports.ZERO)}
+            for p in customers
+        ]
+        return render(request, "core/report_customer_ledger.html", {
+            "party": None, "ledger": None, "index_rows": index_rows,
+            "customers": customers, "date_from": date_from, "date_to": date_to,
+            "prev_url": None, "next_url": None,
+        })
+    return render(request, "core/report_customer_ledger.html", {
+        "party": party, "ledger": ledger, "index_rows": None,
+        "customers": customers, "date_from": date_from, "date_to": date_to,
+        "prev_url": prev_url, "next_url": next_url,
+    })
+
+
+@office
+def report_receivable_statement(request):
+    as_of = stock_reports.parse_as_of(request)
+    party = _get_customer(request)
+    customers, prev_url, next_url = _ar_nav(request, party)
+    only_due = _flag(request, "only_due")
+    auto_adjust = _flag(request, "auto_adjust")
+    rows = []
+    totals = {"amount": ar_reports.ZERO, "received": ar_reports.ZERO, "balance": ar_reports.ZERO}
+    unadjusted = ar_reports.ZERO
+    current_balance = ar_reports.ZERO
+    if party is not None:
+        rows = ar_reports.load_invoice_rows(
+            as_of=as_of, party=party, only_due=only_due, auto_adjust=auto_adjust,
+        )
+        totals = ar_reports.totals_of(rows, "amount", "received", "balance")
+        leftover = ar_reports.unadjusted_map()
+        unadjusted = leftover.get(party.pk, ar_reports.ZERO)
+        if auto_adjust:
+            unadjusted = ar_reports.ZERO
+        current_balance = party.current_balance
+    return render(request, "core/report_receivable_statement.html", {
+        "party": party, "rows": rows, "totals": totals, "as_of": as_of,
+        "customers": customers, "prev_url": prev_url, "next_url": next_url,
+        "only_due": only_due, "auto_adjust": auto_adjust,
+        "unadjusted": unadjusted, "current_balance": current_balance,
+    })
+
+
+@office
+def report_receivable_summary(request):
+    as_of = stock_reports.parse_as_of(request)
+    only_due = _flag(request, "only_due")
+    rtype = (request.GET.get("rtype") or "receivable").strip()
+    salesman = (request.GET.get("salesman") or "").strip()
+    state = (request.GET.get("state") or "").strip()
+    city = (request.GET.get("city") or "").strip()
+    party = _get_customer(request)
+    min_balance = stock_reports.parse_decimal(request.GET.get("min_balance"), ar_reports.ZERO)
+    buckets = stock_reports.parse_buckets(request)
+    inv = ar_reports.load_invoice_rows(
+        as_of=as_of, party=party, only_due=only_due,
+        salesman=salesman, state=state, city=city,
+    )
+    states, cities = ar_reports.party_places()
+    customers = list(ar_reports.customers_qs().only("id", "name", "code"))
+    ctx = {
+        "as_of": as_of, "only_due": only_due, "rtype": rtype,
+        "salesman": salesman, "state": state, "city": city,
+        "party": party, "party_id": str(party.pk) if party else "",
+        "min_balance": min_balance, "buckets": buckets,
+        "customers": customers, "states": states, "cities": cities,
+        "salesmen": ar_reports.salesman_choices(),
+    }
+    if rtype == "aging":
+        labels, rows = ar_reports.aging_summary(inv, buckets)
+        if min_balance:
+            rows = [r for r in rows if r["total"] >= min_balance]
+        tot_cells = [sum((r["cells"][i] for r in rows), ar_reports.ZERO) for i in range(len(buckets) + 1)]
+        tot_all = sum((r["total"] for r in rows), ar_reports.ZERO)
+        if request.GET.get("csv") == "1":
+            data = []
+            for r in rows:
+                data.append(
+                    [r["party"].name, r["station"], *[c for c in r["cells"]], r["total"]]
+                )
+            return _ar_csv(
+                f"receivable-aging-{as_of}.csv",
+                ["party", "station", *labels, "total"],
+                data,
+            )
+        ctx.update({"labels": labels, "rows": rows, "tot_cells": tot_cells, "tot_all": tot_all})
+        return render(request, "core/report_receivable_summary.html", ctx)
+    rows = ar_reports.party_summary(inv)
+    if min_balance:
+        rows = [r for r in rows if r["balance"] >= min_balance]
+    totals = ar_reports.totals_of(rows, "amount", "received", "balance")
+    if request.GET.get("csv") == "1":
+        return _ar_csv(
+            f"receivable-summary-{as_of}.csv",
+            ["party", "station", "amount", "received", "balance"],
+            [[r["party"].name, r["station"], r["amount"], r["received"], r["balance"]] for r in rows],
+        )
+    ctx.update({"rows": rows, "totals": totals, "labels": None})
+    return render(request, "core/report_receivable_summary.html", ctx)
+
+
+@office
+def report_age_analysis(request):
+    as_of = stock_reports.parse_as_of(request)
+    party = _get_customer(request)
+    customers, prev_url, next_url = _ar_nav(request, party)
+    only_due = _flag(request, "only_due")
+    auto_adjust = _flag(request, "auto_adjust")
+    print_summary = _flag(request, "print_summary")
+    buckets = stock_reports.parse_buckets(request)
+    labels, rows, tot_cells, tot_all = [], [], [], ar_reports.ZERO
+    if party is not None:
+        inv = ar_reports.load_invoice_rows(
+            as_of=as_of, party=party, only_due=only_due, auto_adjust=auto_adjust,
+        )
+        if print_summary:
+            labels, grouped = ar_reports.aging_summary(inv, buckets)
+            rows = grouped
+            tot_cells = [sum((r["cells"][i] for r in rows), ar_reports.ZERO) for i in range(len(buckets) + 1)]
+            tot_all = sum((r["total"] for r in rows), ar_reports.ZERO)
+        else:
+            labels, rows = ar_reports.aging_invoice_rows(inv, buckets)
+            tot_cells = [sum((r["cells"][i] for r in rows), ar_reports.ZERO) for i in range(len(buckets) + 1)]
+            tot_all = sum((r["balance"] for r in rows), ar_reports.ZERO)
+    return render(request, "core/report_age_analysis.html", {
+        "party": party, "as_of": as_of, "customers": customers,
+        "prev_url": prev_url, "next_url": next_url,
+        "only_due": only_due, "auto_adjust": auto_adjust,
+        "print_summary": print_summary, "buckets": buckets,
+        "labels": labels, "rows": rows, "tot_cells": tot_cells, "tot_all": tot_all,
+    })
+
+
+@office
+def report_invoice_outstanding(request):
+    as_of = stock_reports.parse_as_of(request)
+    party = _get_customer(request)
+    only_due = _flag(request, "only_due")
+    salesman = (request.GET.get("salesman") or "").strip()
+    rows = ar_reports.load_invoice_rows(
+        as_of=as_of, party=party, only_due=only_due, salesman=salesman,
+    )
+    totals = ar_reports.totals_of(rows, "amount", "received", "balance")
+    customers = list(ar_reports.customers_qs().only("id", "name", "code"))
+    if request.GET.get("csv") == "1":
+        return _ar_csv(
+            f"invoice-outstanding-{as_of}.csv",
+            ["account", "invoice", "date", "amount", "receipt", "balance", "trndate"],
+            [[
+                r["party"].name, r["bill_no"], r["bill_date"], r["amount"],
+                r["received"], r["balance"], r["trndate"],
+            ] for r in rows],
+        )
+    return render(request, "core/report_invoice_outstanding.html", {
+        "rows": rows, "totals": totals, "as_of": as_of,
+        "party": party, "party_id": str(party.pk) if party else "",
+        "only_due": only_due, "salesman": salesman,
+        "customers": customers, "salesmen": ar_reports.salesman_choices(),
+    })
+
+
+@office
+def report_customer_grading(request):
+    as_of = stock_reports.parse_as_of(request)
+    rows = ar_reports.customer_grading(as_of)
+    totals = ar_reports.totals_of(rows, "sales", "outstanding", "credit_limit")
+    if request.GET.get("csv") == "1":
+        return _ar_csv(
+            f"customer-grading-{as_of}.csv",
+            ["party", "sales", "outstanding", "credit_limit", "avg_days", "last_bill", "days_passed"],
+            [[
+                r["party"].name, r["sales"], r["outstanding"], r["credit_limit"],
+                r["avg_days"], r["last_bill"] or "", r["days_passed"],
+            ] for r in rows],
+        )
+    return render(request, "core/report_customer_grading.html", {
+        "rows": rows, "totals": totals, "as_of": as_of,
+    })
+
+
+@office
+def report_customer_outstanding_days(request):
+    as_of = stock_reports.parse_as_of(request)
+    try:
+        min_days = int((request.GET.get("days") or "30").strip())
+    except ValueError:
+        min_days = 30
+    min_days = max(1, min(min_days, 36500))
+    print_summary = True if not request.GET.get("go") else _flag(request, "print_summary")
+    inv = ar_reports.load_invoice_rows(as_of=as_of, min_days=min_days, auto_adjust=True)
+    if print_summary:
+        rows = ar_reports.party_summary(inv)
+        for r in rows:
+            party_inv = [x for x in inv if x["party"].pk == r["party"].pk]
+            r["oldest"] = max((x["days"] for x in party_inv), default=0)
+            r["bills"] = len(party_inv)
+        totals = ar_reports.totals_of(rows, "amount", "received", "balance")
+    else:
+        rows = inv
+        totals = ar_reports.totals_of(rows, "amount", "received", "balance")
+    if request.GET.get("csv") == "1":
+        if print_summary:
+            return _ar_csv(
+                f"customer-outstanding-days-{as_of}.csv",
+                ["party", "bills", "amount", "received", "balance", "oldest_days"],
+                [[r["party"].name, r["bills"], r["amount"], r["received"], r["balance"], r["oldest"]] for r in rows],
+            )
+        return _ar_csv(
+            f"customer-outstanding-days-{as_of}.csv",
+            ["party", "invoice", "date", "amount", "received", "balance", "days"],
+            [[r["party"].name, r["bill_no"], r["bill_date"], r["amount"], r["received"], r["balance"], r["days"]] for r in rows],
+        )
+    return render(request, "core/report_customer_outstanding_days.html", {
+        "rows": rows, "totals": totals, "as_of": as_of, "min_days": min_days,
+        "print_summary": print_summary,
+    })
+
+
+def _get_supplier(request):
+    raw = (request.GET.get("party") or "").strip()
+    if not raw.isdigit():
+        return None
+    return supplier_reports.suppliers_qs().filter(pk=int(raw)).first()
+
+
+def _ap_nav(request, party):
+    suppliers = list(supplier_reports.suppliers_qs().only("id", "name", "code"))
+    prev_url = next_url = None
+    if party is not None:
+        ids = [p.pk for p in suppliers]
+        if party.pk in ids:
+            i = ids.index(party.pk)
+            q = request.GET.copy()
+            if i:
+                q["party"] = str(ids[i - 1])
+                prev_url = "?" + q.urlencode()
+            if i + 1 < len(ids):
+                q["party"] = str(ids[i + 1])
+                next_url = "?" + q.urlencode()
+    return suppliers, prev_url, next_url
+
+
+def _ap_meta():
+    return {
+        "kind": "supplier",
+        "title": "Supplier Ledger",
+        "statement_title": "Payable Statement",
+        "summary_title": "Payable Summary",
+        "days_title": "All Supplier Outstanding (Days)",
+        "paid_label": "Paid",
+        "rtype_main": "payable",
+        "unadjusted_label": "Unadjusted Payment",
+        "auto_adjust_note": "All payments will be Auto Adjusted",
+        "alter_type": "supplier",
+    }
+
+
+@office
+def report_supplier_ledger(request):
+    date_from, date_to = stock_reports.parse_period(request, fy=True)
+    if _flag(request, "all"):
+        date_from = date(2000, 1, 1)
+    party = _get_supplier(request)
+    suppliers, prev_url, next_url = _ap_nav(request, party)
+    if party is None:
+        outstanding = {
+            r["party"].pk: r["balance"]
+            for r in ar_reports.party_summary(supplier_reports.load_invoice_rows(as_of=date_to))
+        }
+        index_rows = [
+            {"party": p, "balance": outstanding.get(p.pk, ar_reports.ZERO)}
+            for p in suppliers
+        ]
+        return render(request, "core/report_customer_ledger.html", {
+            **_ap_meta(),
+            "party": None, "ledger": None, "index_rows": index_rows,
+            "customers": suppliers, "parties": suppliers,
+            "date_from": date_from, "date_to": date_to,
+            "prev_url": None, "next_url": None,
+        })
+    ledger = ar_reports.ledger_period(party, date_from, date_to)
+    return render(request, "core/report_customer_ledger.html", {
+        **_ap_meta(),
+        "party": party, "ledger": ledger, "index_rows": None,
+        "customers": suppliers, "parties": suppliers,
+        "date_from": date_from, "date_to": date_to,
+        "prev_url": prev_url, "next_url": next_url,
+    })
+
+
+@office
+def report_payable_statement(request):
+    as_of = stock_reports.parse_as_of(request)
+    party = _get_supplier(request)
+    suppliers, prev_url, next_url = _ap_nav(request, party)
+    only_due = _flag(request, "only_due")
+    auto_adjust = _flag(request, "auto_adjust")
+    rows = []
+    totals = {"amount": ar_reports.ZERO, "received": ar_reports.ZERO, "balance": ar_reports.ZERO}
+    unadjusted = ar_reports.ZERO
+    current_balance = ar_reports.ZERO
+    if party is not None:
+        rows = supplier_reports.load_invoice_rows(
+            as_of=as_of, party=party, only_due=only_due, auto_adjust=auto_adjust,
+        )
+        totals = ar_reports.totals_of(rows, "amount", "received", "balance")
+        leftover = supplier_reports.unadjusted_map()
+        unadjusted = leftover.get(party.pk, ar_reports.ZERO)
+        if auto_adjust:
+            unadjusted = ar_reports.ZERO
+        current_balance = party.current_balance
+    return render(request, "core/report_receivable_statement.html", {
+        **_ap_meta(),
+        "party": party, "rows": rows, "totals": totals, "as_of": as_of,
+        "customers": suppliers, "parties": suppliers,
+        "prev_url": prev_url, "next_url": next_url,
+        "only_due": only_due, "auto_adjust": auto_adjust,
+        "unadjusted": unadjusted, "current_balance": current_balance,
+    })
+
+
+@office
+def report_payable_summary(request):
+    as_of = stock_reports.parse_as_of(request)
+    only_due = _flag(request, "only_due")
+    rtype = (request.GET.get("rtype") or "payable").strip()
+    salesman = (request.GET.get("salesman") or "").strip()
+    state = (request.GET.get("state") or "").strip()
+    city = (request.GET.get("city") or "").strip()
+    party = _get_supplier(request)
+    min_balance = stock_reports.parse_decimal(request.GET.get("min_balance"), ar_reports.ZERO)
+    buckets = stock_reports.parse_buckets(request)
+    inv = supplier_reports.load_invoice_rows(
+        as_of=as_of, party=party, only_due=only_due,
+        salesman=salesman, state=state, city=city,
+    )
+    states, cities = supplier_reports.party_places()
+    suppliers = list(supplier_reports.suppliers_qs().only("id", "name", "code"))
+    ctx = {
+        **_ap_meta(),
+        "as_of": as_of, "only_due": only_due, "rtype": rtype,
+        "salesman": salesman, "state": state, "city": city,
+        "party": party, "party_id": str(party.pk) if party else "",
+        "min_balance": min_balance, "buckets": buckets,
+        "customers": suppliers, "parties": suppliers,
+        "states": states, "cities": cities,
+        "salesmen": supplier_reports.salesman_choices(),
+        "print_last_age": _flag(request, "print_last_age"),
+    }
+    if rtype == "aging":
+        labels, rows = ar_reports.aging_summary(inv, buckets)
+        if min_balance:
+            rows = [r for r in rows if r["total"] >= min_balance]
+        tot_cells = [sum((r["cells"][i] for r in rows), ar_reports.ZERO) for i in range(len(buckets) + 1)]
+        tot_all = sum((r["total"] for r in rows), ar_reports.ZERO)
+        if request.GET.get("csv") == "1":
+            data = []
+            for r in rows:
+                data.append(
+                    [r["party"].name, r["station"], *[c for c in r["cells"]], r["total"]]
+                )
+            return _ar_csv(
+                f"payable-aging-{as_of}.csv",
+                ["party", "station", *labels, "total"],
+                data,
+            )
+        ctx.update({"labels": labels, "rows": rows, "tot_cells": tot_cells, "tot_all": tot_all})
+        return render(request, "core/report_receivable_summary.html", ctx)
+    rows = ar_reports.party_summary(inv)
+    if min_balance:
+        rows = [r for r in rows if r["balance"] >= min_balance]
+    totals = ar_reports.totals_of(rows, "amount", "received", "balance")
+    if request.GET.get("csv") == "1":
+        return _ar_csv(
+            f"payable-summary-{as_of}.csv",
+            ["party", "station", "amount", "paid", "balance"],
+            [[r["party"].name, r["station"], r["amount"], r["received"], r["balance"]] for r in rows],
+        )
+    ctx.update({"rows": rows, "totals": totals, "labels": None})
+    return render(request, "core/report_receivable_summary.html", ctx)
+
+
+@office
+def report_supplier_age_analysis(request):
+    as_of = stock_reports.parse_as_of(request)
+    party = _get_supplier(request)
+    suppliers, prev_url, next_url = _ap_nav(request, party)
+    only_due = _flag(request, "only_due")
+    auto_adjust = _flag(request, "auto_adjust")
+    print_summary = _flag(request, "print_summary")
+    buckets = stock_reports.parse_buckets(request)
+    labels, rows, tot_cells, tot_all = [], [], [], ar_reports.ZERO
+    if party is not None:
+        inv = supplier_reports.load_invoice_rows(
+            as_of=as_of, party=party, only_due=only_due, auto_adjust=auto_adjust,
+        )
+        if print_summary:
+            labels, grouped = ar_reports.aging_summary(inv, buckets)
+            rows = grouped
+            tot_cells = [sum((r["cells"][i] for r in rows), ar_reports.ZERO) for i in range(len(buckets) + 1)]
+            tot_all = sum((r["total"] for r in rows), ar_reports.ZERO)
+        else:
+            labels, rows = ar_reports.aging_invoice_rows(inv, buckets)
+            tot_cells = [sum((r["cells"][i] for r in rows), ar_reports.ZERO) for i in range(len(buckets) + 1)]
+            tot_all = sum((r["balance"] for r in rows), ar_reports.ZERO)
+    return render(request, "core/report_age_analysis.html", {
+        **_ap_meta(),
+        "party": party, "as_of": as_of, "customers": suppliers, "parties": suppliers,
+        "prev_url": prev_url, "next_url": next_url,
+        "only_due": only_due, "auto_adjust": auto_adjust,
+        "print_summary": print_summary, "buckets": buckets,
+        "labels": labels, "rows": rows, "tot_cells": tot_cells, "tot_all": tot_all,
+    })
+
+
+@office
+def report_supplier_invoice_outstanding(request):
+    as_of = stock_reports.parse_as_of(request)
+    party = _get_supplier(request)
+    only_due = _flag(request, "only_due")
+    salesman = (request.GET.get("salesman") or "").strip()
+    rows = supplier_reports.load_invoice_rows(
+        as_of=as_of, party=party, only_due=only_due, salesman=salesman,
+    )
+    totals = ar_reports.totals_of(rows, "amount", "received", "balance")
+    suppliers = list(supplier_reports.suppliers_qs().only("id", "name", "code"))
+    if request.GET.get("csv") == "1":
+        return _ar_csv(
+            f"supplier-invoice-outstanding-{as_of}.csv",
+            ["account", "invoice", "date", "amount", "paid", "balance", "trndate"],
+            [[
+                r["party"].name, r["bill_no"], r["bill_date"], r["amount"],
+                r["received"], r["balance"], r["trndate"],
+            ] for r in rows],
+        )
+    return render(request, "core/report_invoice_outstanding.html", {
+        **_ap_meta(),
+        "rows": rows, "totals": totals, "as_of": as_of,
+        "party": party, "party_id": str(party.pk) if party else "",
+        "only_due": only_due, "salesman": salesman,
+        "customers": suppliers, "parties": suppliers,
+        "salesmen": supplier_reports.salesman_choices(),
+    })
+
+
+@office
+def report_supplier_outstanding_days(request):
+    as_of = stock_reports.parse_as_of(request)
+    try:
+        min_days = int((request.GET.get("days") or "30").strip())
+    except ValueError:
+        min_days = 30
+    min_days = max(1, min(min_days, 36500))
+    print_summary = True if not request.GET.get("go") else _flag(request, "print_summary")
+    inv = supplier_reports.load_invoice_rows(
+        as_of=as_of, min_days=min_days, auto_adjust=True,
+    )
+    if print_summary:
+        rows = ar_reports.party_summary(inv)
+        for r in rows:
+            party_inv = [x for x in inv if x["party"].pk == r["party"].pk]
+            r["oldest"] = max((x["days"] for x in party_inv), default=0)
+            r["bills"] = len(party_inv)
+        totals = ar_reports.totals_of(rows, "amount", "received", "balance")
+    else:
+        rows = inv
+        totals = ar_reports.totals_of(rows, "amount", "received", "balance")
+    if request.GET.get("csv") == "1":
+        if print_summary:
+            return _ar_csv(
+                f"supplier-outstanding-days-{as_of}.csv",
+                ["party", "bills", "amount", "paid", "balance", "oldest_days"],
+                [[r["party"].name, r["bills"], r["amount"], r["received"], r["balance"], r["oldest"]] for r in rows],
+            )
+        return _ar_csv(
+            f"supplier-outstanding-days-{as_of}.csv",
+            ["party", "invoice", "date", "amount", "paid", "balance", "days"],
+            [[r["party"].name, r["bill_no"], r["bill_date"], r["amount"], r["received"], r["balance"], r["days"]] for r in rows],
+        )
+    return render(request, "core/report_customer_outstanding_days.html", {
+        **_ap_meta(),
+        "rows": rows, "totals": totals, "as_of": as_of, "min_days": min_days,
+        "print_summary": print_summary,
+    })
 
 
 @office

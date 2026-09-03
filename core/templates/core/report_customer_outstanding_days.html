@@ -1,0 +1,97 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}{% firstof days_title "All Customer Outstanding (Days)" %}{% endblock %}
+{% block content %}
+<h1>{% firstof days_title "All Customer Outstanding (Days)" %} — {{ as_of|date:"d/m/Y" }}</h1>
+
+<form class="filters no-print" method="get">
+  <input type="hidden" name="go" value="1">
+  <div><label>As on</label><input type="date" name="as_of" value="{{ as_of|date:'Y-m-d' }}"></div>
+  <div><label>No. Of Days</label><input type="number" name="days" value="{{ min_days }}" min="1" style="width:6em"></div>
+  <div>
+    <label style="display:flex;gap:6px;align-items:center;height:32px">
+      <input type="checkbox" name="print_summary" value="1" {% if print_summary %}checked{% endif %}> Print Summary
+    </label>
+  </div>
+  <button class="btn small" type="submit">OK</button>
+  <button class="btn small secondary" type="button" onclick="print()">Print</button>
+  <a class="btn small secondary" href="?go=1&amp;as_of={{ as_of|date:'Y-m-d' }}&amp;days={{ min_days }}{% if print_summary %}&amp;print_summary=1{% endif %}&amp;csv=1">CSV</a>
+</form>
+<p style="color:var(--danger);margin:-4px 0 14px">{% firstof auto_adjust_note "All receipts will be Auto Adjusted" %}</p>
+
+{% if print_summary %}
+<table class="grid">
+<thead>
+<tr>
+  <th>Party</th><th class="num">Bills</th>
+  <th class="num">Amount</th>
+  <th class="num">{% firstof paid_label "Received" %}</th>
+  <th class="num">Balance</th>
+  <th class="num">Oldest days</th>
+</tr>
+</thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  <td>{{ r.party.name }}</td>
+  <td class="num">{{ r.bills }}</td>
+  <td class="num">{{ r.amount|floatformat:2 }}</td>
+  <td class="num">{{ r.received|floatformat:2 }}</td>
+  <td class="num">{{ r.balance|floatformat:2 }}</td>
+  <td class="num">{{ r.oldest }}</td>
+</tr>
+{% empty %}
+<tr><td colspan="6">No invoices outstanding this many days.</td></tr>
+{% endfor %}
+{% if rows %}
+<tr class="total">
+  <td>Total :</td><td></td>
+  <td class="num">{{ totals.amount|floatformat:2 }}</td>
+  <td class="num">{{ totals.received|floatformat:2 }}</td>
+  <td class="num">{{ totals.balance|floatformat:2 }}</td>
+  <td></td>
+</tr>
+{% endif %}
+</tbody>
+</table>
+{% else %}
+<table class="grid">
+<thead>
+<tr>
+  <th>A/c Name</th><th>Invoice#</th><th>Date</th>
+  <th class="num">Amount</th>
+  <th class="num">{% firstof paid_label "Received" %}</th>
+  <th class="num">Balance</th>
+  <th class="num">Days</th>
+</tr>
+</thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  <td>{{ r.party.name }}</td>
+  <td>
+    {% if r.purchase %}<a href="{% url 'purchase-print' r.purchase.pk %}">{{ r.bill_no }}</a>
+    {% elif r.bill %}<a href="{% url 'bill-print' r.bill.pk %}">{{ r.bill_no }}</a>
+    {% else %}{{ r.bill_no }}{% endif %}
+  </td>
+  <td>{{ r.bill_date|date:"d/m/Y" }}</td>
+  <td class="num">{{ r.amount|floatformat:2 }}</td>
+  <td class="num">{{ r.received|floatformat:2 }}</td>
+  <td class="num">{{ r.balance|floatformat:2 }}</td>
+  <td class="num">{{ r.days }}</td>
+</tr>
+{% empty %}
+<tr><td colspan="7">No invoices outstanding this many days.</td></tr>
+{% endfor %}
+{% if rows %}
+<tr class="total">
+  <td colspan="3">Total :</td>
+  <td class="num">{{ totals.amount|floatformat:2 }}</td>
+  <td class="num">{{ totals.received|floatformat:2 }}</td>
+  <td class="num">{{ totals.balance|floatformat:2 }}</td>
+  <td></td>
+</tr>
+{% endif %}
+</tbody>
+</table>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,118 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}{% firstof summary_title "Receivable Summary" %}{% endblock %}
+{% block content %}
+<h1>{% firstof summary_title "Receivable Summary" %} — {{ as_of|date:"d/m/Y" }}</h1>
+
+<form class="filters no-print" method="get">
+  <div><label>As on</label><input type="date" name="as_of" value="{{ as_of|date:'Y-m-d' }}"></div>
+  <div><label>Account</label>
+    <select name="party">
+      <option value="">All</option>
+      {% for p in customers %}
+      <option value="{{ p.id }}" {% if party_id == p.id|stringformat:"s" %}selected{% endif %}>{{ p.name }} ({{ p.code }})</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div><label>State</label>
+    <select name="state">
+      <option value="">All</option>
+      {% for s in states %}<option value="{{ s }}" {% if state == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+    </select>
+  </div>
+  <div><label>City</label>
+    <select name="city">
+      <option value="">All</option>
+      {% for c in cities %}<option value="{{ c }}" {% if city == c %}selected{% endif %}>{{ c }}</option>{% endfor %}
+    </select>
+  </div>
+  <div><label>SalesMan</label>
+    <select name="salesman">
+      <option value="">All</option>
+      {% for s in salesmen %}<option value="{{ s }}" {% if salesman == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+    </select>
+  </div>
+  <div>
+    <label>Mode</label>
+    <span style="display:flex;gap:12px;align-items:center;height:32px">
+      <label style="display:flex;gap:4px;align-items:center;font-size:13px;color:var(--fg)">
+        <input type="radio" name="rtype" value="{% firstof rtype_main 'receivable' %}" {% if rtype != 'aging' %}checked{% endif %}>
+        {% if rtype_main == 'payable' %}Payable{% else %}Receivable{% endif %}
+      </label>
+      <label style="display:flex;gap:4px;align-items:center;font-size:13px;color:var(--fg)">
+        <input type="radio" name="rtype" value="aging" {% if rtype == 'aging' %}checked{% endif %}> Aging
+      </label>
+    </span>
+  </div>
+  <div>
+    <label style="display:flex;gap:6px;align-items:center;height:32px">
+      <input type="checkbox" name="only_due" value="1" {% if only_due %}checked{% endif %}> Only Due Bills
+    </label>
+  </div>
+  <button class="btn small" type="submit">Show</button>
+  <button class="btn small secondary" type="button" onclick="print()">Print</button>
+  <a class="btn small secondary" href="?as_of={{ as_of|date:'Y-m-d' }}&amp;rtype={{ rtype }}&amp;party={{ party_id }}&amp;state={{ state }}&amp;city={{ city }}&amp;salesman={{ salesman }}{% if only_due %}&amp;only_due=1{% endif %}&amp;csv=1">CSV</a>
+</form>
+
+{% if rtype == 'aging' %}
+<table class="grid">
+<thead>
+<tr>
+  <th>Party</th><th>Station</th>
+  {% for lab in labels %}<th class="num">{{ lab }}</th>{% endfor %}
+  <th class="num">Total</th>
+</tr>
+</thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  <td>{{ r.party.name }}</td>
+  <td>{{ r.station }}</td>
+  {% for c in r.cells %}<td class="num">{% if c %}{{ c|floatformat:2 }}{% endif %}</td>{% endfor %}
+  <td class="num">{{ r.total|floatformat:2 }}</td>
+</tr>
+{% empty %}
+<tr><td colspan="{{ labels|length|add:3 }}">No outstanding balances.</td></tr>
+{% endfor %}
+{% if rows %}
+<tr class="total">
+  <td>Total :</td><td></td>
+  {% for c in tot_cells %}<td class="num">{{ c|floatformat:2 }}</td>{% endfor %}
+  <td class="num">{{ tot_all|floatformat:2 }}</td>
+</tr>
+{% endif %}
+</tbody>
+</table>
+{% else %}
+<table class="grid">
+<thead>
+<tr>
+  <th>Party</th><th>Station</th>
+  <th class="num">Amount</th>
+  <th class="num">{% firstof paid_label "Received" %}</th>
+  <th class="num">Balance</th>
+</tr>
+</thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  <td>{{ r.party.name }}</td>
+  <td>{{ r.station }}</td>
+  <td class="num">{{ r.amount|floatformat:2 }}</td>
+  <td class="num">{{ r.received|floatformat:2 }}</td>
+  <td class="num">{{ r.balance|floatformat:2 }}</td>
+</tr>
+{% empty %}
+<tr><td colspan="5">No outstanding balances.</td></tr>
+{% endfor %}
+{% if rows %}
+<tr class="total">
+  <td>Total :</td><td></td>
+  <td class="num">{{ totals.amount|floatformat:2 }}</td>
+  <td class="num">{{ totals.received|floatformat:2 }}</td>
+  <td class="num">{{ totals.balance|floatformat:2 }}</td>
+</tr>
+{% endif %}
+</tbody>
+</table>
+{% endif %}
+{% endblock %}

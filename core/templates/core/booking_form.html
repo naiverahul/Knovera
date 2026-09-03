@@ -19,6 +19,8 @@
 #lineGrid .lk-field{min-width:240px;max-width:420px;padding:4px 6px;font-size:13px}
 .kind-radios{display:flex;flex-wrap:nowrap;align-items:center;gap:16px}
 .kind-radios label{display:inline-flex;align-items:center;gap:6px;margin:0;font-weight:500;white-space:nowrap}
+.no-hint{font-size:11px;color:var(--muted);margin:4px 0 0}
+#bookingNoPreview{font-variant-numeric:tabular-nums;font-weight:600;letter-spacing:.04em}
 </style>
 {% endblock %}
 {% block content %}
@@ -29,6 +31,12 @@
 <div id="msgBox"></div>
 <form class="panel" id="bookingForm">
   {% csrf_token %}
+  <div class="frow"><label id="idLabel">Booking ID</label>
+    <div>
+      <input type="text" id="bookingNoPreview" value="{{ next_sale_no }}" readonly>
+      <div class="no-hint">Assigned on save. Customer <b>BK</b> / supplier <b>PO</b>, month serial.</div>
+    </div>
+  </div>
   <div class="frow"><label>Kind</label>
     <div class="kind-radios">
       <label>
@@ -95,6 +103,8 @@ const CSRF = document.querySelector("[name=csrfmiddlewaretoken]").value;
 const PARTY_MAP = Object.fromEntries(PARTIES.map(c => [String(c.id), c]));
 const PROD_MAP = Object.fromEntries(PRODUCTS.map(p => [String(p.id), p]));
 
+const NEXT_NO = {sale: "{{ next_sale_no|escapejs }}", purchase: "{{ next_purchase_no|escapejs }}"};
+
 function currentKind(){
   return document.querySelector("input[name=kind]:checked")?.value || "sale";
 }
@@ -145,6 +155,8 @@ if (window.Lookup) {
 function syncKindChrome(){
   const sale = currentKind() === "sale";
   document.getElementById("partyLabel").textContent = sale ? "Customer" : "Supplier";
+  document.getElementById("idLabel").textContent = sale ? "Booking ID" : "Order ID";
+  document.getElementById("bookingNoPreview").value = NEXT_NO[sale ? "sale" : "purchase"];
   document.getElementById("btnSave").textContent = sale ? "Confirm booking" : "Confirm purchase order";
   fillParties();
 }
