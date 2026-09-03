@@ -1784,6 +1784,7 @@ class UserAccessGrantTests(TestCase):
         self.assertContains(r, "Search features, reports, notifications")
         self.assertContains(r, "Customers")
         self.assertContains(r, "Sales analysis")
+        self.assertContains(r, "Purchase analysis")
         self.assertContains(r, "Low stock alerts")
 
     def test_save_writes_grants_not_superuser(self):

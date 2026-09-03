@@ -1,0 +1,82 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block topbar_title %}Purchase Register{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'core/lookup.css' %}">
+<style>
+.filters .lk-field{min-width:220px;max-width:380px;padding:4px 6px;font-size:13px}
+</style>
+{% endblock %}
+{% block content %}
+<h1>Purchase Register {{ date_from|date:"d/m/Y" }} To {{ date_to|date:"d/m/Y" }}</h1>
+{% include "core/_purchase_analysis_nav.html" %}
+<form class="filters no-print" method="get">
+  <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
+  <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
+  <div><label>Party</label>
+    <select name="party" id="id_party">
+      <option value="">All</option>
+      {% for p in suppliers %}<option value="{{ p.pk }}" {% if party_id == p.pk|stringformat:"s" %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div><label>Product</label>
+    <select name="product" id="id_product">
+      <option value="">All</option>
+      {% for p in products %}<option value="{{ p.pk }}" {% if sel_product == p.pk|stringformat:"s" %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+    </select>
+  </div>
+  {% if salesmen %}
+  <div><label>S. Man</label>
+    <select name="salesman">
+      <option value="">All</option>
+      {% for s in salesmen %}<option value="{{ s }}" {% if salesman == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+    </select>
+  </div>
+  {% endif %}
+  <div><label>Search</label><input type="search" name="q" value="{{ q }}" placeholder="Bill no / party / product"></div>
+  <button class="btn small" type="submit">Go</button>
+  <a class="btn small secondary" href="?from={{ date_from|date:'Y-m-d' }}&amp;to={{ date_to|date:'Y-m-d' }}&amp;csv=1">CSV</a>
+  <button class="btn small secondary" type="button" onclick="print()">Print</button>
+</form>
+<table class="grid">
+<thead>
+<tr>
+  <th>Date</th><th>Bill No</th><th class="num">Bill Amount</th><th class="num">Tax</th>
+  <th>Party Name</th><th>Product</th><th class="num">Qty</th><th class="num">Net Rate</th>
+</tr>
+</thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  <td>{{ r.date|date:"d/m/Y" }}</td>
+  <td>{% if r.purchase %}<a href="{% url 'purchase-edit' r.purchase.pk %}">{{ r.bill_no }}</a>{% else %}{{ r.bill_no }}{% endif %}</td>
+  <td class="num">{{ r.bill_amount|floatformat:2 }}</td>
+  <td class="num">{{ r.tax|floatformat:2 }}</td>
+  <td>{{ r.party }}</td>
+  <td>{{ r.product }}</td>
+  <td class="num">{{ r.qty|floatformat:3 }}</td>
+  <td class="num">{{ r.rate|floatformat:2 }}</td>
+</tr>
+{% empty %}<tr><td colspan="8">No purchases in period.</td></tr>{% endfor %}
+{% if rows %}
+<tr class="total">
+  <td>Total :</td><td></td>
+  <td class="num">{{ totals.bill_amount|floatformat:2 }}</td>
+  <td class="num">{{ totals.tax|floatformat:2 }}</td>
+  <td></td><td></td>
+  <td class="num">{{ totals.qty|floatformat:3 }}</td>
+  <td></td>
+</tr>
+{% endif %}
+</tbody>
+</table>
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'core/lookup.js' %}"></script>
+{% include "core/_salesperson_lookup_js.html" %}
+{% include "core/_product_lookup_js.html" %}
+<script>
+attachPartyLookup(document.getElementById("id_party"), {{ parties_json|safe }}, "Vendor");
+attachProductLookup(document.getElementById("id_product"), {{ products_json|safe }});
+</script>
+{% endblock %}

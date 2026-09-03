@@ -81,7 +81,10 @@ from .models import (
     TwoFactorDevice,
     Unit,
 )
-from . import ar_reports, booking_position, costing, rate_engine, sales_reports, stock_reports, supplier_reports
+from . import (
+    ar_reports, booking_position, costing, purchase_reports, rate_engine,
+    sales_reports, stock_reports, supplier_reports,
+)
 
 DEC0 = Value(Decimal("0"), output_field=DecimalField())
 
@@ -3227,6 +3230,201 @@ def report_salesman_commission(request):
         "open_bills": open_bills,
         "bills_json": json.dumps(sales_reports.bill_lookup_payload(open_bills), default=str),
     })
+
+
+def _purchase_filter_ctx(request):
+    date_from, date_to = purchase_reports.parse_period(request)
+    parties = list(purchase_reports.suppliers())
+    party = purchase_reports.party_from_request(request)
+    salesman = (request.GET.get("salesman") or "").strip()
+    return {
+        "date_from": date_from, "date_to": date_to,
+        "suppliers": parties, "party": party,
+        "party_id": str(party.pk) if party else "",
+        "parties_json": json.dumps(_party_lookup_payload(parties), default=str),
+        "salesmen": purchase_reports.salesman_choices(),
+        "salesman": salesman,
+        "q": (request.GET.get("q") or "").strip(),
+        "group": "monthly" if request.GET.get("group") == "monthly" else "daily",
+        "note": (request.GET.get("note") or "purchase").strip(),
+    }
+
+
+def _purchase_book_response(request, *, title, note, doc_types=None, filename):
+    ctx = _purchase_filter_ctx(request)
+    if ctx["note"] not in ("purchase", "debit", "all") and note != "journal":
+        ctx["note"] = note
+    if note in ("debit", "journal"):
+        ctx["note"] = note
+    data = purchase_reports.book(
+        ctx["date_from"], ctx["date_to"],
+        doc_types=doc_types, party=ctx["party"], salesman=ctx["salesman"],
+        q=ctx["q"], note=ctx["note"], group=ctx["group"],
+    )
+    if request.GET.get("csv"):
+        resp = HttpResponse(content_type="text/csv")
+        resp["Content-Disposition"] = f"attachment; filename={filename}"
+        w = csv.writer(resp)
+        if data["group"] == "monthly":
+            w.writerow(["Month", "Bills", "Amount", "Tax", "Others", "Bill Amount"])
+            for r in data["rows"]:
+                w.writerow([
+                    r["period"].strftime("%b %Y") if r["period"] else "",
+                    r["n"], r["amount"], r["tax"], r["others"], r["bill_amount"],
+                ])
+        else:
+            w.writerow(["Date", "Bill No", "Party", "Amount", "Tax", "Others", "Bill Amount", "S. Man"])
+            for r in data["rows"]:
+                w.writerow([
+                    r["date"], r["bill_no"], r["party"], r["amount"],
+                    r["tax"], r["others"], r["bill_amount"], r["salesman"],
+                ])
+        return resp
+    return render(request, "core/report_purchase_book.html", {
+        **ctx, **data, "title": title, "book_note": note,
+    })
+
+
+@office
+def report_purchase(request):
+    return _purchase_book_response(
+        request, title="Purchase Book", note="purchase",
+        doc_types=purchase_reports.PURCHASE_DOC_TYPES, filename="purchase-book.csv",
+    )
+
+
+@office
+def report_purchase_register(request):
+    ctx = _purchase_filter_ctx(request)
+    product = purchase_reports.product_from_request(request)
+    products = Product.objects.filter(is_active=True).select_related("unit").order_by("name")
+    data = purchase_reports.register(
+        ctx["date_from"], ctx["date_to"],
+        party=ctx["party"], salesman=ctx["salesman"], q=ctx["q"], product=product,
+    )
+    if request.GET.get("csv"):
+        resp = HttpResponse(content_type="text/csv")
+        resp["Content-Disposition"] = "attachment; filename=purchase-register.csv"
+        w = csv.writer(resp)
+        w.writerow(["Date", "Bill No", "Bill Amount", "Tax", "Party", "Product", "Qty", "Net Rate"])
+        for r in data["rows"]:
+            w.writerow([
+                r["date"], r["bill_no"], r["bill_amount"], r["tax"],
+                r["party"], r["product"], r["qty"], r["rate"],
+            ])
+        return resp
+    return render(request, "core/report_purchase_register.html", {
+        **ctx, **data, "product": product, "products": products,
+        "sel_product": str(product.pk) if product else "",
+        "products_json": json.dumps(_product_lookup_payload(products), default=str),
+    })
+
+
+@office
+def report_purchase_product(request):
+    ctx = _purchase_filter_ctx(request)
+    product = purchase_reports.product_from_request(request)
+    products = Product.objects.filter(is_active=True).select_related("unit").order_by("name")
+    category_id = (request.GET.get("category") or "").strip()
+    cat = int(category_id) if category_id.isdigit() else None
+    goods_type = (request.GET.get("goods_type") or "").strip()
+    summary = request.GET.get("summary", "1") != "0"
+    bucket = (request.GET.get("bucket") or "").strip()
+    if bucket not in ("monthly", "quarterly"):
+        bucket = ""
+    data = purchase_reports.product_wise(
+        ctx["date_from"], ctx["date_to"], party=ctx["party"], salesman=ctx["salesman"],
+        product=product, category_id=cat, goods_type=goods_type,
+        summary=summary, bucket=bucket,
+    )
+    return render(request, "core/report_purchase_product.html", {
+        **ctx, **data,
+        "product": product, "products": products,
+        "sel_product": str(product.pk) if product else "",
+        "categories": ProductCategory.objects.filter(is_active=True).order_by("name"),
+        "sel_category": category_id, "goods_type": goods_type,
+        "summary": summary, "bucket": bucket,
+        "products_json": json.dumps(_product_lookup_payload(products), default=str),
+        "goods_type_choices": ProductCategory.GoodsType.choices,
+    })
+
+
+@office
+def report_purchase_party(request):
+    ctx = _purchase_filter_ctx(request)
+    state = (request.GET.get("state") or "").strip()
+    city = (request.GET.get("city") or "").strip()
+    min_amount = stock_reports.parse_decimal(request.GET.get("min_amount") or "0")
+    bucket = (request.GET.get("bucket") or "").strip()
+    if bucket not in ("monthly", "quarterly"):
+        bucket = ""
+    data = purchase_reports.party_wise(
+        ctx["date_from"], ctx["date_to"], party=ctx["party"], salesman=ctx["salesman"],
+        state=state, city=city, min_amount=min_amount, bucket=bucket,
+    )
+    states, cities = purchase_reports.states_cities()
+    return render(request, "core/report_purchase_party.html", {
+        **ctx, **data, "state": state, "city": city,
+        "min_amount": min_amount or "", "bucket": bucket,
+        "states": states, "cities": cities,
+    })
+
+
+@office
+def report_purchase_party_product(request):
+    ctx = _purchase_filter_ctx(request)
+    product = purchase_reports.product_from_request(request)
+    products = Product.objects.filter(is_active=True).select_related("unit").order_by("name")
+    layout = "party_item" if request.GET.get("layout") == "party_item" else "item_party"
+    summary = request.GET.get("summary", "1") != "0"
+    goods_type = (request.GET.get("goods_type") or "").strip()
+    data = purchase_reports.party_product_wise(
+        ctx["date_from"], ctx["date_to"], party=ctx["party"], salesman=ctx["salesman"],
+        product=product, layout=layout, summary=summary, goods_type=goods_type,
+    )
+    return render(request, "core/report_purchase_party_product.html", {
+        **ctx, **data, "product": product, "products": products,
+        "sel_product": str(product.pk) if product else "",
+        "layout": layout, "summary": summary, "goods_type": goods_type,
+        "products_json": json.dumps(_product_lookup_payload(products), default=str),
+        "goods_type_choices": ProductCategory.GoodsType.choices,
+    })
+
+
+@office
+def report_purchase_st2(request):
+    as_of = stock_reports.parse_as_of(request)
+    party = purchase_reports.party_from_request(request)
+    rtype = "summary" if request.GET.get("rtype") == "summary" else "detail"
+    limit_raw = (request.GET.get("limit") or "").strip()
+    min_amount = stock_reports.parse_decimal(limit_raw or "0")
+    rows = supplier_reports.load_invoice_rows(as_of=as_of, party=party, only_due=True)
+    if min_amount:
+        rows = [r for r in rows if r["balance"] > min_amount]
+    if rtype == "summary":
+        rows = ar_reports.party_summary(rows)
+    totals = ar_reports.totals_of(rows, "amount", "received", "balance")
+    suppliers = list(purchase_reports.suppliers().only("id", "name", "code", "city", "gstin"))
+    return render(request, "core/report_purchase_st2.html", {
+        "as_of": as_of, "party": party, "rows": rows, "totals": totals,
+        "suppliers": suppliers, "party_id": str(party.pk) if party else "",
+        "parties_json": json.dumps(_party_lookup_payload(suppliers), default=str),
+        "rtype": rtype, "limit": limit_raw,
+    })
+
+
+@office
+def report_purchase_debit_book(request):
+    return _purchase_book_response(
+        request, title="Debit Book", note="debit", filename="debit-book.csv",
+    )
+
+
+@office
+def report_purchase_journal_credit(request):
+    return _purchase_book_response(
+        request, title="Journal Credit Book", note="journal", filename="journal-credit-book.csv",
+    )
 
 
 @office

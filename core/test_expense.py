@@ -434,6 +434,63 @@ class CommissionAndOtherTests(ExpenseBase):
         bill.refresh_from_db()
         self.assertEqual(bill.salesman, "Vijay")
 
+    @override_settings(REQUIRE_OWNER_2FA=False)
+    def test_purchase_analysis_pages(self):
+        from datetime import date as d
+        p = self.purchase("5000", purchase_date=d(2026, 4, 3), supplier_bill_no="96")
+        self.purchase(
+            "100", purchase_date=d(2026, 4, 4), supplier_bill_no="DN1",
+            doc_type=Purchase.DocType.DEBIT_NOTE,
+        )
+        self.client.force_login(self.user)
+        for path in (
+            "/reports/purchase/",
+            "/reports/purchase/register/",
+            "/reports/purchase/product/",
+            "/reports/purchase/party/",
+            "/reports/purchase/party-product/",
+            "/reports/purchase/st2/",
+            "/reports/purchase/st2/?rtype=summary",
+            "/reports/purchase/debit-book/",
+            "/reports/purchase/journal-credit/",
+        ):
+            r = self.client.get(path)
+            self.assertEqual(r.status_code, 200, path)
+        book = self.client.get("/reports/purchase/")
+        self.assertContains(book, "Purchase Book")
+        self.assertContains(book, "Purchase Analysis")
+        self.assertContains(book, "Ctrl+F2")
+        self.assertContains(book, "Purchase Register")
+        self.assertContains(book, "Vendor Wise")
+        self.assertContains(book, "ST-2 Register")
+        self.assertContains(book, "Resin Co")
+        self.assertContains(book, "lookup.js")
+        self.assertNotContains(book, "DN1")
+        debit = self.client.get("/reports/purchase/debit-book/")
+        self.assertContains(debit, "DN1")
+        self.assertEqual(self.client.get("/reports/purchase/", {"group": "monthly"}).status_code, 200)
+        reg = self.client.get("/reports/purchase/register/")
+        self.assertContains(reg, "Resin")
+        self.assertContains(reg, "96")
+        prod = self.client.get("/reports/purchase/product/")
+        self.assertContains(prod, "Resin")
+        vendor = self.client.get("/reports/purchase/party/")
+        self.assertContains(vendor, "Resin Co")
+        csv_r = self.client.get("/reports/purchase/", {"csv": "1"})
+        self.assertEqual(csv_r.status_code, 200)
+        self.assertIn("text/csv", csv_r["Content-Type"])
+        self.assertIn(b"Resin Co", csv_r.content)
+        from django.contrib.auth.models import User
+        from .models import UserAccess
+        denied = User.objects.create_user("no-pur", password="x")
+        UserAccess.objects.create(user=denied, keys=["report.sales"])
+        self.client.force_login(denied)
+        self.assertEqual(self.client.get("/reports/purchase/").status_code, 302)
+        clerk = User.objects.create_user("pur-clerk", password="x")
+        UserAccess.objects.create(user=clerk, keys=["report.purchase"])
+        self.client.force_login(clerk)
+        self.assertEqual(self.client.get("/reports/purchase/party/").status_code, 200)
+
     def test_other_expense_and_party_payee(self):
         o = OtherExpense.objects.create(
             detail="Stationery", amount=Decimal("1200"),
