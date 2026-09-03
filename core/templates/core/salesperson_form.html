@@ -1,0 +1,17 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Sales person{% endblock %}
+{% block content %}
+<h1>{% if obj %}{{ obj.salesperson_no }} {{ obj.name }}{% else %}New sales person{% endif %}</h1>
+{% include "core/_expense_nav.html" %}
+<form method="post" class="panel">{% csrf_token %}
+  {{ form.non_field_errors }}
+  {% for field in form %}
+  <div class="frow"><label>{{ field.label }}</label><div>{{ field }}{{ field.help_text }}{{ field.errors }}</div></div>
+  {% endfor %}
+  <div class="frow"><label></label><div>
+    <button class="btn" type="submit">Save</button>
+    <a class="btn secondary" href="{% url 'salesperson-list' %}">Back</a>
+  </div></div>
+</form>
+<p style="color:var(--muted)">Do not delete historical sales persons — set status to Left.</p>
+{% endblock %}

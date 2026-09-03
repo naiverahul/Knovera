@@ -38,6 +38,8 @@ Still open:
 | Booking | Party + product |
 | Product form | Customised party + BOM raw material |
 | Stock ledger | Product filter |
+| Stock day book | Party filter |
+| Customer / supplier reports | Account (party) filter — same pane as bill/dispatch |
 | Receipt / payment | Account (party + PUR A/c) + bank |
 
 Skip enum/`<select>`s (reason, status, UQC, add/less, before/after tax).

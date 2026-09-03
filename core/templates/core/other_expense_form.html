@@ -1,0 +1,23 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Other expense{% endblock %}
+{% block content %}
+<h1>{% if obj %}{{ obj.expense_no }}{% else %}New other expense{% endif %}</h1>
+{% include "core/_expense_nav.html" %}
+<form method="post" class="panel" enctype="multipart/form-data">{% csrf_token %}
+  {{ form.non_field_errors }}
+  {% for field in form %}
+  <div class="frow"><label>{{ field.label }}</label><div>{{ field }}{{ field.errors }}</div></div>
+  {% endfor %}
+  <div class="frow"><label></label><div>
+    <button class="btn" type="submit">Save</button>
+    <a class="btn secondary" href="{% url 'other-expense-list' %}">Back</a>
+    {% if obj and obj.payment_status != 'cancelled' %}
+    <button class="btn secondary" type="submit" form="cancelOex">Cancel expense</button>
+    {% endif %}
+  </div></div>
+</form>
+{% if obj %}
+<form id="cancelOex" method="post" action="{% url 'other-expense-cancel' obj.pk %}" onsubmit="return confirm('Cancel this expense? History is kept.');">{% csrf_token %}</form>
+{% endif %}
+<p style="color:var(--muted)">Pick an existing supplier or customer when the payee is already on file.</p>
+{% endblock %}

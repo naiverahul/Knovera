@@ -1,0 +1,40 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Employees{% endblock %}
+{% block content %}
+<h1>Employees</h1>
+{% include "core/_expense_nav.html" %}
+<div class="actions">
+  <a class="btn" href="{% url 'employee-new' %}">+ Employee</a>
+  <form method="get" style="display:flex;gap:6px;margin:0">
+    <select name="status" onchange="this.form.submit()">
+      <option value="">All statuses</option>
+      <option value="active" {% if status == 'active' %}selected{% endif %}>Active</option>
+      <option value="inactive" {% if status == 'inactive' %}selected{% endif %}>Inactive</option>
+      <option value="left" {% if status == 'left' %}selected{% endif %}>Left</option>
+    </select>
+    <input type="search" name="q" value="{{ q }}" placeholder="Name / ID / mobile">
+    <button class="btn secondary" type="submit">Search</button>
+  </form>
+  <a class="btn secondary" href="{% url 'salary-excel' %}">Salary Excel (this month)</a>
+</div>
+<table class="grid">
+<thead><tr><th>ID</th><th>Name</th><th>Type</th><th>Salary</th><th>Joined</th><th>Status</th><th></th></tr></thead>
+<tbody>
+{% for e in employees %}
+<tr>
+  <td><a href="{% url 'employee-edit' e.pk %}">{{ e.employee_no }}</a></td>
+  <td>{{ e.name }}</td>
+  <td>{{ e.get_employment_type_display }} · {{ e.get_salary_type_display }}</td>
+  <td class="num">{% if e.is_dihadi %}₹{{ e.daily_wage|floatformat:0 }}/day{% else %}₹{{ e.monthly_salary|floatformat:0 }}{% endif %}</td>
+  <td>{{ e.joining_date|date:"d/m/Y" }}</td>
+  <td><span class="pill {{ e.status }}">{{ e.get_status_display }}</span>
+      {% if e.leaving_date %} · {{ e.leaving_date|date:"d/m/Y" }}{% endif %}</td>
+  <td><a href="{% url 'salary-list' %}?employee={{ e.pk }}">salary</a>
+      · <a href="{% url 'salary-excel' %}?employee={{ e.pk }}">excel</a></td>
+</tr>
+{% empty %}<tr><td colspan="7">No employees yet.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+<p style="color:var(--muted);font-size:12.5px">Leaving an employee marks them Left. Salary history stays. They are never deleted.</p>
+{% endblock %}

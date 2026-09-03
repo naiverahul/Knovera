@@ -52,6 +52,10 @@ CATALOG: tuple[AccessItem, ...] = (
     AccessItem("einvoice", "Bulk e-invoice JSON", KIND_FEATURE, "nic irp zip"),
     AccessItem("users", "User manager", KIND_FEATURE, "staff access"),
     AccessItem("devices", "Signed-in devices", KIND_FEATURE, "remote sign-out"),
+    AccessItem("expenses", "Expenses", KIND_FEATURE, "ledger dashboard other expenses"),
+    AccessItem("electricity", "Electricity bills", KIND_FEATURE, "power bills reminders"),
+    AccessItem("employees", "Employees & salary", KIND_FEATURE, "payroll dihadi"),
+    AccessItem("sales_persons", "Sales persons & commission", KIND_FEATURE, "commission"),
     AccessItem("report.customer_ledger", "Customer reports", KIND_REPORT, "ledger statement aging outstanding grading"),
     AccessItem("report.supplier_ledger", "Supplier reports", KIND_REPORT, "ledger statement aging outstanding"),
     AccessItem("report.sales", "Sales analysis", KIND_REPORT, "charts csv"),
@@ -65,10 +69,13 @@ CATALOG: tuple[AccessItem, ...] = (
     AccessItem("report.pending_slips", "Pending gate slips", KIND_REPORT, "ungated"),
     AccessItem("report.gst", "GST summary", KIND_REPORT, "tax rates"),
     AccessItem("report.backups", "Backup health", KIND_REPORT, "dump s3"),
+    AccessItem("report.expenses", "Expense reports", KIND_REPORT, "ledger category summary"),
     AccessItem("notif.entry", "Production entry alerts", KIND_NOTIF, "weigh line"),
     AccessItem("notif.dispatch", "Dispatch / gate alerts", KIND_NOTIF, "first scan"),
     AccessItem("notif.backup", "Backup alerts", KIND_NOTIF, "dump run"),
     AccessItem("notif.stock", "Low stock alerts", KIND_NOTIF, "threshold"),
+    AccessItem("notif.electricity", "Electricity bill alerts", KIND_NOTIF, "due overdue"),
+    AccessItem("notif.salary", "Salary due alerts", KIND_NOTIF, "payroll"),
 )
 
 KIND_LABELS = {
@@ -207,6 +214,43 @@ URL_FEATURES = {
     "booking-create": "bookings",
     "booking-api-detail": "bookings",
     "booking-reserve": "bookings",
+    "expense-dashboard": "expenses",
+    "expense-ledger": "expenses",
+    "expense-report": "report.expenses",
+    "expense-category-summary": "report.expenses",
+    "electricity-list": "electricity",
+    "electricity-new": "electricity",
+    "electricity-edit": "electricity",
+    "electricity-pay": "electricity",
+    "electricity-cancel": "electricity",
+    "employee-list": "employees",
+    "employee-new": "employees",
+    "employee-edit": "employees",
+    "employee-leave": "employees",
+    "salary-dashboard": "employees",
+    "salary-list": "employees",
+    "salary-new": "employees",
+    "salary-edit": "employees",
+    "salary-preview": "employees",
+    "salary-pay": "employees",
+    "salary-cancel": "employees",
+    "salary-excel": "employees",
+    "salary-generate": "employees",
+    "dihadi-list": "employees",
+    "dihadi-new": "employees",
+    "dihadi-edit": "employees",
+    "salesperson-list": "sales_persons",
+    "salesperson-new": "sales_persons",
+    "salesperson-edit": "sales_persons",
+    "commission-list": "sales_persons",
+    "commission-new": "sales_persons",
+    "commission-edit": "sales_persons",
+    "commission-pay": "sales_persons",
+    "commission-cancel": "sales_persons",
+    "other-expense-list": "expenses",
+    "other-expense-new": "expenses",
+    "other-expense-edit": "expenses",
+    "other-expense-cancel": "expenses",
 }
 
 NOTIF_URLS = frozenset({"notifications", "notifications-mark-all", "notification-read"})
@@ -333,6 +377,8 @@ def _allowed_for_request(user, feature: str) -> bool:
         return has_any(user, "suppliers", "report.supplier_ledger")
     if feature in {"dispatch", "report.dispatch"}:
         return has_any(user, "dispatch", "report.dispatch")
+    if feature in {"expenses", "report.expenses"}:
+        return has_any(user, "expenses", "report.expenses")
     return has_access(user, feature)
 
 

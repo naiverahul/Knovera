@@ -453,6 +453,49 @@ class CompanyProfile(models.Model):
                   "falls below this. 0 = alerts off.",
     )
 
+    # Twice-monthly salary. Day 0 = last day of the month.
+    salary_p1_start_day = models.PositiveSmallIntegerField(
+        default=1, validators=[MinValueValidator(1), MaxValueValidator(28)],
+        verbose_name="Salary period 1 starts (day)",
+    )
+    salary_p1_end_day = models.PositiveSmallIntegerField(
+        default=15, validators=[MaxValueValidator(31)],
+        verbose_name="Salary period 1 ends (day)",
+        help_text="1–31. Period 1 default is 1st–15th.",
+    )
+    salary_p1_due_day = models.PositiveSmallIntegerField(
+        default=15, validators=[MaxValueValidator(31)],
+        verbose_name="First salary due day",
+        help_text="Day of month the first salary is due. 0 = last day of month.",
+    )
+    salary_p2_start_day = models.PositiveSmallIntegerField(
+        default=16, validators=[MinValueValidator(1), MaxValueValidator(31)],
+        verbose_name="Salary period 2 starts (day)",
+    )
+    salary_p2_end_day = models.PositiveSmallIntegerField(
+        default=0, validators=[MaxValueValidator(31)],
+        verbose_name="Salary period 2 ends (day)",
+        help_text="0 = last day of month.",
+    )
+    salary_p2_due_day = models.PositiveSmallIntegerField(
+        default=0, validators=[MaxValueValidator(31)],
+        verbose_name="Second salary due day",
+        help_text="0 = last day of month.",
+    )
+    salary_p1_share_percent = models.DecimalField(
+        max_digits=5, decimal_places=2, default=Decimal("50"),
+        verbose_name="Period 1 share of monthly salary %",
+        help_text="Period 2 gets the remainder. 50/50 is the default.",
+    )
+    electricity_reminder_days = models.PositiveSmallIntegerField(
+        default=3, validators=[MaxValueValidator(30)],
+        verbose_name="Electricity reminder days before due",
+    )
+    salary_reminder_days = models.PositiveSmallIntegerField(
+        default=2, validators=[MaxValueValidator(14)],
+        verbose_name="Salary reminder days before due",
+    )
+
     class Meta:
         verbose_name_plural = "company profile"
 
@@ -2235,6 +2278,16 @@ class PurchaseChargeAccount(models.Model):
     )
     is_active = models.BooleanField(default=True)
     sort_order = models.PositiveSmallIntegerField(default=0)
+    expense_kind = models.CharField(
+        max_length=20, blank=True, default="",
+        choices=[
+            ("", "Auto (from name)"),
+            ("freight", "Freight"),
+            ("other_purchase", "Other purchase expense"),
+            ("skip", "Not an expense (tax / skip)"),
+        ],
+        help_text="How this charge appears on the Expense Ledger. Tax rows should be skip.",
+    )
 
     class Meta:
         ordering = ["sort_order", "name"]
@@ -2245,17 +2298,17 @@ class PurchaseChargeAccount(models.Model):
     @classmethod
     def ensure_defaults(cls):
         defaults = [
-            ("Freight Inward", Decimal("0"), "before", "add", False, 10),
-            ("Loading / Unloading", Decimal("0"), "before", "add", False, 20),
-            ("18% LOCAL PURCHASE (CGST+SGST)", Decimal("18"), "before", "add", True, 30),
-            ("18% INTERSTATE PURCHASE (IGST)", Decimal("18"), "before", "add", True, 40),
-            ("12% LOCAL PURCHASE (CGST+SGST)", Decimal("12"), "before", "add", True, 50),
-            ("12% INTERSTATE PURCHASE (IGST)", Decimal("12"), "before", "add", True, 60),
-            ("5% LOCAL PURCHASE (CGST+SGST)", Decimal("5"), "before", "add", True, 70),
-            ("5% INTERSTATE PURCHASE (IGST)", Decimal("5"), "before", "add", True, 80),
-            ("Round Off Adj.", Decimal("0"), "after", "add", False, 90),
+            ("Freight Inward", Decimal("0"), "before", "add", False, 10, "freight"),
+            ("Loading / Unloading", Decimal("0"), "before", "add", False, 20, "other_purchase"),
+            ("18% LOCAL PURCHASE (CGST+SGST)", Decimal("18"), "before", "add", True, 30, "skip"),
+            ("18% INTERSTATE PURCHASE (IGST)", Decimal("18"), "before", "add", True, 40, "skip"),
+            ("12% LOCAL PURCHASE (CGST+SGST)", Decimal("12"), "before", "add", True, 50, "skip"),
+            ("12% INTERSTATE PURCHASE (IGST)", Decimal("12"), "before", "add", True, 60, "skip"),
+            ("5% LOCAL PURCHASE (CGST+SGST)", Decimal("5"), "before", "add", True, 70, "skip"),
+            ("5% INTERSTATE PURCHASE (IGST)", Decimal("5"), "before", "add", True, 80, "skip"),
+            ("Round Off Adj.", Decimal("0"), "after", "add", False, 90, "other_purchase"),
         ]
-        for name, pct, ba, al, is_tax, order in defaults:
+        for name, pct, ba, al, is_tax, order, ekind in defaults:
             cls.objects.update_or_create(
                 name=name,
                 defaults={
@@ -2265,6 +2318,7 @@ class PurchaseChargeAccount(models.Model):
                     "is_tax": is_tax,
                     "is_active": True,
                     "sort_order": order,
+                    "expense_kind": ekind,
                 },
             )
 
@@ -2558,6 +2612,8 @@ class Purchase(models.Model):
             "sub_total", "other_charges_bt", "taxable", "tax_amount",
             "other_charges_at", "round_off_amount", "grand_total", "gst_percent",
         ])
+        from .expense import sync_purchase_expenses
+        sync_purchase_expenses(self)
 
     @transaction.atomic
     def reverse_stock(self, user=None):
@@ -2571,6 +2627,8 @@ class Purchase(models.Model):
             self.lines.filter(booking_line_id__isnull=False)
             .values_list("booking_line__booking_id", flat=True)
         )
+        from .expense import cancel_purchase_expenses
+        cancel_purchase_expenses(self)
         self.reverse_stock()
         super().delete(*args, **kwargs)
         Booking.refresh_status_ids(booking_ids)
@@ -4095,6 +4153,8 @@ class AppNotification(models.Model):
         DISPATCH = "dispatch", "Dispatch"
         BACKUP = "backup", "Backup"
         STOCK = "stock", "Low stock"
+        ELECTRICITY = "electricity", "Electricity bill"
+        SALARY = "salary", "Salary"
 
     class Priority(models.TextChoices):
         LOW = "low", "Low"
@@ -4102,7 +4162,7 @@ class AppNotification(models.Model):
         HIGH = "high", "High"
         MAX = "max", "Urgent"
 
-    kind = models.CharField(max_length=12, choices=Kind.choices, db_index=True)
+    kind = models.CharField(max_length=16, choices=Kind.choices, db_index=True)
     title = models.CharField(max_length=200)
     message = models.TextField(blank=True)
     priority = models.CharField(max_length=10, choices=Priority.choices, default=Priority.DEFAULT)
@@ -4227,3 +4287,19 @@ class UserAccess(models.Model):
 
     def __str__(self):
         return f"{self.user} ({len(self.keys)} grants)"
+
+
+from .expense_models import (  # noqa: E402, F401
+    CommissionEntry,
+    ElectricityBill,
+    Employee,
+    ExpenseAudit,
+    ExpenseCategory,
+    ExpenseLedger,
+    ExpenseSource,
+    OtherExpense,
+    PaymentMethod,
+    PaymentStatus,
+    SalaryEntry,
+    SalesPerson,
+)

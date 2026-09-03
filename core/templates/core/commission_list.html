@@ -1,0 +1,49 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Commission{% endblock %}
+{% block content %}
+<h1>Sales commission</h1>
+{% include "core/_expense_nav.html" %}
+<div class="actions">
+  <a class="btn" href="{% url 'commission-new' %}">+ Commission</a>
+  <form method="get" style="display:flex;gap:6px;flex-wrap:wrap;margin:0">
+    <label>From <input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></label>
+    <label>To <input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></label>
+    <select name="salesperson">
+      <option value="">All</option>
+      {% for s in salespersons %}<option value="{{ s.pk }}" {% if salesperson_id == s.pk|stringformat:'s' %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+    </select>
+    <select name="status">
+      <option value="">Status</option>
+      <option value="pending" {% if status == 'pending' %}selected{% endif %}>Pending</option>
+      <option value="paid" {% if status == 'paid' %}selected{% endif %}>Paid</option>
+      <option value="overdue" {% if status == 'overdue' %}selected{% endif %}>Overdue</option>
+    </select>
+    <button class="btn secondary" type="submit">OK</button>
+  </form>
+</div>
+<table class="grid">
+<thead><tr><th>No.</th><th>Sales person</th><th>Sale</th><th class="num">Sale ₹</th><th class="num">Commission ₹</th><th>Status</th><th></th></tr></thead>
+<tbody>
+{% for e in entries %}
+<tr>
+  <td><a href="{% url 'commission-edit' e.pk %}">{{ e.entry_no }}</a></td>
+  <td>{{ e.salesperson.name }}</td>
+  <td>{% if e.bill %}{{ e.bill.bill_no }}{% else %}{{ e.sale_date|date:"d/m/Y" }}{% endif %}
+      {% if e.customer %} · {{ e.customer.name }}{% endif %}</td>
+  <td class="num">{{ e.sale_amount|floatformat:2 }}</td>
+  <td class="num">{{ e.commission_amount|floatformat:2 }}</td>
+  <td><span class="pill {{ e.ui_status }}">{{ e.ui_status }}</span></td>
+  <td>
+    {% if e.payment_status != 'paid' and e.payment_status != 'cancelled' %}
+    <form method="post" action="{% url 'commission-pay' e.pk %}">{% csrf_token %}
+      <input type="hidden" name="payment_date" value="{% now 'Y-m-d' %}">
+      <button class="btn-mini" type="submit">Mark paid</button>
+    </form>
+    {% endif %}
+  </td>
+</tr>
+{% empty %}<tr><td colspan="7">No commission entries.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endblock %}

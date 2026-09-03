@@ -1,0 +1,108 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Expense ledger{% endblock %}
+{% block content %}
+<h1>Expense ledger{% if print_mode %} — {{ company.name }}{% endif %}</h1>
+{% if not print_mode %}{% include "core/_expense_nav.html" %}{% endif %}
+
+<form class="filters no-print" method="get">
+  <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
+  <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
+  <div><label>Date basis</label>
+    <select name="basis">
+      <option value="expense" {% if basis == 'expense' %}selected{% endif %}>Expense date</option>
+      <option value="payment" {% if basis == 'payment' %}selected{% endif %}>Payment date</option>
+    </select>
+  </div>
+  <div><label>Group</label>
+    <select name="group">
+      <option value="">All expenses</option>
+      <option value="purchase" {% if group == 'purchase' %}selected{% endif %}>Purchase costs</option>
+      <option value="operating" {% if group == 'operating' %}selected{% endif %}>Operating expenses</option>
+    </select>
+  </div>
+  <div><label>Category</label>
+    <select name="category">
+      <option value="">All</option>
+      {% for code, label in categories %}
+      <option value="{{ code }}" {% if category == code %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div><label>Source</label>
+    <select name="source">
+      <option value="">All</option>
+      {% for code, label in sources %}
+      <option value="{{ code }}" {% if source == code %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div><label>Status</label>
+    <select name="status">
+      <option value="">All</option>
+      {% for code, label in statuses %}
+      <option value="{{ code }}" {% if status == code %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+      <option value="overdue" {% if status == 'overdue' %}selected{% endif %}>Overdue</option>
+    </select>
+  </div>
+  <div><label>Paid to</label><input type="text" name="paid_to" value="{{ paid_to }}"></div>
+  <div><label>Employee</label>
+    <select name="employee">
+      <option value="">All</option>
+      {% for e in employees %}<option value="{{ e.pk }}" {% if employee_id == e.pk|stringformat:'s' %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div><label>Sales person</label>
+    <select name="salesperson">
+      <option value="">All</option>
+      {% for s in salespersons %}<option value="{{ s.pk }}" {% if salesperson_id == s.pk|stringformat:'s' %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div><label>Party</label>
+    <select name="party">
+      <option value="">All</option>
+      {% for p in parties %}<option value="{{ p.pk }}" {% if party_id == p.pk|stringformat:'s' %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div><label>Search</label><input type="text" name="q" value="{{ q }}" placeholder="Ref / description"></div>
+  <button class="btn small" type="submit">Apply</button>
+  <a class="btn small secondary" href="?from={{ date_from|date:'Y-m-d' }}&to={{ date_to|date:'Y-m-d' }}&basis={{ basis }}&group={{ group }}&category={{ category }}&source={{ source }}&status={{ status }}&export=xlsx">Excel</a>
+  <a class="btn small secondary" href="?from={{ date_from|date:'Y-m-d' }}&to={{ date_to|date:'Y-m-d' }}&basis={{ basis }}&group={{ group }}&category={{ category }}&source={{ source }}&status={{ status }}&csv=1">CSV</a>
+  <a class="btn small secondary" href="?from={{ date_from|date:'Y-m-d' }}&to={{ date_to|date:'Y-m-d' }}&basis={{ basis }}&group={{ group }}&category={{ category }}&source={{ source }}&status={{ status }}&print=1" target="_blank">Print</a>
+</form>
+
+<div class="cards"><div class="card"><div class="label">Total in view</div>
+<div class="value">₹{{ total|floatformat:2 }}</div></div></div>
+
+<table class="grid">
+<thead><tr>
+  <th><a href="?sort=expense_date&from={{ date_from|date:'Y-m-d' }}&to={{ date_to|date:'Y-m-d' }}">Date</a></th>
+  <th>Category</th><th>Description</th><th>Paid to</th>
+  <th class="num"><a href="?sort=-amount&from={{ date_from|date:'Y-m-d' }}&to={{ date_to|date:'Y-m-d' }}">Amount ₹</a></th>
+  <th>Source</th><th>Reference</th><th>Status</th>
+</tr></thead>
+<tbody>
+{% for r in page %}
+<tr>
+  <td>{{ r.expense_date|date:"d/m/Y" }}</td>
+  <td>{{ r.category_label }}{% if r.subcategory %} · {{ r.subcategory }}{% endif %}</td>
+  <td>{{ r.description }}</td>
+  <td>{{ r.paid_to }}</td>
+  <td class="num">{{ r.amount|floatformat:2 }}</td>
+  <td>{% if r.ui_url %}<a href="{{ r.ui_url }}">{{ r.get_source_type_display }}</a>{% else %}{{ r.get_source_type_display }}{% endif %}</td>
+  <td>{{ r.reference }}</td>
+  <td><span class="pill {{ r.ui_status }}">{{ r.ui_status }}</span></td>
+</tr>
+{% empty %}<tr><td colspan="8">No expenses in this filter. Purchase freight and material appear automatically when a purchase bill is saved.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+
+{% if page.has_other_pages %}
+<p class="no-print" style="margin-top:10px">
+  {% if page.has_previous %}<a href="?page={{ page.previous_page_number }}&from={{ date_from|date:'Y-m-d' }}&to={{ date_to|date:'Y-m-d' }}&basis={{ basis }}&group={{ group }}&category={{ category }}&source={{ source }}&q={{ q }}">Prev</a>{% endif %}
+  Page {{ page.number }} / {{ page.paginator.num_pages }}
+  {% if page.has_next %}<a href="?page={{ page.next_page_number }}&from={{ date_from|date:'Y-m-d' }}&to={{ date_to|date:'Y-m-d' }}&basis={{ basis }}&group={{ group }}&category={{ category }}&source={{ source }}&q={{ q }}">Next</a>{% endif %}
+</p>
+{% endif %}
+{% endblock %}

@@ -4,7 +4,7 @@ from django.contrib.auth import views as auth_views
 from django.urls import path
 from django.views.generic import RedirectView
 
-from core import api, views, views_auth
+from core import api, expense_views, views, views_auth
 
 urlpatterns = [
     # Stockflow User Manager replaces Django's /admin/ screen
@@ -137,6 +137,43 @@ urlpatterns = [
     path("reports/supplier-invoice-outstanding/", views.report_supplier_invoice_outstanding, name="report-supplier-invoice-outstanding"),
     path("reports/supplier-outstanding-days/", views.report_supplier_outstanding_days, name="report-supplier-outstanding-days"),
     path("reports/backups/", views.report_backups, name="report-backups"),
+
+    path("expenses/", expense_views.expense_dashboard, name="expense-dashboard"),
+    path("expenses/ledger/", expense_views.expense_ledger, name="expense-ledger"),
+    path("expenses/report/", expense_views.expense_report, name="expense-report"),
+    path("expenses/summary/", expense_views.expense_category_summary, name="expense-category-summary"),
+    path("expenses/electricity/", expense_views.electricity_list, name="electricity-list"),
+    path("expenses/electricity/new/", expense_views.electricity_form, name="electricity-new"),
+    path("expenses/electricity/<int:pk>/", expense_views.electricity_form, name="electricity-edit"),
+    path("expenses/electricity/<int:pk>/pay/", expense_views.electricity_pay, name="electricity-pay"),
+    path("expenses/electricity/<int:pk>/cancel/", expense_views.electricity_cancel, name="electricity-cancel"),
+    path("expenses/employees/", expense_views.employee_list, name="employee-list"),
+    path("expenses/employees/new/", expense_views.employee_form, name="employee-new"),
+    path("expenses/employees/<int:pk>/", expense_views.employee_form, name="employee-edit"),
+    path("expenses/employees/<int:pk>/leave/", expense_views.employee_leave, name="employee-leave"),
+    path("expenses/salary/", expense_views.salary_dashboard, name="salary-dashboard"),
+    path("expenses/salary/entries/", expense_views.salary_list, name="salary-list"),
+    path("expenses/salary/new/", expense_views.salary_form, name="salary-new"),
+    path("expenses/salary/preview/", expense_views.salary_preview, name="salary-preview"),
+    path("expenses/salary/excel/", expense_views.salary_excel, name="salary-excel"),
+    path("expenses/salary/<int:pk>/", expense_views.salary_form, name="salary-edit"),
+    path("expenses/salary/<int:pk>/pay/", expense_views.salary_pay, name="salary-pay"),
+    path("expenses/salary/<int:pk>/cancel/", expense_views.salary_cancel, name="salary-cancel"),
+    path("expenses/dihadi/", expense_views.salary_list, name="dihadi-list"),
+    path("expenses/dihadi/new/", expense_views.salary_form, name="dihadi-new"),
+    path("expenses/dihadi/<int:pk>/", expense_views.salary_form, name="dihadi-edit"),
+    path("expenses/sales-persons/", expense_views.salesperson_list, name="salesperson-list"),
+    path("expenses/sales-persons/new/", expense_views.salesperson_form, name="salesperson-new"),
+    path("expenses/sales-persons/<int:pk>/", expense_views.salesperson_form, name="salesperson-edit"),
+    path("expenses/commission/", expense_views.commission_list, name="commission-list"),
+    path("expenses/commission/new/", expense_views.commission_form, name="commission-new"),
+    path("expenses/commission/<int:pk>/", expense_views.commission_form, name="commission-edit"),
+    path("expenses/commission/<int:pk>/pay/", expense_views.commission_pay, name="commission-pay"),
+    path("expenses/commission/<int:pk>/cancel/", expense_views.commission_cancel, name="commission-cancel"),
+    path("expenses/other/", expense_views.other_expense_list, name="other-expense-list"),
+    path("expenses/other/new/", expense_views.other_expense_form, name="other-expense-new"),
+    path("expenses/other/<int:pk>/", expense_views.other_expense_form, name="other-expense-edit"),
+    path("expenses/other/<int:pk>/cancel/", expense_views.other_expense_cancel, name="other-expense-cancel"),
 
     path("notifications/", views.notification_list, name="notifications"),
     path("notifications/mark-all-read/", views.notification_mark_all_read, name="notifications-mark-all"),

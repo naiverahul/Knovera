@@ -243,3 +243,76 @@ class BookingAdmin(admin.ModelAdmin):
     search_fields = ("booking_no", "party__name", "party__code")
     inlines = [BookingLineInline]
     readonly_fields = ("booking_no", "reserved_at", "fulfilled_at", "created_at")
+
+
+from .expense_models import (
+    CommissionEntry,
+    ElectricityBill,
+    Employee,
+    ExpenseAudit,
+    ExpenseLedger,
+    OtherExpense,
+    SalaryEntry,
+    SalesPerson,
+)
+
+
+@admin.register(Employee)
+class EmployeeAdmin(admin.ModelAdmin):
+    list_display = ("employee_no", "name", "employment_type", "status", "joining_date")
+    list_filter = ("status", "employment_type")
+    search_fields = ("employee_no", "name", "mobile")
+    readonly_fields = ("employee_no", "created_at", "updated_at")
+
+
+@admin.register(SalaryEntry)
+class SalaryEntryAdmin(admin.ModelAdmin):
+    list_display = ("entry_no", "employee", "kind", "period_start", "net_salary", "payment_status")
+    list_filter = ("kind", "payment_status")
+    search_fields = ("entry_no", "employee__name")
+    readonly_fields = ("entry_no", "created_at", "updated_at")
+
+
+@admin.register(ElectricityBill)
+class ElectricityBillAdmin(admin.ModelAdmin):
+    list_display = ("bill_no", "bill_date", "provider", "bill_amount", "due_date", "payment_status")
+    list_filter = ("payment_status",)
+    search_fields = ("bill_no", "bill_number", "provider")
+    readonly_fields = ("bill_no", "created_at", "updated_at")
+
+
+@admin.register(SalesPerson)
+class SalesPersonAdmin(admin.ModelAdmin):
+    list_display = ("salesperson_no", "name", "area", "status")
+    list_filter = ("status",)
+    search_fields = ("salesperson_no", "name", "mobile")
+    readonly_fields = ("salesperson_no", "created_at", "updated_at")
+
+
+@admin.register(CommissionEntry)
+class CommissionEntryAdmin(admin.ModelAdmin):
+    list_display = ("entry_no", "salesperson", "commission_amount", "payment_status")
+    list_filter = ("payment_status",)
+    readonly_fields = ("entry_no", "created_at", "updated_at")
+
+
+@admin.register(OtherExpense)
+class OtherExpenseAdmin(admin.ModelAdmin):
+    list_display = ("expense_no", "expense_date", "detail", "amount", "payment_status")
+    list_filter = ("category", "payment_status")
+    readonly_fields = ("expense_no", "created_at", "updated_at")
+
+
+@admin.register(ExpenseLedger)
+class ExpenseLedgerAdmin(admin.ModelAdmin):
+    list_display = ("expense_no", "expense_date", "category", "amount", "source_type", "is_cancelled")
+    list_filter = ("category", "source_type", "is_cancelled")
+    search_fields = ("expense_no", "reference", "paid_to")
+    readonly_fields = ("expense_no", "source_key", "created_at", "updated_at")
+
+
+@admin.register(ExpenseAudit)
+class ExpenseAuditAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "ledger", "action", "field")
+    list_filter = ("action",)
+    readonly_fields = ("created_at",)
