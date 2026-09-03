@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import DecimalField, Q, Sum, Value
 from django.db.models.functions import Coalesce, TruncMonth
@@ -270,6 +271,57 @@ def sync_commission_expense(entry: CommissionEntry, user=None):
         ),
         payment_status=_pay_status(entry), user=user,
     )
+
+
+def commission_amount_for(ctype, rate, sale_amount, units=None) -> Decimal:
+    """Percent of sale, fixed rupees, or rate × units."""
+    sale = _money(sale_amount)
+    rate = Decimal(rate or 0)
+    if ctype == SalesPerson.CommissionType.PERCENT:
+        return (sale * rate / Decimal("100")).quantize(CENT)
+    if ctype == SalesPerson.CommissionType.PER_UNIT:
+        return (Decimal(units or 0) * rate).quantize(CENT)
+    return rate.quantize(CENT)
+
+
+def assign_bill_commission(
+    salesperson, bill, *, commission_type="", commission_rate=None,
+    commission_amount=None, user=None,
+):
+    """Link a sales bill to a salesperson and post Sales Person Commission expense."""
+    from .models import Bill
+
+    if bill is None:
+        raise ValidationError("Pick a sales bill.")
+    sale_amount = bill.grand_total or Decimal("0")
+    ctype = commission_type or salesperson.commission_type
+    if ctype == SalesPerson.CommissionType.PERCENT:
+        rate = Decimal(commission_rate if commission_rate not in (None, "") else salesperson.commission_rate or 0)
+        amount = commission_amount_for(ctype, rate, sale_amount)
+    elif ctype == SalesPerson.CommissionType.FIXED:
+        rate = Decimal(commission_rate or 0)
+        if commission_amount not in (None, ""):
+            amount = _money(commission_amount)
+        elif salesperson.commission_type == SalesPerson.CommissionType.FIXED:
+            amount = _money(salesperson.commission_rate)
+        else:
+            amount = Decimal("0")
+        if amount <= 0:
+            raise ValidationError("Enter a commission amount.")
+    else:
+        rate = Decimal(commission_rate if commission_rate not in (None, "") else salesperson.commission_rate or 0)
+        units = sum((ln.units or 0) for ln in bill.lines.all())
+        amount = commission_amount_for(ctype, rate, sale_amount, units)
+    entry = CommissionEntry(
+        salesperson=salesperson, bill=bill, customer=bill.party,
+        sale_date=bill.bill_date, sale_amount=sale_amount,
+        commission_type=ctype, commission_rate=rate,
+        commission_amount=amount, created_by=user,
+    )
+    entry.save()
+    if bill.salesman != salesperson.name:
+        Bill.objects.filter(pk=bill.pk).update(salesman=salesperson.name)
+    return entry
 
 
 def sync_other_expense(entry: OtherExpense, user=None):

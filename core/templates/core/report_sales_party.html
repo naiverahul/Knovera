@@ -1,0 +1,80 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block topbar_title %}Party-Wise Sales Analysis{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'core/lookup.css' %}">
+<style>
+.filters .lk-field{min-width:220px;max-width:380px;padding:4px 6px;font-size:13px}
+</style>
+{% endblock %}
+{% block content %}
+<h1>Party-Wise Sales Analysis {{ date_from|date:"d/m/Y" }} To {{ date_to|date:"d/m/Y" }}</h1>
+{% include "core/_sales_analysis_nav.html" %}
+<form class="filters no-print" method="get">
+  <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
+  <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
+  <div><label>Amount &gt;</label><input type="number" step="0.01" name="min_amount" value="{{ min_amount }}"></div>
+  <div><label>Party</label>
+    <select name="party" id="id_party">
+      <option value="">All</option>
+      {% for p in customers %}<option value="{{ p.pk }}" {% if party_id == p.pk|stringformat:"s" %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div><label>State</label>
+    <select name="state">
+      <option value="">All</option>
+      {% for s in states %}<option value="{{ s }}" {% if state == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+    </select>
+  </div>
+  <div><label>City</label>
+    <select name="city">
+      <option value="">All</option>
+      {% for c in cities %}<option value="{{ c }}" {% if city == c %}selected{% endif %}>{{ c }}</option>{% endfor %}
+    </select>
+  </div>
+  <div><label>Sales Man</label>
+    <select name="salesperson" id="id_salesperson">
+      <option value="">All</option>
+      {% for s in salespersons %}<option value="{{ s.pk }}" {% if sel_salesperson == s.pk|stringformat:"s" %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div><label>Bucket</label>
+    <select name="bucket">
+      <option value="">None</option>
+      <option value="monthly" {% if bucket == "monthly" %}selected{% endif %}>Monthly</option>
+      <option value="quarterly" {% if bucket == "quarterly" %}selected{% endif %}>Quarterly</option>
+    </select>
+  </div>
+  <button class="btn small" type="submit">Go</button>
+  <button class="btn small secondary" type="button" onclick="print()">Print</button>
+</form>
+<table class="grid">
+<thead><tr>{% if bucket %}<th>Period</th>{% endif %}<th>Party Name</th><th>City</th><th class="num">Bills</th><th class="num">Amount</th></tr></thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  {% if bucket %}<td>{{ r.period|date:"M Y" }}</td>{% endif %}
+  <td>{{ r.party }}</td>
+  <td>{{ r.city }}</td>
+  <td class="num">{{ r.n }}</td>
+  <td class="num">{{ r.amount|floatformat:2 }}</td>
+</tr>
+{% empty %}<tr><td colspan="5">No sales in period.</td></tr>{% endfor %}
+{% if rows %}
+<tr class="total">
+  <td{% if bucket %} colspan="3"{% else %} colspan="2"{% endif %}>Total :</td>
+  <td class="num">{{ totals.n }}</td>
+  <td class="num">{{ totals.amount|floatformat:2 }}</td>
+</tr>
+{% endif %}
+</tbody>
+</table>
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'core/lookup.js' %}"></script>
+{% include "core/_salesperson_lookup_js.html" %}
+<script>
+attachPartyLookup(document.getElementById("id_party"), {{ parties_json|safe }});
+attachSalespersonLookup(document.getElementById("id_salesperson"), {{ salespersons_json|safe }});
+</script>
+{% endblock %}

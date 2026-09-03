@@ -5,6 +5,7 @@
 {% include "core/_expense_nav.html" %}
 <div class="actions">
   <a class="btn" href="{% url 'salesperson-new' %}">+ Sales person</a>
+  <a class="btn secondary" href="{% url 'report-salesman-commission' %}">Sales Man Commission</a>
   <form method="get" style="display:flex;gap:6px;margin:0">
     <select name="status" onchange="this.form.submit()">
       <option value="">All</option>

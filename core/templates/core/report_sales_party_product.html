@@ -1,0 +1,111 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block topbar_title %}Item Party-Wise Sales{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'core/lookup.css' %}">
+<style>
+.filters .lk-field{min-width:220px;max-width:380px;padding:4px 6px;font-size:13px}
+</style>
+{% endblock %}
+{% block content %}
+<h1>Item Party-Wise Sales {{ date_from|date:"d/m/Y" }} To {{ date_to|date:"d/m/Y" }}</h1>
+{% include "core/_sales_analysis_nav.html" %}
+<form class="filters no-print" method="get">
+  <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
+  <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
+  <div><label>Layout</label>
+    <select name="layout">
+      <option value="item_party" {% if layout == "item_party" %}selected{% endif %}>Item Party-Wise</option>
+      <option value="party_item" {% if layout == "party_item" %}selected{% endif %}>Party Item-Wise</option>
+    </select>
+  </div>
+  <div>
+    <input type="hidden" name="summary" value="0">
+    <label style="display:flex;gap:6px;align-items:center;height:32px">
+      <input type="checkbox" name="summary" value="1" {% if summary %}checked{% endif %}> Summary
+    </label>
+  </div>
+  <div><label>Product</label>
+    <select name="product" id="id_product">
+      <option value="">All</option>
+      {% for p in products %}<option value="{{ p.pk }}" {% if sel_product == p.pk|stringformat:"s" %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div><label>S. Man</label>
+    <select name="salesperson" id="id_salesperson">
+      <option value="">All</option>
+      {% for s in salespersons %}<option value="{{ s.pk }}" {% if sel_salesperson == s.pk|stringformat:"s" %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div><label>Party</label>
+    <select name="party" id="id_party">
+      <option value="">All</option>
+      {% for p in customers %}<option value="{{ p.pk }}" {% if party_id == p.pk|stringformat:"s" %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <button class="btn small" type="submit">Go</button>
+  <button class="btn small secondary" type="button" onclick="print()">Print</button>
+</form>
+<table class="grid">
+{% if not summary %}
+<thead><tr><th>Date</th><th>Bill No</th><th>Party</th><th>Product</th><th class="num">Qty</th><th class="num">Amount</th></tr></thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  <td>{{ r.date|date:"d/m/Y" }}</td>
+  <td>{{ r.bill_no }}</td>
+  <td>{{ r.party }}</td>
+  <td>{{ r.product }}</td>
+  <td class="num">{{ r.units|floatformat:3 }}</td>
+  <td class="num">{{ r.amount|floatformat:2 }}</td>
+</tr>
+{% empty %}<tr><td colspan="6">No sales in period.</td></tr>{% endfor %}
+{% else %}
+<thead><tr><th>Party</th><th>Product</th><th class="num">Qty</th><th class="num">Amount</th></tr></thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  <td>{{ r.party }}</td>
+  <td>{{ r.product }}</td>
+  <td class="num">{{ r.units|floatformat:3 }}</td>
+  <td class="num">{{ r.amount|floatformat:2 }}</td>
+</tr>
+{% empty %}<tr><td colspan="4">No sales in period.</td></tr>{% endfor %}
+{% endif %}
+{% if rows %}
+<tr class="total">
+  <td colspan="{% if summary %}2{% else %}4{% endif %}">Total :</td>
+  <td class="num">{{ totals.units|floatformat:3 }}</td>
+  <td class="num">{{ totals.amount|floatformat:2 }}</td>
+</tr>
+{% endif %}
+</tbody>
+</table>
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'core/lookup.js' %}"></script>
+{% include "core/_salesperson_lookup_js.html" %}
+<script>
+(function () {
+  const PRODUCTS = {{ products_json|safe }};
+  const MAP = Object.fromEntries(PRODUCTS.map(p => [String(p.id), p]));
+  const el = document.getElementById("id_product");
+  if (window.Lookup && el) Lookup.attach(el, {
+    title: "Product",
+    placeholder: "All",
+    searchHint: "name / code / HSN",
+    columns: [
+      {key: "code", label: "Code", width: "130px"},
+      {key: "name", label: "Product"},
+      {key: "hsn", label: "HSN", width: "90px", cls: "muted"},
+    ],
+    rows: () => Array.from(el.options).filter(o => o.value).map(o => {
+      const p = MAP[o.value] || {};
+      return {value: o.value, code: p.code || "", name: p.name || o.textContent.trim(), hsn: p.hsn || ""};
+    }),
+  });
+  attachPartyLookup(document.getElementById("id_party"), {{ parties_json|safe }});
+  attachSalespersonLookup(document.getElementById("id_salesperson"), {{ salespersons_json|safe }}, "S. Man");
+})();
+</script>
+{% endblock %}

@@ -7,6 +7,25 @@
 .filters .lk-field{min-width:240px;max-width:420px;padding:4px 6px;font-size:13px}
 .ledger-bal{margin:0 0 12px;font-variant-numeric:tabular-nums}
 .nav-dead{opacity:.45;pointer-events:none}
+.return-drop > summary{
+  cursor:pointer;color:var(--link);list-style:none;
+  font-variant-numeric:tabular-nums;
+}
+.return-drop > summary::-webkit-details-marker{display:none}
+.return-drop > summary::before{content:"▸ ";color:var(--muted)}
+.return-drop[open] > summary::before{content:"▾ "}
+.return-lines{
+  margin-top:8px;width:max(280px,100%);border-collapse:collapse;
+  font-size:12px;text-align:left;background:var(--surface);
+}
+.return-lines th,.return-lines td{
+  padding:4px 8px;border-top:1px solid var(--border-soft);font-weight:400;
+}
+.return-lines th{color:var(--muted);font-size:11px}
+.return-lines .num{text-align:right;font-family:var(--font-mono)}
+@media print{
+  .return-drop > summary::before{content:""}
+}
 </style>
 {% endblock %}
 {% block content %}
@@ -41,13 +60,14 @@
 <table class="grid">
 <thead><tr>
   <th>Date</th><th>Doc No</th>
-  <th class="num">Receipts</th><th class="num">Issue</th><th class="num">Balance</th>
+  <th class="num">Receipts</th><th class="num">Issue</th>
+  <th class="num">Returned Item</th><th class="num">Balance</th>
   <th class="num">Rate</th><th>Party</th>
 </tr></thead>
 <tbody>
 <tr>
   <td>{{ date_from|date:"d/m/Y" }}</td><td>Op Bal</td>
-  <td class="num"></td><td class="num"></td>
+  <td class="num"></td><td class="num"></td><td class="num"></td>
   <td class="num">{{ ledger.opening|floatformat:3 }}</td>
   <td class="num"></td><td></td>
 </tr>
@@ -57,6 +77,27 @@
   <td>{{ r.doc_no }}</td>
   <td class="num">{% if r.receipts %}{{ r.receipts|floatformat:3 }}{% endif %}</td>
   <td class="num">{% if r.issue %}{{ r.issue|floatformat:3 }}{% endif %}</td>
+  <td class="num">{% if r.returned %}
+    <details class="return-drop">
+      <summary>{{ r.returned|floatformat:3 }}</summary>
+      <table class="return-lines">
+        <thead><tr>
+          <th>Date returned</th><th class="num">Quantity</th>
+          <th>Item detail</th><th class="num">Amt / item</th>
+        </tr></thead>
+        <tbody>
+        {% for ln in r.return_lines %}
+        <tr>
+          <td>{{ ln.date|date:"d/m/Y" }}</td>
+          <td class="num">{{ ln.qty|floatformat:3 }}</td>
+          <td>{{ ln.item }}</td>
+          <td class="num">{{ ln.rate|floatformat:2 }}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </details>
+  {% endif %}</td>
   <td class="num"{% if r.balance < 0 %} style="color:var(--danger)"{% endif %}>{{ r.balance|floatformat:3 }}</td>
   <td class="num">{% if r.rate %}{{ r.rate|floatformat:2 }}{% endif %}</td>
   <td>{{ r.party }}</td>
@@ -66,6 +107,7 @@
   <td>Total</td><td></td>
   <td class="num">{{ ledger.total_in|floatformat:3 }}</td>
   <td class="num">{{ ledger.total_out|floatformat:3 }}</td>
+  <td class="num">{{ ledger.total_returned|floatformat:3 }}</td>
   <td class="num">{{ ledger.closing|floatformat:3 }}</td>
   <td class="num"></td><td></td>
 </tr>

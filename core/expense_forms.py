@@ -180,17 +180,22 @@ class CommissionEntryForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["salesperson"].queryset = SalesPerson.objects.order_by("name")
+        self.fields["salesperson"].empty_label = "— Select —"
         self.fields["customer"].queryset = Party.objects.filter(
             party_type__in=[Party.Type.CUSTOMER, Party.Type.BOTH],
         ).order_by("name")
         self.fields["customer"].required = False
+        self.fields["customer"].empty_label = "— Select —"
         self.fields["bill"].queryset = Bill.objects.select_related("party").order_by("-bill_date")[:400]
         self.fields["bill"].required = False
+        self.fields["bill"].empty_label = "— Select bill —"
         self.fields["bill"].label_from_instance = (
             lambda b: f"{b.bill_no} · {b.party.name} · ₹{b.grand_total} · {b.bill_date}"
         )
 
     def clean(self):
+        from .expense import commission_amount_for
+
         data = super().clean()
         sp = data.get("salesperson")
         bill = data.get("bill")
@@ -201,11 +206,28 @@ class CommissionEntryForm(forms.ModelForm):
                 data["sale_date"] = bill.bill_date
             if not data.get("sale_amount"):
                 data["sale_amount"] = bill.grand_total
-        if sp and not data.get("commission_amount"):
-            data["commission_type"] = data.get("commission_type") or sp.commission_type
-            data["commission_rate"] = data.get("commission_rate") or sp.commission_rate
-            data["commission_amount"] = sp.compute_commission(
-                data.get("sale_amount") or 0, data.get("sale_units"),
+        ctype = data.get("commission_type") or (sp.commission_type if sp else SalesPerson.CommissionType.PERCENT)
+        data["commission_type"] = ctype
+        rate = data.get("commission_rate")
+        if rate in (None, ""):
+            rate = sp.commission_rate if sp else Decimal("0")
+        data["commission_rate"] = rate or Decimal("0")
+        sale = data.get("sale_amount") or Decimal("0")
+        if ctype == SalesPerson.CommissionType.PERCENT:
+            data["commission_amount"] = commission_amount_for(ctype, data["commission_rate"], sale)
+        elif ctype == SalesPerson.CommissionType.FIXED:
+            amount = data.get("commission_amount")
+            if not amount:
+                if sp and sp.commission_type == SalesPerson.CommissionType.FIXED:
+                    amount = sp.commission_rate
+                else:
+                    amount = Decimal("0")
+            if not amount:
+                self.add_error("commission_amount", "Enter a commission amount.")
+            data["commission_amount"] = Decimal(amount or 0).quantize(Decimal("0.01"))
+        else:
+            data["commission_amount"] = commission_amount_for(
+                ctype, data["commission_rate"], sale, data.get("sale_units"),
             )
         return data
 

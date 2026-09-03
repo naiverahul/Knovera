@@ -1,0 +1,63 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block topbar_title %}Forms Due Statement{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'core/lookup.css' %}">
+<style>
+.filters .lk-field{min-width:220px;max-width:380px;padding:4px 6px;font-size:13px}
+</style>
+{% endblock %}
+{% block content %}
+<h1>Forms Due Statement{% if as_of %} — {{ as_of|date:"d/m/Y" }}{% endif %}</h1>
+{% include "core/_sales_analysis_nav.html" %}
+<form class="filters no-print" method="get">
+  <div><label>As on</label><input type="date" name="as_of" value="{{ as_of|date:'Y-m-d' }}"></div>
+  <div><label>Party</label>
+    <select name="party" id="id_party">
+      <option value="">All</option>
+      {% for p in customers %}<option value="{{ p.id }}" {% if party and party.id == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <button class="btn small" type="submit">Show</button>
+  <button class="btn small secondary" type="button" onclick="print()">Print</button>
+</form>
+<table class="grid">
+<thead>
+<tr>
+  <th>Party</th><th>Invoice #</th><th>Date</th>
+  <th class="num">Amount</th><th class="num">Received</th><th class="num">Balance</th><th class="num">Days</th>
+</tr>
+</thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  <td>{{ r.party.name }}</td>
+  <td>{% if r.bill %}<a href="{% url 'bill-print' r.bill.pk %}">{{ r.bill_no }}</a>{% else %}{{ r.bill_no }}{% endif %}</td>
+  <td>{{ r.bill_date|date:"d/m/Y" }}</td>
+  <td class="num">{{ r.amount|floatformat:2 }}</td>
+  <td class="num">{{ r.received|floatformat:2 }}</td>
+  <td class="num">{{ r.balance|floatformat:2 }}</td>
+  <td class="num">{{ r.days }}</td>
+</tr>
+{% empty %}
+<tr><td colspan="7">No due invoices.</td></tr>
+{% endfor %}
+{% if rows %}
+<tr class="total">
+  <td colspan="3">Total :</td>
+  <td class="num">{{ totals.amount|floatformat:2 }}</td>
+  <td class="num">{{ totals.received|floatformat:2 }}</td>
+  <td class="num">{{ totals.balance|floatformat:2 }}</td>
+  <td></td>
+</tr>
+{% endif %}
+</tbody>
+</table>
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'core/lookup.js' %}"></script>
+{% include "core/_salesperson_lookup_js.html" %}
+<script>
+attachPartyLookup(document.getElementById("id_party"), {{ parties_json|safe }});
+</script>
+{% endblock %}

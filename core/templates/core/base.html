@@ -815,7 +815,22 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
         {% endif %}
         <div class="sep"></div>
         <div class="hint">Analysis</div>
-        {% if "report.sales" in access_keys %}<a href="{% url 'report-sales' %}">Sales Analysis</a>{% endif %}
+        {% if "report.sales" in access_keys %}
+        <div class="has-sub">
+          <button type="button">Sales Analysis <span class="caret">▸</span></button>
+          <div class="menu-flyout">
+            <a href="{% url 'report-sales' %}">Sales Book</a>
+            <a href="{% url 'report-sales-invoice-register' %}">Invoice Register</a>
+            <a href="{% url 'report-sales-product' %}">Product Wise <span class="sc">Ctrl+F1</span></a>
+            <a href="{% url 'report-sales-party' %}">Party Wise</a>
+            <a href="{% url 'report-sales-party-product' %}">Party &amp; Product Wise</a>
+            <a href="{% url 'report-sales-forms-due' %}">Forms Due Statement</a>
+            <a href="{% url 'report-sales-credit-book' %}">Credit Book</a>
+            <a href="{% url 'report-salesman-commission' %}">Sales Man Commission</a>
+            <a href="{% url 'report-sales-journal-debit' %}">Journal Debit Book</a>
+          </div>
+        </div>
+        {% endif %}
         {% if "report.stock" in access_keys or "report.stock_ledger" in access_keys or "report.negative_stock" in access_keys %}
         <div class="has-sub">
           <button type="button">Stock Reports <span class="caret">▸</span></button>
@@ -924,6 +939,11 @@ document.addEventListener("click", () => {
   document.querySelectorAll(".has-sub.open-sub").forEach(m => m.classList.remove("open-sub"));
 });
 document.addEventListener("keydown", e => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "F1") {
+    e.preventDefault();
+    {% if "report.sales" in access_keys %}location.href = "{% url 'report-sales-product' %}";{% endif %}
+    return;
+  }
   if (e.key === "Escape") {
     document.querySelectorAll(".menu.open").forEach(m => m.classList.remove("open"));
     document.querySelectorAll(".has-sub.open-sub").forEach(m => m.classList.remove("open-sub"));

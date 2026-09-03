@@ -1,16 +1,36 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block topbar_title %}Commission entry{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'core/lookup.css' %}">
+<style>
+.panel .lk-field{min-width:240px;max-width:420px}
+</style>
+{% endblock %}
 {% block content %}
 <h1>{% if obj %}{{ obj.entry_no }}{% else %}New commission{% endif %}</h1>
 {% include "core/_expense_nav.html" %}
 <form method="post" class="panel">{% csrf_token %}
   {{ form.non_field_errors }}
-  {% for field in form %}
-  <div class="frow"><label>{{ field.label }}</label><div>{{ field }}{{ field.errors }}</div></div>
-  {% endfor %}
+  <div class="frow"><label>Sales person</label><div>{{ form.salesperson }}{{ form.salesperson.errors }}</div></div>
+  <div class="frow"><label>Bill</label><div>{{ form.bill }}{{ form.bill.errors }}</div></div>
+  <div class="frow"><label>Customer</label><div>{{ form.customer }}{{ form.customer.errors }}</div></div>
+  <div class="frow"><label>Sale date</label><div>{{ form.sale_date }}{{ form.sale_date.errors }}</div></div>
+  <div class="frow"><label>Sale amount</label><div>{{ form.sale_amount }}{{ form.sale_amount.errors }}</div></div>
+  <div class="frow"><label>Commission</label><div>
+    {{ form.commission_type }}{{ form.commission_type.errors }}
+    <p style="color:var(--muted);font-size:12.5px;margin:6px 0 0">Percentage of whole bill, or a manual rupee amount.</p>
+  </div></div>
+  <div class="frow" id="rateRow"><label>Rate % / unit</label><div>{{ form.commission_rate }}{{ form.commission_rate.errors }}</div></div>
+  <div class="frow" id="amtRow"><label>Commission ₹</label><div>{{ form.commission_amount }}{{ form.commission_amount.errors }}</div></div>
+  <div class="frow"><label>Sale units</label><div>{{ form.sale_units }}{{ form.sale_units.errors }}</div></div>
+  <div class="frow"><label>Due date</label><div>{{ form.due_date }}{{ form.due_date.errors }}</div></div>
+  <div class="frow"><label>Paid</label><div>{{ form.amount_paid }} {{ form.payment_date }} {{ form.payment_method }}{{ form.amount_paid.errors }}</div></div>
+  <div class="frow"><label>Remarks</label><div>{{ form.remarks }}{{ form.remarks.errors }}</div></div>
   <div class="frow"><label></label><div>
     <button class="btn" type="submit">Save</button>
     <a class="btn secondary" href="{% url 'commission-list' %}">Back</a>
+    <a class="btn secondary" href="{% url 'report-salesman-commission' %}">Sales Man Commission</a>
     {% if obj and obj.payment_status != 'cancelled' %}
     <button class="btn secondary" type="submit" form="cancelCom">Cancel</button>
     {% endif %}
@@ -19,5 +39,43 @@
 {% if obj %}
 <form id="cancelCom" method="post" action="{% url 'commission-cancel' obj.pk %}" onsubmit="return confirm('Cancel this commission?');">{% csrf_token %}</form>
 {% endif %}
-<p style="color:var(--muted)">Pick a sales bill to fill sale amount and customer. One commission per sales person per bill — no double counting. Paid commission posts as Sales Person Commission on the Expense Ledger.</p>
+<p style="color:var(--muted)">Pick a sales bill to fill sale amount and customer. Percent uses the whole bill. One commission per sales person per bill. Saved rows post as Sales Person Commission on the Expense Ledger.</p>
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'core/lookup.js' %}"></script>
+{% include "core/_salesperson_lookup_js.html" %}
+<script>
+(function () {
+  const people = {{ salespersons_json|safe }};
+  const bills = {{ bills_json|safe }};
+  const parties = {{ parties_json|safe }};
+  attachSalespersonLookup(document.getElementById("id_salesperson"), people, "Sales person");
+  attachBillLookup(document.getElementById("id_bill"), bills);
+  attachPartyLookup(document.getElementById("id_customer"), parties, "Customer");
+  const billSel = document.getElementById("id_bill");
+  const typeSel = document.getElementById("id_commission_type");
+  const saleEl = document.getElementById("id_sale_amount");
+  const dateEl = document.getElementById("id_sale_date");
+  const rateEl = document.getElementById("id_commission_rate");
+  const amtEl = document.getElementById("id_commission_amount");
+  const MAP = Object.fromEntries(bills.map(b => [String(b.id), b]));
+  function fillBill() {
+    const b = billSel && MAP[billSel.value];
+    if (!b) return;
+    if (saleEl) saleEl.value = b.amount;
+    if (dateEl && b.date) dateEl.value = b.date;
+    compute();
+  }
+  function compute() {
+    if (!typeSel || typeSel.value !== "percent") return;
+    const sale = parseFloat(saleEl && saleEl.value || "0") || 0;
+    const rate = parseFloat(rateEl && rateEl.value || "0") || 0;
+    if (amtEl) amtEl.value = (sale * rate / 100).toFixed(2);
+  }
+  if (billSel) billSel.addEventListener("change", fillBill);
+  if (typeSel) typeSel.addEventListener("change", compute);
+  if (rateEl) rateEl.addEventListener("input", compute);
+  if (saleEl) saleEl.addEventListener("input", compute);
+})();
+</script>
 {% endblock %}
