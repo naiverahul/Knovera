@@ -93,20 +93,20 @@ const soft = `color-mix(in srgb, ${accent} 12%, transparent)`;
 function lineChart(id, data, label) {
   const c = JSON.parse(data);
   if (!c.labels.length) return;
-  new Chart(document.getElementById(id), {
+  new Chart(document.getElementById(id), INR.moneyChart({
     type: "line",
     data: { labels: c.labels, datasets: [{ label, data: c.values, borderColor: accent, backgroundColor: soft, fill: true, tension: .25 }] },
     options: { plugins: { legend: { display: false } } }
-  });
+  }));
 }
 function doughnut(id, data) {
   const c = JSON.parse(data);
   if (!c.labels.length) return;
-  new Chart(document.getElementById(id), {
+  new Chart(document.getElementById(id), INR.moneyDoughnut({
     type: "doughnut",
     data: { labels: c.labels, datasets: [{ data: c.values }] },
     options: { plugins: { legend: { position: "bottom" } } }
-  });
+  }));
 }
 lineChart("cTrend", '{{ trend|escapejs }}', "Expense ₹");
 doughnut("cCat", '{{ by_cat|escapejs }}');

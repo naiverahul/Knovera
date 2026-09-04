@@ -21,6 +21,7 @@ from rest_framework.response import Response
 
 from . import access, costing, expense, stock_reports
 from .access import granted_keys, has_access, has_any, notification_kinds
+from .inr import inr_compact as _inr
 from .models import (
     AppNotification,
     Bill,
@@ -70,17 +71,6 @@ def _dec(v) -> str:
     q = Decimal(str(v))
     s = f"{q:.3f}".rstrip("0").rstrip(".")
     return s or "0"
-
-
-def _inr(v) -> str:
-    n = Decimal(str(v or 0))
-    sign = "-" if n < 0 else ""
-    n = abs(n)
-    if n >= Decimal("10000000"):
-        return f"{sign}₹{n / Decimal('10000000'):.2f} Cr".replace(".00 Cr", " Cr")
-    if n >= Decimal("100000"):
-        return f"{sign}₹{n / Decimal('100000'):.2f} L".replace(".00 L", " L")
-    return f"{sign}₹{n:,.0f}"
 
 
 def _qty_str(v, unit="") -> str:

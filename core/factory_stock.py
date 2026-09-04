@@ -16,6 +16,7 @@ from typing import Iterable
 from django.utils import timezone
 
 from .costing import average_raw_cost, unit_cost
+from .inr import indian_group, inr_compact
 from .models import (
     Bill,
     BillLine,
@@ -120,31 +121,17 @@ def _recon_card(title: str, specs: list, system_kg: Decimal) -> dict:
     }
 
 
-def inr_compact(amount: Decimal) -> str:
-    n = amount if isinstance(amount, Decimal) else Decimal(str(amount or 0))
-    sign = "-" if n < 0 else ""
-    n = abs(n)
-    if n >= Decimal("10000000"):
-        return f"{sign}₹{_q(n / Decimal('10000000')):.2f} Cr"
-    if n >= Decimal("100000"):
-        v = n / Decimal("100000")
-        if v >= 10:
-            return f"{sign}₹{v.quantize(Q2, rounding=ROUND_HALF_UP):.1f} L"
-        return f"{sign}₹{_q(v):.2f} L"
-    return f"{sign}₹{n.quantize(Decimal('1'), rounding=ROUND_HALF_UP):,.0f}"
-
-
 def fmt_qty(qty: Decimal, unit: str) -> str:
     q = _q(qty, Q3)
     if q == q.to_integral_value():
-        body = f"{int(q):,}"
+        body = indian_group(int(q), 0)
     else:
-        body = f"{q:,.3f}".rstrip("0").rstrip(".")
+        body = indian_group(q, 3, strip=True)
     return f"{body} {unit}".strip()
 
 
 def fmt_mt(kg: Decimal) -> str:
-    return f"{kg_to_mt(kg):,.2f} MT"
+    return f"{indian_group(kg_to_mt(kg), 2)} MT"
 
 
 def fmt_pct(n: Decimal | None, places=1) -> str:
@@ -514,17 +501,17 @@ def _insights(ctx) -> list[dict]:
         gap = y["actual_mt"] - y["expected_mt"]
         out.append({
             "tag": "Yield",
-            "lead": f"Yield {y['pct']:.1f}% vs BOM expected {y['expected_mt']:,.2f} MT.",
+            "lead": f"Yield {y['pct']:.1f}% vs BOM expected {indian_group(y['expected_mt'], 2)} MT.",
             "body": (
-                f"Actual FG {y['actual_mt']:,.2f} MT "
-                f"({'short' if gap < 0 else 'ahead'} {abs(gap):,.2f} MT)."
+                f"Actual FG {indian_group(y['actual_mt'], 2)} MT "
+                f"({'short' if gap < 0 else 'ahead'} {indian_group(abs(gap), 2)} MT)."
             ),
         })
     elif y["pct"] is not None:
         out.append({
             "tag": "Yield",
             "lead": f"Production yield {y['pct']:.1f}% (FG kg ÷ RM consumed kg).",
-            "body": f"RM in {y['rm_mt']:,.2f} MT → FG out {y['actual_mt']:,.2f} MT.",
+            "body": f"RM in {indian_group(y['rm_mt'], 2)} MT → FG out {indian_group(y['actual_mt'], 2)} MT.",
         })
     rr = ctx["rm_returns"]
     if rr["rate"] is not None and rr["rate"] >= Decimal("5"):
@@ -805,8 +792,11 @@ def build(
                 "bad": abs(var_pct) > 1,
                 "expected_disp": fmt_qty(expected, unit),
                 "system_disp": fmt_qty(close, unit),
-                "qty_disp": f"{var_qty:+,.3f} {unit}".replace("+", "+") if var_qty != 0 else f"0 {unit}",
-                "value_disp": f"₹{abs(var_qty * rate):,.0f}" if var_qty * rate != 0 else "₹0",
+                "qty_disp": (
+                    f"{'+' if var_qty > 0 else '-'}{indian_group(abs(var_qty), 3, strip=True)} {unit}"
+                    if var_qty != 0 else f"0 {unit}"
+                ),
+                "value_disp": f"₹{indian_group(abs(var_qty * rate), 0)}" if var_qty * rate != 0 else "₹0",
                 "pct_disp": f"{var_pct:+.2f}%",
             })
         if b == "rm" and (op or rec or ret or cons or waste or close):
@@ -821,7 +811,7 @@ def build(
                 "avg": float(rate),
                 "value": float(_q(close * rate / Decimal("100000"))) if close * rate else 0.0,  # ₹ L
                 "value_disp": inr_compact(close * rate),
-                "avg_disp": f"₹{rate:,.2f}/{unit}" if rate else "—",
+                "avg_disp": f"₹{indian_group(rate, 2)}/{unit}" if rate else "—",
                 "opening_disp": fmt_qty(op, unit),
                 "unit": unit,
                 "status": status,

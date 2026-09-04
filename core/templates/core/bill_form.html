@@ -374,6 +374,12 @@ let rp = null; // rate-engine panel state: {category, values{}, show{}, rows[], 
 let editIdx = null; // index into lines[] currently loaded in the entry strip for editing
 
 function money(n){ return (Math.round((Number(n)||0)*100)/100).toFixed(2); }
+function rupee(n){
+  var x = Math.round((Number(n)||0)*100)/100;
+  var sign = x < 0 ? "-" : "";
+  return sign + Math.abs(x).toLocaleString("en-IN", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+}
+function unrupee(s){ return Number(String(s || "").replace(/,/g, "")) || 0; }
 function netRate(rate, disc){ return (Number(rate)||0) * (1 - (Number(disc)||0)/100); }
 function lineAmount(qty, rate, disc){ return (Number(qty)||0) * netRate(rate, disc); }
 
@@ -687,11 +693,11 @@ function renderLines(){
       <td>${ln.description || ""}${comps}</td>
       <td class="num">${Number(ln.units).toFixed(3)}</td>
       <td>${ln.unit_label || ""}</td>
-      <td class="num">${money(ln.rate)}</td>
+      <td class="num">${rupee(ln.rate)}</td>
       <td class="num">${money(ln.discount_percent)}</td>
       <td class="num">${money(ln.gst_percent)}</td>
-      <td class="num">${money(netRate(ln.rate, ln.discount_percent))}</td>
-      <td class="num">${money(lineAmount(ln.units, ln.rate, ln.discount_percent))}</td>
+      <td class="num">${rupee(netRate(ln.rate, ln.discount_percent))}</td>
+      <td class="num">${rupee(lineAmount(ln.units, ln.rate, ln.discount_percent))}</td>
       ${READONLY ? "" : `<td style="white-space:nowrap">
         <button type="button" class="row-edit" data-i="${i}" title="Edit this line">✎</button>
         <button type="button" class="row-del" data-i="${i}" title="Remove">✕</button></td>`}`;
@@ -771,7 +777,7 @@ function renderCharges(){
       <td class="num">${money(c.percent)}</td>
       <td>${c.before_after === "after" ? "After Tax" : "Before Tax"}</td>
       <td>${c.add_less === "less" ? "Less" : "Add"}</td>
-      <td class="num">${money(c.amount)}</td>
+      <td class="num">${rupee(c.amount)}</td>
       ${READONLY ? "" : `<td><button type="button" class="row-del" data-i="${i}">✕</button></td>`}`;
     body.appendChild(tr);
   });
@@ -831,12 +837,12 @@ function recompute(){
   const roundOn = document.getElementById("id_apply_round_off")?.checked !== false;
   const rounded = roundOn ? Math.round(total) : total;
 
-  document.getElementById("sSub").textContent = money(sub);
-  document.getElementById("sOChgBT").textContent = money(oBT);
-  document.getElementById("sTaxable").textContent = money(taxable);
-  document.getElementById("sOChgAT").textContent = money(oAT);
-  document.getElementById("sRound").textContent = money(rounded - total);
-  document.getElementById("sTotal").textContent = money(rounded);
+  document.getElementById("sSub").textContent = rupee(sub);
+  document.getElementById("sOChgBT").textContent = rupee(oBT);
+  document.getElementById("sTaxable").textContent = rupee(taxable);
+  document.getElementById("sOChgAT").textContent = rupee(oAT);
+  document.getElementById("sRound").textContent = rupee(rounded - total);
+  document.getElementById("sTotal").textContent = rupee(rounded);
 
   const party = CUSTOMERS.find(x => String(x.id) === String(document.getElementById("id_party")?.value));
   const hint = document.getElementById("gstHint");
@@ -1243,7 +1249,7 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("cAL").value = opt.dataset.al || "add";
     const pct = Number(opt.dataset.percent)||0;
     if(pct > 0){
-      const base = Number(document.getElementById("sTaxable").textContent) || 0;
+      const base = unrupee(document.getElementById("sTaxable").textContent);
       document.getElementById("cAmt").value = money(base * pct / 100);
     }
   });

@@ -375,6 +375,12 @@ let rp = null;
 let editIdx = null;
 
 function money(n){ return (Math.round((Number(n)||0)*100)/100).toFixed(2); }
+function rupee(n){
+  var x = Math.round((Number(n)||0)*100)/100;
+  var sign = x < 0 ? "-" : "";
+  return sign + Math.abs(x).toLocaleString("en-IN", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+}
+function unrupee(s){ return Number(String(s || "").replace(/,/g, "")) || 0; }
 function esc(v){ return String(v == null ? "" : v).replace(/"/g, "&quot;"); }
 function fromLabel(scope){
   if(scope === "line") return "Vendor";
@@ -652,9 +658,9 @@ function renderLines(){
     tr.innerHTML = `<td>${sn}</td>
       <td>${p.name || ln.product} <span style="color:var(--meta);font-size:11px">${p.code||""}</span>${ln.booking_line ? ` <span style="color:var(--fg);font-size:11px">booking</span>` : ""}${rateCalcSubRows(ln)}</td>
       <td class="num">${Number(ln.qty).toFixed(2)}</td>
-      <td class="num">${money(ln.rate)}</td>
+      <td class="num">${rupee(ln.rate)}</td>
       ${discCell}
-      <td class="num">${money(lineAmount(ln.qty, ln.rate, ln.discount_percent))}</td>
+      <td class="num">${rupee(lineAmount(ln.qty, ln.rate, ln.discount_percent))}</td>
       ${READONLY ? "" : `<td style="white-space:nowrap">
         <button type="button" class="row-edit" data-i="${i}" title="Edit this line">✎</button>
         <button type="button" class="row-del" data-i="${i}" title="Remove">✕</button></td>`}`;
@@ -727,7 +733,7 @@ function renderCharges(){
       <td class="num">${money(c.percent)}</td>
       <td>${c.before_after === "after" ? "After Tax" : "Before Tax"}</td>
       <td>${c.add_less === "less" ? "Less" : "Add"}</td>
-      <td class="num">${money(c.amount)}</td>
+      <td class="num">${rupee(c.amount)}</td>
       ${READONLY ? "" : `<td><button type="button" class="row-del" data-i="${i}">✕</button></td>`}`;
     body.appendChild(tr);
   });
@@ -801,13 +807,13 @@ function recompute(){
     bill = rounded;
   }
   const setTxt = (id, v) => { const el = document.getElementById(id); if(el) el.textContent = v; };
-  setTxt("sPurchase", money(purchaseAmt));
-  setTxt("sOChgBT", money(oBT));
-  setTxt("sTaxable", money(taxable));
-  setTxt("sOChgAT", money(oAT));
-  setTxt("sRound", money(roundAmt));
-  setTxt("sBillPre", money(taxable + tax + oAT));
-  setTxt("sBill", money(bill));
+  setTxt("sPurchase", rupee(purchaseAmt));
+  setTxt("sOChgBT", rupee(oBT));
+  setTxt("sTaxable", rupee(taxable));
+  setTxt("sOChgAT", rupee(oAT));
+  setTxt("sRound", rupee(roundAmt));
+  setTxt("sBillPre", rupee(taxable + tax + oAT));
+  setTxt("sBill", rupee(bill));
   renderCharges();
 }
 
@@ -1051,8 +1057,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const pct = Number(opt.dataset.percent)||0;
     if(pct > 0){
       const base = opt.dataset.tax === "1"
-        ? Number(document.getElementById("sTaxable").textContent)
-        : Number(document.getElementById("sPurchase").textContent);
+        ? unrupee(document.getElementById("sTaxable").textContent)
+        : unrupee(document.getElementById("sPurchase").textContent);
       document.getElementById("cAmt").value = money(base * pct / 100);
     }
   });

@@ -112,6 +112,7 @@ TEMPLATES = [
         'DIRS': [],
         'APP_DIRS': True,
         'OPTIONS': {
+            'builtins': ['core.templatetags.inr'],
             'context_processors': [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
@@ -172,6 +173,11 @@ TIME_ZONE = 'Asia/Kolkata'
 USE_I18N = True
 
 USE_TZ = True
+
+# Indian numbering (12,00,000) for |floatformat. PKs stay ungrouped.
+NUMBER_GROUPING = (3, 2, 0)
+THOUSAND_SEPARATOR = ','
+DECIMAL_SEPARATOR = '.'
 
 
 # Static files (CSS, JavaScript, Images)

@@ -11,10 +11,22 @@ from . import stock_reports
 
 ZERO = Decimal("0")
 DEC0 = Value(ZERO, output_field=DecimalField(max_digits=14, decimal_places=2))
+QTY0 = Value(ZERO, output_field=DecimalField(max_digits=14, decimal_places=3))
 
 SALES_DOC_TYPES = (Bill.DocType.INVOICE, Bill.DocType.SERVICE)
 CREDIT_DOC_TYPES = Bill.CREDIT_TYPES
 DEBIT_DOC_TYPES = (Bill.DocType.DEBIT_NOTE,)
+NOTE_LABELS = {
+    Bill.DocType.CREDIT_NOTE: "Credit Note",
+    Bill.DocType.CREDIT_NO_INV: "Credit Note",
+    Bill.DocType.DEBIT_NOTE: "Debit Note",
+}
+BOOK_LABELS = {
+    "book": "Sales",
+    "return": "Credit Note (Returned)",
+    "debit": "Debit Note",
+}
+RETURN_CLASS = "is-credit"
 
 
 def parse_period(request):
@@ -113,6 +125,8 @@ def _bills(date_from, date_to, *, doc_types=None, party=None, sp=None, q="", not
         qs = qs.filter(doc_type__in=CREDIT_DOC_TYPES)
     elif note == "debit":
         qs = qs.filter(doc_type__in=DEBIT_DOC_TYPES)
+    elif note == "all":
+        pass
     elif doc_types:
         qs = qs.filter(doc_type__in=doc_types)
     if party is not None:
@@ -124,10 +138,87 @@ def _bills(date_from, date_to, *, doc_types=None, party=None, sp=None, q="", not
     return qs
 
 
+def _money():
+    return {"amount": ZERO, "tax": ZERO, "others": ZERO, "bill_amount": ZERO, "qty": ZERO}
+
+
+def _blank_totals():
+    t = _money()
+    t["book"] = _money()
+    t["return"] = _money()
+    t["debit"] = _money()
+    t["has_split"] = False
+    return t
+
+
+def _mark_split(totals):
+    filled = sum(
+        1 for key in ("book", "return", "debit")
+        if totals[key]["qty"] or totals[key]["bill_amount"]
+    )
+    totals["has_split"] = filled > 1
+    return totals
+
+
+def _add_money(dst, amount, tax, others, bill_amount, qty):
+    dst["amount"] += amount
+    dst["tax"] += tax
+    dst["others"] += others
+    dst["bill_amount"] += bill_amount
+    dst["qty"] += qty or ZERO
+
+
+def _bucket_key(doc_type):
+    if doc_type in CREDIT_DOC_TYPES:
+        return "return"
+    if doc_type in DEBIT_DOC_TYPES:
+        return "debit"
+    return "book"
+
+
+def _line_qty(obj, field):
+    return sum((getattr(ln, field) or ZERO for ln in obj.lines.all()), ZERO)
+
+
+def _qty_by(qs, group, qty_field):
+    return {
+        r[group]: r["qty"] or ZERO
+        for r in qs.order_by().values(group).annotate(
+            qty=Coalesce(Sum(f"lines__{qty_field}"), QTY0),
+        )
+    }
+
+
+def _kind_totals(qs, qty_field, others_expr):
+    money_by = {
+        r["doc_type"]: r
+        for r in qs.order_by().values("doc_type").annotate(
+            amount=Coalesce(Sum("taxable"), DEC0),
+            tax=Coalesce(Sum("tax_amount"), DEC0),
+            others=Coalesce(Sum(others_expr), DEC0),
+            bill_amount=Coalesce(Sum("grand_total"), DEC0),
+        )
+    }
+    qty_by = _qty_by(qs, "doc_type", qty_field)
+    totals = _blank_totals()
+    for doc_type, money in money_by.items():
+        qty = qty_by.get(doc_type, ZERO)
+        _add_money(
+            totals, money["amount"], money["tax"], money["others"], money["bill_amount"], qty,
+        )
+        _add_money(
+            totals[_bucket_key(doc_type)],
+            money["amount"], money["tax"], money["others"], money["bill_amount"], qty,
+        )
+    totals["has_split"] = False
+    return _mark_split(totals)
+
+
 def book(date_from, date_to, *, doc_types=None, party=None, sp=None, q="", note="sales", group="daily"):
     qs = _bills(
         date_from, date_to, doc_types=doc_types, party=party, sp=sp, q=q, note=note,
     )
+    others_expr = _others_expr()
     if group == "monthly":
         rows = list(
             qs.annotate(period=TruncMonth("bill_date"))
@@ -135,41 +226,51 @@ def book(date_from, date_to, *, doc_types=None, party=None, sp=None, q="", note=
             .annotate(
                 amount=Coalesce(Sum("taxable"), DEC0),
                 tax=Coalesce(Sum("tax_amount"), DEC0),
-                others=Coalesce(Sum(_others_expr()), DEC0),
+                others=Coalesce(Sum(others_expr), DEC0),
                 bill_amount=Coalesce(Sum("grand_total"), DEC0),
                 n=Count("id"),
             )
             .order_by("period")
         )
-        totals = {
-            "amount": sum((r["amount"] or ZERO) for r in rows),
-            "tax": sum((r["tax"] or ZERO) for r in rows),
-            "others": sum((r["others"] or ZERO) for r in rows),
-            "bill_amount": sum((r["bill_amount"] or ZERO) for r in rows),
-        }
-        return {"rows": rows, "totals": totals, "group": "monthly"}
+        qty_by = _qty_by(
+            qs.annotate(period=TruncMonth("bill_date")), "period", "units",
+        )
+        for r in rows:
+            r["qty"] = qty_by.get(r["period"], ZERO)
+        totals = _kind_totals(qs, "units", others_expr)
+        return {"rows": rows, "totals": totals, "group": "monthly", "labels": BOOK_LABELS, "return_class": RETURN_CLASS}
 
     rows = []
-    totals = {"amount": ZERO, "tax": ZERO, "others": ZERO, "bill_amount": ZERO}
-    for bill in qs[:2000]:
+    totals = _blank_totals()
+    for bill in qs.prefetch_related("lines")[:2000]:
         others = money(bill.other_charges_bt + bill.other_charges_at + bill.round_off)
+        qty = _line_qty(bill, "units")
+        amount, tax, bill_amount = money(bill.taxable), money(bill.tax_amount), money(bill.grand_total)
+        is_credit = bill.doc_type in CREDIT_DOC_TYPES
+        is_debit = bill.doc_type in DEBIT_DOC_TYPES
         row = {
             "bill": bill,
             "date": bill.bill_date,
             "bill_no": bill.bill_no,
             "party": bill.party.name,
-            "amount": money(bill.taxable),
-            "tax": money(bill.tax_amount),
+            "qty": qty,
+            "amount": amount,
+            "tax": tax,
             "others": others,
-            "bill_amount": money(bill.grand_total),
+            "bill_amount": bill_amount,
             "salesman": bill.salesman,
+            "doc_type": bill.doc_type,
+            "is_credit": is_credit,
+            "is_debit": is_debit,
+            "is_return": is_credit,
+            "note_label": NOTE_LABELS.get(bill.doc_type, ""),
+            "row_class": "is-credit" if is_credit else ("is-debit" if is_debit else ""),
         }
         rows.append(row)
-        totals["amount"] += row["amount"]
-        totals["tax"] += row["tax"]
-        totals["others"] += row["others"]
-        totals["bill_amount"] += row["bill_amount"]
-    return {"rows": rows, "totals": totals, "group": "daily"}
+        _add_money(totals, amount, tax, others, bill_amount, qty)
+        _add_money(totals[_bucket_key(bill.doc_type)], amount, tax, others, bill_amount, qty)
+    totals["has_split"] = False
+    return {"rows": rows, "totals": _mark_split(totals), "group": "daily", "labels": BOOK_LABELS, "return_class": RETURN_CLASS}
 
 
 def _line_qs(date_from, date_to, *, party=None, sp=None, product=None, category_id=None, goods_type=""):

@@ -3046,18 +3046,18 @@ def _sales_book_response(request, *, title, note, doc_types=None, filename):
         resp["Content-Disposition"] = f"attachment; filename={filename}"
         w = csv.writer(resp)
         if data["group"] == "monthly":
-            w.writerow(["Month", "Bills", "Amount", "Tax", "Others", "Bill Amount"])
+            w.writerow(["Month", "Bills", "Qty", "Amount", "Tax", "Others", "Bill Amount"])
             for r in data["rows"]:
                 w.writerow([
                     r["period"].strftime("%b %Y") if r["period"] else "",
-                    r["n"], r["amount"], r["tax"], r["others"], r["bill_amount"],
+                    r["n"], r.get("qty") or 0, r["amount"], r["tax"], r["others"], r["bill_amount"],
                 ])
         else:
-            w.writerow(["Date", "Bill No", "Party", "Amount", "Tax", "Others", "Bill Amount", "Sales Man"])
+            w.writerow(["Date", "Bill No", "Party", "Qty", "Amount", "Tax", "Others", "Bill Amount", "Sales Man", "Kind"])
             for r in data["rows"]:
                 w.writerow([
-                    r["date"], r["bill_no"], r["party"], r["amount"],
-                    r["tax"], r["others"], r["bill_amount"], r["salesman"],
+                    r["date"], r["bill_no"], r["party"], r.get("qty") or 0, r["amount"],
+                    r["tax"], r["others"], r["bill_amount"], r["salesman"], r.get("note_label") or "",
                 ])
         return resp
     return render(request, "core/report_sales_book.html", {
@@ -3267,18 +3267,18 @@ def _purchase_book_response(request, *, title, note, doc_types=None, filename):
         resp["Content-Disposition"] = f"attachment; filename={filename}"
         w = csv.writer(resp)
         if data["group"] == "monthly":
-            w.writerow(["Month", "Bills", "Amount", "Tax", "Others", "Bill Amount"])
+            w.writerow(["Month", "Bills", "Qty", "Amount", "Tax", "Others", "Bill Amount"])
             for r in data["rows"]:
                 w.writerow([
                     r["period"].strftime("%b %Y") if r["period"] else "",
-                    r["n"], r["amount"], r["tax"], r["others"], r["bill_amount"],
+                    r["n"], r.get("qty") or 0, r["amount"], r["tax"], r["others"], r["bill_amount"],
                 ])
         else:
-            w.writerow(["Date", "Bill No", "Party", "Amount", "Tax", "Others", "Bill Amount", "S. Man"])
+            w.writerow(["Date", "Bill No", "Party", "Qty", "Amount", "Tax", "Others", "Bill Amount", "S. Man", "Kind"])
             for r in data["rows"]:
                 w.writerow([
-                    r["date"], r["bill_no"], r["party"], r["amount"],
-                    r["tax"], r["others"], r["bill_amount"], r["salesman"],
+                    r["date"], r["bill_no"], r["party"], r.get("qty") or 0, r["amount"],
+                    r["tax"], r["others"], r["bill_amount"], r["salesman"], r.get("note_label") or "",
                 ])
         return resp
     return render(request, "core/report_purchase_book.html", {
