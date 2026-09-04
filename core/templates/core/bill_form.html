@@ -196,7 +196,7 @@ button.ibar{font-family:inherit}
           <span style="font-weight:500;color:var(--muted)">(edit values for this bill; Print = show row on the invoice)</span></h4>
         <table id="rpTable">
           <thead><tr>
-            <th class="rp-print" style="width:78px"><label title="Print all rows on the invoice"><input type="checkbox" id="rpShowAll"> Print</label></th><th>Row</th><th>Formula</th><th style="width:140px;text-align:right">Value</th><th style="width:70px">Unit</th>
+            <th class="rp-print" style="width:78px"><label title="Print all rows on the invoice"><input type="checkbox" id="rpShowAll"> Print</label></th><th>Row</th><th style="width:140px;text-align:right">Value</th><th>Formula</th><th style="width:70px">Unit</th>
           </tr></thead>
           <tbody id="rpBody"></tbody>
         </table>
@@ -962,8 +962,8 @@ function renderRatePanel(){
     tr.innerHTML = `
       <td style="text-align:center"><input type="checkbox" class="rp-show" data-code="${esc(r.code)}"${shown ? " checked" : ""}></td>
       <td>${esc(r.name)}${r.is_rate ? ' <b style="color:var(--fg)">(rate)</b>' : ""}</td>
-      <td style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--muted)">${esc(formula)}</td>
       <td style="text-align:right">${valCell}</td>
+      <td style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--muted)">${esc(formula)}</td>
       <td style="color:var(--muted)">${esc(r.unit || "")}</td>`;
     body.appendChild(tr);
   });
