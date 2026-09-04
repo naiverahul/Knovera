@@ -15,7 +15,7 @@
 <div class="login-wrap">
   <img src="{% static 'core/icons/icon-192.png' %}" width="64" height="64" alt="{{ app_name }}" style="border-radius:16px">
   <h1>{{ app_name }}</h1>
-  <p class="muted">Sign in to the mobile command center</p>
+  <p class="muted">Sign in</p>
   {% if lockout_message %}<p class="err">{{ lockout_message }}</p>
   {% elif form.errors %}<p class="err">Wrong username or password.</p>{% endif %}
   <form method="post">{% csrf_token %}

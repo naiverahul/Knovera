@@ -13,7 +13,7 @@ from django.http import JsonResponse
 from django.shortcuts import redirect
 from django.urls import reverse
 
-from .mobile_host import is_phone_ua
+from .mobile_host import MOBILE, chosen_experience
 
 
 KIND_FEATURE = "feature"
@@ -104,6 +104,7 @@ OPEN_URLS = frozenset({
     "security-home",
     "session-revoke", "session-revoke-others", "trusted-device-forget",
     "mobile-sw", "mobile-manifest", "mobile-css", "mobile-js",
+    "experience-choose",
 })
 
 # Any signed-in user may open the mobile shell. Per-tab APIs still check keys.
@@ -454,10 +455,6 @@ def deny_response(request):
     if request.path.startswith("/api/"):
         return JsonResponse({"detail": "You do not have access to that."}, status=403)
     messages.error(request, "You do not have access to that screen.")
-    if (
-        getattr(request, "is_mobile_host", False)
-        or request.path.startswith("/app/")
-        or is_phone_ua(request)
-    ):
+    if chosen_experience(request) == MOBILE or request.path.startswith("/app/"):
         return redirect(reverse("mobile-app"))
     return redirect(reverse(fallback_url_name(request.user)))

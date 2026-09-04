@@ -1644,7 +1644,7 @@ class TwoFactorTests(TestCase):
 
         self.client.post("/logout/")
         r = self.login_password()
-        self.assertRedirects(r, "/", fetch_redirect_response=False)
+        self.assertRedirects(r, "/choose/", fetch_redirect_response=False)
         self.assertEqual(int(self.client.session["_auth_user_id"]), self.owner.pk)
 
     def test_forgetting_computer_brings_the_code_back(self):

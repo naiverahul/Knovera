@@ -40,8 +40,7 @@ ALLOWED_HOSTS = [
     if h.strip()
 ]
 
-# app.voltxresources.com serves the mobile PWA at /. Desktop ERP stays on the primary host.
-# /app/ works on every host for local testing.
+# app.* stays in ALLOWED_HOSTS. After login the user picks Mobile (/app/) or Desktop (/).
 MOBILE_HOSTS = tuple(
     h.strip()
     for h in os.environ.get("STOCKFLOW_MOBILE_HOSTS", "app.voltxresources.com,app.localhost").split(",")
@@ -199,7 +198,7 @@ MAILERS = {
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 LOGIN_URL = 'login'
-LOGIN_REDIRECT_URL = 'dashboard'
+LOGIN_REDIRECT_URL = 'experience-choose'
 LOGOUT_REDIRECT_URL = 'login'
 
 # Set to 1 only when the site is served over HTTPS — the factory LAN box runs

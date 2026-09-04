@@ -7,7 +7,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from . import access, security, two_factor_policy
-from .mobile_host import is_mobile_host, wants_mobile_shell
+from .mobile_host import MOBILE, chosen_experience, is_mobile_host
 from .models import UserSession
 
 TOUCH_SECONDS = 120  # how often a browsing session refreshes its "last seen"
@@ -15,17 +15,13 @@ LAST_TOUCH_KEY = "session_touched_at"
 
 
 class MobileHostMiddleware:
-    """app.* or a phone UA on / → mobile PWA. Desktop browsers keep the ERP."""
+    """Host flag only. Shell is chosen after login, not by UA or app.* rewrite."""
 
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
         request.is_mobile_host = is_mobile_host(request)
-        if request.path == "/" and wants_mobile_shell(request):
-            request.path_info = "/app/"
-            request.path = "/app/"
-            request.META["PATH_INFO"] = "/app/"
         return self.get_response(request)
 
 
@@ -135,6 +131,6 @@ class TwoFactorSetupMiddleware:
             "Owner accounts must protect this company data with Google Authenticator. "
             "Scan the QR code to finish.",
         )
-        if is_mobile_host(request) or request.path.startswith("/app/"):
+        if chosen_experience(request) == MOBILE or request.path.startswith("/app/"):
             return redirect(reverse("two-factor-setup") + "?next=/app/")
         return redirect("two-factor-setup")

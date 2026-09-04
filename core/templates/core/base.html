@@ -616,15 +616,6 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
 @media (max-width:760px){.tbtn{min-width:56px}.titlebar .brand small{display:none}.titlebar{padding:0 var(--space-4)}}
 </style>
 {% block head %}{% endblock %}
-<script>
-(function () {
-  var ua = navigator.userAgent || "";
-  if (ua.indexOf("iPad") >= 0) return;
-  if (/(iPhone|iPod|Android.*Mobile|webOS|BlackBerry|IEMobile|Opera Mini)/i.test(ua)) {
-    location.replace("/app/");
-  }
-})();
-</script>
 </head>
 <body class="{% block body_class %}{% endblock %}">
 <header class="app-chrome no-print">
@@ -681,6 +672,7 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
         {% if "bill_formats" in access_keys %}<a href="{% url 'bill-format-list' %}">Bill PDF Formats</a>{% endif %}
         {% if "users" in access_keys %}<a href="{% url 'user-list' %}">User Manager</a>{% endif %}
         <a href="{% url 'security-home' %}">My Security (2FA)</a>
+        <a href="{% url 'experience-choose' %}">Mobile or Desktop</a>
         {% if "devices" in access_keys %}<a href="{% url 'device-list' %}">Signed-in Devices</a>{% endif %}
         <div class="sep"></div>
         {% if "dashboard" in access_keys %}<a href="{% url 'dashboard' %}">Dashboard</a>{% endif %}
@@ -899,6 +891,7 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
         {% if "einvoice" in access_keys %}<a href="{% url 'einvoice-bulk-json' %}">Bulk e-invoice JSON</a>{% endif %}
         {% if "users" in access_keys %}<a href="{% url 'user-list' %}">User Manager</a>{% endif %}
         <a href="{% url 'security-home' %}">My Security (2FA)</a>
+        <a href="{% url 'experience-choose' %}">Mobile or Desktop</a>
         {% if "devices" in access_keys %}<a href="{% url 'device-list' %}">Signed-in Devices</a>{% endif %}
       </div>
     </div>

@@ -613,12 +613,14 @@
     if (nav.notifications) items.push(["/notifications", "Notifications"]);
     if (nav.notifications) items.push(["/settings/notifications", "Notification settings"]);
     items.push(["logout", "Sign out"]);
+    const chooseHref = (cfg && cfg.choose) || "/choose/";
     root.innerHTML = topbar() + `<main class="page">
       <div class="card"><div class="slip-no">${esc((b.user && b.user.name) || "")}</div>
       <div class="muted">${esc(b.company || "")}${b.user && b.user.is_owner ? " · Owner" : ""}</div></div>
       <div class="card">${items.map(([href, label]) => href === "logout"
         ? `<form method="post" action="${cfg.logout}"><input type="hidden" name="csrfmiddlewaretoken" value="${csrf()}"><button class="list-item" style="width:100%;background:none;border:0;padding:12px 0"><div class="title">Sign out</div></button></form>`
-        : `<a class="list-item" href="#${href}"><div class="title">${esc(label)}</div></a>`).join("")}</div>
+        : `<a class="list-item" href="#${href}"><div class="title">${esc(label)}</div></a>`).join("")}
+      <a class="list-item" href="${chooseHref}"><div class="title">Desktop experience</div></a></div>
     </main>`;
     bindTop();
   }
