@@ -23,6 +23,7 @@
 }
 .return-lines th{color:var(--muted);font-size:11px}
 .return-lines .num{text-align:right;font-family:var(--font-mono)}
+.grid tr.is-cancelled td{color:var(--muted)}
 @media print{
   .return-drop > summary::before{content:""}
 }
@@ -72,11 +73,11 @@
   <td class="num"></td><td></td>
 </tr>
 {% for r in ledger.rows %}
-<tr>
+<tr{% if r.cancelled %} class="is-cancelled"{% endif %}>
   <td>{{ r.date|date:"d/m/Y" }}</td>
   <td>{{ r.doc_no }}</td>
-  <td class="num">{% if r.receipts %}{{ r.receipts|floatformat:3 }}{% endif %}</td>
-  <td class="num">{% if r.issue %}{{ r.issue|floatformat:3 }}{% endif %}</td>
+  <td class="num">{% if r.cancelled and r.receipts %}cancelled{% elif r.receipts %}{{ r.receipts|floatformat:3 }}{% endif %}</td>
+  <td class="num">{% if r.cancelled and r.issue %}cancelled{% elif r.issue %}{{ r.issue|floatformat:3 }}{% endif %}</td>
   <td class="num">{% if r.returned %}
     <details class="return-drop">
       <summary>{{ r.returned|floatformat:3 }}</summary>

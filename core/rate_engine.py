@@ -68,6 +68,32 @@ def _clean_num(value: float) -> float:
     return round(value, 6)
 
 
+
+def is_zero_print_value(value) -> bool:
+    """True when a rate-sheet row should not occupy an invoice line."""
+    if value is None or value == "":
+        return True
+    try:
+        return Decimal(str(value)) == 0
+    except (InvalidOperation, ValueError, TypeError):
+        return True
+
+
+def prints_on_bill(row: dict, show: dict | None = None) -> bool:
+    """Print tick (or sheet default) and a non-zero value.
+
+    Zero stays off even if Print is ticked — ``no of black reels = 0`` must
+    not print. ``show`` keeps user intent so a later non-zero can tick again.
+    """
+    show = show or {}
+    code = row.get("code")
+    if not code:
+        return False
+    if not show.get(code, row.get("show_on_bill", False)):
+        return False
+    return not is_zero_print_value(row.get("value"))
+
+
 # ---------------------------------------------------------------- definition
 
 
@@ -115,6 +141,9 @@ def validate_definition(variables: list[dict], formulas: list[dict]) -> list[str
     rate_flags = [row for row in formulas if row.get("is_rate")]
     if len(rate_flags) > 1:
         errors.append("Only one formula can be marked as the bill rate.")
+    qty_flags = [row for row in formulas if row.get("is_qty")]
+    if len(qty_flags) > 1:
+        errors.append("Only one formula can be marked as the bill quantity.")
 
     try:
         _ordered([(r.get("code"), r.get("expression")) for r in formulas])
@@ -192,15 +221,15 @@ def draft_category(variables: list[dict], formulas: list[dict]):
             pk=None, code=(r.get("code") or "").strip(), name=r.get("name") or "",
             scope=scope, unit=r.get("unit") or "",
             default_value=_as_float(r.get("default_value")),
-            show_on_bill=bool(r.get("show_on_bill")), sort_order=i,
+            show_on_bill=False, sort_order=i,
         ))
     frows = []
     for i, r in enumerate(formulas):
         frows.append(_Row(
             pk=None, code=(r.get("code") or "").strip(), name=r.get("name") or "",
             expression=r.get("expression") or "", unit=r.get("unit") or "",
-            is_rate=bool(r.get("is_rate")), show_on_bill=bool(r.get("show_on_bill")),
-            sort_order=i,
+            is_rate=bool(r.get("is_rate")), is_qty=bool(r.get("is_qty")),
+            show_on_bill=False, sort_order=i,
         ))
     return _Draft(vrows, frows)
 
@@ -245,7 +274,6 @@ def resolve_inputs(category, product=None, overrides: dict | None = None):
             "scope": var.scope,
             "unit": var.unit,
             "value": value,
-            "show_on_bill": var.show_on_bill,
             "editable": var.scope != RateVariable.Scope.CONSTANT,
             "kind": "input",
         })
@@ -290,7 +318,7 @@ def evaluate(category, values: dict[str, float]):
             "unit": f.unit,
             "expression": f.expression,
             "is_rate": f.is_rate,
-            "show_on_bill": f.show_on_bill,
+            "is_qty": bool(getattr(f, "is_qty", False)),
             "kind": "formula",
         })
 
@@ -300,14 +328,19 @@ def evaluate(category, values: dict[str, float]):
     return results, errors
 
 
+def _flagged_value(results: list[dict], flag: str):
+    return next(
+        (r["value"] for r in results if r.get(flag) and r["value"] is not None),
+        None,
+    )
+
+
 def full_eval(category, product=None, overrides: dict | None = None) -> dict:
     """One-shot payload for the eval API / preview panels."""
     values, meta = resolve_inputs(category, product=product, overrides=overrides)
     results, errors = evaluate(category, values)
-    rate = next(
-        (r["value"] for r in results if r["is_rate"] and r["value"] is not None),
-        None,
-    )
+    rate = _flagged_value(results, "is_rate")
+    qty = _flagged_value(results, "is_qty")
     if hasattr(category, "as_api"):
         cat_info = category.as_api()
     else:
@@ -322,6 +355,7 @@ def full_eval(category, product=None, overrides: dict | None = None) -> dict:
         "inputs": meta,
         "results": results,
         "rate": rate,
+        "qty": qty,
         "errors": errors,
     }
 
@@ -329,32 +363,24 @@ def full_eval(category, product=None, overrides: dict | None = None) -> dict:
 # ---------------------------------------------------------------- bill lines
 
 
-def build_snapshot(category, product=None, overrides: dict | None = None, show: dict | None = None):
+def build_snapshot(category, product=None, overrides: dict | None = None, show=None):
     """Resolved inputs + formula results. Same JSON shape as BillLine.rate_calc.
 
     Does not write ProductRateValue. Booking uses this so a later sheet edit
-    cannot rewrite a historical booking rate.
+    cannot rewrite a historical booking rate. ``show`` is ignored — print
+    ticks are no longer stored. Old bills that already have a ``show`` map
+    still reprint with those ticks until re-saved.
     """
     values, meta = resolve_inputs(category, product=product, overrides=overrides or {})
     results, errors = evaluate(category, values)
-    show_map = {k: bool(v) for k, v in (show or {}).items()}
-    rows = meta + results
-    for row in rows:
-        code = row.get("code")
-        if code and code not in show_map:
-            show_map[code] = bool(row.get("show_on_bill"))
     snap = {
         "category": getattr(category, "pk", None),
         "inputs": {m["code"]: m["value"] for m in meta},
-        "show": show_map,
-        "results": rows,
+        "results": meta + results,
     }
     if errors:
         snap["error"] = "; ".join(f"{k}: {v}" for k, v in errors.items())
-    rate = next(
-        (r["value"] for r in results if r["is_rate"] and r["value"] is not None),
-        None,
-    )
+    rate = _flagged_value(results, "is_rate")
     return snap, rate, meta
 
 
@@ -385,13 +411,25 @@ def snapshot_bill_line(line, write_back: bool = True) -> None:
     snap, rate, meta = build_snapshot(
         category, product=line.product,
         overrides=calc.get("inputs") or {},
-        show=calc.get("show"),
     )
     if write_back:
         _write_back_product_values(line.product, category, meta)
     line.rate_calc = snap
     if rate is not None:
         line.rate = Decimal(str(rate)).quantize(Decimal("0.01"))
+    qty = _flagged_value(snap.get("results") or [], "is_qty")
+    _apply_line_qty(line, qty)
+
+
+def _apply_line_qty(line, qty) -> None:
+    """Fill blank voucher qty from the is_qty formula. Keep a posted/dispatch qty."""
+    if qty is None:
+        return
+    attr = "units" if hasattr(line, "units") else "qty"
+    current = getattr(line, attr, None) or Decimal("0")
+    if current != 0:
+        return
+    setattr(line, attr, Decimal(str(qty)).quantize(Decimal("0.001")))
 
 
 def _write_back_product_values(product, category, meta: list[dict]) -> None:

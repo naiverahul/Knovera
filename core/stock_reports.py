@@ -4,10 +4,12 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
+from django.db.models import Q
 from django.utils import timezone
 
 from .models import (
     CompanyProfile,
+    Dispatch,
     DispatchLine,
     Product,
     ProductCategory,
@@ -94,6 +96,16 @@ def _qty(row) -> Decimal:
     return StockQty.from_deltas(row.product, row.delta_units, row.delta_kg)
 
 
+def cancelled_dispatch_q():
+    """Ledger rows tied to a cancelled slip (gate + reverse). Null dispatch kept."""
+    return Q(dispatch__isnull=False, dispatch__status=Dispatch.Status.CANCELLED)
+
+
+def _is_cancelled_dispatch_row(row) -> bool:
+    dispatch = getattr(row, "dispatch", None)
+    return bool(dispatch is not None and dispatch.status == Dispatch.Status.CANCELLED)
+
+
 def _qty_maps(product_ids, *, before=None, date_from=None, date_to=None):
     totals = defaultdict(lambda: ZERO)
     receipts = defaultdict(lambda: ZERO)
@@ -101,7 +113,7 @@ def _qty_maps(product_ids, *, before=None, date_from=None, date_to=None):
     if not product_ids:
         return totals, receipts, issued
     qs = StockLedger.objects.filter(product_id__in=product_ids).select_related(
-        "product", "product__unit",
+        "product", "product__unit", "dispatch",
     )
     if before is not None:
         qs = qs.filter(created_at__date__lt=before)
@@ -110,6 +122,8 @@ def _qty_maps(product_ids, *, before=None, date_from=None, date_to=None):
     elif date_to is not None:
         qs = qs.filter(created_at__date__lte=date_to)
     for row in qs.iterator(chunk_size=2000):
+        if _is_cancelled_dispatch_row(row):
+            continue
         q = _qty(row)
         totals[row.product_id] += q
         if q > 0:
@@ -281,14 +295,20 @@ def ledger_for_product(product, date_from, date_to):
     total_returned = ZERO
     for row in rows:
         q = _qty(row)
-        is_return = row.reason == StockLedger.Reason.PURCHASE_RETURN and q < 0
+        cancelled = _is_cancelled_dispatch_row(row)
+        is_return = (
+            not cancelled
+            and row.reason == StockLedger.Reason.PURCHASE_RETURN
+            and q < 0
+        )
         rec = q if q > 0 else ZERO
         iss = ZERO if is_return else (-q if q < 0 else ZERO)
         ret = -q if is_return else ZERO
-        balance += q
-        total_in += rec
-        total_out += iss
-        total_returned += ret
+        if not cancelled:
+            balance += q
+            total_in += rec
+            total_out += iss
+            total_returned += ret
         doc, party, rate = _ref(row, purchases, dispatch_rates)
         when = timezone.localdate(row.created_at) if timezone.is_aware(row.created_at) else row.created_at.date()
         token = _debit_note_no(row.note)
@@ -313,9 +333,10 @@ def ledger_for_product(product, date_from, date_to):
             "returned": ret,
             "return_lines": return_lines,
             "balance": balance,
-            "rate": rate or ZERO,
+            "rate": ZERO if cancelled else (rate or ZERO),
             "party": party,
             "reason": row.get_reason_display(),
+            "cancelled": cancelled,
         })
     return {
         "opening": opening,
@@ -395,10 +416,12 @@ def day_book(date_from, date_to, category_id=None, party_id=None):
             if matched != party_key:
                 continue
         q = _qty(row)
+        cancelled = _is_cancelled_dispatch_row(row)
         rec = q if q > 0 else ZERO
         iss = -q if q < 0 else ZERO
-        total_in += rec
-        total_out += iss
+        if not cancelled:
+            total_in += rec
+            total_out += iss
         when = row.created_at
         out.append({
             "date": timezone.localdate(when) if timezone.is_aware(when) else when.date(),
@@ -406,9 +429,10 @@ def day_book(date_from, date_to, category_id=None, party_id=None):
             "product": row.product,
             "receipt": rec,
             "issue": iss,
-            "rate": rate or ZERO,
+            "rate": ZERO if cancelled else (rate or ZERO),
             "party": party,
-            "remarks": row.get_reason_display(),
+            "remarks": "Cancelled" if cancelled else row.get_reason_display(),
+            "cancelled": cancelled,
         })
     return {"rows": out, "total_in": total_in, "total_out": total_out}
 
@@ -480,11 +504,13 @@ def aging_report(as_of, buckets, category_id=None, value_wise=False):
     rates = _latest_rates(ids, as_of) if value_wise else {}
     qs = (
         StockLedger.objects.filter(product_id__in=ids, created_at__date__lte=as_of)
-        .select_related("product", "product__unit")
+        .select_related("product", "product__unit", "dispatch")
         .order_by("product_id", "created_at", "id")
     )
     by_product = defaultdict(list)
     for row in qs.iterator(chunk_size=2000):
+        if _is_cancelled_dispatch_row(row):
+            continue
         when = row.created_at
         day = timezone.localdate(when) if timezone.is_aware(when) else when.date()
         by_product[row.product_id].append((day, _qty(row)))

@@ -22,6 +22,7 @@ from .models import (
     BillLine,
     BomLine,
     CompanyProfile,
+    Dispatch,
     DispatchLine,
     Product,
     ProductCategory,
@@ -30,7 +31,7 @@ from .models import (
     StockLedger,
 )
 from .stock import StockQty
-from .stock_reports import _latest_rates
+from .stock_reports import _is_cancelled_dispatch_row, _latest_rates
 
 ZERO = Decimal("0")
 Q2 = Decimal("0.01")
@@ -300,7 +301,7 @@ def _voucher_dispatch_value(product_ids, date_from, date_to) -> Decimal:
     qs = DispatchLine.objects.filter(
         product_id__in=product_ids,
         dispatch__gated_at__date__range=(date_from, date_to),
-    )
+    ).exclude(dispatch__status=Dispatch.Status.CANCELLED)
     for ln in qs.iterator(chunk_size=500):
         total += (ln.units or ZERO) * (ln.rate or ZERO)
     return _q(total)
@@ -334,18 +335,22 @@ def _collect(products, date_from: date, date_to: date):
         return opening, period, wastage, {}
     qs = (
         StockLedger.objects.filter(product_id__in=ids, created_at__date__lte=date_to)
-        .select_related("product", "product__unit")
+        .select_related("product", "product__unit", "dispatch")
         .order_by("created_at", "id")
     )
+    period_net = defaultdict(lambda: ZERO)
     for row in qs.iterator(chunk_size=2000):
         q = StockQty.from_deltas(row.product, row.delta_units, row.delta_kg)
         if q == 0:
+            continue
+        if _is_cancelled_dispatch_row(row):
             continue
         day = _row_day(row)
         pid = row.product_id
         if day < date_from:
             opening[pid] += q
             continue
+        period_net[pid] += q
         period[pid][row.reason] += q
         if (
             row.reason == StockLedger.Reason.ADJUSTMENT
@@ -355,8 +360,7 @@ def _collect(products, date_from: date, date_to: date):
             wastage[pid] += -q
     closing = {}
     for p in products:
-        net = sum(period[p.pk].values(), ZERO)
-        closing[p.pk] = opening[p.pk] + net
+        closing[p.pk] = opening[p.pk] + period_net[p.pk]
     return opening, period, wastage, closing
 
 
@@ -440,7 +444,7 @@ def _monthly_series(products, buckets, end: date, n=12):
         StockLedger.objects.filter(
             product_id__in=ids, created_at__date__range=(start, end),
         )
-        .select_related("product", "product__unit")
+        .select_related("product", "product__unit", "dispatch")
     )
     pmap = {p.pk: p for p in products}
     for row in qs.iterator(chunk_size=2000):
@@ -451,6 +455,8 @@ def _monthly_series(products, buckets, end: date, n=12):
             continue
         p = pmap.get(row.product_id)
         if p is None:
+            continue
+        if _is_cancelled_dispatch_row(row):
             continue
         q = StockQty.from_deltas(p, row.delta_units, row.delta_kg)
         kg = float(qty_to_kg(p, q))

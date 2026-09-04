@@ -137,6 +137,7 @@ def _reason_totals(product_ids, day) -> dict:
         return {}
     rows = (
         StockLedger.objects.filter(product_id__in=product_ids, created_at__date=day)
+        .exclude(stock_reports.cancelled_dispatch_q())
         .values("reason")
         .annotate(qty=Sum(StockQty.row_qty_expr()))
     )
@@ -517,6 +518,7 @@ def mobile_stock_detail(request, pk: int):
     reasons = _reason_totals([product.pk], today)
     recent = (
         StockLedger.objects.filter(product=product)
+        .exclude(stock_reports.cancelled_dispatch_q())
         .select_related("created_by")[:12]
     )
     unit = product.unit.code if product.unit_id else "NOS"

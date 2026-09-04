@@ -7,7 +7,7 @@ Entry: weigh lines add finished stock and auto-consume raw materials per BOM.
 Dispatch: gate QR scan (or auto from bill) removes stock in the product's unit.
 """
 
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 
 from django.conf import settings
@@ -28,6 +28,16 @@ vehicle_number_validator = RegexValidator(
 
 def normalize_vehicle_number(raw: str) -> str:
     return (raw or "").upper().replace(" ", "").replace("-", "")
+
+
+def local_noon(day):
+    """Date → timezone-aware noon so the calendar day survives UTC storage."""
+    if day is None:
+        return None
+    naive = datetime.combine(day, time(12, 0))
+    if timezone.is_naive(naive):
+        return timezone.make_aware(naive, timezone.get_current_timezone())
+    return naive
 
 
 _ONES = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten",
@@ -1211,6 +1221,23 @@ class Dispatch(models.Model):
             vehicle_number_validator(self.vehicle_number)
         self.full_clean(exclude=exclude)
         super().save(*args, **kwargs)
+
+    def align_to_date(self, day):
+        """Set slip (and gated stock-ledger) timestamps to *day* at local noon.
+
+        ``auto_now_add`` overwrites on insert, so this uses QuerySet.update.
+        """
+        when = local_noon(day)
+        if not self.pk or when is None:
+            return
+        fields = {"created_at": when}
+        if self.gated_at is not None:
+            fields["gated_at"] = when
+        type(self).objects.filter(pk=self.pk).update(**fields)
+        self.created_at = when
+        if self.gated_at is not None:
+            self.gated_at = when
+            StockLedger.objects.filter(dispatch=self).update(created_at=when)
 
     def clean(self):
         super().clean()
@@ -3226,7 +3253,12 @@ class Bill(models.Model):
                 created_by_id=self.created_by_id,
             )
             stub.save()
+            stub.align_to_date(self.bill_date)
             self.dispatch = stub
+            if not self.challan_no:
+                self.challan_no = stub.slip_no
+            if not self.challan_date:
+                self.challan_date = self.bill_date
         super().save(*args, **kwargs)
 
     # ---------------------------------------------------------- totals
@@ -3421,7 +3453,6 @@ class Bill(models.Model):
                 rate_calc = {
                     "category": product.category_id,
                     "inputs": seed_inputs,
-                    "show": last_calc.get("show") or {},
                 }
             if line.rate:
                 rate = line.rate
@@ -3495,13 +3526,24 @@ class Bill(models.Model):
                 weight_kg=weight_kg,
                 rate=line.rate,
             )
-        if dispatch.gated_at is None:
+        was_ungated = dispatch.gated_at is None
+        if was_ungated:
             dispatch.gate_scan(
                 user=user or self.created_by,
                 confirm_method=Dispatch.GateConfirm.BILL,
             )
+            dispatch.align_to_date(self.bill_date)
         else:
             dispatch.ensure_implied_bom(user=user or self.created_by)
+        header = {}
+        if not self.challan_no:
+            self.challan_no = dispatch.slip_no
+            header["challan_no"] = self.challan_no
+        if not self.challan_date:
+            self.challan_date = self.bill_date
+            header["challan_date"] = self.challan_date
+        if header:
+            type(self).objects.filter(pk=self.pk).update(**header)
         return dispatch
 
     def _return_stock_net(self) -> dict:
@@ -3605,8 +3647,8 @@ class BillLine(models.Model):
     gst_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0"))
     components = models.JSONField(default=list, blank=True)
     # Rate-engine snapshot: {"category": id, "inputs": {code: value},
-    # "show": {code: bool}, "results": [{code, name, value, unit, is_rate}, …]}.
-    # Inputs/show are posted by the voucher UI; results + rate are recomputed
+    # "results": [{code, name, value, unit, is_rate, is_qty}, …]}.
+    # Inputs are posted by the voucher UI; results + rate are recomputed
     # server-side on save so the stored breakdown always matches the rate.
     rate_calc = models.JSONField(null=True, blank=True)
     sort_order = models.PositiveSmallIntegerField(default=0)
@@ -3683,27 +3725,41 @@ class BillLine(models.Model):
 
     @property
     def rate_calc_rows(self) -> list:
-        """Printable breakdown rows from the rate-engine snapshot (shown ones only)."""
+        """Printable breakdown rows from the rate-engine snapshot (shown ones only).
+
+        Zero values stay off even when Print is ticked, including later reprints.
+        Snapshots without a ``show`` map print formula rows only, still skipping 0.
+        """
+        from .rate_engine import is_zero_print_value, prints_on_bill
+
         calc = self.rate_calc or {}
-        show = calc.get("show") or {}
+        show = calc.get("show") if "show" in calc else None
         rows = []
         for res in calc.get("results") or []:
             code = res.get("code")
-            if not show.get(code, res.get("show_on_bill", False)):
-                continue
+            if show is not None:
+                if not prints_on_bill(res, show):
+                    continue
+            else:
+                if res.get("kind") == "input":
+                    continue
+                if is_zero_print_value(res.get("value")):
+                    continue
             try:
                 value = Decimal(str(res.get("value")))
             except (InvalidOperation, ValueError, TypeError):
-                value = None
-            if value is None:
                 continue
             unit = res.get("unit") or ""
+            is_qty = bool(res.get("is_qty"))
+            is_rate = bool(res.get("is_rate"))
             rows.append({
                 "code": code,
                 "label": res.get("name") or code,
                 "value": value.quantize(Decimal("0.01")),
                 "unit": unit,
-                "in_qty": unit.strip().lower() in {"kg", "nos", "m", "mm", "g"},
+                "in_qty": is_qty or (
+                    not is_rate and unit.strip().lower() in {"kg", "nos", "m", "mm", "g"}
+                ),
             })
         return rows
 
@@ -3958,8 +4014,8 @@ class ProductCategory(models.Model):
     """Rate-engine product family (Copper Cable, PVC Compound, Charak Job…).
 
     Owns named rate variables + formulas. The engine in ``core/rate_engine.py``
-    evaluates the formulas as a dependency chain; the formula flagged
-    ``is_rate`` feeds the bill-line rate.
+    evaluates the formulas as a dependency chain; ``is_rate`` feeds the
+    bill-line rate and ``is_qty`` feeds the bill-line quantity.
 
     ``goods_type`` is a booking/stock label only. It does not change rate math.
     """
@@ -4062,7 +4118,7 @@ class RateVariable(models.Model):
     unit = models.CharField(max_length=16, blank=True)
     default_value = models.DecimalField(max_digits=14, decimal_places=4, default=Decimal("0"))
     show_on_bill = models.BooleanField(
-        default=False, help_text="Default print-on-bill tick for this row's value.",
+        default=False, help_text="Unused. Kept so old snapshots still load.",
     )
     sort_order = models.PositiveSmallIntegerField(default=0)
 
@@ -4092,7 +4148,12 @@ class RateFormula(models.Model):
     is_rate = models.BooleanField(
         default=False, help_text="This row becomes the bill-line rate (one per category).",
     )
-    show_on_bill = models.BooleanField(default=False)
+    is_qty = models.BooleanField(
+        default=False, help_text="This row becomes the bill-line quantity (one per category).",
+    )
+    show_on_bill = models.BooleanField(
+        default=False, help_text="Unused. Kept so old snapshots still load.",
+    )
     sort_order = models.PositiveSmallIntegerField(default=0)
 
     class Meta:

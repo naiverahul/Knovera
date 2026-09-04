@@ -37,8 +37,6 @@ button.ibar{font-family:inherit}
 .lines-grid td,.chg-grid td,#rpTable td{border:1px solid var(--border);padding:4px 8px;vertical-align:middle}
 #rpTable .rp-val{width:100%;border:0;background:transparent;padding:2px 4px;text-align:right;border-radius:0;box-shadow:none}
 #rpTable .rp-val:focus{outline:none;border:0;box-shadow:none;background:transparent}
-#rpTable th.rp-print label{display:inline-flex;align-items:center;gap:5px;cursor:pointer;margin:0;font:inherit;color:inherit}
-#rpTable .rp-show,#rpShowAll{cursor:pointer;vertical-align:middle}
 .lines-grid .num,.chg-grid .num{text-align:right;font-variant-numeric:tabular-nums}
 .lines-grid tr:hover,.chg-grid tr:hover{background:var(--surface-warm)}
 .lines-grid .row-del,.chg-grid .row-del{color:var(--danger);cursor:pointer;border:0;background:transparent;font-weight:600}
@@ -194,10 +192,10 @@ button.ibar{font-family:inherit}
 
       <div class="comp-box" id="ratePanel" style="display:none">
         <h4>Rate calculation — <span id="rpCatName"></span>
-          <span style="font-weight:500;color:var(--muted)">(edit values for this bill; Print = show row on the invoice)</span></h4>
+          <span style="font-weight:500;color:var(--muted)">(edit values for this bill; Qty / Rate ticks on the Rate Sheet fill the line — you can still type them)</span></h4>
         <table id="rpTable">
           <thead><tr>
-            <th class="rp-print" style="width:78px"><label title="Print all rows on the invoice"><input type="checkbox" id="rpShowAll"> Print</label></th><th>Row</th><th style="width:140px;text-align:right">Value</th><th>Formula</th><th style="width:70px">Unit</th>
+            <th>Row</th><th style="width:140px;text-align:right">Value</th><th>Formula</th><th style="width:70px">Unit</th>
           </tr></thead>
           <tbody id="rpBody"></tbody>
         </table>
@@ -669,8 +667,16 @@ function renderDraftComps(){
 function rateCalcSubRows(ln){
   const rc = ln.rate_calc;
   if(!rc || !rc.results) return "";
+  const legacy = Object.prototype.hasOwnProperty.call(rc, "show");
+  const show = rc.show || {};
   return rc.results
-    .filter(r => (rc.show || {})[r.code] !== undefined ? rc.show[r.code] : r.show_on_bill)
+    .filter(r => {
+      if(legacy){
+        const intent = show[r.code] !== undefined ? !!show[r.code] : !!r.show_on_bill;
+        return intent && !rpIsZero(r.value);
+      }
+      return r.kind !== "input" && !rpIsZero(r.value);
+    })
     .map(r => `<div class="sub">${r.name}: <b>${r.value === null ? "err" : Number(r.value).toLocaleString("en-IN", {maximumFractionDigits: 2})}</b>${r.unit ? " " + r.unit : ""}</div>`)
     .join("");
 }
@@ -747,10 +753,12 @@ function editLine(i){
   if(rc && rc.results && rc.results.length){
     // Rebuild the panel from the line's snapshot — keeps this bill's overrides.
     rp = {productId: ln.product, category: rc.category,
-          values: Object.assign({}, rc.inputs), show: Object.assign({}, rc.show),
-          rows: rc.results.slice(), rate: null, errors: {}, seq: 0};
+          values: Object.assign({}, rc.inputs),
+          rows: rc.results.slice(), rate: null, qty: null, errors: {}, seq: 0};
     const rateRow = rp.rows.find(r => r.is_rate);
     rp.rate = rateRow ? rateRow.value : null;
+    const qtyRow = rp.rows.find(r => r.is_qty);
+    rp.qty = qtyRow ? qtyRow.value : null;
     renderRatePanel();
   } else if(ln.product){
     // Dispatch-born lines used to land with qty only. Load the product's
@@ -881,19 +889,30 @@ async function rpEval(productId, overrides){
 function rpApply(data, rebuild){
   rp.rows = (data.inputs || []).concat(data.results || []);
   rp.rate = data.rate;
+  rp.qty = data.qty;
   rp.errors = data.errors || {};
   // Fill missing values only (first load); never clobber what the user is typing.
   (data.inputs || []).forEach(r => { if(rp.values[r.code] === undefined) rp.values[r.code] = r.value; });
   if(rebuild) renderRatePanel(); else updateRatePanel();
   if(rp.rate !== null && rp.rate !== undefined){
     document.getElementById("eRate").value = money(rp.rate);
-    syncEntryAmount();
   }
+  if(rp.qty !== null && rp.qty !== undefined){
+    const n = Number(rp.qty);
+    const el = document.getElementById("eQty");
+    if(el && !Number(el.value) && n) el.value = n.toFixed(3);
+  }
+  syncEntryAmount();
 }
 
 function rpStatus(){
-  document.getElementById("rpRate").textContent =
-    rp.rate === null || rp.rate === undefined ? "No rate row — tick 'Rate' on a formula in the Rate Sheet." : `Rate = ${money(rp.rate)}`;
+  const qtyTxt = rp.qty === null || rp.qty === undefined
+    ? "Qty typed on the line (no Qty tick on the Rate Sheet)."
+    : `Qty = ${Number(rp.qty).toLocaleString("en-IN", {maximumFractionDigits: 3})}`;
+  const rateTxt = rp.rate === null || rp.rate === undefined
+    ? "No rate row — tick 'Rate' on a formula in the Rate Sheet."
+    : `Rate = ${money(rp.rate)}`;
+  document.getElementById("rpRate").textContent = `${qtyTxt} · ${rateTxt}`;
   const errs = Object.entries(rp.errors || {});
   document.getElementById("rpErr").textContent = errs.length ? errs.map(([k, v]) => `${k}: ${v}`).join(" · ") : "";
 }
@@ -902,41 +921,12 @@ function rpFormat(v){
   return v === null || v === undefined ? "err" : Number(v).toLocaleString("en-IN", {maximumFractionDigits: 4});
 }
 
-function rpShowBoxes(){
-  return document.querySelectorAll("#rpBody .rp-show");
+function rpIsZero(v){
+  if(v === null || v === undefined || v === "") return true;
+  const n = Number(v);
+  return !Number.isFinite(n) || n === 0;
 }
 
-function syncRpShowAll(){
-  const all = document.getElementById("rpShowAll");
-  if(!all) return;
-  const boxes = rpShowBoxes();
-  if(!boxes.length){
-    all.checked = false;
-    all.indeterminate = false;
-    return;
-  }
-  let n = 0;
-  boxes.forEach(cb => { if(cb.checked) n++; });
-  all.checked = n === boxes.length;
-  all.indeterminate = n > 0 && n < boxes.length;
-}
-
-function setAllRpShow(on){
-  rpShowBoxes().forEach(cb => {
-    cb.checked = on;
-    if(rp) rp.show[cb.dataset.code] = on;
-  });
-  const all = document.getElementById("rpShowAll");
-  if(all){ all.checked = on; all.indeterminate = false; }
-}
-
-function rpCollectShow(){
-  const show = Object.assign({}, (rp && rp.show) || {});
-  rpShowBoxes().forEach(cb => { show[cb.dataset.code] = cb.checked; });
-  return show;
-}
-
-/* Update computed cells in place — no DOM rebuild, typing keeps focus. */
 function updateRatePanel(){
   const body = document.getElementById("rpBody");
   if(!body || !rp) return;
@@ -956,8 +946,6 @@ function renderRatePanel(){
   if(box) box.style.display = "none";
   body.innerHTML = "";
   rp.rows.forEach(r => {
-    const shown = rp.show[r.code] !== undefined ? rp.show[r.code] : !!r.show_on_bill;
-    rp.show[r.code] = shown;
     const isInput = r.kind === "input";
     const editable = isInput && r.editable;
     const valCell = editable
@@ -965,11 +953,11 @@ function renderRatePanel(){
       : `<span data-res="${r.code}">${rpFormat(r.value)}</span>`;
     const tr = document.createElement("tr");
     tr.tabIndex = -1;
-    if(r.is_rate) tr.style.background = "var(--table-total-bg)";
+    if(r.is_rate || r.is_qty) tr.style.background = "var(--table-total-bg)";
     const formula = isInput ? "—" : (r.expression || "—");
+    const tag = r.is_qty ? ' <b style="color:var(--fg)">(qty)</b>' : r.is_rate ? ' <b style="color:var(--fg)">(rate)</b>' : "";
     tr.innerHTML = `
-      <td style="text-align:center"><input type="checkbox" class="rp-show" data-code="${esc(r.code)}"${shown ? " checked" : ""}></td>
-      <td class="rp-name">${esc(r.name)}${r.is_rate ? ' <b style="color:var(--fg)">(rate)</b>' : ""}</td>
+      <td class="rp-name">${esc(r.name)}${tag}</td>
       <td class="rp-amount">${valCell}</td>
       <td style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--muted)">${esc(formula)}</td>
       <td style="color:var(--muted)">${esc(r.unit || "")}</td>`;
@@ -986,31 +974,23 @@ function renderRatePanel(){
         const seq = ++rp.seq;
         try {
           const data = await rpEval(rp.productId, rp.values);
-          if(rp && seq === rp.seq) rpApply(data);   // drop stale responses
+          if(rp && seq === rp.seq) rpApply(data);
         } catch(e) {}
       }, 350);
     });
   });
-  body.querySelectorAll(".rp-show").forEach(cb => {
-    cb.addEventListener("change", () => {
-      rp.show[cb.dataset.code] = cb.checked;
-      syncRpShowAll();
-    });
-  });
-  syncRpShowAll();
 }
 
 async function loadRatePanel(productId){
   const p = PRODUCTS.find(x => String(x.id) === String(productId));
   if(!p || !p.category_id){ hideRatePanel(); return; }
   await PARTY_RATES_READY;
-  // Seed the panel with what this customer got last time (line/product inputs
-  // + print ticks); globals still come from today's Rate Card on the server.
+  // Seed the panel with what this customer got last time (line/product inputs);
+  // globals still come from today's Rate Card on the server.
   const last = PARTY_RATES[String(p.id)] || {};
   const seedValues = Object.assign({}, last.inputs || {});
-  const seedShow = Object.assign({}, last.show || {});
-  rp = {productId: p.id, category: p.category_id, values: seedValues, show: seedShow,
-        rows: [], rate: null, errors: {}, seq: 0};
+  rp = {productId: p.id, category: p.category_id, values: seedValues,
+        rows: [], rate: null, qty: null, errors: {}, seq: 0};
   try {
     rpApply(await rpEval(p.id, seedValues), true);
   } catch(e) {
@@ -1036,10 +1016,12 @@ async function seedMissingRateCalcs(){
       ln.rate_calc = {
         category: p.category_id,
         inputs: Object.assign({}, last.inputs || {}),
-        show: Object.assign({}, last.show || {}),
         results: (data.inputs || []).concat(data.results || []),
       };
       if(data.rate !== null && data.rate !== undefined) ln.rate = money(data.rate);
+      if(data.qty !== null && data.qty !== undefined && !Number(ln.units)){
+        ln.units = Number(data.qty).toFixed(3);
+      }
     } catch(e) {}
   }
   renderLines(); recompute();
@@ -1148,9 +1130,6 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("id_declared_amount")?.addEventListener("input", recompute);
   document.getElementById("id_apply_round_off")?.addEventListener("change", recompute);
 
-  document.getElementById("rpShowAll")?.addEventListener("change", e => {
-    setAllRpShow(e.target.checked);
-  });
   document.getElementById("rpBody")?.addEventListener("mousedown", e => {
     const tr = e.target.closest("#rpBody tr");
     if(!tr || e.target.closest("input,button,select,textarea,label")) return;
@@ -1223,7 +1202,6 @@ document.addEventListener("DOMContentLoaded", () => {
       rate_calc: usingEngine ? {
         category: rp.category,
         inputs: Object.assign({}, rp.values),
-        show: rpCollectShow(),
         results: rp.rows.slice(),
       } : null,
       booking_line: (editIdx !== null && String(lines[editIdx].product) === String(product))

@@ -127,7 +127,7 @@ class Command(BaseCommand):
                 code, name, _legacy, scope, unit, default, show = row
                 RateVariable.objects.create(
                     category=cat, code=code, name=name, scope=scope, unit=unit,
-                    default_value=Decimal(str(default)), show_on_bill=show, sort_order=i,
+                    default_value=Decimal(str(default)), show_on_bill=False, sort_order=i,
                 )
                 if scope == "global":
                     RateCardEntry.objects.get_or_create(
@@ -135,10 +135,10 @@ class Command(BaseCommand):
                         defaults={"name": name, "unit": unit, "value": Decimal(str(default))},
                     )
             for i, row in enumerate(spec[F]):
-                code, name, expression, unit, is_rate, show = row
+                code, name, expression, unit, is_rate, is_qty = row
                 RateFormula.objects.create(
                     category=cat, code=code, name=name, expression=expression, unit=unit,
-                    is_rate=is_rate, show_on_bill=show, sort_order=i,
+                    is_rate=is_rate, is_qty=is_qty, show_on_bill=False, sort_order=i,
                 )
             created += 1
             self.stdout.write(self.style.SUCCESS(f"+ {spec['name']}"))
