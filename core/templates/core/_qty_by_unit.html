@@ -1,0 +1,7 @@
+{% if qty_by_unit %}
+<tr class="total">
+  <td colspan="{{ colspan }}">Qty by unit :
+    {% for u in qty_by_unit %}{{ u.qty|floatformat:3 }}{% if u.unit %} {{ u.unit }}{% endif %}{% if not forloop.last %} · {% endif %}{% endfor %}
+  </td>
+</tr>
+{% endif %}

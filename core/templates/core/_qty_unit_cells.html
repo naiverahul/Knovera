@@ -1,0 +1,14 @@
+<td class="num">
+{% if qty_by_unit and qty_by_unit|length > 1 %}
+  {% for u in qty_by_unit %}<div>{{ u.qty|floatformat:3 }}</div>{% endfor %}
+{% else %}
+  {{ qty|floatformat:3 }}
+{% endif %}
+</td>
+<td>
+{% if qty_by_unit and qty_by_unit|length > 1 %}
+  {% for u in qty_by_unit %}<div>{{ u.unit }}</div>{% endfor %}
+{% else %}
+  {{ unit }}
+{% endif %}
+</td>

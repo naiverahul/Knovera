@@ -2,7 +2,6 @@
 
 from django.template import Library
 from django.template.defaultfilters import floatformat as django_floatformat
-from django.utils.safestring import mark_safe
 
 from core.inr import indian_group, indianize_grouped_string, inr_amount
 from core.inr import inr_compact as compact_inr
@@ -33,7 +32,7 @@ def floatformat(text, arg=-1):
     formatted = django_floatformat(text, str(raw) + "u")
     if unlocal or formatted == "" or formatted is None:
         return formatted
-    return mark_safe(indianize_grouped_string(str(formatted)))
+    return indianize_grouped_string(str(formatted))
 
 
 @register.filter(is_safe=True)

@@ -576,7 +576,7 @@ class RateEngineTests(TestCase):
         self.assertNotIn("Reels Weight", html)
         # Weights sit in Qty; rates sit in Rate — same columns as the item line.
         self.assertRegex(html, r'colq">72\.55')
-        self.assertRegex(html, r'colr">1382\.00')
+        self.assertRegex(html, r'colr">1,382\.00')
 
     def test_purchase_line_snapshot_sets_rate_without_writing_product(self):
         supplier = Party.objects.create(name="Rod Co", party_type="supplier", state_code="27")
@@ -3917,6 +3917,10 @@ class SalesPurchaseBookQtyTests(TestCase):
         self.assertEqual(credit["qty"], Decimal("2"))
         self.assertEqual(credit["note_label"], "Credit Note")
         self.assertEqual(credit["row_class"], "is-credit")
+        monthly = sales_reports.book(self.today, self.today, note="all", group="monthly")
+        self.assertEqual(monthly["rows"][0]["qty"], Decimal("12"))
+        self.assertEqual(monthly["rows"][0]["unit"], "KG")
+        self.assertEqual(monthly["totals"]["unit"], "KG")
 
     def test_sales_all_includes_debit_note_even_with_invoice_doc_types(self):
         from . import sales_reports
@@ -3959,8 +3963,11 @@ class SalesPurchaseBookQtyTests(TestCase):
         sales = self.client.get("/reports/sales/", {"note": "all"})
         self.assertEqual(sales.status_code, 200)
         self.assertContains(sales, "Qty")
+        self.assertContains(sales, "Unit")
         self.assertContains(sales, "10.000")
         self.assertContains(sales, "2.000")
+        self.assertContains(sales, "KG")
+        self.assertContains(sales, "Qty by unit")
         self.assertContains(sales, "is-credit")
         self.assertContains(sales, "Credit Note")
         self.assertContains(sales, "Total Sales")
@@ -3976,7 +3983,68 @@ class SalesPurchaseBookQtyTests(TestCase):
         self.assertContains(purchase, "Debit Note (Returned)")
         csv_r = self.client.get("/reports/sales/", {"note": "all", "csv": "1"})
         self.assertIn(b"Qty", csv_r.content)
+        self.assertIn(b"Unit", csv_r.content)
         self.assertIn(b"Credit Note", csv_r.content)
+
+    def test_qty_summed_by_unit(self):
+        from . import sales_reports
+
+        nos = Unit.objects.get(code="NOS")
+        box = Product.objects.create(name="Box pack", unit=nos, sale_rate=Decimal("10"))
+        bill = self._sale("10")
+        BillLine.objects.create(
+            bill=bill, product=box, description=box.name, units=Decimal("4"), rate=Decimal("1"),
+        )
+        bill.recompute_totals()
+        data = sales_reports.book(self.today, self.today)
+        row = data["rows"][0]
+        self.assertEqual(row["unit"], "MIXED")
+        by = {u["unit"]: u["qty"] for u in data["totals"]["qty_by_unit"]}
+        self.assertEqual(by["KG"], Decimal("10"))
+        self.assertEqual(by["NOS"], Decimal("4"))
+        page = self.client.get("/reports/sales/")
+        self.assertContains(page, "10.000")
+        self.assertContains(page, "4.000")
+        self.assertContains(page, "Qty by unit")
+
+    def test_credit_and_debit_books_show_qty_and_unit(self):
+        self._sale("2", doc_type=Bill.DocType.CREDIT_NOTE)
+        self._sale("3", doc_type=Bill.DocType.DEBIT_NOTE)
+        credit = self.client.get("/reports/sales/credit-book/")
+        self.assertEqual(credit.status_code, 200)
+        self.assertContains(credit, "Qty")
+        self.assertContains(credit, "Unit")
+        self.assertContains(credit, "2.000")
+        self.assertContains(credit, "KG")
+        debit = self.client.get("/reports/sales/journal-debit/")
+        self.assertEqual(debit.status_code, 200)
+        self.assertContains(debit, "Qty")
+        self.assertContains(debit, "3.000")
+        self.assertContains(debit, "KG")
+
+    def test_party_wise_lists_bills_with_qty_not_count(self):
+        from . import sales_reports
+
+        self._sale("10")
+        self._sale("5")
+        data = sales_reports.party_wise(self.today, self.today, summary=False)
+        self.assertEqual(len(data["rows"]), 2)
+        self.assertEqual(data["totals"]["qty"], Decimal("15"))
+        self.assertEqual(data["totals"]["n"], 2)
+        self.assertEqual(data["rows"][0]["unit"], "KG")
+        self.assertEqual(len(data["groups"]), 1)
+        page = self.client.get("/reports/sales/party/")
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Qty")
+        self.assertContains(page, "Unit")
+        self.assertContains(page, "10.000")
+        self.assertContains(page, "5.000")
+        self.assertNotContains(page, ">Bills</th>")
+        summary = self.client.get("/reports/sales/party/", {"summary": "1"})
+        self.assertContains(summary, "15.000")
+        self.assertContains(summary, "KG")
+        self.assertNotContains(summary, ">Bills</th>")
+
 
 
 
