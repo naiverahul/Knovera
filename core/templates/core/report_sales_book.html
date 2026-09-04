@@ -46,41 +46,41 @@
 </p>
 <table class="grid">
 {% if group == "monthly" %}
-<thead><tr><th>Month</th><th class="num">Bills</th><th class="num">Qty</th><th class="num">Amount</th><th class="num">Tax</th><th class="num">Others</th><th class="num">Bill Amount</th></tr></thead>
+<thead><tr><th>Month</th><th class="num">Bills</th><th class="num">Qty</th><th>Unit</th><th class="num">Amount</th><th class="num">Tax</th><th class="num">Others</th><th class="num">Bill Amount</th></tr></thead>
 <tbody>
 {% for r in rows %}
 <tr>
   <td>{{ r.period|date:"M Y" }}</td>
   <td class="num">{{ r.n }}</td>
-  <td class="num">{{ r.qty|floatformat:3 }}</td>
+  {% include "core/_qty_unit_cells.html" with qty=r.qty unit=r.unit qty_by_unit=r.qty_by_unit %}
   <td class="num">{{ r.amount|floatformat:2 }}</td>
   <td class="num">{{ r.tax|floatformat:2 }}</td>
   <td class="num">{{ r.others|floatformat:2 }}</td>
   <td class="num">{{ r.bill_amount|floatformat:2 }}</td>
 </tr>
-{% empty %}<tr><td colspan="7">No bills in period.</td></tr>{% endfor %}
+{% empty %}<tr><td colspan="8">No bills in period.</td></tr>{% endfor %}
 {% if rows %}
-{% include "core/_book_totals.html" with monthly=1 %}
+{% include "core/_book_totals.html" with monthly=1 show_unit=1 qty_cols=8 %}
 {% endif %}
 </tbody>
 {% else %}
-<thead><tr><th>Date</th><th>Bill No</th><th>Party Name</th><th class="num">Qty</th><th class="num">Amount</th><th class="num">Tax</th><th class="num">Others</th><th class="num">Bill Amount</th><th>Sales Man</th></tr></thead>
+<thead><tr><th>Date</th><th>Bill No</th><th>Party Name</th><th class="num">Qty</th><th>Unit</th><th class="num">Amount</th><th class="num">Tax</th><th class="num">Others</th><th class="num">Bill Amount</th><th>Sales Man</th></tr></thead>
 <tbody>
 {% for r in rows %}
 <tr class="{{ r.row_class }}">
   <td>{{ r.date|date:"d/m/Y" }}</td>
   <td>{% if r.bill %}<a href="{% url 'bill-edit' r.bill.pk %}">{{ r.bill_no }}</a>{% else %}{{ r.bill_no }}{% endif %}{% if r.note_label %} <span class="note-tag">{{ r.note_label }}</span>{% endif %}</td>
   <td>{{ r.party }}</td>
-  <td class="num">{{ r.qty|floatformat:3 }}</td>
+  {% include "core/_qty_unit_cells.html" with qty=r.qty unit=r.unit qty_by_unit=r.qty_by_unit %}
   <td class="num">{{ r.amount|floatformat:2 }}</td>
   <td class="num">{{ r.tax|floatformat:2 }}</td>
   <td class="num">{{ r.others|floatformat:2 }}</td>
   <td class="num">{{ r.bill_amount|floatformat:2 }}</td>
   <td>{{ r.salesman }}</td>
 </tr>
-{% empty %}<tr><td colspan="9">No bills in period.</td></tr>{% endfor %}
+{% empty %}<tr><td colspan="10">No bills in period.</td></tr>{% endfor %}
 {% if rows %}
-{% include "core/_book_totals.html" %}
+{% include "core/_book_totals.html" with show_unit=1 qty_cols=10 %}
 {% endif %}
 </tbody>
 {% endif %}

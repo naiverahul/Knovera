@@ -35,3 +35,9 @@ class IndianFloatformatTests(SimpleTestCase):
     def test_floatformat_u_skips_grouping(self):
         html = Template("{{ n|floatformat:'0u' }}").render(Context({"n": 1200000}))
         self.assertEqual(html, "1200000")
+
+    def test_floatformat_drops_non_numeric(self):
+        html = Template("{{ n|floatformat:2 }}").render(
+            Context({"n": "<img src=x onerror=alert(1)>"})
+        )
+        self.assertEqual(html, "")

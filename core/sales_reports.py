@@ -138,8 +138,100 @@ def _bills(date_from, date_to, *, doc_types=None, party=None, sp=None, q="", not
     return qs
 
 
+def _line_unit(ln):
+    label = (getattr(ln, "unit_label", None) or "").strip()
+    if label:
+        return label
+    product = getattr(ln, "product", None)
+    unit = getattr(product, "unit", None) if product is not None else None
+    return unit.code if unit is not None else ""
+
+
+def _qty_units_from_lines(lines, field="units"):
+    by = {}
+    for ln in lines:
+        qty = getattr(ln, field, None) or ZERO
+        if not qty:
+            continue
+        u = _line_unit(ln)
+        by[u] = by.get(u, ZERO) + qty
+    return by
+
+
+def _merge_units(dst, src):
+    for u, q in src.items():
+        dst[u] = dst.get(u, ZERO) + q
+
+
+def _qty_of(by):
+    return sum(by.values(), ZERO)
+
+
+def _unit_of(by):
+    named = [u for u, q in by.items() if u and q]
+    if len(named) == 1:
+        return named[0]
+    if len(named) > 1:
+        return "MIXED"
+    return next(iter(by), "")
+
+
+def _qty_unit_rows(by):
+    return [
+        {"unit": u, "qty": q}
+        for u, q in sorted(by.items(), key=lambda x: (x[0] == "", x[0]))
+        if q
+    ]
+
+
+def _pack_units(by):
+    return _qty_of(by), _unit_of(by), _qty_unit_rows(by)
+
+
+def _qty_units_for_bills(qs, keyfn=None):
+    """Map keyfn(bill) (default bill.pk) → {unit: qty} from bill lines."""
+    keyfn = keyfn or (lambda b: b.pk)
+    out = {}
+    lines = (
+        BillLine.objects.filter(bill__in=qs)
+        .select_related("product__unit", "bill")
+    )
+    for ln in lines:
+        k = keyfn(ln.bill)
+        bucket = out.setdefault(k, {})
+        qty = ln.units or ZERO
+        if not qty:
+            continue
+        u = _line_unit(ln)
+        bucket[u] = bucket.get(u, ZERO) + qty
+    return out
+
+
+def _as_date(day):
+    if day is None:
+        return None
+    if hasattr(day, "hour"):
+        return day.date()
+    return day
+
+
+def _trunc_period(day, bucket):
+    day = _as_date(day)
+    if day is None or not bucket:
+        return None
+    if bucket == "monthly":
+        return day.replace(day=1)
+    if bucket == "quarterly":
+        month = ((day.month - 1) // 3) * 3 + 1
+        return day.replace(month=month, day=1)
+    return None
+
+
 def _money():
-    return {"amount": ZERO, "tax": ZERO, "others": ZERO, "bill_amount": ZERO, "qty": ZERO}
+    return {
+        "amount": ZERO, "tax": ZERO, "others": ZERO, "bill_amount": ZERO,
+        "qty": ZERO, "unit": "", "qty_units": {}, "qty_by_unit": [],
+    }
 
 
 def _blank_totals():
@@ -151,6 +243,19 @@ def _blank_totals():
     return t
 
 
+def _finish_money(t):
+    t["unit"] = _unit_of(t["qty_units"])
+    t["qty_by_unit"] = _qty_unit_rows(t["qty_units"])
+    return t
+
+
+def _finish_totals(totals):
+    _finish_money(totals)
+    for key in ("book", "return", "debit"):
+        _finish_money(totals[key])
+    return _mark_split(totals)
+
+
 def _mark_split(totals):
     filled = sum(
         1 for key in ("book", "return", "debit")
@@ -160,12 +265,14 @@ def _mark_split(totals):
     return totals
 
 
-def _add_money(dst, amount, tax, others, bill_amount, qty):
+def _add_money(dst, amount, tax, others, bill_amount, qty, qty_units=None):
     dst["amount"] += amount
     dst["tax"] += tax
     dst["others"] += others
     dst["bill_amount"] += bill_amount
     dst["qty"] += qty or ZERO
+    if qty_units:
+        _merge_units(dst["qty_units"], qty_units)
 
 
 def _bucket_key(doc_type):
@@ -174,10 +281,6 @@ def _bucket_key(doc_type):
     if doc_type in DEBIT_DOC_TYPES:
         return "debit"
     return "book"
-
-
-def _line_qty(obj, field):
-    return sum((getattr(ln, field) or ZERO for ln in obj.lines.all()), ZERO)
 
 
 def _qty_by(qs, group, qty_field):
@@ -200,18 +303,22 @@ def _kind_totals(qs, qty_field, others_expr):
         )
     }
     qty_by = _qty_by(qs, "doc_type", qty_field)
+    units_by_doc = _qty_units_for_bills(qs, keyfn=lambda b: b.doc_type)
     totals = _blank_totals()
     for doc_type, money in money_by.items():
-        qty = qty_by.get(doc_type, ZERO)
+        units = units_by_doc.get(doc_type, {})
+        qty = _qty_of(units) if units else qty_by.get(doc_type, ZERO)
         _add_money(
             totals, money["amount"], money["tax"], money["others"], money["bill_amount"], qty,
+            qty_units=units,
         )
         _add_money(
             totals[_bucket_key(doc_type)],
             money["amount"], money["tax"], money["others"], money["bill_amount"], qty,
+            qty_units=units,
         )
     totals["has_split"] = False
-    return _mark_split(totals)
+    return _finish_totals(totals)
 
 
 def book(date_from, date_to, *, doc_types=None, party=None, sp=None, q="", note="sales", group="daily"):
@@ -232,19 +339,20 @@ def book(date_from, date_to, *, doc_types=None, party=None, sp=None, q="", note=
             )
             .order_by("period")
         )
-        qty_by = _qty_by(
-            qs.annotate(period=TruncMonth("bill_date")), "period", "units",
-        )
+        units_by_period = _qty_units_for_bills(qs, keyfn=lambda b: _trunc_period(b.bill_date, "monthly"))
         for r in rows:
-            r["qty"] = qty_by.get(r["period"], ZERO)
+            by = units_by_period.get(_trunc_period(r["period"], "monthly"), {})
+            r["qty"], r["unit"], r["qty_by_unit"] = _pack_units(by)
         totals = _kind_totals(qs, "units", others_expr)
         return {"rows": rows, "totals": totals, "group": "monthly", "labels": BOOK_LABELS, "return_class": RETURN_CLASS}
 
     rows = []
     totals = _blank_totals()
-    for bill in qs.prefetch_related("lines")[:2000]:
+    bills = list(qs.prefetch_related("lines__product__unit")[:2000])
+    for bill in bills:
         others = money(bill.other_charges_bt + bill.other_charges_at + bill.round_off)
-        qty = _line_qty(bill, "units")
+        by = _qty_units_from_lines(bill.lines.all(), "units")
+        qty, unit, qty_by_unit = _pack_units(by)
         amount, tax, bill_amount = money(bill.taxable), money(bill.tax_amount), money(bill.grand_total)
         is_credit = bill.doc_type in CREDIT_DOC_TYPES
         is_debit = bill.doc_type in DEBIT_DOC_TYPES
@@ -254,6 +362,8 @@ def book(date_from, date_to, *, doc_types=None, party=None, sp=None, q="", note=
             "bill_no": bill.bill_no,
             "party": bill.party.name,
             "qty": qty,
+            "unit": unit,
+            "qty_by_unit": qty_by_unit,
             "amount": amount,
             "tax": tax,
             "others": others,
@@ -267,10 +377,10 @@ def book(date_from, date_to, *, doc_types=None, party=None, sp=None, q="", note=
             "row_class": "is-credit" if is_credit else ("is-debit" if is_debit else ""),
         }
         rows.append(row)
-        _add_money(totals, amount, tax, others, bill_amount, qty)
-        _add_money(totals[_bucket_key(bill.doc_type)], amount, tax, others, bill_amount, qty)
+        _add_money(totals, amount, tax, others, bill_amount, qty, qty_units=by)
+        _add_money(totals[_bucket_key(bill.doc_type)], amount, tax, others, bill_amount, qty, qty_units=by)
     totals["has_split"] = False
-    return {"rows": rows, "totals": _mark_split(totals), "group": "daily", "labels": BOOK_LABELS, "return_class": RETURN_CLASS}
+    return {"rows": rows, "totals": _finish_totals(totals), "group": "daily", "labels": BOOK_LABELS, "return_class": RETURN_CLASS}
 
 
 def _line_qs(date_from, date_to, *, party=None, sp=None, product=None, category_id=None, goods_type=""):
@@ -351,6 +461,34 @@ def product_wise(
     return {"rows": rows, "totals": totals, "mode": "summary", "bucket": bucket}
 
 
+def _party_bill_row(bill, by, period=None):
+    qty, unit, qty_by_unit = _pack_units(by)
+    return {
+        "bill": bill,
+        "date": bill.bill_date,
+        "bill_no": bill.bill_no,
+        "party": bill.party.name,
+        "city": bill.party.city or "",
+        "qty": qty,
+        "unit": unit,
+        "qty_by_unit": qty_by_unit,
+        "amount": money(bill.grand_total),
+        "salesman": bill.salesman,
+        "period": period,
+    }
+
+
+def _party_totals_from_units(rows):
+    qty_units = {}
+    amount = ZERO
+    for r in rows:
+        amount += r["amount"] or ZERO
+        for u in r.get("qty_by_unit") or []:
+            qty_units[u["unit"]] = qty_units.get(u["unit"], ZERO) + u["qty"]
+    qty, unit, qty_by_unit = _pack_units(qty_units)
+    return {"amount": amount, "qty": qty, "unit": unit, "qty_by_unit": qty_by_unit, "n": len(rows)}
+
+
 def party_wise(
     date_from, date_to, *, party=None, sp=None, state="", city="",
     min_amount=ZERO, summary=True, bucket="",
@@ -360,6 +498,48 @@ def party_wise(
         qs = qs.filter(party__state=state)
     if city:
         qs = qs.filter(party__city=city)
+    if not summary:
+        bills = list(
+            qs.select_related("party").prefetch_related("lines__product__unit")[:2000]
+        )
+        if bucket:
+            bills.sort(key=lambda b: (
+                _trunc_period(b.bill_date, bucket) or b.bill_date,
+                b.party.name.lower(), b.bill_date, b.id,
+            ))
+        else:
+            bills.sort(key=lambda b: (b.party.name.lower(), b.bill_date, b.id))
+        groups, rows = [], []
+        cur = None
+        for bill in bills:
+            amt = money(bill.grand_total)
+            if min_amount and amt <= min_amount:
+                continue
+            period = _trunc_period(bill.bill_date, bucket)
+            gkey = (period, bill.party_id)
+            if cur is None or cur["gkey"] != gkey:
+                cur = {
+                    "gkey": gkey, "period": period, "party": bill.party.name,
+                    "city": bill.party.city or "", "rows": [],
+                    "amount": ZERO, "qty_units": {},
+                }
+                groups.append(cur)
+            by = _qty_units_from_lines(bill.lines.all(), "units")
+            row = _party_bill_row(bill, by, period=period)
+            cur["rows"].append(row)
+            rows.append(row)
+            cur["amount"] += amt
+            _merge_units(cur["qty_units"], by)
+        for g in groups:
+            g["qty"], g["unit"], g["qty_by_unit"] = _pack_units(g["qty_units"])
+            del g["gkey"]
+            del g["qty_units"]
+        return {
+            "groups": groups, "rows": rows,
+            "totals": _party_totals_from_units(rows),
+            "bucket": bucket, "mode": "detail",
+        }
+
     signed = Bill.signed_total_expr()
     values = ["party_id", "party__name", "party__city"]
     if bucket == "monthly":
@@ -373,22 +553,40 @@ def party_wise(
         .annotate(amount=Coalesce(Sum(signed), DEC0), n=Count("id"))
         .order_by("-amount")
     )
+    units_by = _qty_units_for_bills(
+        qs, keyfn=lambda b: (_trunc_period(b.bill_date, bucket), b.party_id),
+    )
     rows = []
     for r in grouped:
         amt = r["amount"] or ZERO
         if min_amount and amt <= min_amount:
             continue
+        period = r.get("period")
+        by = units_by.get((_trunc_period(period, bucket) if bucket else None, r["party_id"]), {})
+        qty, unit, qty_by_unit = _pack_units(by)
         rows.append({
-            "period": r.get("period"),
+            "period": period,
             "party": r["party__name"],
             "city": r["party__city"] or "",
             "amount": amt,
             "n": r["n"],
+            "qty": qty,
+            "unit": unit,
+            "qty_by_unit": qty_by_unit,
         })
         if len(rows) >= 800:
             break
-    totals = {"amount": sum((r["amount"] or ZERO) for r in rows), "n": sum(r["n"] for r in rows)}
-    return {"rows": rows, "totals": totals, "bucket": bucket}
+    qty_units = {}
+    for r in rows:
+        for u in r["qty_by_unit"]:
+            qty_units[u["unit"]] = qty_units.get(u["unit"], ZERO) + u["qty"]
+    qty, unit, qty_by_unit = _pack_units(qty_units)
+    totals = {
+        "amount": sum((r["amount"] or ZERO) for r in rows),
+        "n": sum(r["n"] for r in rows),
+        "qty": qty, "unit": unit, "qty_by_unit": qty_by_unit,
+    }
+    return {"rows": rows, "groups": [], "totals": totals, "bucket": bucket, "mode": "summary"}
 
 
 def party_product_wise(

@@ -8,7 +8,7 @@ import json
 import re
 import zipfile
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 
 from django.contrib import messages
@@ -580,7 +580,9 @@ def _save_product_rate_values(product: Product, raw: str | None) -> None:
             continue
         try:
             value = Decimal(str(payload[var.code]))
-        except Exception:
+        except (InvalidOperation, ValueError, TypeError):
+            value = None
+        if value is None:
             continue
         ProductRateValue.objects.update_or_create(
             product=product, variable=var, defaults={"value": value},
@@ -3046,17 +3048,17 @@ def _sales_book_response(request, *, title, note, doc_types=None, filename):
         resp["Content-Disposition"] = f"attachment; filename={filename}"
         w = csv.writer(resp)
         if data["group"] == "monthly":
-            w.writerow(["Month", "Bills", "Qty", "Amount", "Tax", "Others", "Bill Amount"])
+            w.writerow(["Month", "Bills", "Qty", "Unit", "Amount", "Tax", "Others", "Bill Amount"])
             for r in data["rows"]:
                 w.writerow([
                     r["period"].strftime("%b %Y") if r["period"] else "",
-                    r["n"], r.get("qty") or 0, r["amount"], r["tax"], r["others"], r["bill_amount"],
+                    r["n"], r.get("qty") or 0, r.get("unit") or "", r["amount"], r["tax"], r["others"], r["bill_amount"],
                 ])
         else:
-            w.writerow(["Date", "Bill No", "Party", "Qty", "Amount", "Tax", "Others", "Bill Amount", "Sales Man", "Kind"])
+            w.writerow(["Date", "Bill No", "Party", "Qty", "Unit", "Amount", "Tax", "Others", "Bill Amount", "Sales Man", "Kind"])
             for r in data["rows"]:
                 w.writerow([
-                    r["date"], r["bill_no"], r["party"], r.get("qty") or 0, r["amount"],
+                    r["date"], r["bill_no"], r["party"], r.get("qty") or 0, r.get("unit") or "", r["amount"],
                     r["tax"], r["others"], r["bill_amount"], r["salesman"], r.get("note_label") or "",
                 ])
         return resp
@@ -3130,7 +3132,7 @@ def report_sales_party(request):
     state = (request.GET.get("state") or "").strip()
     city = (request.GET.get("city") or "").strip()
     min_amount = stock_reports.parse_decimal(request.GET.get("min_amount") or "0")
-    summary = request.GET.get("summary", "1") != "0"
+    summary = request.GET.get("summary") == "1"
     bucket = (request.GET.get("bucket") or "").strip()
     if bucket not in ("monthly", "quarterly"):
         bucket = ""

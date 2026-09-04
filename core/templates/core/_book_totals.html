@@ -2,7 +2,7 @@
 <tr class="total">
   <td>Total {{ labels.book }} :</td>
   {% if monthly %}<td></td>{% else %}<td></td><td></td>{% endif %}
-  <td class="num">{{ totals.book.qty|floatformat:3 }}</td>
+  {% if show_unit %}{% include "core/_qty_unit_cells.html" with qty=totals.book.qty unit=totals.book.unit qty_by_unit=totals.book.qty_by_unit %}{% else %}<td class="num">{{ totals.book.qty|floatformat:3 }}</td>{% endif %}
   <td class="num">{{ totals.book.amount|floatformat:2 }}</td>
   <td class="num">{{ totals.book.tax|floatformat:2 }}</td>
   <td class="num">{{ totals.book.others|floatformat:2 }}</td>
@@ -13,7 +13,7 @@
 <tr class="total is-debit">
   <td>Total {{ labels.debit }} :</td>
   {% if monthly %}<td></td>{% else %}<td></td><td></td>{% endif %}
-  <td class="num">{{ totals.debit.qty|floatformat:3 }}</td>
+  {% if show_unit %}{% include "core/_qty_unit_cells.html" with qty=totals.debit.qty unit=totals.debit.unit qty_by_unit=totals.debit.qty_by_unit %}{% else %}<td class="num">{{ totals.debit.qty|floatformat:3 }}</td>{% endif %}
   <td class="num">{{ totals.debit.amount|floatformat:2 }}</td>
   <td class="num">{{ totals.debit.tax|floatformat:2 }}</td>
   <td class="num">{{ totals.debit.others|floatformat:2 }}</td>
@@ -25,7 +25,7 @@
 <tr class="total {{ return_class }}">
   <td>Total {{ labels.return }} :</td>
   {% if monthly %}<td></td>{% else %}<td></td><td></td>{% endif %}
-  <td class="num">{{ totals.return.qty|floatformat:3 }}</td>
+  {% if show_unit %}{% include "core/_qty_unit_cells.html" with qty=totals.return.qty unit=totals.return.unit qty_by_unit=totals.return.qty_by_unit %}{% else %}<td class="num">{{ totals.return.qty|floatformat:3 }}</td>{% endif %}
   <td class="num">{{ totals.return.amount|floatformat:2 }}</td>
   <td class="num">{{ totals.return.tax|floatformat:2 }}</td>
   <td class="num">{{ totals.return.others|floatformat:2 }}</td>
@@ -37,10 +37,11 @@
 <tr class="total">
   <td>Total :</td>
   {% if monthly %}<td></td>{% else %}<td></td><td></td>{% endif %}
-  <td class="num">{{ totals.qty|floatformat:3 }}</td>
+  {% if show_unit %}{% include "core/_qty_unit_cells.html" with qty=totals.qty unit=totals.unit qty_by_unit=totals.qty_by_unit %}{% else %}<td class="num">{{ totals.qty|floatformat:3 }}</td>{% endif %}
   <td class="num">{{ totals.amount|floatformat:2 }}</td>
   <td class="num">{{ totals.tax|floatformat:2 }}</td>
   <td class="num">{{ totals.others|floatformat:2 }}</td>
   <td class="num">{{ totals.bill_amount|floatformat:2 }}</td>
   {% if not monthly %}<td></td>{% endif %}
 </tr>
+{% if show_unit %}{% include "core/_qty_by_unit.html" with qty_by_unit=totals.qty_by_unit colspan=qty_cols %}{% endif %}

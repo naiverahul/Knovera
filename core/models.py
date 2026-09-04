@@ -8,7 +8,7 @@ Dispatch: gate QR scan (or auto from bill) removes stock in the product's unit.
 """
 
 from datetime import timedelta
-from decimal import ROUND_DOWN, Decimal
+from decimal import ROUND_DOWN, Decimal, InvalidOperation
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -3668,7 +3668,9 @@ class BillLine(models.Model):
             try:
                 factor = Decimal(str(raw.get("factor") or "0"))
                 rate = Decimal(str(raw.get("rate") or "0"))
-            except Exception:
+            except (InvalidOperation, ValueError, TypeError):
+                factor = rate = None
+            if factor is None or rate is None:
                 continue
             amount = raw.get("amount")
             amount = Decimal(str(amount)) if amount not in (None, "") else (factor * rate)
@@ -3691,7 +3693,9 @@ class BillLine(models.Model):
                 continue
             try:
                 value = Decimal(str(res.get("value")))
-            except Exception:
+            except (InvalidOperation, ValueError, TypeError):
+                value = None
+            if value is None:
                 continue
             unit = res.get("unit") or ""
             rows.append({

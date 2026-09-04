@@ -5,6 +5,8 @@
 <link rel="stylesheet" href="{% static 'core/lookup.css' %}">
 <style>
 .filters .lk-field{min-width:220px;max-width:380px;padding:4px 6px;font-size:13px}
+.grid tr.party-head td{background:var(--surface);font-weight:600;border-top:1px solid var(--border)}
+.grid tr.subtotal td{font-weight:600;background:var(--surface)}
 </style>
 {% endblock %}
 {% block content %}
@@ -45,29 +47,74 @@
       <option value="quarterly" {% if bucket == "quarterly" %}selected{% endif %}>Quarterly</option>
     </select>
   </div>
+  <div>
+    <input type="hidden" name="summary" value="0">
+    <label style="display:flex;gap:6px;align-items:center;height:32px">
+      <input type="checkbox" name="summary" value="1" {% if summary %}checked{% endif %}> Summary
+    </label>
+  </div>
   <button class="btn small" type="submit">Go</button>
   <button class="btn small secondary" type="button" onclick="print()">Print</button>
 </form>
 <table class="grid">
-<thead><tr>{% if bucket %}<th>Period</th>{% endif %}<th>Party Name</th><th>City</th><th class="num">Bills</th><th class="num">Amount</th></tr></thead>
+{% if not summary %}
+<thead><tr>{% if bucket %}<th>Period</th>{% endif %}<th>Date</th><th>Bill No</th><th>Party Name</th><th>City</th><th class="num">Qty</th><th>Unit</th><th class="num">Amount</th><th>Sales Man</th></tr></thead>
+<tbody>
+{% for g in groups %}
+<tr class="party-head">
+  <td colspan="{% if bucket %}9{% else %}8{% endif %}">{{ g.party }}{% if g.city %} · {{ g.city }}{% endif %}{% if bucket and g.period %} · {{ g.period|date:"M Y" }}{% endif %}</td>
+</tr>
+{% for r in g.rows %}
+<tr>
+  {% if bucket %}<td>{{ r.period|date:"M Y" }}</td>{% endif %}
+  <td>{{ r.date|date:"d/m/Y" }}</td>
+  <td>{% if r.bill %}<a href="{% url 'bill-edit' r.bill.pk %}">{{ r.bill_no }}</a>{% else %}{{ r.bill_no }}{% endif %}</td>
+  <td>{{ r.party }}</td>
+  <td>{{ r.city }}</td>
+  {% include "core/_qty_unit_cells.html" with qty=r.qty unit=r.unit qty_by_unit=r.qty_by_unit %}
+  <td class="num">{{ r.amount|floatformat:2 }}</td>
+  <td>{{ r.salesman }}</td>
+</tr>
+{% endfor %}
+<tr class="subtotal">
+  <td colspan="{% if bucket %}5{% else %}4{% endif %}">Total {{ g.party }} :</td>
+  {% include "core/_qty_unit_cells.html" with qty=g.qty unit=g.unit qty_by_unit=g.qty_by_unit %}
+  <td class="num">{{ g.amount|floatformat:2 }}</td>
+  <td></td>
+</tr>
+{% empty %}<tr><td colspan="8">No sales in period.</td></tr>{% endfor %}
+{% if groups %}
+<tr class="total">
+  <td colspan="{% if bucket %}5{% else %}4{% endif %}">Total :</td>
+  {% include "core/_qty_unit_cells.html" with qty=totals.qty unit=totals.unit qty_by_unit=totals.qty_by_unit %}
+  <td class="num">{{ totals.amount|floatformat:2 }}</td>
+  <td></td>
+</tr>
+{% if bucket %}{% include "core/_qty_by_unit.html" with qty_by_unit=totals.qty_by_unit colspan=9 %}{% else %}{% include "core/_qty_by_unit.html" with qty_by_unit=totals.qty_by_unit colspan=8 %}{% endif %}
+{% endif %}
+</tbody>
+{% else %}
+<thead><tr>{% if bucket %}<th>Period</th>{% endif %}<th>Party Name</th><th>City</th><th class="num">Qty</th><th>Unit</th><th class="num">Amount</th></tr></thead>
 <tbody>
 {% for r in rows %}
 <tr>
   {% if bucket %}<td>{{ r.period|date:"M Y" }}</td>{% endif %}
   <td>{{ r.party }}</td>
   <td>{{ r.city }}</td>
-  <td class="num">{{ r.n }}</td>
+  {% include "core/_qty_unit_cells.html" with qty=r.qty unit=r.unit qty_by_unit=r.qty_by_unit %}
   <td class="num">{{ r.amount|floatformat:2 }}</td>
 </tr>
 {% empty %}<tr><td colspan="5">No sales in period.</td></tr>{% endfor %}
 {% if rows %}
 <tr class="total">
   <td{% if bucket %} colspan="3"{% else %} colspan="2"{% endif %}>Total :</td>
-  <td class="num">{{ totals.n }}</td>
+  {% include "core/_qty_unit_cells.html" with qty=totals.qty unit=totals.unit qty_by_unit=totals.qty_by_unit %}
   <td class="num">{{ totals.amount|floatformat:2 }}</td>
 </tr>
+{% include "core/_qty_by_unit.html" with qty_by_unit=totals.qty_by_unit colspan=6 %}
 {% endif %}
 </tbody>
+{% endif %}
 </table>
 {% endblock %}
 {% block scripts %}
