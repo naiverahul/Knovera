@@ -69,7 +69,10 @@ class AccessControlMiddleware:
         user = getattr(request, "user", None)
         if user is None or not user.is_authenticated:
             return None
-        if request.path.startswith(("/static/", "/media/", "/app/sw.js", "/app/manifest.json")):
+        if request.path.startswith((
+            "/static/", "/media/",
+            "/app/sw.js", "/app/manifest.json", "/app/app.css", "/app/app.js",
+        )):
             return None
         feature = access.resolve_feature(request)
         if access._allowed_for_request(user, feature):
@@ -92,6 +95,8 @@ class TwoFactorSetupMiddleware:
         "/media/",
         "/app/sw.js",
         "/app/manifest.json",
+        "/app/app.css",
+        "/app/app.js",
         "/api/scale/",
         "/api/backup/",
     )

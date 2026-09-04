@@ -34,4 +34,15 @@ def branding(request):
     return {
         "app_name": getattr(settings, "APP_DISPLAY_NAME", "Knovera"),
         "company_name": name,
+        "mobile_asset": _mobile_asset(),
     }
+
+
+def _mobile_asset() -> str:
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent / "static" / "core" / "mobile"
+    try:
+        return str(int((root / "app.css").stat().st_mtime) ^ int((root / "app.js").stat().st_mtime))
+    except OSError:
+        return "3"

@@ -671,7 +671,16 @@
     window.addEventListener("online", () => { setNet("synced"); tick(); });
     window.addEventListener("offline", () => setNet("offline"));
     if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/app/sw.js", { scope: "/app/" }).catch(() => {});
+      const ver = cfg.asset || "3";
+      navigator.serviceWorker.getRegistrations().then((regs) => {
+        return Promise.all(regs.map((r) => {
+          const url = (r.active && r.active.scriptURL) || "";
+          if (url.indexOf("/app/sw.js") >= 0 && url.indexOf("v=" + ver) < 0) {
+            return r.unregister();
+          }
+          return null;
+        }));
+      }).then(() => navigator.serviceWorker.register("/app/sw.js?v=" + ver, { scope: "/app/" })).catch(() => {});
     }
     tick();
   }

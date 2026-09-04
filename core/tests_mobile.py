@@ -69,7 +69,7 @@ class MobilePwaTests(TestCase):
         r = self.client.get("/app/")
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "KNOVERA")
-        self.assertContains(r, "mobile/app.js")
+        self.assertContains(r, "/app/app.js")
         self.assertContains(r, "tabbar")
 
     def test_desktop_root_stays_dashboard(self):
@@ -95,6 +95,35 @@ class MobilePwaTests(TestCase):
         )
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "mobile command center")
+
+    def test_shell_theme_is_desktop_blue_not_terracotta(self):
+        self.client.force_login(self.office)
+        r = self.client.get("/app/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "--accent: #0071e3")
+        self.assertNotContains(r, "#b46a46")
+        self.assertContains(r, "max-width: 430px")
+        self.assertContains(r, "location.replace")
+        css = self.client.get("/app/app.css")
+        self.assertEqual(css.status_code, 200)
+        self.assertIn(b"#0071e3", css.content)
+        self.assertNotIn(b"#b46a46", css.content)
+        self.assertIn("no-store", css["Cache-Control"])
+        js = self.client.get("/app/app.js")
+        self.assertEqual(js.status_code, 200)
+        self.assertIn(b"brandbar", js.content)
+
+    def test_desktop_client_hint_keeps_erp(self):
+        self.client.force_login(self.office)
+        r = self.client.get("/", HTTP_SEC_CH_UA_MOBILE="?0")
+        self.assertEqual(r.status_code, 200)
+        self.assertNotContains(r, 'id="tabbar"')
+
+    def test_phone_client_hint_opens_pwa(self):
+        self.client.force_login(self.office)
+        r = self.client.get("/", HTTP_SEC_CH_UA_MOBILE="?1")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "tabbar")
 
     def test_ipad_root_stays_dashboard(self):
         self.client.force_login(self.office)
@@ -248,7 +277,8 @@ class MobilePwaTests(TestCase):
         self.assertIn(b'"theme_color": "#000000"', r.content)
         r = self.client.get("/app/sw.js")
         self.assertEqual(r.status_code, 200)
-        self.assertIn(b"knovera-app", r.content)
+        self.assertIn(b"knovera-app-v3", r.content)
+        self.assertIn("no-store", r["Cache-Control"])
 
     def test_reports_cards_respect_grants(self):
         self.client.force_login(self.office)
@@ -311,7 +341,7 @@ class MobileTwoFactorTests(TestCase):
         r = self.client.get("/security/2fa/setup/?next=/app/")
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "Set up Authenticator")
-        self.assertContains(r, "mobile/app.css")
+        self.assertContains(r, "/app/app.css")
         r = self.client.get("/api/mobile/bootstrap/")
         self.assertEqual(r.status_code, 403)
         self.assertEqual(r.json()["code"], "2fa_setup")

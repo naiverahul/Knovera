@@ -24,6 +24,11 @@ def is_mobile_host(request) -> bool:
 
 
 def is_phone_ua(request) -> bool:
+    ch = (request.META.get("HTTP_SEC_CH_UA_MOBILE") or "").strip()
+    if ch == "?1":
+        return True
+    if ch == "?0":
+        return False
     ua = request.META.get("HTTP_USER_AGENT") or ""
     if "iPad" in ua:
         return False

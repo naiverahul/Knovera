@@ -108,6 +108,8 @@ urlpatterns = [
 
     path("app/", mobile.mobile_app, name="mobile-app"),
     path("app/manifest.json", mobile.mobile_manifest, name="mobile-manifest"),
+    path("app/app.css", mobile.mobile_css, name="mobile-css"),
+    path("app/app.js", mobile.mobile_js, name="mobile-js"),
     path("app/sw.js", mobile.mobile_sw, name="mobile-sw"),
     path("api/mobile/bootstrap/", mobile.mobile_bootstrap, name="mobile-bootstrap"),
     path("api/mobile/home/", mobile.mobile_home, name="mobile-home"),

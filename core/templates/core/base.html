@@ -616,6 +616,15 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
 @media (max-width:760px){.tbtn{min-width:56px}.titlebar .brand small{display:none}.titlebar{padding:0 var(--space-4)}}
 </style>
 {% block head %}{% endblock %}
+<script>
+(function () {
+  var ua = navigator.userAgent || "";
+  if (ua.indexOf("iPad") >= 0) return;
+  if (/(iPhone|iPod|Android.*Mobile|webOS|BlackBerry|IEMobile|Opera Mini)/i.test(ua)) {
+    location.replace("/app/");
+  }
+})();
+</script>
 </head>
 <body class="{% block body_class %}{% endblock %}">
 <header class="app-chrome no-print">
