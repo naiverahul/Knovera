@@ -655,7 +655,7 @@ a.flow-node:hover,.flow-node:hover{border-color:var(--fg);background:var(--surfa
     canvas.style.width = cssW+"px"; canvas.style.height = cssH+"px";
     ctx.setTransform(dpr,0,0,dpr,0,0);
     ctx.clearRect(0,0,cssW,cssH);
-    const pad = {t:16,r:16,b:36,l:44};
+    const pad = {t:16,r:16,b:36,l:56};
     const w = cssW-pad.l-pad.r, h = cssH-pad.t-pad.b;
     const flat = pack.data.flat().map(Number);
     const max = Math.max(0.01, ...flat) * 1.15;
@@ -665,7 +665,7 @@ a.flow-node:hover,.flow-node:hover{border-color:var(--fg);background:var(--surfa
     for (let i=0;i<=4;i++){
       const y = pad.t+h*(i/4);
       ctx.beginPath(); ctx.moveTo(pad.l,y); ctx.lineTo(pad.l+w,y); ctx.stroke();
-      ctx.fillText(String(Math.round(max*(1-i/4))), pad.l-8, y);
+      ctx.fillText(loc(Math.round(max*(1-i/4)), 0), pad.l-8, y);
     }
     ctx.textAlign = "center"; ctx.textBaseline = "top";
     months.forEach((m,i) => ctx.fillText(m, pad.l+group*i+group/2, pad.t+h+10));
@@ -730,7 +730,7 @@ a.flow-node:hover,.flow-node:hover{border-color:var(--fg);background:var(--surfa
     const lines = hit.values.map((v,j) => {
       let ch = "";
       if (idx>0){ const prevV = Number(series[mode].data[j][idx-1]||0); const pct = prevV?((v.qty-prevV)/prevV*100):0; ch = " · "+(pct>=0?"+":"")+pct.toFixed(1)+"%"; }
-      return v.label+": "+v.qty.toFixed(2)+" MT"+ch;
+      return v.label+": "+loc(v.qty, 2)+" MT"+ch;
     });
     tip.innerHTML = "<strong>"+hit.month+"</strong><br>"+lines.join("<br>");
     tip.style.opacity = 1;

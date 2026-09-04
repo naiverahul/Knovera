@@ -450,7 +450,7 @@
   function drawChart(canvas, trend) {
     if (state.chart) { try { state.chart.destroy(); } catch (e) {} state.chart = null; }
     if (!window.Chart || !canvas || !trend) return;
-    state.chart = new Chart(canvas, {
+    var cfg = {
       type: "bar",
       data: {
         labels: trend.labels || [],
@@ -461,7 +461,8 @@
         scales: { x: { grid: { display: false } }, y: { grid: { color: "#e8e8ed" }, ticks: { display: false } } },
         responsive: true, maintainAspectRatio: false,
       },
-    });
+    };
+    state.chart = new Chart(canvas, window.INR ? INR.moneyChart(cfg) : cfg);
   }
 
   async function renderAnalytics(section) {

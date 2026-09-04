@@ -75,6 +75,7 @@ class MobilePwaTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "KNOVERA")
         self.assertContains(r, "/app/app.js")
+        self.assertContains(r, "core/inr.js")
         self.assertContains(r, "tabbar")
 
     def test_desktop_root_stays_dashboard(self):
@@ -317,7 +318,7 @@ class MobilePwaTests(TestCase):
         self.assertIn(b'"theme_color": "#000000"', r.content)
         r = self.client.get("/app/sw.js")
         self.assertEqual(r.status_code, 200)
-        self.assertIn(b"knovera-app-v3", r.content)
+        self.assertIn(b"knovera-app-v4", r.content)
         self.assertIn("no-store", r["Cache-Control"])
 
     def test_reports_cards_respect_grants(self):

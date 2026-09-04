@@ -2647,6 +2647,16 @@ class ProductionAndLookupTests(TestCase):
         self.assertTrue(chart["labels"])
         self.assertEqual(chart["values"][-1], 80.0)
 
+    def test_dashboard_indian_grouping_not_western_millions(self):
+        customer = Party.objects.create(name="Lakh Co", party_type="customer", state_code="27")
+        Bill.objects.create(party=customer, grand_total=Decimal("1200000.00"))
+        r = self.client.get("/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "12,00,000")
+        self.assertNotContains(r, "1,200,000")
+        self.assertContains(r, "INR.moneyChart")
+        self.assertContains(r, "core/inr.js")
+
     def test_production_form_has_product_search_and_copy_from(self):
         r = self.client.get("/production/new/")
         self.assertEqual(r.status_code, 200)
@@ -3847,6 +3857,127 @@ class ChromeAppIconTests(SimpleTestCase):
         self.assertIn("{% static 'core/manifest.json' %}", html)
         self.assertIn("{% static 'core/icons/apple-touch-icon.png' %}", html)
         self.assertIn("{% static 'core/icons/favicon-32.png' %}", html)
+
+
+@override_settings(REQUIRE_OWNER_2FA=False)
+class SalesPurchaseBookQtyTests(TestCase):
+    """Sales / purchase book: qty column, note highlighting, split totals."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+
+        Unit.ensure_standards()
+        self.kg = Unit.objects.get(code="KG")
+        CompanyProfile.objects.create(name="ORFLAX", gstin="27AAAAA0000A1Z5", state_code="27")
+        self.user = User.objects.create_user("book-qty", password="x", is_superuser=True)
+        self.client.force_login(self.user)
+        self.customer = Party.objects.create(
+            name="VKS GRG", party_type="customer", state_code="27", gstin="27EEEEE4444E1Z5",
+        )
+        self.supplier = Party.objects.create(
+            name="MHT 16", party_type="supplier", state_code="27", gstin="27FFFFF5555F1Z5",
+        )
+        self.product = Product.objects.create(name="Copper 16 No.", unit=self.kg, sale_rate=Decimal("70"))
+        self.today = timezone.localdate()
+
+    def _sale(self, qty, *, doc_type=Bill.DocType.INVOICE, declared="0"):
+        bill = Bill.objects.create(
+            party=self.customer, bill_date=self.today, doc_type=doc_type,
+            declared_amount=Decimal(declared), apply_round_off=False,
+        )
+        if Decimal(qty) > 0:
+            BillLine.objects.create(
+                bill=bill, product=self.product, description=self.product.name,
+                units=Decimal(qty), rate=Decimal("10"),
+            )
+        bill.recompute_totals()
+        return bill
+
+    def _buy(self, qty, *, doc_type=Purchase.DocType.INVOICE):
+        pur = Purchase.objects.create(
+            party=self.supplier, purchase_date=self.today, doc_type=doc_type,
+        )
+        PurchaseLine.objects.create(
+            purchase=pur, product=self.product, qty=Decimal(qty), rate=Decimal("10"),
+        )
+        pur.recompute_totals()
+        return pur
+
+    def test_sales_book_qty_and_credit_note_split(self):
+        from . import sales_reports
+
+        self._sale("10")
+        self._sale("2", doc_type=Bill.DocType.CREDIT_NOTE)
+        data = sales_reports.book(self.today, self.today, note="all")
+        self.assertEqual(data["totals"]["qty"], Decimal("12"))
+        self.assertEqual(data["totals"]["book"]["qty"], Decimal("10"))
+        self.assertEqual(data["totals"]["return"]["qty"], Decimal("2"))
+        self.assertTrue(data["totals"]["has_split"])
+        credit = [r for r in data["rows"] if r["is_credit"]][0]
+        self.assertEqual(credit["qty"], Decimal("2"))
+        self.assertEqual(credit["note_label"], "Credit Note")
+        self.assertEqual(credit["row_class"], "is-credit")
+
+    def test_sales_all_includes_debit_note_even_with_invoice_doc_types(self):
+        from . import sales_reports
+
+        self._sale("5")
+        self._sale("0", doc_type=Bill.DocType.DEBIT_NOTE, declared="50")
+        data = sales_reports.book(
+            self.today, self.today, note="all", doc_types=sales_reports.SALES_DOC_TYPES,
+        )
+        self.assertEqual(len(data["rows"]), 2)
+        debit = [r for r in data["rows"] if r["is_debit"]][0]
+        self.assertEqual(debit["note_label"], "Debit Note")
+        self.assertEqual(debit["row_class"], "is-debit")
+        self.assertEqual(data["totals"]["debit"]["bill_amount"], debit["bill_amount"])
+
+    def test_purchase_book_debit_note_qty_and_amount(self):
+        from . import purchase_reports
+
+        self._buy("100")
+        self._buy("15", doc_type=Purchase.DocType.DEBIT_NOTE)
+        data = purchase_reports.book(self.today, self.today, note="all")
+        self.assertEqual(data["totals"]["qty"], Decimal("115"))
+        self.assertEqual(data["totals"]["book"]["qty"], Decimal("100"))
+        self.assertEqual(data["totals"]["return"]["qty"], Decimal("15"))
+        debit = [r for r in data["rows"] if r["is_debit"]][0]
+        self.assertEqual(debit["qty"], Decimal("15"))
+        self.assertEqual(debit["note_label"], "Debit Note")
+        self.assertEqual(debit["row_class"], "is-debit")
+        self.assertGreater(debit["bill_amount"], 0)
+        monthly = purchase_reports.book(self.today, self.today, note="all", group="monthly")
+        self.assertEqual(monthly["totals"]["book"]["qty"], Decimal("100"))
+        self.assertEqual(monthly["totals"]["return"]["qty"], Decimal("15"))
+        self.assertEqual(monthly["rows"][0]["qty"], Decimal("115"))
+
+    def test_pages_show_qty_and_highlight_notes(self):
+        self._sale("10")
+        self._sale("2", doc_type=Bill.DocType.CREDIT_NOTE)
+        self._buy("100")
+        self._buy("15", doc_type=Purchase.DocType.DEBIT_NOTE)
+        sales = self.client.get("/reports/sales/", {"note": "all"})
+        self.assertEqual(sales.status_code, 200)
+        self.assertContains(sales, "Qty")
+        self.assertContains(sales, "10.000")
+        self.assertContains(sales, "2.000")
+        self.assertContains(sales, "is-credit")
+        self.assertContains(sales, "Credit Note")
+        self.assertContains(sales, "Total Sales")
+        self.assertContains(sales, "Credit Note (Returned)")
+        purchase = self.client.get("/reports/purchase/", {"note": "all"})
+        self.assertEqual(purchase.status_code, 200)
+        self.assertContains(purchase, "Qty")
+        self.assertContains(purchase, "100.000")
+        self.assertContains(purchase, "15.000")
+        self.assertContains(purchase, "is-debit")
+        self.assertContains(purchase, "Debit Note")
+        self.assertContains(purchase, "Total Purchase")
+        self.assertContains(purchase, "Debit Note (Returned)")
+        csv_r = self.client.get("/reports/sales/", {"note": "all", "csv": "1"})
+        self.assertIn(b"Qty", csv_r.content)
+        self.assertIn(b"Credit Note", csv_r.content)
+
 
 
 

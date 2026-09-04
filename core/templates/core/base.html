@@ -1,5 +1,5 @@
 {% load static %}<!DOCTYPE html>
-<html lang="en">
+<html lang="en-IN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -444,6 +444,24 @@ table.grid{
   background:var(--table-total-bg);font-weight:600;
   border-top:1px solid var(--fg);
 }
+.grid tr.is-debit td{
+  background:var(--dr-bg);
+  -webkit-print-color-adjust:exact;print-color-adjust:exact;
+}
+.grid tr.is-credit td{
+  background:var(--cr-bg);
+  -webkit-print-color-adjust:exact;print-color-adjust:exact;
+}
+.grid tr.is-debit:hover td{background:color-mix(in srgb, var(--danger) 14%, var(--bg))}
+.grid tr.is-credit:hover td{background:color-mix(in srgb, var(--success) 16%, var(--bg))}
+.grid tr.total.is-debit td{background:var(--dr-bg);color:var(--danger)}
+.grid tr.total.is-credit td{background:var(--cr-bg);color:var(--success)}
+.note-tag{
+  display:inline-block;margin-left:6px;padding:1px 7px;border-radius:var(--radius-pill);
+  font:600 10.5px/16px var(--font-body);vertical-align:1px;white-space:nowrap;
+}
+.grid tr.is-debit .note-tag{background:var(--danger-bg);color:var(--danger)}
+.grid tr.is-credit .note-tag{background:var(--success-bg);color:var(--success)}
 
 /* Stat cards */
 .cards{
@@ -1017,6 +1035,7 @@ document.querySelectorAll(".password-toggle").forEach(btn => {
   });
 });
 </script>
+<script src="{% static 'core/inr.js' %}"></script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

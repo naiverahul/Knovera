@@ -136,13 +136,13 @@
     const colors = data.values.map((_, i) =>
       i === data.values.length - 1 ? accent : rest
     );
-    new Chart(document.getElementById(id), {
+    new Chart(document.getElementById(id), INR.moneyChart({
       type: "bar",
       data: { labels: data.labels,
         datasets: [{ label: label, data: data.values, backgroundColor: colors }] },
       options: { plugins: { legend: { display: false } },
         scales: { y: { title: { display: true, text: "₹" } } } }
-    });
+    }));
   }
   barChart("salesChart", '{{ sales_chart|escapejs }}', "Sales ₹");
   barChart("purchaseChart", '{{ purchase_chart|escapejs }}', "Purchases ₹");

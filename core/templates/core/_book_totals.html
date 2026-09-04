@@ -1,0 +1,46 @@
+{% if totals.has_split %}
+<tr class="total">
+  <td>Total {{ labels.book }} :</td>
+  {% if monthly %}<td></td>{% else %}<td></td><td></td>{% endif %}
+  <td class="num">{{ totals.book.qty|floatformat:3 }}</td>
+  <td class="num">{{ totals.book.amount|floatformat:2 }}</td>
+  <td class="num">{{ totals.book.tax|floatformat:2 }}</td>
+  <td class="num">{{ totals.book.others|floatformat:2 }}</td>
+  <td class="num">{{ totals.book.bill_amount|floatformat:2 }}</td>
+  {% if not monthly %}<td></td>{% endif %}
+</tr>
+{% if totals.debit.qty or totals.debit.bill_amount %}
+<tr class="total is-debit">
+  <td>Total {{ labels.debit }} :</td>
+  {% if monthly %}<td></td>{% else %}<td></td><td></td>{% endif %}
+  <td class="num">{{ totals.debit.qty|floatformat:3 }}</td>
+  <td class="num">{{ totals.debit.amount|floatformat:2 }}</td>
+  <td class="num">{{ totals.debit.tax|floatformat:2 }}</td>
+  <td class="num">{{ totals.debit.others|floatformat:2 }}</td>
+  <td class="num">{{ totals.debit.bill_amount|floatformat:2 }}</td>
+  {% if not monthly %}<td></td>{% endif %}
+</tr>
+{% endif %}
+{% if totals.return.qty or totals.return.bill_amount %}
+<tr class="total {{ return_class }}">
+  <td>Total {{ labels.return }} :</td>
+  {% if monthly %}<td></td>{% else %}<td></td><td></td>{% endif %}
+  <td class="num">{{ totals.return.qty|floatformat:3 }}</td>
+  <td class="num">{{ totals.return.amount|floatformat:2 }}</td>
+  <td class="num">{{ totals.return.tax|floatformat:2 }}</td>
+  <td class="num">{{ totals.return.others|floatformat:2 }}</td>
+  <td class="num">{{ totals.return.bill_amount|floatformat:2 }}</td>
+  {% if not monthly %}<td></td>{% endif %}
+</tr>
+{% endif %}
+{% endif %}
+<tr class="total">
+  <td>Total :</td>
+  {% if monthly %}<td></td>{% else %}<td></td><td></td>{% endif %}
+  <td class="num">{{ totals.qty|floatformat:3 }}</td>
+  <td class="num">{{ totals.amount|floatformat:2 }}</td>
+  <td class="num">{{ totals.tax|floatformat:2 }}</td>
+  <td class="num">{{ totals.others|floatformat:2 }}</td>
+  <td class="num">{{ totals.bill_amount|floatformat:2 }}</td>
+  {% if not monthly %}<td></td>{% endif %}
+</tr>
