@@ -361,10 +361,10 @@ def _charak_category():
         ("net_weight", "Net Weight", "gross_weight - reels_weight", "kg", False, True),
         ("rate", "Rate / kg", "rod_rate + drawing", "₹/kg", True, False),
     ]
-    for i, (code, name, expr, unit, is_rate, show) in enumerate(fs):
+    for i, (code, name, expr, unit, is_rate, is_qty) in enumerate(fs):
         RateFormula.objects.create(
             category=cat, code=code, name=name, expression=expr, unit=unit,
-            is_rate=is_rate, show_on_bill=show, sort_order=i,
+            is_rate=is_rate, is_qty=is_qty, sort_order=i,
         )
     return cat
 
@@ -490,7 +490,7 @@ class RateEngineTests(TestCase):
         line.refresh_from_db()
         self.assertEqual(
             [r["code"] for r in line.rate_calc_rows],
-            ["drawing", "rod_rate", "net_weight"],
+            ["net_weight", "reels_weight", "rate"],
         )
 
     def test_validate_rejects_bad_codes_and_double_rate(self):
@@ -504,6 +504,14 @@ class RateEngineTests(TestCase):
         text = " ".join(errors)
         self.assertIn("invalid", text)
         self.assertIn("Only one formula", text)
+        qty_errors = rate_engine.validate_definition(
+            [{"code": "x", "default_value": 0}],
+            [
+                {"code": "q1", "expression": "1", "is_qty": True},
+                {"code": "q2", "expression": "2", "is_qty": True},
+            ],
+        )
+        self.assertIn("quantity", " ".join(qty_errors).lower())
 
     def test_bill_line_snapshot_sets_rate_and_survives_rate_card_change(self):
         party = Party.objects.create(name="Buyer", state_code="27")
@@ -522,17 +530,15 @@ class RateEngineTests(TestCase):
         self.assertEqual(line.rate, Decimal("1410.00"))
         codes = {r["code"] for r in line.rate_calc["results"]}
         self.assertIn("net_weight", codes)
-        # Printable rows honour the show map.
         labels = [r["code"] for r in line.rate_calc_rows]
-        self.assertIn("rod_rate", labels)
-        self.assertIn("net_weight", labels)
-        self.assertNotIn("reels_weight", labels)
+        self.assertEqual(set(labels), {"reels_weight", "net_weight", "rate"})
+        self.assertNotIn("rod_rate", labels)
         # Rate card moves later — saved bill keeps its numbers on re-read.
         RateCardEntry.objects.filter(code="rod_rate").update(value=Decimal("9999"))
         line.refresh_from_db()
         self.assertEqual(line.rate, Decimal("1410.00"))
 
-    def test_snapshot_fills_missing_print_ticks_from_sheet(self):
+    def test_snapshot_omits_print_map_and_prints_formula_rows(self):
         party = Party.objects.create(name="Buyer ticks", state_code="27")
         product = Product.objects.create(name="8.3 Wire T", category=self.cat)
         bill = Bill.objects.create(party=party)
@@ -542,18 +548,46 @@ class RateEngineTests(TestCase):
             rate_calc={
                 "category": self.cat.pk,
                 "inputs": {"gross_weight": 75.1, "reels_sr": 17},
-                "show": {},
             },
         )
         line.refresh_from_db()
-        show = line.rate_calc["show"]
-        self.assertTrue(show["rod_rate"])
-        self.assertTrue(show["drawing"])
-        self.assertTrue(show["net_weight"])
-        self.assertFalse(show["gross_weight"])
-        self.assertFalse(show["reels_weight"])
+        self.assertNotIn("show", line.rate_calc)
         labels = [r["code"] for r in line.rate_calc_rows]
-        self.assertEqual(set(labels), {"rod_rate", "drawing", "net_weight"})
+        self.assertEqual(set(labels), {"reels_weight", "net_weight", "rate"})
+        self.assertNotIn("rod_rate", labels)
+
+    def test_qty_flag_fills_blank_units_keeps_posted(self):
+        party = Party.objects.create(name="Buyer qty", state_code="27")
+        product = Product.objects.create(name="8.3 Wire Q", category=self.cat)
+        bill = Bill.objects.create(party=party)
+        filled = BillLine.objects.create(
+            bill=bill, product=product, description="blank qty",
+            units=Decimal("0"), rate=Decimal("0"),
+            rate_calc={
+                "category": self.cat.pk,
+                "inputs": {"gross_weight": 75.1, "reels_sr": 17},
+            },
+        )
+        filled.refresh_from_db()
+        self.assertEqual(filled.units, Decimal("72.550"))
+        self.assertEqual(filled.rate, Decimal("1410.00"))
+        kept = BillLine.objects.create(
+            bill=bill, product=product, description="posted qty",
+            units=Decimal("10"), rate=Decimal("0"),
+            rate_calc={
+                "category": self.cat.pk,
+                "inputs": {"gross_weight": 75.1, "reels_sr": 17},
+            },
+        )
+        kept.refresh_from_db()
+        self.assertEqual(kept.units, Decimal("10.000"))
+
+    def test_full_eval_returns_qty(self):
+        payload = rate_engine.full_eval(
+            self.cat, overrides={"gross_weight": "75.100", "reels_sr": "17"},
+        )
+        self.assertAlmostEqual(payload["qty"], 72.550, places=3)
+        self.assertEqual(payload["rate"], 1410.0)
 
     def test_bill_body_prints_selected_breakdown_as_table(self):
         party = Party.objects.create(name="Buyer print", state_code="27")
@@ -570,13 +604,13 @@ class RateEngineTests(TestCase):
         )
         html = render_to_string("core/_bill_body.html", {"bill": bill})
         self.assertIn('class="rp-row"', html)
-        self.assertIn("Rod Rate", html)
         self.assertIn("Net Weight", html)
-        self.assertNotIn("Drawing Cost", html)
-        self.assertNotIn("Reels Weight", html)
-        # Weights sit in Qty; rates sit in Rate — same columns as the item line.
+        self.assertIn("Rate / kg", html)
+        self.assertNotIn("Rod Rate", html)
+        self.assertNotIn("Drawing", html)
+        # Qty-flagged net weight in Qty; rate-flagged row in Rate.
         self.assertRegex(html, r'colq">72\.55')
-        self.assertRegex(html, r'colr">1,382\.00')
+        self.assertRegex(html, r'colr">1,410\.00')
 
     def test_purchase_line_snapshot_sets_rate_without_writing_product(self):
         supplier = Party.objects.create(name="Rod Co", party_type="supplier", state_code="27")
@@ -685,7 +719,6 @@ class RateEngineTests(TestCase):
         self.assertEqual(line.rate, Decimal("1413.00"))  # 1382 + last billed drawing 31
         self.assertEqual(line.rate_calc["inputs"]["gross_weight"], 75.1)
         self.assertEqual(line.rate_calc["inputs"]["reels_sr"], 17.0)
-        self.assertTrue(line.rate_calc["show"].get("net_weight"))
 
     def test_from_dispatch_keeps_explicit_dispatch_rate_without_engine(self):
         from .models import Dispatch, DispatchLine
@@ -900,6 +933,22 @@ class RateEngineViewTests(TestCase):
         }), content_type="application/json")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["rate"], 30.0)
+        self.assertIsNone(r.json()["qty"])
+
+    def test_eval_endpoint_returns_qty(self):
+        r = self.client.post("/rate/eval/", json.dumps({
+            "definition": {
+                "variables": [{"code": "x", "name": "X", "scope": "line", "default_value": 2}],
+                "formulas": [
+                    {"code": "y", "name": "Y", "expression": "x * 10", "is_rate": True},
+                    {"code": "q", "name": "Q", "expression": "x + 1", "is_qty": True},
+                ],
+            },
+            "overrides": {"x": 3},
+        }), content_type="application/json")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["rate"], 30.0)
+        self.assertEqual(r.json()["qty"], 4.0)
 
     def test_rate_sheet_save_roundtrip(self):
         r = self.client.post(f"/categories/{self.cat.pk}/sheet/save/", json.dumps({
@@ -927,7 +976,7 @@ class RateEngineViewTests(TestCase):
             ],
             "formulas": [
                 {"code": "rate", "name": "Rate / kg", "expression": "rod_rate + drawing", "is_rate": True},
-                {"code": "net_weight", "name": "Net Weight", "expression": "gross_weight", "show_on_bill": True},
+                {"code": "net_weight", "name": "Net Weight", "expression": "gross_weight", "is_qty": True},
             ],
         }), content_type="application/json")
         self.assertEqual(r.status_code, 200, r.content)
@@ -939,6 +988,9 @@ class RateEngineViewTests(TestCase):
             list(self.cat.formulas.order_by("sort_order", "id").values_list("code", flat=True)),
             ["rate", "net_weight"],
         )
+        self.assertTrue(self.cat.formulas.get(code="net_weight").is_qty)
+        self.assertFalse(self.cat.formulas.get(code="net_weight").show_on_bill)
+        self.assertFalse(self.cat.variables.get(code="drawing").show_on_bill)
         party = Party.objects.create(name="Buyer save-order", state_code="27")
         product = Product.objects.create(name="Ordered Wire", category=self.cat)
         bill = Bill.objects.create(party=party)
@@ -954,7 +1006,7 @@ class RateEngineViewTests(TestCase):
         line.refresh_from_db()
         self.assertEqual(
             [r["code"] for r in line.rate_calc_rows],
-            ["drawing", "rod_rate", "rate", "net_weight"],
+            ["rate", "net_weight"],
         )
 
     def test_rate_sheet_designer_has_drag_reorder(self):
@@ -963,6 +1015,9 @@ class RateEngineViewTests(TestCase):
         self.assertContains(r, 'data-drag="1"')
         self.assertContains(r, "same sequence on the bill")
         self.assertContains(r, "wireSort")
+        self.assertContains(r, ">Qty<")
+        self.assertNotContains(r, 'data-k="show_on_bill"')
+        self.assertNotContains(r, 'data-fk="show_on_bill"')
 
     def test_rate_sheet_save_rejects_bad_formula(self):
         r = self.client.post(f"/categories/{self.cat.pk}/sheet/save/", json.dumps({
@@ -1162,10 +1217,7 @@ class BillPartyRatesTests(TestCase):
         entry = r.json()["rates"][str(cable.pk)]
         self.assertEqual(entry["rate"], 2400.0)  # 1500 + today's copper 900
         self.assertEqual(entry["inputs"], {"rod_rate": 1500.0})  # global copper NOT pinned
-        # Explicit print tick kept; missing codes filled from the rate sheet.
-        self.assertTrue(entry["show"]["rod_rate"])
-        self.assertFalse(entry["show"]["copper"])
-        self.assertFalse(entry["show"]["rate"])
+        self.assertNotIn("show", entry)
 
 
 @override_settings(REQUIRE_OWNER_2FA=False)
@@ -2309,6 +2361,29 @@ class StockQtyUnitConsistencyTests(TestCase):
         self.assertEqual(dline.units, Decimal("167.050"))
         self.assertEqual(dline.weight_kg, Decimal("167.050"))
 
+    def test_blank_bill_dispatch_date_matches_bill_date(self):
+        from datetime import date
+
+        day = date(2026, 8, 1)
+        bill = Bill.objects.create(
+            party=self.customer, bill_date=day, created_by=self.user,
+        )
+        BillLine.objects.create(
+            bill=bill, product=self.fin, description=self.fin.name,
+            units=Decimal("10"), rate=Decimal("100"),
+        )
+        bill.refresh_from_db()
+        self.assertEqual(timezone.localdate(bill.dispatch.created_at), day)
+        self.assertEqual(bill.challan_date, day)
+        self.assertEqual(bill.challan_no, bill.dispatch.slip_no)
+        slip = bill.ensure_dispatch_slip(user=self.user)
+        bill.refresh_from_db()
+        self.assertEqual(timezone.localdate(slip.created_at), day)
+        self.assertEqual(timezone.localdate(slip.gated_at), day)
+        self.assertEqual(bill.challan_date, day)
+        for row in StockLedger.objects.filter(dispatch=slip):
+            self.assertEqual(timezone.localdate(row.created_at), day)
+
     def test_legacy_kg_qty_in_units_column_still_counts_without_rewriting(self):
         from .models import EntryMode
 
@@ -2440,6 +2515,8 @@ class StockQtyUnitConsistencyTests(TestCase):
         self.assertEqual(ledger["total_in"], Decimal("100"))
         self.assertEqual(ledger["total_out"], Decimal("0"))
         self.assertEqual(ledger["closing"], Decimal("100"))
+        for row in cancelled:
+            self.assertEqual(row["balance"], Decimal("100"))
         self.assertContains(r, "cancelled")
         self.assertNotContains(r, "40.000")
 
@@ -2555,7 +2632,7 @@ class StockQtyUnitConsistencyTests(TestCase):
         from core.management.commands.migrate_mdb import Command, Voucher
 
         bill = Bill.objects.create(
-            party=self.customer, bill_date=date(2026, 7, 29), created_by=self.user,
+            party=self.customer, bill_date=timezone.localdate(), created_by=self.user,
         )
         BillLine.objects.create(
             bill=bill, product=self.fin, description=self.fin.name,
@@ -2970,6 +3047,12 @@ class StockReportsTests(TestCase):
         self.assertEqual(raw["balance"], Decimal("100"))
         self.assertNotContains(r, "40.00")
 
+        from . import stock_reports
+        aged = stock_reports.aging_report(today, (30, 60, 90, 120))
+        raw_aged = [row for row in aged["rows"] if row["p"].pk == self.raw.pk]
+        self.assertEqual(len(raw_aged), 1)
+        self.assertEqual(raw_aged[0]["total"], Decimal("100"))
+
     def test_value_analysis_uses_qty_times_rate(self):
         self._buy("10", "70")
         r = self.client.get("/reports/stock-value/")
@@ -3125,6 +3208,25 @@ class SalesVoucherKindsTests(TestCase):
         self.assertEqual(self.customer.current_balance, bill.grand_total)
         self.assertEqual(self.product.on_hand, before - Decimal("2"))
         self.assertTrue(any(row["debit"] == bill.grand_total for row in self.customer.ledger_rows()))
+
+    def test_blank_invoice_dispatch_date_matches_bill_date(self):
+        day = timezone.localdate() - timedelta(days=5)
+        r = self._post("invoice", extra={
+            "bill_date": day.isoformat(),
+            "challan_no": "",
+            "challan_date": "",
+        })
+        self.assertEqual(r.status_code, 302, r.content[:400])
+        bill = Bill.objects.select_related("dispatch").get()
+        self.assertEqual(bill.bill_date, day)
+        self.assertEqual(bill.challan_date, day)
+        self.assertEqual(bill.challan_no, bill.dispatch.slip_no)
+        slip = bill.dispatch
+        self.assertIsNotNone(slip.gated_at)
+        self.assertEqual(timezone.localdate(slip.created_at), day)
+        self.assertEqual(timezone.localdate(slip.gated_at), day)
+        for row in StockLedger.objects.filter(dispatch=slip):
+            self.assertEqual(timezone.localdate(row.created_at), day)
 
     def test_service_invoice_debits_customer_without_stock(self):
         before = self.product.on_hand

@@ -343,14 +343,14 @@ def _collect(products, date_from: date, date_to: date):
         q = StockQty.from_deltas(row.product, row.delta_units, row.delta_kg)
         if q == 0:
             continue
+        if _is_cancelled_dispatch_row(row):
+            continue
         day = _row_day(row)
         pid = row.product_id
         if day < date_from:
             opening[pid] += q
             continue
         period_net[pid] += q
-        if _is_cancelled_dispatch_row(row):
-            continue
         period[pid][row.reason] += q
         if (
             row.reason == StockLedger.Reason.ADJUSTMENT

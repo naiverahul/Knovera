@@ -200,7 +200,10 @@ def dashboard(request):
         .order_by("-total")[:5]
     )
 
-    recent = StockLedger.objects.select_related("product", "product__unit")[:6]
+    recent = (
+        StockLedger.objects.select_related("product", "product__unit")
+        .exclude(stock_reports.cancelled_dispatch_q())[:6]
+    )
     last_backup = BackupRun.objects.filter(result=BackupRun.Result.SUCCESS).first()
     backup_age_h = None
     if last_backup:
@@ -1849,8 +1852,6 @@ def bill_party_rates(request, party_id):
             }
             if seed:
                 entry["inputs"] = seed
-                if calc.get("show"):
-                    entry["show"] = calc["show"]
         rates[str(r["product_id"])] = entry
     return JsonResponse({"rates": rates})
 
@@ -4146,14 +4147,14 @@ def _category_definition(cat: ProductCategory) -> dict:
         "variables": [
             {
                 "code": v.code, "name": v.name, "scope": v.scope, "unit": v.unit,
-                "default_value": float(v.default_value), "show_on_bill": v.show_on_bill,
+                "default_value": float(v.default_value),
             }
             for v in cat.variables.all()
         ],
         "formulas": [
             {
                 "code": f.code, "name": f.name, "expression": f.expression, "unit": f.unit,
-                "is_rate": f.is_rate, "show_on_bill": f.show_on_bill,
+                "is_rate": f.is_rate, "is_qty": f.is_qty,
             }
             for f in cat.formulas.all()
         ],
@@ -4196,7 +4197,7 @@ def rate_sheet_save(request, pk):
             obj.scope = row.get("scope") if row.get("scope") in RateVariable.Scope.values else RateVariable.Scope.PRODUCT
             obj.unit = (row.get("unit") or "").strip()[:16]
             obj.default_value = Decimal(str(row.get("default_value") or "0"))
-            obj.show_on_bill = bool(row.get("show_on_bill"))
+            obj.show_on_bill = False
             obj.sort_order = i
             obj.save()
             keep.append(code)
@@ -4219,7 +4220,8 @@ def rate_sheet_save(request, pk):
             obj.expression = (row.get("expression") or "").strip()
             obj.unit = (row.get("unit") or "").strip()[:16]
             obj.is_rate = bool(row.get("is_rate"))
-            obj.show_on_bill = bool(row.get("show_on_bill"))
+            obj.is_qty = bool(row.get("is_qty"))
+            obj.show_on_bill = False
             obj.sort_order = i
             obj.save()
             keep.append(code)

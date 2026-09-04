@@ -704,10 +704,12 @@ function editLine(i){
   const rc = ln.rate_calc;
   if(rc && rc.results && rc.results.length){
     rp = {productId: ln.product, category: rc.category,
-          values: Object.assign({}, rc.inputs), show: Object.assign({}, rc.show),
-          rows: rc.results.slice(), rate: null, errors: {}, seq: 0};
+          values: Object.assign({}, rc.inputs),
+          rows: rc.results.slice(), rate: null, qty: null, errors: {}, seq: 0};
     const rateRow = rp.rows.find(r => r.is_rate);
     rp.rate = rateRow ? rateRow.value : null;
+    const qtyRow = rp.rows.find(r => r.is_qty);
+    rp.qty = qtyRow ? qtyRow.value : null;
     const p = PRODUCTS.find(x => String(x.id) === String(ln.product)) || {};
     const catEl = document.getElementById("rpCatName");
     if(catEl) catEl.textContent = p.category__name || "";
@@ -837,18 +839,29 @@ async function rpEval(productId, overrides){
 function rpApply(data, rebuild){
   rp.rows = (data.inputs || []).concat(data.results || []);
   rp.rate = data.rate;
+  rp.qty = data.qty;
   rp.errors = data.errors || {};
   (data.inputs || []).forEach(r => { if(rp.values[r.code] === undefined) rp.values[r.code] = r.value; });
   if(rebuild) renderRatePanel(); else updateRatePanel();
   if(rp.rate !== null && rp.rate !== undefined){
     document.getElementById("eRate").value = money(rp.rate);
-    syncEntryAmount();
   }
+  if(rp.qty !== null && rp.qty !== undefined){
+    const n = Number(rp.qty);
+    const el = document.getElementById("eQty");
+    if(el && !Number(el.value) && n) el.value = n.toFixed(3);
+  }
+  syncEntryAmount();
 }
 
 function rpStatus(){
-  document.getElementById("rpRate").textContent =
-    rp.rate === null || rp.rate === undefined ? "No rate row — tick 'Rate' on a formula in the Rate Sheet." : `Rate = ${money(rp.rate)}`;
+  const qtyTxt = rp.qty === null || rp.qty === undefined
+    ? "Qty typed on the line (no Qty tick on the Rate Sheet)."
+    : `Qty = ${Number(rp.qty).toLocaleString("en-IN", {maximumFractionDigits: 3})}`;
+  const rateTxt = rp.rate === null || rp.rate === undefined
+    ? "No rate row — tick 'Rate' on a formula in the Rate Sheet."
+    : `Rate = ${money(rp.rate)}`;
+  document.getElementById("rpRate").textContent = `${qtyTxt} · ${rateTxt}`;
   const errs = Object.entries(rp.errors || {});
   document.getElementById("rpErr").textContent = errs.length ? errs.map(([k, v]) => `${k}: ${v}`).join(" · ") : "";
 }
@@ -883,12 +896,13 @@ function renderRatePanel(){
       : `<span data-res="${esc(r.code)}">${rpFormat(r.value)}</span>`;
     const tr = document.createElement("tr");
     tr.tabIndex = -1;
-    if(r.is_rate) tr.style.background = "var(--table-total-bg)";
+    if(r.is_rate || r.is_qty) tr.style.background = "var(--table-total-bg)";
     else if(isVendor) tr.style.background = "var(--cr-bg)";
     const formula = isInput ? "—" : (r.expression || "—");
+    const tag = r.is_qty ? ' <b style="color:var(--fg)">(qty)</b>' : r.is_rate ? ' <b style="color:var(--fg)">(rate)</b>' : "";
     tr.innerHTML = `
       <td class="rp-from${isVendor ? " vendor" : ""}">${esc(src)}</td>
-      <td class="rp-name">${esc(r.name)}${r.is_rate ? ' <b style="color:var(--fg)">(rate)</b>' : ""}</td>
+      <td class="rp-name">${esc(r.name)}${tag}</td>
       <td class="rp-amount">${valCell}</td>
       <td style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--muted)">${esc(formula)}</td>
       <td style="color:var(--muted)">${esc(r.unit || "")}</td>`;
@@ -918,8 +932,8 @@ async function loadRatePanel(productId){
   const cat = CATEGORIES.find(c => String(c.id) === String(p.category_id));
   const catEl = document.getElementById("rpCatName");
   if(catEl) catEl.textContent = (cat && cat.name) || p.category__name || "";
-  rp = {productId: p.id, category: p.category_id, values: {}, show: {},
-        rows: [], rate: null, errors: {}, seq: 0};
+  rp = {productId: p.id, category: p.category_id, values: {},
+        rows: [], rate: null, qty: null, errors: {}, seq: 0};
   try {
     rpApply(await rpEval(p.id, {}), true);
   } catch(e) {
@@ -1079,7 +1093,6 @@ document.addEventListener("DOMContentLoaded", () => {
       rate_calc: usingEngine ? {
         category: rp.category,
         inputs: Object.assign({}, rp.values),
-        show: Object.assign({}, rp.show),
         results: rp.rows.slice(),
       } : null,
       booking_line: (editIdx !== null && String(lines[editIdx].product) === String(product))

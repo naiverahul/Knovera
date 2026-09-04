@@ -35,7 +35,7 @@
 .rs-meta{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
 .rs-meta label{font-size:12.5px;color:var(--muted)}
 .rs-meta select{padding:4px 8px;font:inherit}
-#rateOut{font-size:16px;font-weight:600;color:var(--fg-2)}
+#rateOut,#qtyOut{font-size:16px;font-weight:600;color:var(--fg-2)}
 </style>
 {% endblock %}
 {% block content %}
@@ -58,9 +58,10 @@
   (codes are generated automatically from the name). Define <b>inputs</b> (top table), then
   <b>calculated rows</b> (bottom table) using those codes — e.g.
   <code>net_weight = gross_weight - reels_sr*0.150</code>. <code>^</code> = power,
-  <code>labour_pct%</code> = divide by 100 (so 6 → 0.06). Tick <b>Rate</b> on the row that
-  becomes the bill rate. <b>Print</b> = default tick for showing that row on the bill (changeable
-  per bill). Drag ⋮⋮ to set row order — same sequence on the bill (inputs, then calculated rows).
+  <code>labour_pct%</code> = divide by 100 (so 6 → 0.06). Tick <b>Qty</b> on the row that
+  becomes the bill quantity (net weight) and <b>Rate</b> on the row that becomes the bill
+  rate — both can still be typed on the voucher. Drag ⋮⋮ to set row order — same
+  sequence on the bill (inputs, then calculated rows).
   Test values recalculate instantly.
 </p>
 
@@ -69,7 +70,7 @@
   <thead><tr>
     <th class="grip"></th>
     <th style="width:20%">Name</th><th style="width:14%">Code</th><th style="width:15%">Value from</th>
-    <th style="width:8%">Unit</th><th style="width:11%">Default</th><th class="chk">Print</th>
+    <th style="width:8%">Unit</th><th style="width:11%">Default</th>
     <th style="width:11%">Test value</th><th class="del"></th>
   </tr></thead>
   <tbody></tbody>
@@ -81,7 +82,7 @@
   <thead><tr>
     <th class="grip"></th>
     <th style="width:18%">Name</th><th style="width:13%">Code</th><th>Formula</th>
-    <th style="width:7%">Unit</th><th class="chk">Rate</th><th class="chk">Print</th>
+    <th style="width:7%">Unit</th><th class="chk">Qty</th><th class="chk">Rate</th>
     <th class="res">Result</th><th class="del"></th>
   </tr></thead>
   <tbody></tbody>
@@ -89,6 +90,7 @@
 <div class="rs-toolbar">
   <button class="btn small secondary" id="addFormula" type="button">+ Add calculated row</button>
   <span style="flex:1"></span>
+  <span>Bill qty: <span id="qtyOut">—</span></span>
   <span>Bill rate: <span id="rateOut">—</span></span>
 </div>
 
@@ -158,7 +160,6 @@ function renderVars(){
         `<option value="${val}"${v.scope === val ? " selected" : ""}>${lbl}</option>`).join("")}</select></td>
       <td>${unitSelect("k", i, v.unit)}</td>
       <td><input type="number" step="any" data-k="default_value" data-i="${i}" value="${esc(v.default_value)}"></td>
-      <td class="chk"><input type="checkbox" data-k="show_on_bill" data-i="${i}"${v.show_on_bill ? " checked" : ""}></td>
       <td><input type="number" step="any" class="tv" data-code="${esc(v.code)}"
            value="${testVals[v.code] !== undefined ? esc(testVals[v.code]) : esc(v.default_value)}"></td>
       <td class="del"><button type="button" data-del-var="${i}" title="Remove">×</button></td>`;
@@ -171,7 +172,7 @@ function renderFormulas(){
   tb.innerHTML = "";
   fs.forEach((f, i) => {
     const tr = document.createElement("tr");
-    if (f.is_rate) tr.className = "rate-row";
+    if (f.is_rate || f.is_qty) tr.className = "rate-row";
     tr.innerHTML = `
       <td class="grip"><span class="rs-grip" draggable="true" data-drag="1" title="Drag to change order" aria-label="Reorder">⋮⋮</span></td>
       <td><input type="text" data-fk="name" data-i="${i}" value="${esc(f.name)}" placeholder="Net Weight"></td>
@@ -180,8 +181,8 @@ function renderFormulas(){
       <td><input type="text" class="expr" data-fk="expression" data-i="${i}" value="${esc(f.expression)}"
            placeholder="gross_weight - reels_sr*0.150"><div class="rs-err" data-err="${esc(f.code)}"></div></td>
       <td>${unitSelect("fk", i, f.unit)}</td>
+      <td class="chk"><input type="checkbox" data-fk="is_qty" data-i="${i}"${f.is_qty ? " checked" : ""}></td>
       <td class="chk"><input type="checkbox" data-fk="is_rate" data-i="${i}"${f.is_rate ? " checked" : ""}></td>
-      <td class="chk"><input type="checkbox" data-fk="show_on_bill" data-i="${i}"${f.show_on_bill ? " checked" : ""}></td>
       <td class="res" data-res="${esc(f.code)}">—</td>
       <td class="del"><button type="button" data-del-f="${i}" title="Remove">×</button></td>`;
     tb.appendChild(tr);
@@ -215,6 +216,7 @@ async function runEval(){
     document.getElementById("saveErrors").textContent = (data.errors || [data.error || "Cannot evaluate."]).join("\n");
     document.querySelectorAll("[data-res]").forEach(el => el.textContent = "—");
     document.getElementById("rateOut").textContent = "—";
+    document.getElementById("qtyOut").textContent = "—";
     return;
   }
   document.getElementById("saveErrors").textContent = "";
@@ -226,6 +228,8 @@ async function runEval(){
   });
   document.getElementById("rateOut").textContent =
     data.rate === null || data.rate === undefined ? "—" : Number(data.rate).toLocaleString("en-IN", {maximumFractionDigits: 2});
+  document.getElementById("qtyOut").textContent =
+    data.qty === null || data.qty === undefined ? "—" : Number(data.qty).toLocaleString("en-IN", {maximumFractionDigits: 3});
 }
 
 function rerender(){ collectTestVals(); renderVars(); renderFormulas(); scheduleEval(); }
@@ -276,11 +280,11 @@ function wireSort(tableId, arr){
 }
 
 document.getElementById("addVar").addEventListener("click", () => {
-  vars.push({code: "", name: "", scope: "product", unit: "", default_value: 0, show_on_bill: false});
+  vars.push({code: "", name: "", scope: "product", unit: "", default_value: 0});
   rerender();
 });
 document.getElementById("addFormula").addEventListener("click", () => {
-  fs.push({code: "", name: "", expression: "", unit: "", is_rate: !fs.some(f => f.is_rate), show_on_bill: false});
+  fs.push({code: "", name: "", expression: "", unit: "", is_rate: !fs.some(f => f.is_rate), is_qty: !fs.some(f => f.is_qty)});
   rerender();
 });
 
@@ -288,8 +292,7 @@ document.addEventListener("input", e => {
   const t = e.target;
   if (t.dataset.k !== undefined && t.dataset.i !== undefined) {
     const v = vars[+t.dataset.i];
-    if (t.dataset.k === "show_on_bill") v.show_on_bill = t.checked;
-    else v[t.dataset.k] = t.value;
+    v[t.dataset.k] = t.value;
     if (t.dataset.k === "name" && !v._locked) {
       v.code = uniqueSlug(t.value, v);
       const codeCell = t.closest("tr")?.querySelector("input.code");
@@ -299,7 +302,7 @@ document.addEventListener("input", e => {
     scheduleEval();
   } else if (t.dataset.fk !== undefined && t.dataset.i !== undefined) {
     const f = fs[+t.dataset.i];
-    if (t.dataset.fk === "is_rate" || t.dataset.fk === "show_on_bill") f[t.dataset.fk] = t.checked;
+    if (t.dataset.fk === "is_rate" || t.dataset.fk === "is_qty") f[t.dataset.fk] = t.checked;
     else f[t.dataset.fk] = t.value;
     if (t.dataset.fk === "name" && !f._locked) {
       f.code = uniqueSlug(t.value, f);
@@ -321,6 +324,10 @@ document.addEventListener("change", e => {
   if (t.dataset.fk === "is_rate") {
     // Single rate row: untick others.
     if (t.checked) fs.forEach((f, i) => { f.is_rate = i === +t.dataset.i; });
+    rerender(); dirty = true;
+  }
+  if (t.dataset.fk === "is_qty") {
+    if (t.checked) fs.forEach((f, i) => { f.is_qty = i === +t.dataset.i; });
     rerender(); dirty = true;
   }
 });

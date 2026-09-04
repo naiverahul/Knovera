@@ -482,8 +482,8 @@ button.ibar{font-family:inherit}
     });
     (data.results || []).forEach(r => {
       const tr = document.createElement("tr");
-      if (r.is_rate) tr.className = "total";
-      tr.innerHTML = `<td>${esc(r.name)}${r.is_rate ? " (bill rate)" : ""}</td>
+      if (r.is_rate || r.is_qty) tr.className = "total";
+      tr.innerHTML = `<td>${esc(r.name)}${r.is_qty ? " (bill qty)" : r.is_rate ? " (bill rate)" : ""}</td>
         <td class="rate-formula">${esc(r.expression || "—")}</td>
         <td class="num">${r.value === null ? "err" : Number(r.value).toLocaleString("en-IN", {maximumFractionDigits: 4})}</td>
         <td>${esc(r.unit || "")}</td>`;

@@ -518,6 +518,7 @@ def mobile_stock_detail(request, pk: int):
     reasons = _reason_totals([product.pk], today)
     recent = (
         StockLedger.objects.filter(product=product)
+        .exclude(stock_reports.cancelled_dispatch_q())
         .select_related("created_by")[:12]
     )
     unit = product.unit.code if product.unit_id else "NOS"

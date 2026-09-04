@@ -122,10 +122,10 @@ def _qty_maps(product_ids, *, before=None, date_from=None, date_to=None):
     elif date_to is not None:
         qs = qs.filter(created_at__date__lte=date_to)
     for row in qs.iterator(chunk_size=2000):
-        q = _qty(row)
-        totals[row.product_id] += q
         if _is_cancelled_dispatch_row(row):
             continue
+        q = _qty(row)
+        totals[row.product_id] += q
         if q > 0:
             receipts[row.product_id] += q
         elif q < 0:
@@ -304,8 +304,8 @@ def ledger_for_product(product, date_from, date_to):
         rec = q if q > 0 else ZERO
         iss = ZERO if is_return else (-q if q < 0 else ZERO)
         ret = -q if is_return else ZERO
-        balance += q
         if not cancelled:
+            balance += q
             total_in += rec
             total_out += iss
             total_returned += ret
@@ -352,14 +352,14 @@ def stock_summary(date_from, date_to, category_id=None):
     products = _products(category_id)
     ids = [p.pk for p in products]
     op_map, _, _ = _qty_maps(ids, before=date_from)
-    net_map, rec_map, iss_map = _qty_maps(ids, date_from=date_from, date_to=date_to)
+    _, rec_map, iss_map = _qty_maps(ids, date_from=date_from, date_to=date_to)
     rows = []
     tot_op = tot_in = tot_out = tot_bal = ZERO
     for p in products:
         op = op_map[p.pk]
         rec = rec_map[p.pk]
         iss = iss_map[p.pk]
-        bal = op + net_map[p.pk]
+        bal = op + rec - iss
         if op == 0 and rec == 0 and iss == 0:
             continue
         tot_op += op
@@ -504,11 +504,13 @@ def aging_report(as_of, buckets, category_id=None, value_wise=False):
     rates = _latest_rates(ids, as_of) if value_wise else {}
     qs = (
         StockLedger.objects.filter(product_id__in=ids, created_at__date__lte=as_of)
-        .select_related("product", "product__unit")
+        .select_related("product", "product__unit", "dispatch")
         .order_by("product_id", "created_at", "id")
     )
     by_product = defaultdict(list)
     for row in qs.iterator(chunk_size=2000):
+        if _is_cancelled_dispatch_row(row):
+            continue
         when = row.created_at
         day = timezone.localdate(when) if timezone.is_aware(when) else when.date()
         by_product[row.product_id].append((day, _qty(row)))
