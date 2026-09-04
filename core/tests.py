@@ -2409,6 +2409,40 @@ class StockQtyUnitConsistencyTests(TestCase):
         self.assertContains(r, "12.50")
         self.assertContains(r, "Returned Item")
 
+    def test_cancelled_dispatch_shows_cancelled_not_qty_in_ledger(self):
+        from django.urls import reverse
+        from .models import Dispatch, DispatchLine, Purchase, PurchaseLine
+
+        PurchaseLine.objects.create(
+            purchase=Purchase.objects.create(party=self.supplier),
+            product=self.raw, qty=Decimal("100"), rate=Decimal("10"),
+        )
+        slip = Dispatch(
+            party=self.customer, transport_name="Self", vehicle_number="MH12AB1234",
+        )
+        slip.save()
+        DispatchLine.objects.create(dispatch=slip, product=self.raw, units=Decimal("40"))
+        slip.gate_scan(user=self.user)
+        slip.cancel(user=self.user)
+        self.assertEqual(self.raw.on_hand, Decimal("100"))
+
+        self.client.force_login(self.user)
+        today = timezone.localdate()
+        r = self.client.get(reverse("report-stock-ledger"), {
+            "product": self.raw.pk,
+            "from": today.isoformat(),
+            "to": today.isoformat(),
+        })
+        self.assertEqual(r.status_code, 200)
+        ledger = r.context["ledger"]
+        cancelled = [row for row in ledger["rows"] if row["cancelled"]]
+        self.assertEqual(len(cancelled), 2)
+        self.assertEqual(ledger["total_in"], Decimal("100"))
+        self.assertEqual(ledger["total_out"], Decimal("0"))
+        self.assertEqual(ledger["closing"], Decimal("100"))
+        self.assertContains(r, "cancelled")
+        self.assertNotContains(r, "40.000")
+
     def test_box_dispatch_deducts_copper_kg_from_composition(self):
         from .models import Dispatch, DispatchLine, Purchase, PurchaseLine
 
@@ -2913,6 +2947,29 @@ class StockReportsTests(TestCase):
         self.assertContains(r, "40.00")
         self.assertContains(r, "60.00")
 
+    def test_cancelled_dispatch_excluded_from_summary_turnover(self):
+        from .models import Dispatch, DispatchLine
+
+        self._buy("100")
+        slip = Dispatch(
+            party=self.customer, transport_name="Self", vehicle_number="MH12AB1234",
+        )
+        slip.save()
+        DispatchLine.objects.create(dispatch=slip, product=self.raw, units=Decimal("40"))
+        slip.gate_scan(user=self.user)
+        slip.cancel(user=self.user)
+        today = timezone.localdate()
+        r = self.client.get("/reports/stock-summary/", {
+            "from": today.isoformat(), "to": today.isoformat(),
+        })
+        self.assertEqual(r.status_code, 200)
+        rows = {row["p"].pk: row for row in r.context["rows"]}
+        raw = rows[self.raw.pk]
+        self.assertEqual(raw["receipts"], Decimal("100"))
+        self.assertEqual(raw["issued"], Decimal("0"))
+        self.assertEqual(raw["balance"], Decimal("100"))
+        self.assertNotContains(r, "40.00")
+
     def test_value_analysis_uses_qty_times_rate(self):
         self._buy("10", "70")
         r = self.client.get("/reports/stock-value/")
@@ -2948,6 +3005,28 @@ class StockReportsTests(TestCase):
         self.assertContains(r, "Stock aging")
         self.assertContains(r, "Copper 16 No.")
         self.assertContains(r, "0–30")
+
+    def test_cancelled_dispatch_excluded_from_day_book_totals(self):
+        from .models import Dispatch, DispatchLine
+
+        self._buy("25")
+        slip = Dispatch(
+            party=self.customer, transport_name="Self", vehicle_number="MH12AB1234",
+        )
+        slip.save()
+        DispatchLine.objects.create(dispatch=slip, product=self.raw, units=Decimal("10"))
+        slip.gate_scan(user=self.user)
+        slip.cancel(user=self.user)
+        today = timezone.localdate()
+        r = self.client.get("/reports/stock-day-book/", {
+            "from": today.isoformat(), "to": today.isoformat(),
+        })
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.context["total_in"], Decimal("25"))
+        self.assertEqual(r.context["total_out"], Decimal("0"))
+        cancelled = [row for row in r.context["rows"] if row["cancelled"]]
+        self.assertEqual(len(cancelled), 2)
+        self.assertContains(r, "cancelled")
 
     def test_over_stock_filters_above_qty(self):
         self._buy("80")

@@ -153,6 +153,16 @@ class FactoryStockDashboardTests(TestCase):
         self.assertTrue(dash["recon_rm"]["ok"])
         self.assertTrue(dash["insights"])
 
+    def test_cancelled_dispatch_not_in_fg_disp_kpi(self):
+        self._buy("100")
+        self._produce("40")
+        slip = self._dispatch("10")
+        slip.cancel(user=self.user)
+        today = timezone.localdate()
+        dash = build(today, today)
+        self.assertEqual(dash["raw"]["fg_disp_kg"], Decimal("0"))
+        self.assertEqual(self.fg.on_hand, Decimal("40"))
+
     def test_page_renders_and_uses_live_numbers(self):
         self._buy("100")
         self._produce("20")

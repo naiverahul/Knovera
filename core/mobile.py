@@ -137,6 +137,7 @@ def _reason_totals(product_ids, day) -> dict:
         return {}
     rows = (
         StockLedger.objects.filter(product_id__in=product_ids, created_at__date=day)
+        .exclude(stock_reports.cancelled_dispatch_q())
         .values("reason")
         .annotate(qty=Sum(StockQty.row_qty_expr()))
     )

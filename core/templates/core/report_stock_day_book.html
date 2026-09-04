@@ -5,6 +5,7 @@
 <link rel="stylesheet" href="{% static 'core/lookup.css' %}">
 <style>
 .filters .lk-field{min-width:220px;max-width:380px;padding:4px 6px;font-size:13px}
+.grid tr.is-cancelled td{color:var(--muted)}
 </style>
 {% endblock %}
 {% block content %}
@@ -35,12 +36,12 @@
 </tr></thead>
 <tbody>
 {% for r in rows %}
-<tr>
+<tr{% if r.cancelled %} class="is-cancelled"{% endif %}>
   <td>{{ r.date|date:"d/m/Y" }}</td>
   <td>{{ r.doc_no }}</td>
   <td>{{ r.product.name }}</td>
-  <td class="num">{% if r.receipt %}{{ r.receipt|floatformat:2 }}{% endif %}</td>
-  <td class="num">{% if r.issue %}{{ r.issue|floatformat:2 }}{% endif %}</td>
+  <td class="num">{% if r.cancelled and r.receipt %}cancelled{% elif r.receipt %}{{ r.receipt|floatformat:2 }}{% endif %}</td>
+  <td class="num">{% if r.cancelled and r.issue %}cancelled{% elif r.issue %}{{ r.issue|floatformat:2 }}{% endif %}</td>
   <td class="num">{% if r.rate %}{{ r.rate|floatformat:2 }}{% endif %}</td>
   <td>{{ r.party }}</td>
   <td>{{ r.remarks }}</td>
