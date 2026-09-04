@@ -846,10 +846,13 @@ function rpApply(data, rebuild){
   if(rp.rate !== null && rp.rate !== undefined){
     document.getElementById("eRate").value = money(rp.rate);
   }
+  // Live sheet edits fill Qty like Rate. First load only fills a blank field
+  // so a posted qty is not overwritten.
   if(rp.qty !== null && rp.qty !== undefined){
-    const n = Number(rp.qty);
     const el = document.getElementById("eQty");
-    if(el && !Number(el.value) && n) el.value = n.toFixed(3);
+    if(el && (!rebuild || !Number(el.value))){
+      el.value = Number(rp.qty).toFixed(3);
+    }
   }
   syncEntryAmount();
 }
