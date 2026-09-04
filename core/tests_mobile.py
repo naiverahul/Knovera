@@ -78,6 +78,33 @@ class MobilePwaTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertNotContains(r, 'id="tabbar"')
 
+    def test_phone_ua_on_desktop_host_opens_pwa(self):
+        self.client.force_login(self.office)
+        r = self.client.get(
+            "/",
+            HTTP_USER_AGENT="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "tabbar")
+        self.assertContains(r, 'theme-color" content="#000000"')
+
+    def test_phone_login_uses_mobile_chrome(self):
+        r = self.client.get(
+            "/login/",
+            HTTP_USER_AGENT="Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "mobile command center")
+
+    def test_ipad_root_stays_dashboard(self):
+        self.client.force_login(self.office)
+        r = self.client.get(
+            "/",
+            HTTP_USER_AGENT="Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertNotContains(r, 'id="tabbar"')
+
     def test_app_host_root_is_mobile_shell(self):
         self.client.force_login(self.office)
         r = self.client.get("/", HTTP_HOST="app.voltxresources.com")
@@ -218,6 +245,7 @@ class MobilePwaTests(TestCase):
         r = self.client.get("/app/manifest.json")
         self.assertEqual(r.status_code, 200)
         self.assertIn(b"standalone", r.content)
+        self.assertIn(b'"theme_color": "#000000"', r.content)
         r = self.client.get("/app/sw.js")
         self.assertEqual(r.status_code, 200)
         self.assertIn(b"knovera-app", r.content)

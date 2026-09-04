@@ -7,7 +7,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from . import access, security, two_factor_policy
-from .mobile_host import is_mobile_host
+from .mobile_host import is_mobile_host, wants_mobile_shell
 from .models import UserSession
 
 TOUCH_SECONDS = 120  # how often a browsing session refreshes its "last seen"
@@ -15,15 +15,14 @@ LAST_TOUCH_KEY = "session_touched_at"
 
 
 class MobileHostMiddleware:
-    """app.voltxresources.com → mobile PWA at /app/. Desktop host unchanged."""
+    """app.* or a phone UA on / → mobile PWA. Desktop browsers keep the ERP."""
 
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
-        mobile = is_mobile_host(request)
-        request.is_mobile_host = mobile
-        if mobile and request.path == "/":
+        request.is_mobile_host = is_mobile_host(request)
+        if request.path == "/" and wants_mobile_shell(request):
             request.path_info = "/app/"
             request.path = "/app/"
             request.META["PATH_INFO"] = "/app/"
