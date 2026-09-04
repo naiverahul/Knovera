@@ -11,17 +11,18 @@
 @media (max-width:800px){.pos-grid{grid-template-columns:1fr}}
 .pos-panel h2{margin:0 0 8px;font-size:14px}
 .pos-panel p{margin:4px 0;font-size:13px}
-.p-inputs{font-size:12px;margin-top:6px}
+.p-inputs{margin-top:6px}
 .p-inputs label{display:flex;justify-content:space-between;gap:8px;align-items:center;margin:3px 0}
 .p-inputs input{width:110px}
 .status-warn{color:var(--danger);font-weight:600}
 .frow .lk-field{max-width:560px}
-#lineGrid .lk-field{min-width:240px;max-width:420px;padding:4px 6px;font-size:13px}
+#lineGrid .lk-field{min-width:240px;max-width:420px;padding:4px 6px}
 .kind-radios{display:flex;flex-wrap:nowrap;align-items:center;gap:16px}
 .kind-radios label{display:inline-flex;align-items:center;gap:6px;margin:0;font-weight:500;white-space:nowrap}
 .no-hint{font-size:11px;color:var(--muted);margin:4px 0 0}
 #bookingNoPreview{font-variant-numeric:tabular-nums;font-weight:600;letter-spacing:.04em}
 </style>
+<link rel="stylesheet" href="{% static 'core/entry.css' %}">
 {% endblock %}
 {% block content %}
 <h1>Book order</h1>

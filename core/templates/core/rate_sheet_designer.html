@@ -18,6 +18,15 @@
 .rs-grid tr.rate-row td{background:var(--table-total-bg)}
 .rs-grid td.del{width:30px;text-align:center}
 .rs-grid td.del button{all:unset;cursor:pointer;color:var(--danger);font-weight:600;padding:2px 6px}
+.rs-grid th.grip,.rs-grid td.grip{width:22px;padding:0;text-align:center;vertical-align:middle}
+.rs-grid .rs-grip{
+  display:inline-block;cursor:grab;color:var(--muted);user-select:none;padding:6px 4px;
+  letter-spacing:-1px;line-height:1;font-size:13px;-webkit-user-drag:element
+}
+.rs-grid .rs-grip:active{cursor:grabbing}
+.rs-grid tr.rs-dragging{opacity:.4}
+.rs-grid tr.rs-drop-before td{box-shadow:inset 0 2px 0 0 var(--accent)}
+.rs-grid tr.rs-drop-after td{box-shadow:inset 0 -2px 0 0 var(--accent)}
 .rs-err{color:var(--danger);font-size:11.5px;padding:0 6px 3px}
 .rs-toolbar{display:flex;gap:8px;align-items:center;margin:8px 0 16px;flex-wrap:wrap}
 .rs-hint{color:var(--muted);font-size:12.5px;max-width:860px;margin-bottom:10px}
@@ -51,12 +60,14 @@
   <code>net_weight = gross_weight - reels_sr*0.150</code>. <code>^</code> = power,
   <code>labour_pct%</code> = divide by 100 (so 6 → 0.06). Tick <b>Rate</b> on the row that
   becomes the bill rate. <b>Print</b> = default tick for showing that row on the bill (changeable
-  per bill). Test values recalculate instantly.
+  per bill). Drag ⋮⋮ to set row order — same sequence on the bill (inputs, then calculated rows).
+  Test values recalculate instantly.
 </p>
 
 <h2>Inputs</h2>
 <table class="rs-grid" id="varTable">
   <thead><tr>
+    <th class="grip"></th>
     <th style="width:20%">Name</th><th style="width:14%">Code</th><th style="width:15%">Value from</th>
     <th style="width:8%">Unit</th><th style="width:11%">Default</th><th class="chk">Print</th>
     <th style="width:11%">Test value</th><th class="del"></th>
@@ -68,6 +79,7 @@
 <h2>Calculated rows</h2>
 <table class="rs-grid" id="fTable">
   <thead><tr>
+    <th class="grip"></th>
     <th style="width:18%">Name</th><th style="width:13%">Code</th><th>Formula</th>
     <th style="width:7%">Unit</th><th class="chk">Rate</th><th class="chk">Print</th>
     <th class="res">Result</th><th class="del"></th>
@@ -138,6 +150,7 @@ function renderVars(){
   vars.forEach((v, i) => {
     const tr = document.createElement("tr");
     tr.innerHTML = `
+      <td class="grip"><span class="rs-grip" draggable="true" data-drag="1" title="Drag to change order" aria-label="Reorder">⋮⋮</span></td>
       <td><input type="text" data-k="name" data-i="${i}" value="${esc(v.name)}" placeholder="Rod Rate"></td>
       <td><input type="text" class="code" data-i="${i}" value="${esc(v.code)}" placeholder="auto" readonly
            tabindex="-1" title="Generated from the name${v._locked ? " — locked (already saved)" : ""}"></td>
@@ -160,6 +173,7 @@ function renderFormulas(){
     const tr = document.createElement("tr");
     if (f.is_rate) tr.className = "rate-row";
     tr.innerHTML = `
+      <td class="grip"><span class="rs-grip" draggable="true" data-drag="1" title="Drag to change order" aria-label="Reorder">⋮⋮</span></td>
       <td><input type="text" data-fk="name" data-i="${i}" value="${esc(f.name)}" placeholder="Net Weight"></td>
       <td><input type="text" class="code" data-i="${i}" value="${esc(f.code)}" placeholder="auto" readonly
            tabindex="-1" title="Generated from the name${f._locked ? " — locked (already saved)" : ""}"></td>
@@ -214,7 +228,52 @@ async function runEval(){
     data.rate === null || data.rate === undefined ? "—" : Number(data.rate).toLocaleString("en-IN", {maximumFractionDigits: 2});
 }
 
-function rerender(){ renderVars(); renderFormulas(); scheduleEval(); }
+function rerender(){ collectTestVals(); renderVars(); renderFormulas(); scheduleEval(); }
+
+function wireSort(tableId, arr){
+  const tbody = document.querySelector(`#${tableId} tbody`);
+  let fromIdx = -1;
+  tbody.addEventListener("dragstart", e => {
+    const handle = e.target.closest("[data-drag]");
+    if (!handle) { e.preventDefault(); return; }
+    const tr = handle.closest("tr");
+    fromIdx = [...tbody.rows].indexOf(tr);
+    tr.classList.add("rs-dragging");
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", String(fromIdx));
+    try { e.dataTransfer.setDragImage(tr, 16, 12); } catch (_) {}
+  });
+  tbody.addEventListener("dragend", () => {
+    fromIdx = -1;
+    tbody.querySelectorAll("tr").forEach(tr => {
+      tr.classList.remove("rs-dragging", "rs-drop-before", "rs-drop-after");
+    });
+  });
+  tbody.addEventListener("dragover", e => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    const tr = e.target.closest("tr");
+    if (!tr || !tbody.contains(tr)) return;
+    const before = e.clientY < tr.getBoundingClientRect().top + tr.offsetHeight / 2;
+    tbody.querySelectorAll("tr").forEach(r => r.classList.remove("rs-drop-before", "rs-drop-after"));
+    tr.classList.add(before ? "rs-drop-before" : "rs-drop-after");
+  });
+  tbody.addEventListener("dragenter", e => { e.preventDefault(); });
+  tbody.addEventListener("drop", e => {
+    e.preventDefault();
+    const tr = e.target.closest("tr");
+    if (!tr || !tbody.contains(tr) || fromIdx < 0) return;
+    const hover = [...tbody.rows].indexOf(tr);
+    const before = e.clientY < tr.getBoundingClientRect().top + tr.offsetHeight / 2;
+    let toIdx = before ? hover : hover + 1;
+    if (fromIdx < toIdx) toIdx -= 1;
+    if (toIdx === fromIdx || toIdx < 0 || toIdx >= arr.length) return;
+    collectTestVals();
+    arr.splice(toIdx, 0, arr.splice(fromIdx, 1)[0]);
+    dirty = true;
+    rerender();
+  });
+}
 
 document.getElementById("addVar").addEventListener("click", () => {
   vars.push({code: "", name: "", scope: "product", unit: "", default_value: 0, show_on_bill: false});
@@ -274,7 +333,9 @@ document.addEventListener("click", e => {
 
 // Re-render on blur of name fields so test-value / result cells pick up the generated code.
 document.addEventListener("focusout", e => {
-  if (e.target.dataset.k === "name" || e.target.dataset.fk === "name") rerender();
+  if (e.target.dataset.k !== "name" && e.target.dataset.fk !== "name") return;
+  if (e.relatedTarget && e.relatedTarget.closest("[data-drag]")) return;
+  rerender();
 });
 
 document.getElementById("btnSave").addEventListener("click", async () => {
@@ -308,6 +369,8 @@ document.getElementById("btnSave").addEventListener("click", async () => {
 
 window.addEventListener("beforeunload", e => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
 
+wireSort("varTable", vars);
+wireSort("fTable", fs);
 rerender();
 </script>
 {% endblock %}

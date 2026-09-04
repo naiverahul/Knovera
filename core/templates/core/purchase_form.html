@@ -17,17 +17,17 @@ button.ibar{font-family:inherit}
 .pur-row input,.pur-row select{flex:1;min-width:0;padding:4px 6px;font-size:13px}
 .pur-flags{display:flex;flex-direction:column;gap:4px;font-size:12.5px;padding-top:2px}
 .pur-flags label{display:flex;align-items:center;gap:6px;min-width:0}
-.entry-strip{display:grid;grid-template-columns:2.2fr 70px 70px 70px 90px auto;gap:6px;align-items:end;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px;margin-bottom:8px}
+.entry-strip{display:grid;grid-template-columns:2.2fr 84px 84px 84px 110px auto;gap:6px;align-items:end;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px;margin-bottom:8px}
 .entry-strip label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}
-.entry-strip input,.entry-strip select{width:100%;padding:4px 6px;font-size:13px}
+.entry-strip input,.entry-strip select{width:100%;padding:4px 6px}
 .entry-meta{display:grid;grid-template-columns:1fr 120px;gap:8px;margin:0 0 8px;padding:0 2px}
 .entry-meta label{font-size:11px;color:var(--muted)}
 .entry-meta input,.entry-meta textarea{width:100%;padding:4px 6px;font-size:13px}
 .lines-grid,.chg-grid,#rpTable{width:100%;border-collapse:collapse;background:var(--bg);font-size:12.5px;border:1px solid var(--border)}
 .lines-grid th,.chg-grid th,#rpTable th{background:var(--table-head-bg);color:var(--table-head-text);padding:5px 8px;text-align:left;font-weight:400;border:1px solid var(--border)}
 .lines-grid td,.chg-grid td,#rpTable td{border:1px solid var(--border);padding:4px 8px;vertical-align:middle}
-#rpTable .rp-val{width:100%;border:0;background:transparent;padding:2px 4px;font-size:12.5px;text-align:right;border-radius:0;box-shadow:none}
-#rpTable .rp-val:focus{outline:none;border:0;box-shadow:inset 0 0 0 2px var(--accent);background:var(--bg)}
+#rpTable .rp-val{width:100%;border:0;background:transparent;padding:2px 4px;text-align:right;border-radius:0;box-shadow:none}
+#rpTable .rp-val:focus{outline:none;border:0;box-shadow:none;background:transparent}
 .lines-grid .num,.chg-grid .num{text-align:right;font-variant-numeric:tabular-nums}
 .lines-grid tr:hover,.chg-grid tr:hover{background:var(--surface-warm)}
 .lines-grid .row-del,.chg-grid .row-del{color:var(--danger);cursor:pointer;border:0;background:transparent;font-weight:600}
@@ -88,6 +88,7 @@ button.ibar{font-family:inherit}
   .pur-head,.pur-lower,.details-grid,.entry-strip,.chg-entry{grid-template-columns:1fr}
 }
 </style>
+<link rel="stylesheet" href="{% static 'core/entry.css' %}">
 {% endblock %}
 {% block content %}
 <div class="intac-win">
@@ -873,15 +874,16 @@ function renderRatePanel(){
     const isVendor = r.scope === "line";
     const valCell = editable
       ? `<input type="number" step="any" class="rp-val" data-code="${esc(r.code)}" value="${r.value === null ? "" : r.value}">`
-      : `<span style="font-weight:600" data-res="${esc(r.code)}">${rpFormat(r.value)}</span>`;
+      : `<span data-res="${esc(r.code)}">${rpFormat(r.value)}</span>`;
     const tr = document.createElement("tr");
+    tr.tabIndex = -1;
     if(r.is_rate) tr.style.background = "var(--table-total-bg)";
     else if(isVendor) tr.style.background = "var(--cr-bg)";
     const formula = isInput ? "—" : (r.expression || "—");
     tr.innerHTML = `
       <td class="rp-from${isVendor ? " vendor" : ""}">${esc(src)}</td>
-      <td>${esc(r.name)}${r.is_rate ? ' <b style="color:var(--fg)">(rate)</b>' : ""}</td>
-      <td style="text-align:right">${valCell}</td>
+      <td class="rp-name">${esc(r.name)}${r.is_rate ? ' <b style="color:var(--fg)">(rate)</b>' : ""}</td>
+      <td class="rp-amount">${valCell}</td>
       <td style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--muted)">${esc(formula)}</td>
       <td style="color:var(--muted)">${esc(r.unit || "")}</td>`;
     body.appendChild(tr);
@@ -1005,6 +1007,12 @@ document.addEventListener("DOMContentLoaded", () => {
   renderCharges();
   recompute();
   loadStanding();
+  document.getElementById("rpBody")?.addEventListener("mousedown", e => {
+    const tr = e.target.closest("#rpBody tr");
+    if(!tr || e.target.closest("input,button,select,textarea,label")) return;
+    const inp = tr.querySelector(".rp-val");
+    if(inp) inp.focus(); else tr.focus();
+  });
 
   ["eQty","eRate","eDisc"].forEach(id => {
     document.getElementById(id)?.addEventListener("input", syncEntryAmount);

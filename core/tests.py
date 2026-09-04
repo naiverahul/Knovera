@@ -448,6 +448,51 @@ class RateEngineTests(TestCase):
         self.assertIn("missing", text)
         self.assertIn("loop", text)
 
+    def test_formula_display_order_follows_sort_order_not_dependency(self):
+        # net_weight depends on reels_weight; show net_weight first anyway.
+        self.cat.formulas.filter(code="net_weight").update(sort_order=0)
+        self.cat.formulas.filter(code="reels_weight").update(sort_order=1)
+        self.cat.formulas.filter(code="rate").update(sort_order=2)
+        values, _meta = rate_engine.resolve_inputs(
+            self.cat, overrides={"gross_weight": "75.100", "reels_sr": "17"},
+        )
+        results, errors = rate_engine.evaluate(self.cat, values)
+        self.assertEqual(errors, {})
+        self.assertEqual([r["code"] for r in results], ["net_weight", "reels_weight", "rate"])
+        by_code = {r["code"]: r["value"] for r in results}
+        self.assertAlmostEqual(by_code["net_weight"], 72.550, places=3)
+
+    def test_input_order_follows_sort_order(self):
+        reversed_codes = list(reversed(
+            list(self.cat.variables.order_by("sort_order", "id").values_list("code", flat=True))
+        ))
+        for i, code in enumerate(reversed_codes):
+            self.cat.variables.filter(code=code).update(sort_order=i)
+        _values, meta = rate_engine.resolve_inputs(self.cat)
+        self.assertEqual([m["code"] for m in meta], reversed_codes)
+
+    def test_bill_breakdown_follows_sheet_row_order(self):
+        self.cat.variables.filter(code="drawing").update(sort_order=0)
+        self.cat.variables.filter(code="rod_rate").update(sort_order=1)
+        self.cat.formulas.filter(code="net_weight").update(sort_order=0)
+        party = Party.objects.create(name="Buyer order", state_code="27")
+        product = Product.objects.create(name="8.3 Wire O", category=self.cat)
+        bill = Bill.objects.create(party=party)
+        line = BillLine.objects.create(
+            bill=bill, product=product, description="8.3 Wire O",
+            units=Decimal("72.550"), rate=Decimal("0"),
+            rate_calc={
+                "category": self.cat.pk,
+                "inputs": {"gross_weight": 75.1, "reels_sr": 17},
+                "show": {"drawing": True, "rod_rate": True, "net_weight": True},
+            },
+        )
+        line.refresh_from_db()
+        self.assertEqual(
+            [r["code"] for r in line.rate_calc_rows],
+            ["drawing", "rod_rate", "net_weight"],
+        )
+
     def test_validate_rejects_bad_codes_and_double_rate(self):
         errors = rate_engine.validate_definition(
             [{"code": "Bad Code", "default_value": 0}],
@@ -712,6 +757,37 @@ class RateEngineViewTests(TestCase):
         self.assertNotEqual(form_i, -1)
         self.assertLess(row_i, val_i)
         self.assertLess(val_i, form_i)
+        self.assertContains(r, "core/entry.css")
+        self.assertContains(r, 'class="rp-name"')
+        self.assertContains(r, 'class="rp-amount"')
+        self.assertContains(r, "tr.tabIndex = -1")
+        self.assertContains(r, 'e.target.closest("#rpBody tr")')
+        from pathlib import Path
+        css = Path(__file__).resolve().parent.joinpath("static/core/entry.css").read_text()
+        self.assertIn("tr:focus-within td", css)
+        r = self.client.get("/purchases/new/")
+        self.assertContains(r, "tr.tabIndex = -1")
+        self.assertContains(r, 'e.target.closest("#rpBody tr")')
+
+    def test_entry_screens_include_bold_amount_styles(self):
+        urls = [
+            "/bills/new/?source=blank",
+            "/purchases/new/",
+            "/production/new/",
+            "/dispatch/new/",
+            "/booking/new/",
+            "/vouchers/receipt/new/",
+            "/vouchers/payment/new/",
+            "/expenses/salary/new/",
+            "/expenses/electricity/new/",
+            "/expenses/commission/new/",
+            "/expenses/other/new/",
+            "/products/new/",
+        ]
+        for url in urls:
+            resp = self.client.get(url)
+            self.assertEqual(resp.status_code, 200, url)
+            self.assertContains(resp, "core/entry.css", msg_prefix=url)
 
     def test_product_form_raw_material_opens_search_pane(self):
         kg = Unit.objects.get(code="KG")
@@ -841,6 +917,52 @@ class RateEngineViewTests(TestCase):
         self.assertEqual(self.cat.formulas.count(), 1)
         # Removed variables are gone; kept codes updated in place.
         self.assertFalse(self.cat.variables.filter(code="drawing").exists())
+
+    def test_rate_sheet_save_persists_row_order(self):
+        r = self.client.post(f"/categories/{self.cat.pk}/sheet/save/", json.dumps({
+            "variables": [
+                {"code": "drawing", "name": "Drawing", "scope": "product", "default_value": 28, "show_on_bill": True},
+                {"code": "rod_rate", "name": "Rod Rate", "scope": "global", "default_value": 1382, "show_on_bill": True},
+                {"code": "gross_weight", "name": "Gross Weight", "scope": "line", "default_value": 0},
+            ],
+            "formulas": [
+                {"code": "rate", "name": "Rate / kg", "expression": "rod_rate + drawing", "is_rate": True},
+                {"code": "net_weight", "name": "Net Weight", "expression": "gross_weight", "show_on_bill": True},
+            ],
+        }), content_type="application/json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(
+            list(self.cat.variables.order_by("sort_order", "id").values_list("code", flat=True)),
+            ["drawing", "rod_rate", "gross_weight"],
+        )
+        self.assertEqual(
+            list(self.cat.formulas.order_by("sort_order", "id").values_list("code", flat=True)),
+            ["rate", "net_weight"],
+        )
+        party = Party.objects.create(name="Buyer save-order", state_code="27")
+        product = Product.objects.create(name="Ordered Wire", category=self.cat)
+        bill = Bill.objects.create(party=party)
+        line = BillLine.objects.create(
+            bill=bill, product=product, description="Ordered Wire",
+            units=Decimal("1"), rate=Decimal("0"),
+            rate_calc={
+                "category": self.cat.pk,
+                "inputs": {"gross_weight": 10},
+                "show": {"drawing": True, "rod_rate": True, "net_weight": True, "rate": True},
+            },
+        )
+        line.refresh_from_db()
+        self.assertEqual(
+            [r["code"] for r in line.rate_calc_rows],
+            ["drawing", "rod_rate", "rate", "net_weight"],
+        )
+
+    def test_rate_sheet_designer_has_drag_reorder(self):
+        r = self.client.get(f"/categories/{self.cat.pk}/sheet/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, 'data-drag="1"')
+        self.assertContains(r, "same sequence on the bill")
+        self.assertContains(r, "wireSort")
 
     def test_rate_sheet_save_rejects_bad_formula(self):
         r = self.client.post(f"/categories/{self.cat.pk}/sheet/save/", json.dumps({

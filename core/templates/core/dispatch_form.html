@@ -9,9 +9,10 @@
   background:var(--cr-bg);color:var(--fg);font-weight:600;font-size:12px;vertical-align:middle}
 .stock-hint{display:block;font-size:11px;color:var(--muted);margin-top:2px}
 .stock-hint.neg{color:var(--danger);font-weight:600}
-#dispatchLines .lk-field{min-width:240px;max-width:480px;padding:4px 6px;font-size:13px}
+#dispatchLines .lk-field{min-width:240px;max-width:480px;padding:4px 6px}
 .frow .lk-field{max-width:520px}
 </style>
+<link rel="stylesheet" href="{% static 'core/entry.css' %}">
 {% endblock %}
 {% block content %}
 <h1>{% if dispatch %}Edit dispatch slip {{ dispatch.slip_no }}{% else %}New dispatch slip{% endif %}</h1>

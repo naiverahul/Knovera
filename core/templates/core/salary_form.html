@@ -1,5 +1,9 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block topbar_title %}{{ title }}{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'core/entry.css' %}">
+{% endblock %}
 {% block content %}
 <h1>{% if obj %}{{ obj.entry_no }}{% else %}{{ title }}{% endif %}</h1>
 {% include "core/_expense_nav.html" %}
