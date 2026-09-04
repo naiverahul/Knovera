@@ -1,5 +1,9 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block topbar_title %}Electricity bill{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'core/entry.css' %}">
+{% endblock %}
 {% block content %}
 <h1>{% if obj %}{{ obj.bill_no }}{% else %}New electricity bill{% endif %}</h1>
 {% include "core/_expense_nav.html" %}

@@ -1,0 +1,64 @@
+/* Typed amounts / qty / rate on voucher entry screens. */
+
+.entry-strip input,
+.entry-strip select,
+.entry-strip .lk-field,
+.entry-row input,
+.entry-row select,
+.entry-row textarea,
+.entry-row .lk-field,
+.comp-entry input,
+.chg-entry input,
+.chg-entry select,
+.chg-entry .lk-field,
+.summary .srow input,
+#rpTable .rp-val,
+#rpTable .rp-name,
+#rpTable .rp-amount,
+.lines-grid td.num,
+.chg-grid td.num,
+.bill-grid td.num,
+.bill-grid input,
+.tot-row input,
+.p-inputs,
+.p-inputs input,
+input.p-rate,
+input.p-qty,
+input.rvv,
+#dispatchLines input,
+#dispatchLines select,
+#dispatchLines .lk-field,
+#lineGrid input,
+#lineGrid select,
+#lineGrid .lk-field,
+#rateVarsTable input,
+#ratePreviewTable td.num,
+.panel .frow input:not([type=checkbox]):not([type=radio]),
+.panel .frow select,
+.panel .frow textarea,
+.panel .frow .lk-field {
+  font-size: 16px;
+  font-weight: 700;
+}
+#rpTable .rp-amount {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+#rpTable tbody tr {
+  cursor: pointer;
+}
+#rpTable tbody tr:focus,
+#rpTable tbody tr:focus-within {
+  outline: none;
+}
+#rpTable tbody tr:focus td,
+#rpTable tbody tr:focus-within td {
+  background: color-mix(in srgb, var(--accent) 22%, var(--bg));
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+}
+#rpTable .rp-val:focus {
+  outline: none;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+}

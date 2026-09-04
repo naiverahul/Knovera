@@ -17,8 +17,8 @@
 
 /* match the voucher form density so rows do not jump */
 .pur-row .lk-field,.sal-row .lk-field{flex:1;min-width:0;padding:4px 6px;font-size:13px}
-.entry-strip .lk-field{padding:4px 6px;font-size:13px}
-.chg-entry .lk-field{padding:3px 5px;font-size:12.5px}
+.entry-strip .lk-field{padding:4px 6px}
+.chg-entry .lk-field{padding:3px 5px}
 
 .lk-overlay{display:none;position:fixed;inset:0;z-index:120;background:rgba(0,0,0,.4);
   align-items:flex-start;justify-content:center;padding:8vh 16px 16px}

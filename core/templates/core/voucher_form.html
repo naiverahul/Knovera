@@ -1,5 +1,9 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block topbar_title %}{{ vtype|title }} entry{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'core/entry.css' %}">
+{% endblock %}
 {% block content %}
 <h1>Payment entry — money paid to supplier</h1>
 <form method="post" class="panel">{% csrf_token %}

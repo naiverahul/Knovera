@@ -19,7 +19,7 @@ button.ibar{font-family:inherit}
 .en-box{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px;margin-bottom:8px}
 .entry-strip{display:grid;grid-template-columns:1.8fr 1.4fr 160px;gap:8px;align-items:end}
 .entry-strip label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}
-.entry-strip input,.entry-strip select{width:100%;padding:4px 6px;font-size:13px}
+.entry-strip input,.entry-strip select{width:100%;padding:4px 6px}
 .qty-wrap{display:flex;align-items:center;gap:6px}
 .qty-wrap input{flex:1}
 .qty-wrap .unit-tag{font-size:12px;font-weight:600;color:var(--fg);min-width:36px}
@@ -64,6 +64,7 @@ button.ibar{font-family:inherit}
 .profile-party .val{border:1px solid var(--border);padding:4px 6px;min-height:22px;background:var(--surface-warm)}
 @media (max-width:900px){.entry-strip,.profile-party{grid-template-columns:1fr}}
 </style>
+<link rel="stylesheet" href="{% static 'core/entry.css' %}">
 {% endblock %}
 {% block content %}
 <div class="intac-win">

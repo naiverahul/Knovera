@@ -6,6 +6,7 @@
 <style>
 .panel .lk-field{min-width:240px;max-width:420px}
 </style>
+<link rel="stylesheet" href="{% static 'core/entry.css' %}">
 {% endblock %}
 {% block content %}
 <h1>{% if obj %}{{ obj.entry_no }}{% else %}New commission{% endif %}</h1>
