@@ -4167,6 +4167,9 @@ class AppNotification(models.Model):
     message = models.TextField(blank=True)
     priority = models.CharField(max_length=10, choices=Priority.choices, default=Priority.DEFAULT)
     link = models.CharField(max_length=300, blank=True, help_text="Optional in-app path, e.g. /dispatch/12/")
+    entity_type = models.CharField(max_length=32, blank=True, default="")
+    entity_id = models.CharField(max_length=32, blank=True, default="")
+    action = models.CharField(max_length=40, blank=True, default="")
     is_read = models.BooleanField(default=False, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
 
@@ -4175,6 +4178,19 @@ class AppNotification(models.Model):
 
     def __str__(self):
         return f"{self.get_kind_display()}: {self.title}"
+
+
+class NotificationPreference(models.Model):
+    """Per-user in-app / sound mutes. Push stays on the shared ntfy topic."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="notif_preference",
+    )
+    # {kind: {"in_app": true, "sound": true}}
+    channels = models.JSONField(default=dict, blank=True)
+
+    def __str__(self):
+        return f"Notification prefs for {self.user}"
 
 
 # ------------------------------------------------------------------ security

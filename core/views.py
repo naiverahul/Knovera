@@ -9,6 +9,7 @@ import re
 import zipfile
 from datetime import date, timedelta
 from decimal import Decimal
+from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -82,7 +83,7 @@ from .models import (
     Unit,
 )
 from . import (
-    ar_reports, booking_position, costing, purchase_reports, rate_engine,
+    ar_reports, booking_position, costing, factory_stock, purchase_reports, rate_engine,
     sales_reports, stock_reports, supplier_reports,
 )
 
@@ -3610,6 +3611,82 @@ def report_stock_aging(request):
         "value_wise": value_wise,
         "categories": stock_reports.categories(),
         "sel_category": category_id,
+    })
+
+
+@office
+def factory_stock_dashboard(request):
+    """Factory material & stock control — live ledger KPIs, not a static mock."""
+    profile = CompanyProfile.get()
+    range_key = (request.GET.get("range") or "month").strip()
+    date_from, date_to, range_key = factory_stock.parse_range(
+        range_key, fy_month=profile.fy_start_month or 4,
+    )
+    category_id = (request.GET.get("category") or "").strip()
+    product_id = (request.GET.get("product") or "").strip()
+    cat = int(category_id) if category_id.isdigit() else None
+    pid = int(product_id) if product_id.isdigit() else None
+    dash = factory_stock.build(date_from, date_to, category_id=cat, product_id=pid)
+
+    if request.GET.get("export") == "variance":
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow([
+            "material", "expected_closing", "system_closing",
+            "variance_qty", "variance_value", "variance_pct", "flag",
+        ])
+        for row in dash["variance"]:
+            writer.writerow([
+                row["material"], row["expected"], row["system"],
+                row["qty"], row["value"], row["pct"], row["flag"],
+            ])
+        resp = HttpResponse(buf.getvalue(), content_type="text/csv")
+        resp["Content-Disposition"] = 'attachment; filename="factory-stock-variance.csv"'
+        return resp
+
+    period = urlencode({"from": date_from.isoformat(), "to": date_to.isoformat()})
+    pct = dash["stock_value"]["pct"]
+    p1 = pct["rm"]
+    p2 = p1 + pct["fg"]
+    p3 = p2 + pct["cons"]
+    if dash["stock_value"]["total"] in {"₹0", "₹0.00"} and p1 == p2 == p3 == 0:
+        donut_style = "conic-gradient(var(--border-soft) 0 100%)"
+    else:
+        donut_style = (
+            f"conic-gradient(var(--chart-1) 0 {p1}%,var(--chart-2) {p1}% {p2}%,"
+            f"var(--chart-3) {p2}% {p3}%,var(--chart-4) {p3}% 100%)"
+        )
+    products = list(
+        Product.objects.filter(is_active=True).select_related("unit", "category").values(
+            "id", "name", "code", "unit__code", "category__name", "category__goods_type",
+        )
+    )
+    return render(request, "core/factory_stock.html", {
+        "dash": dash,
+        "range_key": range_key,
+        "range_choices": [
+            (k, factory_stock.RANGE_LABELS[k], factory_stock.CHIP_LABELS[k])
+            for k in factory_stock.RANGE_KEYS
+        ],
+        "date_from": date_from,
+        "date_to": date_to,
+        "categories": stock_reports.categories(),
+        "sel_category": category_id,
+        "sel_product": product_id,
+        "products_json": json.dumps(products, default=str),
+        "donut_style": donut_style,
+        "links": {
+            "rm_receipts": f"{reverse('report-stock-day-book')}?{period}",
+            "available_rm": f"{reverse('report-stock-summary')}?{period}",
+            "rm_consumption": f"{reverse('report-loss')}?{period}",
+            "fg_production": reverse("production-list"),
+            "fg_dispatch": reverse("report-dispatch"),
+            "fg_stock": reverse("report-stock"),
+            "rm_report": f"{reverse('report-stock-summary')}?{period}",
+            "fg_report": reverse("report-stock"),
+            "variance": f"{reverse('report-stock-ledger')}?{period}",
+            "export": f"?range={range_key}&category={category_id}&product={product_id}&export=variance",
+        },
     })
 
 

@@ -1,0 +1,327 @@
+"""Mobile PWA: shell, host routing, APIs. Stock still goes through Dispatch.gate_scan."""
+
+from decimal import Decimal
+
+from django.contrib.auth.models import User
+from django.test import TestCase, override_settings
+from django.utils import timezone
+
+from .models import (
+    AppNotification,
+    Dispatch,
+    DispatchLine,
+    Party,
+    Product,
+    ProductCategory,
+    StockLedger,
+    Unit,
+    UserAccess,
+)
+
+
+@override_settings(TWO_FACTOR_ENABLED=False, ALLOWED_HOSTS=["testserver", "app.voltxresources.com", "localhost"])
+class MobilePwaTests(TestCase):
+    def setUp(self):
+        Unit.ensure_standards()
+        self.nos = Unit.objects.get(code="NOS")
+        self.kg = Unit.objects.get(code="KG")
+        self.owner = User.objects.create_user("owner-m", password="x", is_superuser=True)
+        self.gate = User.objects.create_user("gate-m", password="x")
+        UserAccess.objects.create(user=self.gate, keys=["gate", "notif.dispatch"])
+        self.office = User.objects.create_user("office-m", password="x")
+        UserAccess.objects.create(
+            user=self.office,
+            keys=["dashboard", "report.sales", "report.stock", "products", "customers", "notif.stock"],
+        )
+        self.party = Party.objects.create(name="ABC Cables", state_code="27")
+        self.raw_cat = ProductCategory.objects.create(
+            name="Raw", code="raw-m", goods_type=ProductCategory.GoodsType.RAW_MATERIAL,
+        )
+        self.fg_cat = ProductCategory.objects.create(
+            name="FG", code="fg-m", goods_type=ProductCategory.GoodsType.FINISHED_GOODS,
+        )
+        self.wire = Product.objects.create(
+            name="PVC Copper Wire 2.5mm", unit=self.kg, category=self.fg_cat, sale_rate=Decimal("400"),
+        )
+        self.rod = Product.objects.create(
+            name="Copper Rod", unit=self.kg, category=self.raw_cat,
+        )
+        StockLedger.objects.create(
+            product=self.wire, delta_kg=Decimal("4250"), reason=StockLedger.Reason.PRODUCTION,
+        )
+        self.slip = Dispatch.objects.create(party=self.party, vehicle_number="MH12AB1234")
+        DispatchLine.objects.create(dispatch=self.slip, product=self.wire, units=Decimal("1250"))
+
+    def test_app_requires_login(self):
+        r = self.client.get("/app/")
+        self.assertEqual(r.status_code, 302)
+        self.assertIn("/login/", r.url)
+        self.assertIn("next=/app/", r.url)
+
+    def test_login_next_reaches_app(self):
+        r = self.client.get("/login/?next=/app/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "mobile command center")
+        self.assertContains(r, 'name="next"')
+
+    def test_shell_renders_for_staff(self):
+        self.client.force_login(self.office)
+        r = self.client.get("/app/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "KNOVERA")
+        self.assertContains(r, "mobile/app.js")
+        self.assertContains(r, "tabbar")
+
+    def test_desktop_root_stays_dashboard(self):
+        self.client.force_login(self.owner)
+        r = self.client.get("/")
+        self.assertEqual(r.status_code, 200)
+        self.assertNotContains(r, 'id="tabbar"')
+
+    def test_app_host_root_is_mobile_shell(self):
+        self.client.force_login(self.office)
+        r = self.client.get("/", HTTP_HOST="app.voltxresources.com")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "tabbar")
+
+    def test_gate_nav_hides_analytics(self):
+        self.client.force_login(self.gate)
+        r = self.client.get("/api/mobile/bootstrap/")
+        self.assertEqual(r.status_code, 200)
+        nav = r.json()["nav"]
+        self.assertTrue(nav["scan"])
+        self.assertTrue(nav["home"])
+        self.assertFalse(nav["analytics"])
+        self.assertFalse(nav["reports"])
+
+    def test_office_nav_has_home_not_scan(self):
+        self.client.force_login(self.office)
+        nav = self.client.get("/api/mobile/bootstrap/").json()["nav"]
+        self.assertTrue(nav["home"])
+        self.assertTrue(nav["analytics"])
+        self.assertFalse(nav["scan"])
+        self.assertTrue(nav["stock"])
+
+    def test_gate_forbidden_on_analytics(self):
+        self.client.force_login(self.gate)
+        r = self.client.get("/api/mobile/analytics/?section=sales")
+        self.assertEqual(r.status_code, 403)
+
+    def test_home_kpis_and_factory(self):
+        self.client.force_login(self.office)
+        r = self.client.get("/api/mobile/home/")
+        self.assertEqual(r.status_code, 200)
+        data = r.json()
+        self.assertTrue(data["ok"])
+        keys = [k["key"] for k in data["kpis"]]
+        self.assertIn("sales", keys)
+        self.assertIsNotNone(data["factory"])
+        self.assertIn("raw", data["factory"])
+        self.assertIn("finished", data["factory"])
+        closing = [row for row in data["factory"]["finished"]["rows"] if row["label"] == "Closing Stock"]
+        self.assertTrue(closing)
+
+    def test_lookup_includes_stock_impact_without_reducing(self):
+        self.client.force_login(self.gate)
+        r = self.client.post("/api/gate/lookup/", {"qr_token": self.slip.qr_token})
+        self.assertEqual(r.status_code, 200)
+        d = r.json()
+        self.assertTrue(d["ok"])
+        self.assertFalse(d["gated"])
+        self.assertTrue(d["can_dispatch"])
+        self.assertTrue(d["stock_impact"])
+        row = d["stock_impact"][0]
+        self.assertEqual(Decimal(row["before"]), Decimal("4250"))
+        self.assertEqual(Decimal(row["dispatch"]), Decimal("1250"))
+        self.assertEqual(Decimal(row["after"]), Decimal("3000"))
+        self.slip.refresh_from_db()
+        self.assertIsNone(self.slip.gated_at)
+        self.assertEqual(self.wire.on_hand, Decimal("4250"))
+
+    def test_confirm_reduces_once_duplicate_blocked(self):
+        self.client.force_login(self.gate)
+        r = self.client.post("/api/gate/scan/", {"qr_token": self.slip.qr_token})
+        self.assertEqual(r.status_code, 200)
+        d = r.json()
+        self.assertTrue(d["stock_reduced"])
+        self.assertEqual(self.wire.on_hand, Decimal("3000"))
+        r2 = self.client.post("/api/gate/scan/", {"qr_token": self.slip.qr_token})
+        self.assertEqual(r2.status_code, 200)
+        d2 = r2.json()
+        self.assertTrue(d2["already_gated"])
+        self.assertFalse(d2["stock_reduced"])
+        self.assertTrue(d2["gated"])
+        self.assertEqual(self.wire.on_hand, Decimal("3000"))
+        self.assertTrue(d2["gated_by"])
+
+    def test_search_finds_slip_and_product(self):
+        self.client.force_login(self.office)
+        r = self.client.get("/api/mobile/search/", {"q": "PVC"})
+        self.assertEqual(r.status_code, 200)
+        groups = {g["key"] for g in r.json()["groups"]}
+        self.assertIn("product", groups)
+        self.client.force_login(self.gate)
+        r = self.client.get("/api/mobile/search/", {"q": self.slip.slip_no})
+        groups = {g["key"]: g for g in r.json()["groups"]}
+        self.assertIn("dispatch", groups)
+        self.assertEqual(groups["dispatch"]["items"][0]["title"], self.slip.slip_no)
+
+    def test_stock_lists_split_by_goods_type(self):
+        self.client.force_login(self.office)
+        r = self.client.get("/api/mobile/stock/")
+        self.assertEqual(r.status_code, 200)
+        names_raw = [p["name"] for p in r.json()["raw"]]
+        names_fg = [p["name"] for p in r.json()["finished"]]
+        self.assertIn("Copper Rod", names_raw)
+        self.assertIn("PVC Copper Wire 2.5mm", names_fg)
+
+    def test_today_dispatches_ready_status(self):
+        self.client.force_login(self.gate)
+        r = self.client.get("/api/mobile/dispatches/")
+        self.assertEqual(r.status_code, 200)
+        row = r.json()["dispatches"][0]
+        self.assertEqual(row["status"], "READY")
+        self.assertEqual(row["party"], "ABC Cables")
+
+    def test_notifications_and_prefs(self):
+        AppNotification.objects.create(
+            kind=AppNotification.Kind.DISPATCH,
+            title="Dispatch DSP-1 confirmed",
+            message="stock out",
+            entity_type="dispatch",
+            entity_id=str(self.slip.pk),
+            action="VIEW_DISPATCH",
+        )
+        self.client.force_login(self.gate)
+        r = self.client.get("/api/mobile/notifications/")
+        self.assertEqual(r.status_code, 200)
+        notes = r.json()["notifications"]
+        self.assertEqual(notes[0]["title"], "Dispatch DSP-1 confirmed")
+        self.assertEqual(notes[0]["route"], f"/dispatch/{self.slip.pk}")
+        r = self.client.post(
+            "/api/mobile/notifications/prefs/",
+            {"channels": {"dispatch": {"in_app": False, "sound": True, "push": True}}},
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 200)
+        hidden = self.client.get("/api/mobile/notifications/").json()["notifications"]
+        self.assertEqual(hidden, [])
+
+    def test_office_cannot_gate_scan(self):
+        self.client.force_login(self.office)
+        r = self.client.post("/api/gate/scan/", {"qr_token": self.slip.qr_token})
+        self.assertEqual(r.status_code, 403)
+        self.slip.refresh_from_db()
+        self.assertIsNone(self.slip.gated_at)
+
+    def test_manifest_and_sw_public(self):
+        r = self.client.get("/app/manifest.json")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn(b"standalone", r.content)
+        r = self.client.get("/app/sw.js")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn(b"knovera-app", r.content)
+
+    def test_reports_cards_respect_grants(self):
+        self.client.force_login(self.office)
+        r = self.client.get("/api/mobile/reports/")
+        keys = [c["key"] for c in r.json()["cards"]]
+        self.assertIn("sales", keys)
+        self.assertIn("stock", keys)
+        self.client.force_login(self.gate)
+        r = self.client.get("/api/mobile/reports/")
+        self.assertEqual(r.status_code, 403)
+
+
+@override_settings(
+    TWO_FACTOR_ENABLED=True,
+    REQUIRE_OWNER_2FA=True,
+    ALLOWED_HOSTS=["testserver", "app.voltxresources.com", "localhost"],
+)
+class MobileTwoFactorTests(TestCase):
+    """Same 2FA policy as desktop: owners must set up Authenticator; login still asks for the code."""
+
+    def setUp(self):
+        from . import totp
+        from .models import TwoFactorDevice
+
+        self.totp = totp
+        self.owner = User.objects.create_user("owner-2fa-m", password="pw-secret-123", is_superuser=True)
+        self.gate = User.objects.create_user("gate-2fa-m", password="x")
+        UserAccess.objects.create(user=self.gate, keys=["gate"])
+        self.device = TwoFactorDevice.objects.create(
+            user=self.owner, secret=totp.random_secret(), confirmed_at=timezone.now()
+        )
+        self.party = Party.objects.create(name="2FA Party", state_code="27")
+        Unit.ensure_standards()
+        self.product = Product.objects.create(
+            name="2FA Cable", unit=Unit.objects.get(code="NOS"),
+        )
+        self.slip = Dispatch.objects.create(party=self.party)
+        DispatchLine.objects.create(dispatch=self.slip, product=self.product, units=Decimal("1"))
+
+    def current_code(self):
+        return self.totp.code_at(self.device.secret, self.totp.current_counter())
+
+    def test_password_then_code_reaches_app(self):
+        r = self.client.post(
+            "/login/",
+            {"username": "owner-2fa-m", "password": "pw-secret-123", "next": "/app/"},
+        )
+        self.assertRedirects(r, "/login/2fa/", fetch_redirect_response=False)
+        page = self.client.get("/login/2fa/")
+        self.assertContains(page, "Remember this phone")
+        r = self.client.post("/login/2fa/", {"code": self.current_code()})
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(r.url, "/app/")
+
+    def test_owner_without_2fa_cannot_use_app_or_apis(self):
+        fresh = User.objects.create_user("owner-new-m", password="pw-secret-123", is_superuser=True)
+        self.client.force_login(fresh)
+        r = self.client.get("/app/")
+        self.assertRedirects(r, "/security/2fa/setup/?next=/app/", fetch_redirect_response=False)
+        r = self.client.get("/security/2fa/setup/?next=/app/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Set up Authenticator")
+        self.assertContains(r, "mobile/app.css")
+        r = self.client.get("/api/mobile/bootstrap/")
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(r.json()["code"], "2fa_setup")
+        r = self.client.post("/api/gate/scan/", {"qr_token": self.slip.qr_token})
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(r.json()["code"], "2fa_setup")
+        self.slip.refresh_from_db()
+        self.assertIsNone(self.slip.gated_at)
+
+    def test_owner_setup_unlocks_mobile_apis(self):
+        from .models import TwoFactorDevice
+
+        fresh = User.objects.create_user("owner-setup-m", password="pw-secret-123", is_superuser=True)
+        self.client.force_login(fresh)
+        self.client.get("/security/2fa/setup/?next=/app/")
+        pending = TwoFactorDevice.objects.get(user=fresh)
+        code = self.totp.code_at(pending.secret, self.totp.current_counter())
+        r = self.client.post(
+            "/security/2fa/setup/",
+            {"code": code, "next": "/app/"},
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Recovery codes")
+        self.assertContains(r, "/app/")
+        pending.refresh_from_db()
+        self.assertIsNotNone(pending.confirmed_at)
+        r = self.client.get("/api/mobile/bootstrap/")
+        self.assertEqual(r.status_code, 200)
+        r = self.client.get("/app/")
+        self.assertEqual(r.status_code, 200)
+
+    def test_staff_without_2fa_still_uses_app(self):
+        self.client.force_login(self.gate)
+        self.assertEqual(self.client.get("/app/").status_code, 200)
+        self.assertEqual(self.client.get("/api/mobile/bootstrap/").status_code, 200)
+
+    def test_app_host_owner_without_2fa_is_sent_to_setup(self):
+        fresh = User.objects.create_user("owner-host-m", password="pw-secret-123", is_superuser=True)
+        self.client.force_login(fresh)
+        r = self.client.get("/", HTTP_HOST="app.voltxresources.com")
+        self.assertRedirects(r, "/security/2fa/setup/?next=/app/", fetch_redirect_response=False)

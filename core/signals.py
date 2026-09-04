@@ -26,6 +26,9 @@ def weigh_line_notification(sender, instance: WeighLine, created, **kwargs):
         f"{instance.units} units, {instance.weight_kg} kg "
         f"({instance.entry_mode}) — batch #{batch.pk}, total {batch.total_units} units",
         link=reverse("production-list"),
+        entity_type="product",
+        entity_id=str(batch.product_id),
+        action="VIEW_PRODUCTION",
     )
 
 
@@ -50,6 +53,9 @@ def dispatch_notification(sender, instance: Dispatch, created, **kwargs):
         f"Slip {instance.slip_no}, vehicle {instance.vehicle_number or '—'}, "
         f"transport {instance.transport_name or '—'}",
         link=reverse("dispatch-detail", args=[instance.pk]),
+        entity_type="dispatch",
+        entity_id=str(instance.pk),
+        action="VIEW_DISPATCH",
     )
 
 
@@ -108,4 +114,7 @@ def low_stock_notification(sender, instance: StockLedger, created, **kwargs):
         f"Latest buy rate {last_txt}.",
         "high",
         link=reverse("product-price-history", args=[product.pk]),
+        entity_type="product",
+        entity_id=str(product.pk),
+        action="VIEW_STOCK",
     )

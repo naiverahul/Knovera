@@ -1,0 +1,793 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block title %}Factory Material &amp; Stock Control · {{ app_name }}{% endblock %}
+{% block topbar_title %}Dashboard · Factory Material &amp; Stock Control{% endblock %}
+{% block content_wrap_class %}content factory-stock{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'core/lookup.css' %}">
+<style>
+.factory-stock{max-width:none;padding:8px 24px 48px}
+.factory-stock .panel{max-width:none;padding:18px 20px}
+.factory-stock .hidden{display:none!important}
+.dash-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin:4px 0 16px}
+.dash-head h1{margin:0;font:600 28px/1.1 var(--font-display);letter-spacing:-.02em}
+.updated{font:500 12px var(--font-mono);color:var(--meta)}
+.filter-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;padding:14px 16px;background:var(--surface);border:1px solid var(--border-soft);border-radius:var(--radius-lg);margin-bottom:20px}
+.factory-stock .field{display:flex;flex-direction:column;gap:4px}
+.factory-stock .field label{font:500 11px/1 var(--font-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.factory-stock .field select{min-height:36px;padding:0 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg);color:var(--fg);min-width:140px;width:auto}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{appearance:none;border:1px solid var(--border);background:var(--bg);color:var(--fg-2);border-radius:var(--radius-pill);padding:0 12px;min-height:32px;font:500 12px var(--font-body);cursor:pointer}
+.chip:hover{border-color:var(--fg);color:var(--fg)}
+.chip[aria-pressed="true"]{background:var(--fg);color:var(--accent-on);border-color:var(--fg)}
+.kpi-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin-bottom:20px}
+@media(max-width:1400px){.kpi-grid{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:820px){.kpi-grid{grid-template-columns:1fr 1fr}}
+.kpi{background:var(--surface);border-radius:var(--radius-lg);padding:16px;min-height:128px;display:flex;flex-direction:column;gap:4px;transition:background var(--motion-fast) var(--ease-standard)}
+.kpi:hover{background:var(--surface-2)}
+.kpi.emphasis{background:var(--fg);color:var(--accent-on)}
+.kpi.emphasis .kpi-label,.kpi.emphasis .kpi-sub,.kpi.emphasis .kpi-meta{color:rgba(255,255,255,.72)}
+.kpi.emphasis .up{color:#86efac}.kpi.emphasis .down{color:#fca5a5}
+.kpi-top{display:flex;justify-content:space-between;gap:8px}
+.kpi-label{font:500 11px/1.2 var(--font-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.kpi-ico{width:28px;height:28px;border-radius:8px;border:1px solid var(--border);display:grid;place-items:center;color:var(--fg-2);background:var(--bg)}
+.kpi.emphasis .kpi-ico{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.2);color:var(--accent-on)}
+.kpi-ico svg{width:14px;height:14px}
+.kpi-val{font:600 22px/1.15 var(--font-display);letter-spacing:-.02em;margin-top:6px}
+.kpi-sub{font:500 13px/1.3 var(--font-mono);color:var(--fg-2)}
+.kpi-meta{font-size:12px;color:var(--muted);margin-top:auto;padding-top:8px}
+.delta{font:500 12px var(--font-mono)}.delta.up{color:var(--success)}.delta.down{color:var(--danger)}.delta.warn{color:#c2410c}
+.section{margin-bottom:22px}
+.section-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 12px}
+.section-head h2{margin:0;font:600 18px/1.2 var(--font-display);letter-spacing:-.015em}
+.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.grid-3{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:16px}
+.grid-2-1{display:grid;grid-template-columns:1.35fr 1fr;gap:16px}
+@media(max-width:1100px){.grid-2,.grid-3,.grid-2-1{grid-template-columns:1fr}}
+.flow{display:grid;grid-template-columns:1fr 1.35fr 1fr;gap:16px}
+@media(max-width:1100px){.flow{grid-template-columns:1fr}}
+.flow-side h3{margin:0 0 10px;font:600 13px var(--font-display)}
+.flow-side ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.flow-side li{border:1px dashed var(--border);border-radius:var(--radius-sm);padding:10px 12px;background:var(--surface-warm)}
+.flow-side li strong{display:block;font-size:12px;margin-bottom:4px}
+.flow-side li span{display:block;font:500 12px var(--font-mono);color:var(--fg-2)}
+.flow-spine{display:flex;flex-direction:column;gap:8px}
+a.flow-node,.flow-node{border:1px solid var(--border);border-radius:var(--radius-md);padding:14px;background:var(--bg);cursor:pointer;text-align:left;width:100%;transition:border-color var(--motion-fast),background var(--motion-fast);text-decoration:none;color:inherit;display:block;box-sizing:border-box}
+a.flow-node:hover,.flow-node:hover{border-color:var(--fg);background:var(--surface-warm);text-decoration:none;color:inherit}
+.flow-node.core{background:var(--surface);border-color:transparent}
+.flow-node .eyebrow{margin:0 0 8px;font:500 10px/1 var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.flow-node .mt{margin:0;font:600 20px/1.15 var(--font-display);letter-spacing:-.02em}
+.flow-node .inr{margin:4px 0 0;font:500 13px var(--font-mono);color:var(--fg-2)}
+.flow-arrow{display:flex;align-items:center;gap:8px;color:var(--meta);font:500 11px var(--font-mono)}
+.flow-arrow::before,.flow-arrow::after{content:"";flex:1;height:1px;background:var(--border)}
+.recon{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media(max-width:900px){.recon{grid-template-columns:1fr}}
+.recon-card h3{margin:0 0 14px;font:600 15px var(--font-display)}
+.recon-row{display:grid;grid-template-columns:1fr auto;gap:12px;padding:5px 0;font-size:14px}
+.recon-row .op{color:var(--muted);font-family:var(--font-mono);margin-right:6px}
+.recon-total{margin-top:6px;padding-top:10px;border-top:1px solid var(--fg);font-weight:600}
+.recon-foot{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px;align-items:center}
+.factory-stock .pill.ok{background:var(--success-bg);box-shadow:inset 0 0 0 1px var(--success);color:var(--fg)}
+.factory-stock .pill.warn,.factory-stock .pill.low,.factory-stock .pill.slow{background:var(--warn-bg);box-shadow:inset 0 0 0 1px var(--warn);color:var(--fg)}
+.factory-stock .pill.bad,.factory-stock .pill.critical{background:var(--danger-bg);color:var(--danger);box-shadow:inset 0 0 0 1px var(--danger)}
+.factory-stock .pill.over{background:color-mix(in srgb,var(--accent) 10%,var(--bg));color:var(--link);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 35%,transparent)}
+.seg{display:inline-flex;border:1px solid var(--border);border-radius:var(--radius-pill);overflow:hidden}
+.seg button{appearance:none;border:0;background:transparent;padding:0 14px;min-height:32px;font:500 12px var(--font-body);color:var(--fg-2);cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--fg);color:var(--accent-on)}
+.chart-box{position:relative;height:280px}
+.chart-box.sm{height:200px}
+.legend{display:flex;flex-wrap:wrap;gap:14px;margin-top:12px;font:500 12px var(--font-mono);color:var(--fg-2)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.factory-stock table.grid th{font:600 11px/1.2 var(--font-mono);letter-spacing:.04em;text-transform:uppercase;white-space:nowrap}
+.factory-stock .grid th.sortable{cursor:pointer;user-select:none}
+.factory-stock .grid th.sortable:hover{color:var(--link)}
+.table-foot{display:flex;justify-content:flex-end;margin-top:10px}
+.hbar{display:flex;flex-direction:column;gap:10px}
+.hbar-row{display:grid;grid-template-columns:120px 1fr auto;gap:10px;align-items:center;font-size:12px}
+.hbar-track{height:10px;background:var(--surface-2);border-radius:999px;overflow:hidden}
+.hbar-fill{height:100%;background:var(--fg);border-radius:999px}
+.hbar-fill.warn{background:color-mix(in srgb,var(--danger) 55%,var(--fg))}
+.hbar-meta{font-family:var(--font-mono);color:var(--fg-2);text-align:right;min-width:110px}
+.note{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-radius:var(--radius-md);background:var(--warn-bg);border:1px solid color-mix(in srgb,var(--warn) 40%,var(--border));margin-top:14px;font-size:14px}
+.note .mark{font:700 12px var(--font-mono);flex-shrink:0}
+.donut-wrap{display:grid;grid-template-columns:160px 1fr;gap:20px;align-items:center}
+@media(max-width:600px){.donut-wrap{grid-template-columns:1fr;justify-items:center}}
+.donut{width:160px;height:160px;border-radius:50%;position:relative}
+.donut::after{content:"";position:absolute;inset:28px;background:var(--bg);border-radius:50%}
+.donut-center{position:absolute;inset:0;display:grid;place-items:center;z-index:1;text-align:center;pointer-events:none}
+.donut-center strong{display:block;font:600 16px var(--font-display)}
+.donut-center span{font:500 11px var(--font-mono);color:var(--muted)}
+.legend-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px;width:100%}
+.legend-list button{appearance:none;width:100%;display:grid;grid-template-columns:12px 1fr auto;gap:10px;align-items:center;border:1px solid transparent;background:transparent;padding:8px 10px;border-radius:var(--radius-sm);cursor:pointer;text-align:left;color:var(--fg)}
+.legend-list button:hover,.legend-list button[aria-pressed="true"]{background:var(--surface);border-color:var(--border)}
+.swatch{width:12px;height:12px;border-radius:3px;background:var(--fg)}
+.swatch.fg{background:var(--fg-2)}
+.swatch.cons{background:var(--muted)}
+.swatch.scrap{background:var(--meta)}
+.health-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:14px}
+@media(max-width:900px){.health-grid{grid-template-columns:1fr 1fr}}
+.health-card{background:var(--surface);border-radius:var(--radius-md);padding:14px}
+.health-card .n{font:600 28px/1 var(--font-display);letter-spacing:-.02em;margin:6px 0 2px}
+.health-card .l{font:500 11px var(--font-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.yield-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:14px}
+@media(max-width:800px){.yield-stats{grid-template-columns:1fr}}
+.stat-mini{border:1px solid var(--border-soft);border-radius:var(--radius-md);padding:12px;background:var(--surface-warm)}
+.stat-mini .l{font:500 11px var(--font-mono);text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.stat-mini .v{font:600 18px/1.2 var(--font-display);margin-top:4px}
+.insights{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+@media(max-width:1000px){.insights{grid-template-columns:1fr}}
+.insight-card{border:1px solid var(--border);border-radius:var(--radius-md);padding:14px 16px}
+.insight-card .tag{font:500 10px var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:8px}
+.insight-card p{margin:0;font-size:14px;color:var(--fg-2);line-height:1.45}
+.insight-card p strong{color:var(--fg)}
+.toast{position:fixed;right:20px;bottom:20px;background:var(--fg);color:var(--accent-on);padding:12px 16px;border-radius:var(--radius-md);font-size:14px;box-shadow:var(--elev-card);opacity:0;transform:translateY(8px);pointer-events:none;transition:opacity .2s,transform .2s;z-index:80;max-width:320px}
+.toast.show{opacity:1;transform:none}
+.num{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.chip:focus-visible,.flow-node:focus-visible,.seg button:focus-visible{box-shadow:var(--focus-ring)}
+</style>
+{% endblock %}
+{% block content %}
+<div class="dash-head">
+  <h1>Factory Material &amp; Stock Control</h1>
+  <div class="updated">{{ dash.updated }}</div>
+</div>
+
+<form method="get" class="filter-bar" id="dashFilters" aria-label="Dashboard filters">
+  <div class="field">
+    <label for="dateRange">Date range</label>
+    <select id="dateRange" name="range">
+      {% for key, label, chip in range_choices %}
+      <option value="{{ key }}" {% if range_key == key %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="field" style="flex:1;min-width:240px">
+    <label>Quick filters</label>
+    <div class="chips" id="quickFilters" role="group">
+      {% for key, label, chip in range_choices %}
+      <button type="button" class="chip" data-range="{{ key }}" aria-pressed="{% if range_key == key %}true{% else %}false{% endif %}">{{ chip }}</button>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="field">
+    <label for="warehouse">Warehouse / Factory</label>
+    <select id="warehouse" disabled title="Single-plant ledger — warehouses not split yet">
+      <option selected>All warehouses</option>
+    </select>
+  </div>
+  <div class="field">
+    <label for="category">Material category</label>
+    <select id="category" name="category">
+      <option value="">All categories</option>
+      {% for c in categories %}
+      <option value="{{ c.pk }}" {% if sel_category == c.pk|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="field">
+    <label for="product">Product</label>
+    <select id="product" name="product">
+      <option value="">All products</option>
+    </select>
+  </div>
+</form>
+
+<section class="kpi-grid" aria-label="Executive stock KPIs">
+  {% for k in dash.kpis %}
+  <article class="kpi{% if k.emphasis %} emphasis{% endif %}">
+    <div class="kpi-top">
+      <div class="kpi-label">{{ k.label }}</div>
+      <div class="kpi-ico" aria-hidden="true">
+        {% if k.icon == "in" %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg>
+        {% elif k.icon == "return" %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 14L4 9l5-5M4 9h11a5 5 0 010 10h-1"/></svg>
+        {% elif k.icon == "clock" %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>
+        {% elif k.icon == "plant" %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20h16M6 20V10l6-4 6 4v10M10 20v-6h4v6"/></svg>
+        {% elif k.icon == "truck" %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7h11v10H3zM14 10h4l3 3v4h-7M6 20a1.5 1.5 0 100-3 1.5 1.5 0 000 3zM17 20a1.5 1.5 0 100-3 1.5 1.5 0 000 3z"/></svg>
+        {% else %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7l9-4 9 4-9 4-9-4zM3 12l9 4 9-4M3 17l9 4 9-4"/></svg>{% endif %}
+      </div>
+    </div>
+    <div class="kpi-val num">{{ k.value }}</div>
+    <div class="kpi-sub num">{{ k.sub }}</div>
+    <div class="kpi-meta">{{ k.meta }}<br><span class="delta {{ k.delta_cls }}">{{ k.delta_text }}</span></div>
+  </article>
+  {% endfor %}
+</section>
+
+<section class="section">
+  <div class="section-head">
+    <h2>Factory Material Flow</h2>
+    <span class="updated">Click any stage to open related transactions</span>
+  </div>
+  <div class="panel">
+    <div class="flow">
+      <div class="flow-side">
+        <h3>Raw material exits</h3>
+        <ul>
+          <li><strong>Goods Return / Debit Note</strong><span class="num">{{ dash.flow.rm_return_mt }} · {{ dash.flow.rm_return_val }}</span><span>Factory → Supplier</span></li>
+          <li><strong>Production Consumption</strong><span class="num">{{ dash.flow.consumed_mt }} · {{ dash.flow.consumed_val }}</span></li>
+          <li><strong>RM Closing Stock</strong><span class="num">{{ dash.flow.rm_close_mt }} · {{ dash.flow.rm_close_val }}</span></li>
+        </ul>
+      </div>
+      <div class="flow-spine">
+        <a class="flow-node" href="{{ links.rm_receipts }}">
+          <p class="eyebrow">Inward</p>
+          <p class="mt num">{{ dash.flow.inward_mt }}</p>
+          <p class="inr num">{{ dash.flow.inward_val }} · RM Received</p>
+        </a>
+        <div class="flow-arrow">available after returns</div>
+        <a class="flow-node core" href="{{ links.available_rm }}">
+          <p class="eyebrow">Available Raw Material</p>
+          <p class="mt num">{{ dash.flow.available_mt }}</p>
+          <p class="inr">Period receipts − returns</p>
+        </a>
+        <div class="flow-arrow">into production</div>
+        <a class="flow-node" href="{{ links.rm_consumption }}">
+          <p class="eyebrow">Production Consumption</p>
+          <p class="mt num">{{ dash.flow.consumed_mt }}</p>
+          <p class="inr num">{{ dash.flow.consumed_val }}</p>
+        </a>
+        <div class="flow-arrow">output</div>
+        <a class="flow-node core" href="{{ links.fg_production }}">
+          <p class="eyebrow">Finished Goods Produced</p>
+          <p class="mt num">{{ dash.flow.produced_mt }}</p>
+          <p class="inr num">{{ dash.flow.produced_val }} · Yield {{ dash.flow.produced_yield }}</p>
+        </a>
+        <div class="flow-arrow">dispatch</div>
+        <a class="flow-node" href="{{ links.fg_dispatch }}">
+          <p class="eyebrow">Finished Goods Dispatched</p>
+          <p class="mt num">{{ dash.flow.dispatched_mt }}</p>
+          <p class="inr num">{{ dash.flow.dispatched_val }}</p>
+        </a>
+        <div class="flow-arrow">closing</div>
+        <a class="flow-node core" href="{{ links.fg_stock }}">
+          <p class="eyebrow">Finished Goods Stock</p>
+          <p class="mt num">{{ dash.flow.fg_stock_mt }}</p>
+          <p class="inr num">{{ dash.flow.fg_stock_val }}</p>
+        </a>
+      </div>
+      <div class="flow-side">
+        <h3>Finished goods exits</h3>
+        <ul>
+          <li><strong>Dispatch / Sales</strong><span class="num">{{ dash.flow.dispatched_mt }} · {{ dash.flow.dispatched_val }}</span></li>
+          <li><strong>Customer Returns</strong><span class="num">{{ dash.flow.fg_return_mt }} · {{ dash.flow.fg_return_val }}</span><span>Customer → Factory</span></li>
+          <li><strong>Wastage / Scrap</strong><span class="num">{{ dash.flow.fg_waste_mt }}</span></li>
+          <li><strong>FG Closing Stock</strong><span class="num">{{ dash.flow.fg_stock_mt }} · {{ dash.flow.fg_stock_val }}</span></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="section-head">
+    <h2>Stock Reconciliation</h2>
+    {% if dash.recon_ok %}<span class="pill ok">Both ledgers reconciled</span>
+    {% else %}<span class="pill warn">Unclassified movements present</span>{% endif %}
+  </div>
+  <div class="recon">
+    <div class="panel recon-card">
+      <h3>{{ dash.recon_rm.title }}</h3>
+      {% for row in dash.recon_rm.rows %}
+      <div class="recon-row"><span>{% if row.op %}<span class="op">{{ row.op }}</span>{% endif %}{{ row.label }}</span><span class="num">{{ row.qty_mt|floatformat:2 }} MT</span></div>
+      {% endfor %}
+      <div class="recon-row recon-total"><span>= Closing Stock</span><span class="num">{{ dash.recon_rm.closing_mt|floatformat:2 }} MT</span></div>
+      <div class="recon-foot">
+        <span>System stock: <strong class="num">{{ dash.recon_rm.system_mt|floatformat:2 }} MT</strong></span>
+        <span>Variance: <strong class="num">{{ dash.recon_rm.variance_mt|floatformat:2 }} MT</strong></span>
+        <span class="pill {% if dash.recon_rm.ok %}ok{% else %}bad{% endif %}">{% if dash.recon_rm.ok %}Reconciled{% else %}Variance{% endif %}</span>
+      </div>
+    </div>
+    <div class="panel recon-card">
+      <h3>{{ dash.recon_fg.title }}</h3>
+      {% for row in dash.recon_fg.rows %}
+      <div class="recon-row"><span>{% if row.op %}<span class="op">{{ row.op }}</span>{% endif %}{{ row.label }}</span><span class="num">{{ row.qty_mt|floatformat:2 }} MT</span></div>
+      {% endfor %}
+      <div class="recon-row recon-total"><span>= Closing FG Stock</span><span class="num">{{ dash.recon_fg.closing_mt|floatformat:2 }} MT</span></div>
+      <div class="recon-foot">
+        <span>System stock: <strong class="num">{{ dash.recon_fg.system_mt|floatformat:2 }} MT</strong></span>
+        <span>Variance: <strong class="num">{{ dash.recon_fg.variance_mt|floatformat:2 }} MT</strong></span>
+        <span class="pill {% if dash.recon_fg.ok %}ok{% else %}bad{% endif %}">{% if dash.recon_fg.ok %}Reconciled{% else %}Variance{% endif %}</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="section-head">
+    <h2>Material Movement — Last 12 Months</h2>
+    <div class="seg" role="group" aria-label="Chart series">
+      <button type="button" id="chartRM" aria-pressed="true">Raw Material</button>
+      <button type="button" id="chartFG" aria-pressed="false">Finished Goods</button>
+    </div>
+  </div>
+  <div class="panel">
+    <div class="chart-box"><canvas id="movementChart" aria-label="Monthly material movement chart"></canvas></div>
+    <div class="legend" id="chartLegend"></div>
+  </div>
+</section>
+
+<section class="section grid-2">
+  <div>
+    <div class="section-head"><h2>Raw Material Position</h2></div>
+    <div style="overflow-x:auto">
+      <table class="grid" id="rmTable">
+        <thead><tr>
+          <th class="sortable" data-key="material">Material</th>
+          <th class="num sortable" data-key="opening">Opening</th>
+          <th class="num sortable" data-key="received">Received</th>
+          <th class="num sortable" data-key="returned">Returned</th>
+          <th class="num sortable" data-key="consumed">Consumed</th>
+          <th class="num sortable" data-key="wastage">Wastage</th>
+          <th class="num sortable" data-key="closing">Closing</th>
+          <th class="num sortable" data-key="avg">Avg Cost</th>
+          <th class="num sortable" data-key="value">Stock Value</th>
+          <th class="sortable" data-key="status">Status</th>
+        </tr></thead>
+        <tbody id="rmBody"></tbody>
+      </table>
+    </div>
+    <div class="table-foot"><a class="btn text" href="{{ links.rm_report }}">View Full Raw Material Report →</a></div>
+  </div>
+  <div>
+    <div class="section-head"><h2>Finished Goods Position</h2></div>
+    <div style="overflow-x:auto">
+      <table class="grid" id="fgTable">
+        <thead><tr>
+          <th class="sortable" data-key="product">Product</th>
+          <th class="num sortable" data-key="produced">Produced</th>
+          <th class="num sortable" data-key="dispatched">Dispatched</th>
+          <th class="num sortable" data-key="returns">Cust. Returns</th>
+          <th class="num sortable" data-key="wastage">Wastage</th>
+          <th class="num sortable" data-key="closing">Closing</th>
+          <th class="num sortable" data-key="value">Stock Value</th>
+          <th class="num sortable" data-key="dispatchPct">Dispatch %</th>
+          <th class="sortable" data-key="status">Status</th>
+        </tr></thead>
+        <tbody id="fgBody"></tbody>
+      </table>
+    </div>
+    <div class="table-foot"><a class="btn text" href="{{ links.fg_report }}">View Full Finished Goods Report →</a></div>
+  </div>
+</section>
+
+<section class="section grid-3">
+  <div class="panel">
+    <div class="section-head"><h2>Wastage &amp; Scrap</h2></div>
+    <div class="yield-stats" style="grid-template-columns:1fr 1fr;margin-bottom:12px">
+      <div class="stat-mini"><div class="l">Total wastage</div><div class="v num">{{ dash.wastage.value }}</div><div class="num" style="color:var(--muted);font-size:12px;margin-top:4px">{{ dash.wastage.qty_disp }}</div></div>
+      <div class="stat-mini"><div class="l">Wastage %</div><div class="v num">{{ dash.wastage.pct_disp }}</div><div class="num" style="color:var(--muted);font-size:12px;margin-top:4px">of RM consumed</div></div>
+    </div>
+    <div class="hbar" id="wastageBars"></div>
+    {% if dash.wastage.note %}<div class="note"><span class="mark">NOTE</span><div>{{ dash.wastage.note }}</div></div>{% endif %}
+  </div>
+  <div class="panel">
+    <div class="section-head"><h2>Raw Material Returns</h2></div>
+    <p style="margin:0 0 12px;font-size:12px;color:var(--muted)">Goods Return / Debit Note · Factory → Supplier</p>
+    <div class="stat-mini" style="margin-bottom:8px"><div class="l">Returned qty</div><div class="v num">{{ dash.rm_returns.qty_disp }}</div></div>
+    <div class="stat-mini" style="margin-bottom:8px"><div class="l">Returned value</div><div class="v num">{{ dash.rm_returns.value }}</div></div>
+    <div class="stat-mini" style="margin-bottom:12px"><div class="l">Return rate</div><div class="v num">{{ dash.rm_returns.rate_disp }}</div></div>
+    <div style="font:500 11px var(--font-mono);text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:8px">Top returned materials</div>
+    <ul style="margin:0;padding-left:18px;font-size:14px;color:var(--fg-2)">
+      {% for n in dash.rm_returns.top %}<li>{{ n }}</li>
+      {% empty %}<li>None this period</li>{% endfor %}
+    </ul>
+  </div>
+  <div class="panel">
+    <div class="section-head"><h2>Finished Goods Returns</h2></div>
+    <p style="margin:0 0 12px;font-size:12px;color:var(--muted)">Customer Returns · Customer → Factory</p>
+    <div class="stat-mini" style="margin-bottom:8px"><div class="l">Returned qty</div><div class="v num">{{ dash.fg_returns.qty_disp }}</div></div>
+    <div class="stat-mini" style="margin-bottom:8px"><div class="l">Returned value</div><div class="v num">{{ dash.fg_returns.value }}</div></div>
+    <div class="stat-mini" style="margin-bottom:12px"><div class="l">Return rate</div><div class="v num">{{ dash.fg_returns.rate_disp }}</div></div>
+    <div style="font:500 11px var(--font-mono);text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:8px">Top returned products</div>
+    <ul style="margin:0;padding-left:18px;font-size:14px;color:var(--fg-2)">
+      {% for n in dash.fg_returns.top %}<li>{{ n }}</li>
+      {% empty %}<li>None this period</li>{% endfor %}
+    </ul>
+    <p style="margin:14px 0 0;font-size:12px;color:var(--meta)">RM return ≠ FG return — opposite material directions.</p>
+  </div>
+</section>
+
+<section class="section grid-2-1">
+  <div class="panel">
+    <div class="section-head"><h2>Current Stock Value</h2><span class="updated">Click a segment to filter tables</span></div>
+    <div class="donut-wrap">
+      <div class="donut" role="img" aria-label="Stock value composition" style="background:{{ donut_style }};position:relative">
+        <div class="donut-center"><div><strong class="num">{{ dash.stock_value.total }}</strong><span>Total</span></div></div>
+      </div>
+      <ul class="legend-list" id="valueLegend">
+        <li><button type="button" data-filter="rm" aria-pressed="false"><span class="swatch"></span><span>Raw Material</span><span class="num">{{ dash.stock_value.rm }}</span></button></li>
+        <li><button type="button" data-filter="fg" aria-pressed="false"><span class="swatch fg"></span><span>Finished Goods</span><span class="num">{{ dash.stock_value.fg }}</span></button></li>
+        <li><button type="button" data-filter="cons" aria-pressed="false"><span class="swatch cons"></span><span>Consumables</span><span class="num">{{ dash.stock_value.cons }}</span></button></li>
+        <li><button type="button" data-filter="scrap" aria-pressed="false"><span class="swatch scrap"></span><span>Scrap</span><span class="num">{{ dash.stock_value.scrap }}</span></button></li>
+      </ul>
+    </div>
+  </div>
+  <div class="panel">
+    <div class="section-head"><h2>Inventory Health</h2></div>
+    <div class="health-grid">
+      <div class="health-card"><div class="l">Healthy</div><div class="n num">{{ dash.health.counts.healthy }}</div><div style="font-size:12px;color:var(--muted)">Materials</div></div>
+      <div class="health-card"><div class="l">Low stock</div><div class="n num">{{ dash.health.counts.low }}</div><div style="font-size:12px;color:var(--muted)">Materials</div></div>
+      <div class="health-card"><div class="l">Critical</div><div class="n num">{{ dash.health.counts.critical }}</div><div style="font-size:12px;color:var(--muted)">Materials</div></div>
+      <div class="health-card"><div class="l">Overstocked</div><div class="n num">{{ dash.health.counts.over }}</div><div style="font-size:12px;color:var(--muted)">Materials</div></div>
+    </div>
+    <div style="font:600 13px var(--font-display);margin:4px 0 8px">Top 5 requiring attention</div>
+    <div style="overflow-x:auto">
+      <table class="grid">
+        <thead><tr><th>Material</th><th class="num">Current</th><th class="num">Reorder</th><th class="num">Days</th><th>Action</th></tr></thead>
+        <tbody>
+        {% for r in dash.health.attention %}
+        <tr><td>{{ r.material }}</td><td class="num">{{ r.current }}</td><td class="num">{{ r.reorder }}</td><td class="num">{{ r.days }}</td><td><span class="pill {{ r.action_cls }}">{{ r.action }}</span></td></tr>
+        {% empty %}
+        <tr><td colspan="5">No low or critical materials this period.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="section-head">
+    <h2>Material Leakage &amp; Variance</h2>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--fg-2)"><input type="checkbox" id="varThreshold" checked> Show only variances above 1%</label>
+      <a class="btn ghost small" href="{{ links.variance }}">View Variance Details</a>
+      <a class="btn secondary small" href="{{ links.export }}">Export Report</a>
+    </div>
+  </div>
+  <div class="panel" style="overflow-x:auto">
+    <table class="grid" id="varianceTable">
+      <thead><tr>
+        <th>Material</th><th class="num">Expected Closing</th><th class="num">System Closing</th>
+        <th class="num">Variance Qty</th><th class="num">Variance Value</th><th class="num">Variance %</th><th>Flag</th>
+      </tr></thead>
+      <tbody id="varianceBody"></tbody>
+    </table>
+  </div>
+</section>
+
+<section class="section">
+  <div class="section-head"><h2>Production Yield</h2></div>
+  <div class="panel">
+    <div class="yield-stats">
+      <div class="stat-mini"><div class="l">RM input</div><div class="v num">{{ dash.yield.rm_mt|floatformat:2 }} MT</div></div>
+      <div class="stat-mini"><div class="l">FG output</div><div class="v num">{{ dash.yield.actual_mt|floatformat:2 }} MT</div></div>
+      <div class="stat-mini"><div class="l">Process loss / wastage</div><div class="v num">{{ dash.yield.loss_mt|floatformat:2 }} MT</div></div>
+      <div class="stat-mini"><div class="l">Expected output</div><div class="v num">{% if dash.yield.expected_mt != None %}{{ dash.yield.expected_mt|floatformat:2 }} MT{% else %}—{% endif %}</div></div>
+      <div class="stat-mini"><div class="l">Actual output</div><div class="v num">{{ dash.yield.actual_mt|floatformat:2 }} MT</div></div>
+      <div class="stat-mini"><div class="l">Yield / target</div>
+        <div class="v num">{% if dash.yield.pct != None %}{{ dash.yield.pct|floatformat:1 }}%{% else %}—{% endif %}
+          {% if dash.yield.target != None %}<span style="font-size:13px;color:var(--muted);font-weight:500">/ {{ dash.yield.target|floatformat:1 }}%</span>{% endif %}
+        </div>
+        {% if dash.yield.var_pp != None %}
+        <div style="margin-top:6px" class="delta {% if dash.yield.var_pp < 0 %}down{% else %}up{% endif %}">Variance {{ dash.yield.var_pp|floatformat:1 }} pp</div>
+        {% endif %}
+      </div>
+    </div>
+    <div class="chart-box sm"><canvas id="yieldChart" aria-label="12-month production yield trend"></canvas></div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="section-head"><h2>Management Insights</h2></div>
+  <div class="insights">
+    {% for i in dash.insights %}
+    <article class="insight-card"><div class="tag">{{ i.tag }}</div><p><strong>{{ i.lead }}</strong> {{ i.body }}</p></article>
+    {% endfor %}
+  </div>
+</section>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+{{ dash.series|json_script:"fs-series" }}
+{{ dash.rm_rows|json_script:"fs-rm" }}
+{{ dash.fg_rows|json_script:"fs-fg" }}
+{{ dash.wastage.bars|json_script:"fs-waste" }}
+{{ dash.variance|json_script:"fs-var" }}
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'core/lookup.js' %}"></script>
+<script>
+(function(){
+  const PRODUCTS = {{ products_json|safe }};
+  const form = document.getElementById("dashFilters");
+  const dateRange = document.getElementById("dateRange");
+  const chips = [...document.querySelectorAll("#quickFilters .chip")];
+  const productSel = document.getElementById("product");
+  const keep = "{{ sel_product|escapejs }}";
+
+  productSel.innerHTML = '<option value="">All products</option>';
+  PRODUCTS.forEach(p => {
+    const o = document.createElement("option");
+    o.value = p.id;
+    o.textContent = (p.name || "") + (p.code ? " (" + p.code + ")" : "");
+    if (String(p.id) === String(keep)) o.selected = true;
+    productSel.appendChild(o);
+  });
+  if (window.Lookup) {
+    Lookup.attach(productSel, {
+      title: "Product",
+      placeholder: "All products",
+      searchHint: "name / code / category",
+      columns: [
+        {key: "code", label: "Code", width: "145px"},
+        {key: "name", label: "Product"},
+        {key: "cat", label: "Category", width: "160px", cls: "muted"},
+      ],
+      rows: () => [{value:"", code:"", name:"All products", cat:""}].concat(PRODUCTS.map(p => ({
+        value: String(p.id), code: p.code || "", name: p.name || "", cat: p.category__name || "",
+      }))),
+    });
+  }
+
+  chips.forEach(c => c.addEventListener("click", () => {
+    dateRange.value = c.dataset.range;
+    form.submit();
+  }));
+  dateRange.addEventListener("change", () => form.submit());
+  document.getElementById("category").addEventListener("change", () => form.submit());
+  productSel.addEventListener("change", () => form.submit());
+
+  const toast = document.getElementById("toast");
+  function notify(msg){
+    toast.textContent = msg;
+    toast.classList.add("show");
+    clearTimeout(notify._t);
+    notify._t = setTimeout(() => toast.classList.remove("show"), 2200);
+  }
+
+  function pill(label, cls){ return '<span class="pill '+cls+'">'+label+"</span>"; }
+  const rmRows = JSON.parse(document.getElementById("fs-rm").textContent);
+  const fgRows = JSON.parse(document.getElementById("fs-fg").textContent);
+  function loc(n, d){ return Number(n).toLocaleString("en-IN", {maximumFractionDigits: d == null ? 3 : d}); }
+  function renderRM(rows){
+    document.getElementById("rmBody").innerHTML = rows.map(r =>
+      '<tr data-bucket="rm"><td>'+r.material+"</td>"+
+      '<td class="num">'+(r.opening_disp || loc(r.opening)+" "+r.unit)+"</td>"+
+      '<td class="num">'+loc(r.received)+"</td>"+
+      '<td class="num">'+loc(r.returned)+"</td>"+
+      '<td class="num">'+loc(r.consumed)+"</td>"+
+      '<td class="num">'+loc(r.wastage)+"</td>"+
+      '<td class="num">'+loc(r.closing)+"</td>"+
+      '<td class="num">'+(r.avg_disp || "—")+"</td>"+
+      '<td class="num">'+(r.value_disp || "—")+"</td>"+
+      "<td>"+pill(r.status, r.statusClass)+"</td></tr>"
+    ).join("") || '<tr><td colspan="10">No raw-material movement this period.</td></tr>';
+  }
+  function renderFG(rows){
+    document.getElementById("fgBody").innerHTML = rows.map(r =>
+      '<tr data-bucket="fg"><td>'+r.product+"</td>"+
+      '<td class="num">'+loc(r.produced, 1)+" "+r.unit+"</td>"+
+      '<td class="num">'+loc(r.dispatched, 1)+"</td>"+
+      '<td class="num">'+loc(r.returns, 1)+"</td>"+
+      '<td class="num">'+loc(r.wastage, 1)+"</td>"+
+      '<td class="num">'+loc(r.closing, 1)+"</td>"+
+      '<td class="num">'+(r.value_disp || "—")+"</td>"+
+      '<td class="num">'+Number(r.dispatchPct).toFixed(1)+"%</td>"+
+      "<td>"+pill(r.status, r.statusClass)+"</td></tr>"
+    ).join("") || '<tr><td colspan="9">No finished-goods movement this period.</td></tr>';
+  }
+  renderRM(rmRows); renderFG(fgRows);
+  function bindSort(tableId, rows, isRM){
+    let state = {key:null, dir:1};
+    document.querySelectorAll("#"+tableId+" th.sortable").forEach(th => {
+      th.addEventListener("click", () => {
+        const key = th.dataset.key;
+        state.dir = state.key === key ? -state.dir : 1; state.key = key;
+        const sorted = [...rows].sort((a,b) => {
+          const av = a[key], bv = b[key];
+          if (typeof av === "string") return state.dir * String(av).localeCompare(String(bv));
+          return state.dir * ((av||0) - (bv||0));
+        });
+        if (isRM) renderRM(sorted); else renderFG(sorted);
+      });
+    });
+  }
+  bindSort("rmTable", rmRows, true); bindSort("fgTable", fgRows, false);
+
+  const waste = JSON.parse(document.getElementById("fs-waste").textContent);
+  document.getElementById("wastageBars").innerHTML = waste.map(w =>
+    '<div class="hbar-row"><div>'+w.name+'</div><div class="hbar-track"><div class="hbar-fill'+(w.pct>=30?' warn':'")+'" style="width:'+w.pct+'%"></div></div><div class="hbar-meta num">'+Number(w.qty).toFixed(1)+' MT · '+(w.value_disp||"")+'</div></div>'
+  ).join("") || '<div style="color:var(--muted);font-size:13px">No documented wastage (non-reverse adjustments) this period.</div>';
+
+  const variances = JSON.parse(document.getElementById("fs-var").textContent);
+  function renderVar(threshold){
+    const rows = variances.filter(v => !threshold || Math.abs(Number(v.pct)) > 1);
+    document.getElementById("varianceBody").innerHTML = rows.map(v =>
+      "<tr><td>"+v.material+"</td>"+
+      '<td class="num">'+v.expected_disp+"</td>"+
+      '<td class="num">'+v.system_disp+"</td>"+
+      '<td class="num">'+v.qty_disp+"</td>"+
+      '<td class="num">'+v.value_disp+"</td>"+
+      '<td class="num">'+v.pct_disp+"</td>"+
+      "<td>"+(v.bad ? pill("Investigate","bad") : pill(v.flag, v.flag==="OK"?"ok":"warn"))+"</td></tr>"
+    ).join("") || '<tr><td colspan="7">No variances above threshold.</td></tr>';
+  }
+  const varThreshold = document.getElementById("varThreshold");
+  varThreshold.addEventListener("change", () => renderVar(varThreshold.checked));
+  renderVar(true);
+
+  document.querySelectorAll("#valueLegend button").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const on = btn.getAttribute("aria-pressed") === "true";
+      document.querySelectorAll("#valueLegend button").forEach(b => b.setAttribute("aria-pressed","false"));
+      if (!on) {
+        btn.setAttribute("aria-pressed","true");
+        const f = btn.dataset.filter;
+        document.querySelectorAll("#rmBody tr, #fgBody tr").forEach(tr => {
+          if (f === "rm") tr.classList.toggle("hidden", tr.dataset.bucket !== "rm");
+          else if (f === "fg") tr.classList.toggle("hidden", tr.dataset.bucket !== "fg");
+          else tr.classList.add("hidden");
+        });
+        notify("Tables filtered · " + btn.querySelector("span:nth-child(2)").textContent);
+      } else {
+        document.querySelectorAll("#rmBody tr, #fgBody tr").forEach(tr => tr.classList.remove("hidden"));
+        notify("Filter cleared");
+      }
+    });
+  });
+
+  const cs = getComputedStyle(document.documentElement);
+  const PALETTE = {
+    fg: cs.getPropertyValue("--fg").trim() || "#1d1d1f",
+    fg2: cs.getPropertyValue("--fg-2").trim() || "#424245",
+    muted: cs.getPropertyValue("--muted").trim() || "#6e6e73",
+    meta: cs.getPropertyValue("--meta").trim() || "#86868b",
+    danger: cs.getPropertyValue("--danger").trim() || "#dc2626",
+    accent: cs.getPropertyValue("--accent").trim() || "#0071e3",
+    link: cs.getPropertyValue("--link").trim() || "#0066cc",
+    grid: cs.getPropertyValue("--border-soft").trim() || "#e8e8ed"
+  };
+  const seriesRaw = JSON.parse(document.getElementById("fs-series").textContent);
+  const months = seriesRaw.labels || [];
+  const series = {
+    rm: {labels:["Received","Returned","Consumed"], colors:[PALETTE.fg, PALETTE.danger, PALETTE.muted],
+         data:[seriesRaw.rm.received, seriesRaw.rm.returned, seriesRaw.rm.consumed]},
+    fg: {labels:["Produced","Dispatched","Returned"], colors:[PALETTE.fg, PALETTE.fg2, PALETTE.danger],
+         data:[seriesRaw.fg.produced, seriesRaw.fg.dispatched, seriesRaw.fg.returned]}
+  };
+
+  function drawBarLine(canvas, pack){
+    const ctx = canvas.getContext("2d");
+    const dpr = window.devicePixelRatio || 1;
+    const cssW = canvas.parentElement.clientWidth;
+    const cssH = canvas.parentElement.clientHeight;
+    canvas.width = cssW * dpr; canvas.height = cssH * dpr;
+    canvas.style.width = cssW+"px"; canvas.style.height = cssH+"px";
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    ctx.clearRect(0,0,cssW,cssH);
+    const pad = {t:16,r:16,b:36,l:44};
+    const w = cssW-pad.l-pad.r, h = cssH-pad.t-pad.b;
+    const flat = pack.data.flat().map(Number);
+    const max = Math.max(0.01, ...flat) * 1.15;
+    const n = months.length || 1, group = w/n;
+    ctx.strokeStyle = PALETTE.grid; ctx.fillStyle = PALETTE.meta; ctx.font = '11px "SF Mono",ui-monospace,monospace';
+    ctx.textAlign = "right"; ctx.textBaseline = "middle";
+    for (let i=0;i<=4;i++){
+      const y = pad.t+h*(i/4);
+      ctx.beginPath(); ctx.moveTo(pad.l,y); ctx.lineTo(pad.l+w,y); ctx.stroke();
+      ctx.fillText(String(Math.round(max*(1-i/4))), pad.l-8, y);
+    }
+    ctx.textAlign = "center"; ctx.textBaseline = "top";
+    months.forEach((m,i) => ctx.fillText(m, pad.l+group*i+group/2, pad.t+h+10));
+    const barSeries = pack.data.slice(0,2);
+    const barW = Math.min(10,(group-12)/(barSeries.length*1.4));
+    barSeries.forEach((serie,sIdx) => {
+      ctx.fillStyle = pack.colors[sIdx];
+      serie.forEach((v,i) => {
+        const bh = (Number(v)/max)*h;
+        const x = pad.l+group*i+group/2-(barSeries.length*barW*1.2)/2+sIdx*(barW*1.2);
+        ctx.fillRect(x, pad.t+h-bh, barW, bh);
+      });
+    });
+    const line = pack.data[2] || [];
+    ctx.strokeStyle = pack.colors[2]; ctx.fillStyle = pack.colors[2]; ctx.lineWidth = 2;
+    ctx.beginPath();
+    line.forEach((v,i) => {
+      const x = pad.l+group*i+group/2, y = pad.t+h-(Number(v)/max)*h;
+      if (i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+    });
+    ctx.stroke();
+    line.forEach((v,i) => {
+      const x = pad.l+group*i+group/2, y = pad.t+h-(Number(v)/max)*h;
+      ctx.beginPath(); ctx.arc(x,y,3,0,Math.PI*2); ctx.fill();
+    });
+    canvas._hits = months.map((m,i) => ({
+      x: pad.l+group*i, w: group, month: m,
+      values: pack.labels.map((lab,j) => ({label:lab, qty:Number(pack.data[j][i]||0), color:pack.colors[j]}))
+    }));
+  }
+
+  const movementCanvas = document.getElementById("movementChart");
+  let mode = "rm";
+  function renderLegend(pack){
+    document.getElementById("chartLegend").innerHTML = pack.labels.map((l,i) =>
+      '<span><i style="background:'+pack.colors[i]+'"></i>'+l+(i===2?" (line)":" (bar)")+"</span>"
+    ).join("")+'<span style="color:var(--meta)">Values in MT</span>';
+  }
+  function renderMovement(){ const pack = series[mode]; drawBarLine(movementCanvas, pack); renderLegend(pack); }
+  document.getElementById("chartRM").addEventListener("click", () => {
+    mode = "rm";
+    document.getElementById("chartRM").setAttribute("aria-pressed","true");
+    document.getElementById("chartFG").setAttribute("aria-pressed","false");
+    renderMovement();
+  });
+  document.getElementById("chartFG").addEventListener("click", () => {
+    mode = "fg";
+    document.getElementById("chartFG").setAttribute("aria-pressed","true");
+    document.getElementById("chartRM").setAttribute("aria-pressed","false");
+    renderMovement();
+  });
+
+  const tip = document.createElement("div");
+  tip.style.cssText = "position:fixed;z-index:90;pointer-events:none;background:var(--fg);color:var(--accent-on);padding:8px 10px;border-radius:8px;font:12px/1.4 var(--font-mono);opacity:0;transition:opacity .12s;max-width:220px";
+  document.body.appendChild(tip);
+  movementCanvas.addEventListener("mousemove", e => {
+    const rect = movementCanvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const hit = (movementCanvas._hits||[]).find(h => x>=h.x && x<=h.x+h.w);
+    if (!hit){ tip.style.opacity = 0; return; }
+    const idx = months.indexOf(hit.month);
+    const lines = hit.values.map((v,j) => {
+      let ch = "";
+      if (idx>0){ const prevV = Number(series[mode].data[j][idx-1]||0); const pct = prevV?((v.qty-prevV)/prevV*100):0; ch = " · "+(pct>=0?"+":"")+pct.toFixed(1)+"%"; }
+      return v.label+": "+v.qty.toFixed(2)+" MT"+ch;
+    });
+    tip.innerHTML = "<strong>"+hit.month+"</strong><br>"+lines.join("<br>");
+    tip.style.opacity = 1;
+    tip.style.left = Math.min(e.clientX+12, window.innerWidth-230)+"px";
+    tip.style.top = (e.clientY+12)+"px";
+  });
+  movementCanvas.addEventListener("mouseleave", () => tip.style.opacity = 0);
+
+  const yieldCanvas = document.getElementById("yieldChart");
+  const yieldPts = (seriesRaw.yield || []).map(v => v == null ? null : Number(v));
+  function drawYield(){
+    const ctx = yieldCanvas.getContext("2d");
+    const dpr = window.devicePixelRatio || 1;
+    const cssW = yieldCanvas.parentElement.clientWidth;
+    const cssH = yieldCanvas.parentElement.clientHeight;
+    yieldCanvas.width = cssW*dpr; yieldCanvas.height = cssH*dpr;
+    yieldCanvas.style.width = cssW+"px"; yieldCanvas.style.height = cssH+"px";
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    ctx.clearRect(0,0,cssW,cssH);
+    const nums = yieldPts.filter(v => v != null);
+    const pad = {t:20,r:16,b:32,l:40}; const w = cssW-pad.l-pad.r; const h = cssH-pad.t-pad.b;
+    let min = 80, max = 100;
+    if (nums.length){
+      min = Math.floor(Math.min(...nums, 85) - 1);
+      max = Math.ceil(Math.max(...nums, 85) + 1);
+      if (max <= min) max = min + 2;
+    }
+    ctx.strokeStyle = PALETTE.grid; ctx.fillStyle = PALETTE.meta; ctx.font = '11px "SF Mono",ui-monospace,monospace';
+    const steps = Math.max(1, max - min);
+    for (let v = min; v <= max; v++){
+      const y = pad.t+h*((max-v)/(max-min));
+      ctx.beginPath(); ctx.moveTo(pad.l,y); ctx.lineTo(pad.l+w,y); ctx.stroke();
+      ctx.textAlign = "right"; ctx.textBaseline = "middle"; ctx.fillText(v+"%", pad.l-8, y);
+    }
+    const n = Math.max(yieldPts.length, 2);
+    ctx.strokeStyle = PALETTE.fg; ctx.lineWidth = 2; ctx.beginPath();
+    let started = false;
+    yieldPts.forEach((v,i) => {
+      if (v == null) return;
+      const x = pad.l+(w/(n-1))*i;
+      const y = pad.t+h*((max-v)/(max-min));
+      if (!started){ ctx.moveTo(x,y); started = true; } else ctx.lineTo(x,y);
+    });
+    ctx.stroke();
+    ctx.fillStyle = PALETTE.fg;
+    yieldPts.forEach((v,i) => {
+      if (v == null) return;
+      const x = pad.l+(w/(n-1))*i;
+      const y = pad.t+h*((max-v)/(max-min));
+      ctx.beginPath(); ctx.arc(x,y,3,0,Math.PI*2); ctx.fill();
+    });
+    ctx.fillStyle = PALETTE.meta; ctx.textAlign = "center"; ctx.textBaseline = "top";
+    months.forEach((m,i) => ctx.fillText(m, pad.l+(w/Math.max(months.length-1,1))*i, pad.t+h+10));
+  }
+
+  renderMovement(); drawYield();
+  window.addEventListener("resize", () => { renderMovement(); drawYield(); });
+})();
+</script>
+{% endblock %}

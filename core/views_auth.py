@@ -61,6 +61,22 @@ class StockflowLoginView(auth_views.LoginView):
 
     template_name = "core/login.html"
 
+    def get_template_names(self):
+        from .mobile_host import wants_mobile_chrome
+
+        if wants_mobile_chrome(self.request):
+            return ["core/mobile/login.html"]
+        return [self.template_name]
+
+    def get_default_redirect_url(self):
+        from django.urls import reverse
+
+        from .mobile_host import is_mobile_host
+
+        if is_mobile_host(self.request):
+            return reverse("mobile-app")
+        return super().get_default_redirect_url()
+
     def post(self, request, *args, **kwargs):
         left = security.login_lockout_seconds(request, request.POST.get("username", ""))
         if left:
@@ -158,7 +174,10 @@ def two_factor_verify(request):
             return redirect("login")
         error = f"Wrong code. {MAX_CODE_ATTEMPTS - fails} attempt(s) left."
 
-    return render(request, "core/two_factor_verify.html", {
+    from .mobile_host import wants_mobile_chrome
+
+    tpl = "core/mobile/verify.html" if wants_mobile_chrome(request) else "core/two_factor_verify.html"
+    return render(request, tpl, {
         "username": user.username,
         "error": error,
         "trust_days": security.TRUSTED_DEVICE_DAYS,
@@ -176,9 +195,15 @@ def two_factor_setup(request):
         messages.info(request, "Google Authenticator is off in this environment.")
         return redirect("security-home")
 
+    from .mobile_host import wants_mobile_chrome
+
+    mobile = wants_mobile_chrome(request)
+    setup_url = reverse("two-factor-setup") + ("?next=/app/" if mobile else "")
+    continue_url = reverse("mobile-app") if mobile else reverse("security-home")
+
     device = TwoFactorDevice.objects.filter(user=request.user).first()
     if device and device.is_active:
-        return redirect("security-home")
+        return redirect(continue_url)
     if not device:
         device = TwoFactorDevice.objects.create(user=request.user, secret=totp.random_secret())
 
@@ -187,7 +212,7 @@ def two_factor_setup(request):
         if request.POST.get("regenerate"):
             device.secret = totp.random_secret()
             device.save(update_fields=["secret"])
-            return redirect("two-factor-setup")
+            return redirect(setup_url)
 
         counter = totp.verify(device.secret, request.POST.get("code", ""))
         if counter is None:
@@ -199,14 +224,23 @@ def two_factor_setup(request):
             device.save(update_fields=["confirmed_at", "last_counter", "last_used_at"])
             codes = security.generate_recovery_codes(request.user)
             messages.success(request, "Google Authenticator is now protecting this account.")
-            return render(request, "core/recovery_codes.html", {"codes": codes, "fresh": True})
+            recovery_tpl = (
+                "core/mobile/recovery.html" if mobile else "core/recovery_codes.html"
+            )
+            return render(request, recovery_tpl, {
+                "codes": codes,
+                "fresh": True,
+                "continue_url": continue_url,
+            })
 
     uri = totp.provisioning_uri(device.secret, request.user.username, _issuer())
-    return render(request, "core/two_factor_setup.html", {
+    setup_tpl = "core/mobile/setup.html" if mobile else "core/two_factor_setup.html"
+    return render(request, setup_tpl, {
         "secret": device.secret,
         "qr": _qr_data_uri(uri),
         "error": error,
         "mandatory": two_factor_policy.owner_mandatory(request.user),
+        "continue_next": "/app/" if mobile else "",
     })
 
 

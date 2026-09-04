@@ -1,14 +1,33 @@
 """Keeps the device list fresh, enforces feature grants, and Owner 2FA setup."""
 
 from django.contrib import messages
+from django.http import JsonResponse
 from django.shortcuts import redirect
+from django.urls import reverse
 from django.utils import timezone
 
 from . import access, security, two_factor_policy
+from .mobile_host import is_mobile_host
 from .models import UserSession
 
 TOUCH_SECONDS = 120  # how often a browsing session refreshes its "last seen"
 LAST_TOUCH_KEY = "session_touched_at"
+
+
+class MobileHostMiddleware:
+    """app.voltxresources.com → mobile PWA at /app/. Desktop host unchanged."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        mobile = is_mobile_host(request)
+        request.is_mobile_host = mobile
+        if mobile and request.path == "/":
+            request.path_info = "/app/"
+            request.path = "/app/"
+            request.META["PATH_INFO"] = "/app/"
+        return self.get_response(request)
 
 
 class ActiveSessionMiddleware:
@@ -51,7 +70,7 @@ class AccessControlMiddleware:
         user = getattr(request, "user", None)
         if user is None or not user.is_authenticated:
             return None
-        if request.path.startswith(("/static/", "/media/")):
+        if request.path.startswith(("/static/", "/media/", "/app/sw.js", "/app/manifest.json")):
             return None
         feature = access.resolve_feature(request)
         if access._allowed_for_request(user, feature):
@@ -60,11 +79,23 @@ class AccessControlMiddleware:
 
 
 class TwoFactorSetupMiddleware:
-    """Owners cannot use the app until Google Authenticator is set up."""
+    """Owners cannot use the app until Google Authenticator is set up.
+
+    Machine agents (scale / backup) stay exempt. Browser APIs — including
+    /api/mobile/ and /api/gate/ used by the PWA — must not skip this check.
+    """
 
     EXEMPT_URL_NAMES = {
         "two-factor-setup", "two-factor-verify", "login", "logout",
     }
+    EXEMPT_PREFIXES = (
+        "/static/",
+        "/media/",
+        "/app/sw.js",
+        "/app/manifest.json",
+        "/api/scale/",
+        "/api/backup/",
+    )
 
     def __init__(self, get_response):
         self.get_response = get_response
@@ -79,14 +110,27 @@ class TwoFactorSetupMiddleware:
             user is None
             or not user.is_authenticated
             or url_name in self.EXEMPT_URL_NAMES
-            or request.path.startswith(("/static/", "/media/", "/api/"))
+            or request.path.startswith(self.EXEMPT_PREFIXES)
         ):
             return None
         if not two_factor_policy.setup_mandatory(user) or security.active_device(user):
             return None
+        if request.path.startswith("/api/"):
+            return JsonResponse(
+                {
+                    "detail": (
+                        "Owner accounts must set up Google Authenticator "
+                        "before using this app."
+                    ),
+                    "code": "2fa_setup",
+                },
+                status=403,
+            )
         messages.warning(
             request,
             "Owner accounts must protect this company data with Google Authenticator. "
             "Scan the QR code to finish.",
         )
+        if is_mobile_host(request) or request.path.startswith("/app/"):
+            return redirect(reverse("two-factor-setup") + "?next=/app/")
         return redirect("two-factor-setup")

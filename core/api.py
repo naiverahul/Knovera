@@ -64,7 +64,9 @@ def _resolve_dispatch(request):
     slip_no = (request.data.get("slip_no") or request.query_params.get("slip_no") or "").strip().upper()
 
     if token:
-        dispatch = Dispatch.objects.filter(qr_token=token).select_related("party").prefetch_related(
+        dispatch = Dispatch.objects.filter(qr_token=token).select_related(
+            "party", "gated_by"
+        ).prefetch_related(
             "lines__product__unit"
         ).first()
         if dispatch:
@@ -72,7 +74,9 @@ def _resolve_dispatch(request):
 
     candidate = slip_no or token
     if candidate:
-        dispatch = Dispatch.objects.filter(slip_no__iexact=candidate).select_related("party").prefetch_related(
+        dispatch = Dispatch.objects.filter(slip_no__iexact=candidate).select_related(
+            "party", "gated_by"
+        ).prefetch_related(
             "lines__product__unit"
         ).first()
         if dispatch:
@@ -81,24 +85,57 @@ def _resolve_dispatch(request):
     return None, ""
 
 
+def _stock_impact_rows(dispatch: Dispatch) -> list[dict]:
+    """Preview finished-goods on-hand before/after this slip. Does not write stock."""
+    rows = []
+    gated = dispatch.gated_at is not None
+    for line in dispatch.lines.all():
+        product = line.product
+        unit = line.product.unit.code if line.product.unit_id else "NOS"
+        qty = line.units
+        on_hand = product.on_hand
+        if gated:
+            after = on_hand
+            before = on_hand + qty
+        else:
+            before = on_hand
+            after = on_hand - qty
+        rows.append({
+            "product": product.name,
+            "code": product.code,
+            "product_id": product.pk,
+            "unit": unit,
+            "before": str(before),
+            "dispatch": str(qty),
+            "after": str(after),
+        })
+    return rows
+
+
 def _dispatch_payload(dispatch: Dispatch, *, confirm_method: str = "") -> dict:
     lines = [
         {
             "product": line.product.name,
             "code": line.product.code,
+            "product_id": line.product_id,
             "unit": line.product.unit.code if line.product.unit_id else "NOS",
             "units": str(line.units),
             "weight_kg": str(line.weight_kg) if line.weight_kg is not None else "",
         }
         for line in dispatch.lines.all()
     ]
+    gated_by = ""
+    if dispatch.gated_by_id:
+        gated_by = dispatch.gated_by.get_full_name() or dispatch.gated_by.get_username()
     return {
         "ok": True,
         "id": dispatch.pk,
         "slip_no": dispatch.slip_no,
         "party": dispatch.party.name,
+        "party_id": dispatch.party_id,
         "transport": dispatch.transport_name,
         "vehicle": dispatch.vehicle_number,
+        "dispatch_date": dispatch.created_at.date().isoformat() if dispatch.created_at else "",
         "status": dispatch.status,
         "status_display": dispatch.get_status_display(),
         "publish": dispatch.publish_label,
@@ -106,8 +143,10 @@ def _dispatch_payload(dispatch: Dispatch, *, confirm_method: str = "") -> dict:
         "is_billed": dispatch.is_billed,
         "gated": dispatch.gated_at is not None,
         "gated_at": dispatch.gated_at.isoformat() if dispatch.gated_at else None,
+        "gated_by": gated_by,
         "can_dispatch": dispatch.gated_at is None and dispatch.status != Dispatch.Status.CANCELLED,
         "lines": lines,
+        "stock_impact": _stock_impact_rows(dispatch),
         "confirm_method": confirm_method or dispatch.gate_confirm_method,
         "confirm_method_display": (
             dict(Dispatch.GateConfirm.choices).get(confirm_method or dispatch.gate_confirm_method, "")
