@@ -672,6 +672,7 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
         {% if "bill_formats" in access_keys %}<a href="{% url 'bill-format-list' %}">Bill PDF Formats</a>{% endif %}
         {% if "users" in access_keys %}<a href="{% url 'user-list' %}">User Manager</a>{% endif %}
         <a href="{% url 'security-home' %}">My Security (2FA)</a>
+        <a href="{% url 'experience-choose' %}">Mobile or Desktop</a>
         {% if "devices" in access_keys %}<a href="{% url 'device-list' %}">Signed-in Devices</a>{% endif %}
         <div class="sep"></div>
         {% if "dashboard" in access_keys %}<a href="{% url 'dashboard' %}">Dashboard</a>{% endif %}
@@ -890,6 +891,7 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
         {% if "einvoice" in access_keys %}<a href="{% url 'einvoice-bulk-json' %}">Bulk e-invoice JSON</a>{% endif %}
         {% if "users" in access_keys %}<a href="{% url 'user-list' %}">User Manager</a>{% endif %}
         <a href="{% url 'security-home' %}">My Security (2FA)</a>
+        <a href="{% url 'experience-choose' %}">Mobile or Desktop</a>
         {% if "devices" in access_keys %}<a href="{% url 'device-list' %}">Signed-in Devices</a>{% endif %}
       </div>
     </div>

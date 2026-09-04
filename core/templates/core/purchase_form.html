@@ -201,8 +201,8 @@ button.ibar{font-family:inherit}
           <span style="font-weight:500;color:var(--muted)">(Vendor = type from this invoice; rest come from product / rate card)</span></h4>
         <table id="rpTable">
           <thead><tr>
-            <th style="width:88px">From</th><th>Row</th><th>Formula</th>
-            <th style="width:140px;text-align:right">Value</th><th style="width:70px">Unit</th>
+            <th style="width:88px">From</th><th>Row</th><th style="width:140px;text-align:right">Value</th>
+            <th>Formula</th><th style="width:70px">Unit</th>
           </tr></thead>
           <tbody id="rpBody"></tbody>
         </table>
@@ -881,8 +881,8 @@ function renderRatePanel(){
     tr.innerHTML = `
       <td class="rp-from${isVendor ? " vendor" : ""}">${esc(src)}</td>
       <td>${esc(r.name)}${r.is_rate ? ' <b style="color:var(--fg)">(rate)</b>' : ""}</td>
-      <td style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--muted)">${esc(formula)}</td>
       <td style="text-align:right">${valCell}</td>
+      <td style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--muted)">${esc(formula)}</td>
       <td style="color:var(--muted)">${esc(r.unit || "")}</td>`;
     body.appendChild(tr);
   });

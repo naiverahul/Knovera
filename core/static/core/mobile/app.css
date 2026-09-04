@@ -58,6 +58,21 @@ button, input, select { font: inherit; }
 .brandbar .icon-btn:hover { box-shadow: inset 0 0 0 1.5px var(--accent-on); background: rgba(255,255,255,.12); }
 .brandbar .badge { background: var(--danger); box-shadow: 0 0 0 2px var(--ink-canvas); }
 
+.top {
+  display: flex; align-items: center; gap: 10px;
+  padding: calc(8px + env(safe-area-inset-top)) 16px 12px;
+  background: var(--ink-canvas); color: var(--accent-on);
+  position: sticky; top: 0; z-index: 20;
+}
+.top img.logo { width: 36px; height: 36px; border-radius: 10px; }
+.top .greet { padding: 0; flex: 1; }
+.top .hi { color: var(--accent-on); }
+.top .dt { color: var(--meta); }
+.top .icon-btn {
+  background: transparent; color: var(--accent-on);
+  box-shadow: inset 0 0 0 1.5px var(--meta);
+}
+
 .greet { padding: 12px 16px 4px; }
 .greet .hi { font-weight: 650; letter-spacing: -0.02em; }
 .greet .dt { color: var(--muted); font-size: 12px; }
@@ -223,6 +238,18 @@ button, input, select { font: inherit; }
   border: 0; background: none; color: var(--accent); font-size: 12px;
 }
 .err { color: var(--danger); font-size: 14px; }
+
+.choice {
+  display: block; width: 100%; text-align: left;
+  background: var(--surface); color: var(--fg);
+  border: 1.5px solid var(--border); border-radius: 16px;
+  padding: 16px 18px; margin: 10px 0; cursor: pointer;
+}
+.choice:hover { border-color: var(--accent); }
+.choice .ttl { font-weight: 650; }
+.choice .hint { color: var(--muted); font-size: 14px; margin-top: 4px; }
+.remember { display: flex; align-items: center; gap: 10px; margin-top: 16px; font-size: 15px; }
+.remember input { width: 18px; height: 18px; }
 
 canvas.chart { width: 100% !important; height: 180px !important; }
 .pref { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--border); }

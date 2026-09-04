@@ -58,18 +58,23 @@ class MobilePwaTests(TestCase):
         self.assertIn("/login/", r.url)
         self.assertIn("next=/app/", r.url)
 
-    def test_login_next_reaches_app(self):
+    def test_login_next_does_not_skip_chooser(self):
         r = self.client.get("/login/?next=/app/")
         self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "mobile command center")
+        self.assertNotContains(r, "mobile command center")
         self.assertContains(r, 'name="next"')
+        r = self.client.post(
+            "/login/",
+            {"username": "office-m", "password": "x", "next": "/app/"},
+        )
+        self.assertRedirects(r, "/choose/", fetch_redirect_response=False)
 
     def test_shell_renders_for_staff(self):
         self.client.force_login(self.office)
         r = self.client.get("/app/")
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "KNOVERA")
-        self.assertContains(r, "mobile/app.js")
+        self.assertContains(r, "/app/app.js")
         self.assertContains(r, "tabbar")
 
     def test_desktop_root_stays_dashboard(self):
@@ -78,23 +83,52 @@ class MobilePwaTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertNotContains(r, 'id="tabbar"')
 
-    def test_phone_ua_on_desktop_host_opens_pwa(self):
+    def test_phone_ua_on_desktop_host_stays_erp(self):
         self.client.force_login(self.office)
         r = self.client.get(
             "/",
             HTTP_USER_AGENT="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
         )
         self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "tabbar")
-        self.assertContains(r, 'theme-color" content="#000000"')
+        self.assertNotContains(r, 'id="tabbar"')
 
-    def test_phone_login_uses_mobile_chrome(self):
+    def test_phone_login_is_not_forced_mobile(self):
         r = self.client.get(
             "/login/",
             HTTP_USER_AGENT="Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
         )
         self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "mobile command center")
+        self.assertNotContains(r, "mobile command center")
+        self.assertContains(r, "Login")
+
+    def test_shell_theme_is_desktop_blue_not_terracotta(self):
+        self.client.force_login(self.office)
+        r = self.client.get("/app/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "--accent: #0071e3")
+        self.assertNotContains(r, "#b46a46")
+        self.assertContains(r, "max-width: 430px")
+        self.assertNotContains(r, "location.replace")
+        css = self.client.get("/app/app.css")
+        self.assertEqual(css.status_code, 200)
+        self.assertIn(b"#0071e3", css.content)
+        self.assertNotIn(b"#b46a46", css.content)
+        self.assertIn("no-store", css["Cache-Control"])
+        js = self.client.get("/app/app.js")
+        self.assertEqual(js.status_code, 200)
+        self.assertIn(b"brandbar", js.content)
+
+    def test_desktop_client_hint_keeps_erp(self):
+        self.client.force_login(self.office)
+        r = self.client.get("/", HTTP_SEC_CH_UA_MOBILE="?0")
+        self.assertEqual(r.status_code, 200)
+        self.assertNotContains(r, 'id="tabbar"')
+
+    def test_phone_client_hint_does_not_open_pwa(self):
+        self.client.force_login(self.office)
+        r = self.client.get("/", HTTP_SEC_CH_UA_MOBILE="?1")
+        self.assertEqual(r.status_code, 200)
+        self.assertNotContains(r, 'id="tabbar"')
 
     def test_ipad_root_stays_dashboard(self):
         self.client.force_login(self.office)
@@ -105,11 +139,46 @@ class MobilePwaTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertNotContains(r, 'id="tabbar"')
 
-    def test_app_host_root_is_mobile_shell(self):
+    def test_app_host_root_is_desktop_erp(self):
         self.client.force_login(self.office)
         r = self.client.get("/", HTTP_HOST="app.voltxresources.com")
         self.assertEqual(r.status_code, 200)
+        self.assertNotContains(r, 'id="tabbar"')
+
+    def test_chooser_after_login(self):
+        r = self.client.post("/login/", {"username": "office-m", "password": "x"})
+        self.assertRedirects(r, "/choose/", fetch_redirect_response=False)
+        page = self.client.get("/choose/")
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Welcome to")
+        self.assertContains(page, "Mobile Experience")
+        self.assertContains(page, "Desktop Experience")
+        self.assertContains(page, "Remember my choice")
+
+    def test_chooser_mobile_without_remember_stays_session_only(self):
+        self.client.force_login(self.office)
+        r = self.client.post("/choose/", {"experience": "mobile"})
+        self.assertRedirects(r, "/app/", fetch_redirect_response=False)
+        self.assertNotIn("knovera_experience", self.client.cookies)
+        r = self.client.get("/app/")
+        self.assertEqual(r.status_code, 200)
         self.assertContains(r, "tabbar")
+
+    def test_chooser_desktop_with_remember_skips_next_login(self):
+        self.client.force_login(self.office)
+        r = self.client.post("/choose/", {"experience": "desktop", "remember": "1"})
+        self.assertRedirects(r, "/", fetch_redirect_response=False)
+        self.assertEqual(self.client.cookies["knovera_experience"].value, "desktop")
+        self.client.post("/logout/")
+        r = self.client.post("/login/", {"username": "office-m", "password": "x"})
+        self.assertRedirects(r, "/", fetch_redirect_response=False)
+
+    def test_remembered_mobile_skips_chooser(self):
+        self.client.force_login(self.office)
+        self.client.post("/choose/", {"experience": "mobile", "remember": "1"})
+        self.client.post("/logout/")
+        r = self.client.post("/login/", {"username": "office-m", "password": "x"})
+        self.assertRedirects(r, "/app/", fetch_redirect_response=False)
 
     def test_gate_nav_hides_analytics(self):
         self.client.force_login(self.gate)
@@ -248,7 +317,8 @@ class MobilePwaTests(TestCase):
         self.assertIn(b'"theme_color": "#000000"', r.content)
         r = self.client.get("/app/sw.js")
         self.assertEqual(r.status_code, 200)
-        self.assertIn(b"knovera-app", r.content)
+        self.assertIn(b"knovera-app-v3", r.content)
+        self.assertIn("no-store", r["Cache-Control"])
 
     def test_reports_cards_respect_grants(self):
         self.client.force_login(self.office)
@@ -298,10 +368,10 @@ class MobileTwoFactorTests(TestCase):
         )
         self.assertRedirects(r, "/login/2fa/", fetch_redirect_response=False)
         page = self.client.get("/login/2fa/")
-        self.assertContains(page, "Remember this phone")
+        self.assertContains(page, "Remember this")
         r = self.client.post("/login/2fa/", {"code": self.current_code()})
         self.assertEqual(r.status_code, 302)
-        self.assertEqual(r.url, "/app/")
+        self.assertEqual(r.url, "/choose/")
 
     def test_owner_without_2fa_cannot_use_app_or_apis(self):
         fresh = User.objects.create_user("owner-new-m", password="pw-secret-123", is_superuser=True)
@@ -310,8 +380,7 @@ class MobileTwoFactorTests(TestCase):
         self.assertRedirects(r, "/security/2fa/setup/?next=/app/", fetch_redirect_response=False)
         r = self.client.get("/security/2fa/setup/?next=/app/")
         self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "Set up Authenticator")
-        self.assertContains(r, "mobile/app.css")
+        self.assertContains(r, "Authenticator")
         r = self.client.get("/api/mobile/bootstrap/")
         self.assertEqual(r.status_code, 403)
         self.assertEqual(r.json()["code"], "2fa_setup")
@@ -335,7 +404,7 @@ class MobileTwoFactorTests(TestCase):
         )
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "Recovery codes")
-        self.assertContains(r, "/app/")
+        self.assertContains(r, "/choose/")
         pending.refresh_from_db()
         self.assertIsNotNone(pending.confirmed_at)
         r = self.client.get("/api/mobile/bootstrap/")
@@ -352,4 +421,4 @@ class MobileTwoFactorTests(TestCase):
         fresh = User.objects.create_user("owner-host-m", password="pw-secret-123", is_superuser=True)
         self.client.force_login(fresh)
         r = self.client.get("/", HTTP_HOST="app.voltxresources.com")
-        self.assertRedirects(r, "/security/2fa/setup/?next=/app/", fetch_redirect_response=False)
+        self.assertRedirects(r, "/security/2fa/setup/", fetch_redirect_response=False)

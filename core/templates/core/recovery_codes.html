@@ -18,6 +18,6 @@
 
 <div class="actions no-print" style="margin-top:16px">
   <button class="btn secondary" type="button" onclick="window.print()">Print</button>
-  <a class="btn" href="{% url 'security-home' %}">I have saved them</a>
+  <a class="btn" href="{{ continue_url|default:'/security/' }}">I have saved them</a>
 </div>
 {% endblock %}

@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="{{ app_name }}">
 <meta name="mobile-web-app-capable" content="yes">
-<link rel="stylesheet" href="{% static 'core/mobile/app.css' %}">
+{% include "core/mobile/_theme.html" %}
 </head>
 <body class="app">
 <div id="net" class="net" hidden>SYNCED</div>
@@ -22,14 +22,16 @@
 <script>
 window.KNOVERA = {
   csrf: "{{ csrf_token }}",
+  asset: "{{ mobile_asset }}",
   icon: "{% static 'core/icons/icon-192.png' %}",
   login: "{% url 'login' %}?next=/app/",
   logout: "{% url 'logout' %}",
+  choose: "{% url 'experience-choose' %}",
   setup2fa: "{% url 'two-factor-setup' %}?next=/app/"
 };
 </script>
 <script src="{% static 'core/chart.umd.js' %}"></script>
 <script src="{% static 'core/mobile/jsQR.js' %}"></script>
-<script src="{% static 'core/mobile/app.js' %}"></script>
+<script src="{% url 'mobile-js' %}?v={{ mobile_asset }}"></script>
 </body>
 </html>

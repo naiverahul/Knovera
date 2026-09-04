@@ -338,6 +338,14 @@ def _dispatch_row(d: Dispatch) -> dict:
 # ---------------------------------------------------------------- views
 
 
+def _nocache_file(name: str, content_type: str) -> HttpResponse:
+    resp = HttpResponse((STATIC_MOBILE / name).read_bytes(), content_type=content_type)
+    resp["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    resp["Pragma"] = "no-cache"
+    resp["Expires"] = "0"
+    return resp
+
+
 @login_required
 @never_cache
 def mobile_app(request):
@@ -355,9 +363,20 @@ def mobile_manifest(request):
 
 @require_GET
 @never_cache
+def mobile_css(request):
+    return _nocache_file("app.css", "text/css")
+
+
+@require_GET
+@never_cache
+def mobile_js(request):
+    return _nocache_file("app.js", "application/javascript")
+
+
+@require_GET
+@never_cache
 def mobile_sw(request):
-    path = STATIC_MOBILE / "sw.js"
-    resp = HttpResponse(path.read_text(encoding="utf-8"), content_type="application/javascript")
+    resp = _nocache_file("sw.js", "application/javascript")
     resp["Service-Worker-Allowed"] = "/app/"
     return resp
 

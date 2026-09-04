@@ -1,0 +1,52 @@
+<link rel="stylesheet" href="{% url 'mobile-css' %}?v={{ mobile_asset }}">
+<style>
+/* Tokens live in the HTML so a cached terracotta stylesheet cannot win. */
+:root {
+  --bg: #ffffff !important;
+  --surface: #f5f5f7 !important;
+  --surface-warm: #fbfbfd !important;
+  --surface-2: #e8e8ed !important;
+  --ink-canvas: #000000 !important;
+  --fg: #1d1d1f !important;
+  --fg-2: #424245 !important;
+  --muted: #6e6e73 !important;
+  --meta: #86868b !important;
+  --border: #d2d2d7 !important;
+  --accent: #0071e3 !important;
+  --accent-on: #ffffff !important;
+  --accent-hover: #0077ed !important;
+  --accent-active: #0066cc !important;
+  --accent-fin: #0071e3 !important;
+}
+html, body { background: #ffffff; color: #1d1d1f; }
+.btn, .scan-cta, .scan-fab { background: #0071e3 !important; color: #ffffff !important; }
+.btn.secondary { background: #ffffff !important; color: #1d1d1f !important; }
+.scan-fab.on { background: #000000 !important; }
+.bar > i { background: #0071e3 !important; }
+.top {
+  display: flex; align-items: center; gap: 10px;
+  padding: calc(8px + env(safe-area-inset-top)) 16px 12px;
+  background: #000000; color: #ffffff;
+  position: sticky; top: 0; z-index: 20;
+}
+.top .hi { color: #ffffff; font-weight: 650; }
+.top .dt { color: #86868b; font-size: 12px; }
+.top .icon-btn { background: transparent; color: #ffffff; box-shadow: inset 0 0 0 1.5px #86868b; }
+.top img.logo { width: 36px; height: 36px; border-radius: 10px; }
+@media (min-width: 640px) {
+  html { background: #000000 !important; }
+  body.app {
+    max-width: 430px !important;
+    margin: 0 auto !important;
+    min-height: 100dvh;
+    background: #ffffff !important;
+  }
+  .nav {
+    max-width: 430px !important;
+    left: 50% !important;
+    right: auto !important;
+    width: 100% !important;
+    transform: translateX(-50%);
+  }
+}
+</style>

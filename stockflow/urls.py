@@ -14,6 +14,7 @@ urlpatterns = [
     path("login/", views_auth.StockflowLoginView.as_view(), name="login"),
     path("logout/", auth_views.LogoutView.as_view(next_page="login"), name="logout"),
     path("login/2fa/", views_auth.two_factor_verify, name="two-factor-verify"),
+    path("choose/", views_auth.experience_choose, name="experience-choose"),
 
     # Security / devices
     path("security/", views_auth.security_home, name="security-home"),
@@ -108,6 +109,8 @@ urlpatterns = [
 
     path("app/", mobile.mobile_app, name="mobile-app"),
     path("app/manifest.json", mobile.mobile_manifest, name="mobile-manifest"),
+    path("app/app.css", mobile.mobile_css, name="mobile-css"),
+    path("app/app.js", mobile.mobile_js, name="mobile-js"),
     path("app/sw.js", mobile.mobile_sw, name="mobile-sw"),
     path("api/mobile/bootstrap/", mobile.mobile_bootstrap, name="mobile-bootstrap"),
     path("api/mobile/home/", mobile.mobile_home, name="mobile-home"),

@@ -703,6 +703,15 @@ class RateEngineViewTests(TestCase):
         self.assertContains(r, ">Formula</th>")
         r = self.client.get("/bills/new/?source=blank")
         self.assertContains(r, ">Formula</th>")
+        html = r.content.decode()
+        row_i = html.find(">Row</th>")
+        val_i = html.find(">Value</th>", row_i)
+        form_i = html.find(">Formula</th>", val_i)
+        self.assertNotEqual(row_i, -1)
+        self.assertNotEqual(val_i, -1)
+        self.assertNotEqual(form_i, -1)
+        self.assertLess(row_i, val_i)
+        self.assertLess(val_i, form_i)
 
     def test_product_form_raw_material_opens_search_pane(self):
         kg = Unit.objects.get(code="KG")
@@ -732,6 +741,15 @@ class RateEngineViewTests(TestCase):
         self.assertContains(r, ">From</th>")
         self.assertContains(r, "Vendor = type from this invoice")
         self.assertContains(r, ">Formula</th>")
+        html = r.content.decode()
+        row_i = html.find(">Row</th>")
+        val_i = html.find(">Value</th>", row_i)
+        form_i = html.find(">Formula</th>", val_i)
+        self.assertNotEqual(row_i, -1)
+        self.assertNotEqual(val_i, -1)
+        self.assertNotEqual(form_i, -1)
+        self.assertLess(row_i, val_i)
+        self.assertLess(val_i, form_i)
 
     def test_purchase_form_posts_rate_calc_snapshot(self):
         from .models import PurchaseLine
@@ -1644,7 +1662,7 @@ class TwoFactorTests(TestCase):
 
         self.client.post("/logout/")
         r = self.login_password()
-        self.assertRedirects(r, "/", fetch_redirect_response=False)
+        self.assertRedirects(r, "/choose/", fetch_redirect_response=False)
         self.assertEqual(int(self.client.session["_auth_user_id"]), self.owner.pk)
 
     def test_forgetting_computer_brings_the_code_back(self):

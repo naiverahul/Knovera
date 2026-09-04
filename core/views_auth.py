@@ -68,14 +68,15 @@ class StockflowLoginView(auth_views.LoginView):
             return ["core/mobile/login.html"]
         return [self.template_name]
 
+    def get_success_url(self):
+        from .mobile_host import post_login_path
+
+        return post_login_path(self.request)
+
     def get_default_redirect_url(self):
-        from django.urls import reverse
+        from .mobile_host import post_login_path
 
-        from .mobile_host import wants_mobile_shell
-
-        if wants_mobile_shell(self.request):
-            return reverse("mobile-app")
-        return super().get_default_redirect_url()
+        return post_login_path(self.request)
 
     def post(self, request, *args, **kwargs):
         left = security.login_lockout_seconds(request, request.POST.get("username", ""))
@@ -110,6 +111,24 @@ class StockflowLoginView(auth_views.LoginView):
             security.touch_trusted_device(trusted)
         security.record_session(self.request, user, trusted)
         return redirect(self.get_success_url())
+
+
+@login_required
+def experience_choose(request):
+    """After login: Mobile PWA or desktop ERP. Optional long-lived cookie."""
+    from .mobile_host import DESKTOP, MOBILE, apply_experience, experience_path
+
+    if request.method == "POST":
+        choice = (request.POST.get("experience") or "").strip()
+        if choice not in {MOBILE, DESKTOP}:
+            return render(request, "core/experience_choose.html", {
+                "error": "Pick Mobile or Desktop.",
+            }, status=400)
+        remember = request.POST.get("remember") == "1"
+        response = redirect(experience_path(choice))
+        apply_experience(request, response, choice, remember)
+        return response
+    return render(request, "core/experience_choose.html")
 
 
 def two_factor_verify(request):
@@ -148,10 +167,11 @@ def two_factor_verify(request):
             device.last_used_at = timezone.now()
             device.save(update_fields=["last_counter", "last_used_at"])
 
-            next_url = request.session.get(PENDING_NEXT_KEY) or reverse("dashboard")
+            from .mobile_host import post_login_path
+
             _clear_pending(request.session)
             auth_login(request, user)
-            response = redirect(next_url)
+            response = redirect(post_login_path(request))
 
             trusted = None
             if request.POST.get("remember"):
@@ -195,11 +215,11 @@ def two_factor_setup(request):
         messages.info(request, "Google Authenticator is off in this environment.")
         return redirect("security-home")
 
-    from .mobile_host import wants_mobile_chrome
+    from .mobile_host import post_login_path, wants_mobile_chrome
 
     mobile = wants_mobile_chrome(request)
     setup_url = reverse("two-factor-setup") + ("?next=/app/" if mobile else "")
-    continue_url = reverse("mobile-app") if mobile else reverse("security-home")
+    continue_url = post_login_path(request)
 
     device = TwoFactorDevice.objects.filter(user=request.user).first()
     if device and device.is_active:
@@ -240,7 +260,7 @@ def two_factor_setup(request):
         "qr": _qr_data_uri(uri),
         "error": error,
         "mandatory": two_factor_policy.owner_mandatory(request.user),
-        "continue_next": "/app/" if mobile else "",
+        "continue_next": "/app/" if mobile else reverse("experience-choose"),
     })
 
 
