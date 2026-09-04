@@ -71,9 +71,9 @@ class StockflowLoginView(auth_views.LoginView):
     def get_default_redirect_url(self):
         from django.urls import reverse
 
-        from .mobile_host import is_mobile_host
+        from .mobile_host import wants_mobile_shell
 
-        if is_mobile_host(self.request):
+        if wants_mobile_shell(self.request):
             return reverse("mobile-app")
         return super().get_default_redirect_url()
 

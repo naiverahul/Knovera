@@ -88,16 +88,20 @@
   function topbar(extra) {
     const b = state.boot || {};
     const unread = b.unread || 0;
-    return `<header class="top">
-      <img class="logo" src="${cfg.icon}" alt="Knovera">
-      <div class="greet"><div class="hi">${esc(b.greeting || "Knovera")} ${esc((b.user && b.user.name) || "")}</div>
+    const name = (b.user && b.user.name) || "";
+    return `<header class="chrome">
+      <div class="brandbar">
+        <span class="brand">Knovera</span>
+        <span class="spacer"></span>
+        ${extra || ""}
+        ${b.nav && b.nav.notifications ? `<button class="icon-btn" id="bell" aria-label="Notifications">
+          <svg width="18" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          ${unread ? `<span class="badge">${unread > 9 ? "9+" : unread}</span>` : ""}
+        </button>` : ""}
+        <button class="icon-btn" id="me" aria-label="Profile">${(name || "?").slice(0, 1)}</button>
+      </div>
+      <div class="greet"><div class="hi">${esc(b.greeting || "Knovera")} ${esc(name)}</div>
       <div class="dt">${esc(b.date || "")}</div></div>
-      ${extra || ""}
-      ${b.nav && b.nav.notifications ? `<button class="icon-btn" id="bell" aria-label="Notifications">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-        ${unread ? `<span class="badge">${unread > 9 ? "9+" : unread}</span>` : ""}
-      </button>` : ""}
-      <button class="icon-btn" id="me" aria-label="Profile">${(b.user && b.user.name || "?").slice(0, 1)}</button>
     </header>`;
   }
 
@@ -450,11 +454,11 @@
       type: "bar",
       data: {
         labels: trend.labels || [],
-        datasets: [{ data: trend.values || [], backgroundColor: "#b46a46", borderRadius: 6, maxBarThickness: 28 }],
+        datasets: [{ data: trend.values || [], backgroundColor: "#0071e3", borderRadius: 6, maxBarThickness: 28 }],
       },
       options: {
         plugins: { legend: { display: false } },
-        scales: { x: { grid: { display: false } }, y: { grid: { color: "#eaded4" }, ticks: { display: false } } },
+        scales: { x: { grid: { display: false } }, y: { grid: { color: "#e8e8ed" }, ticks: { display: false } } },
         responsive: true, maintainAspectRatio: false,
       },
     });
