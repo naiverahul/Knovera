@@ -804,6 +804,13 @@ class RateEngineViewTests(TestCase):
         self.assertContains(r, "tr.tabIndex = -1")
         self.assertContains(r, 'e.target.closest("#rpBody tr")')
 
+    def test_bill_and_purchase_forms_update_qty_on_sheet_recalc(self):
+        for url in ("/bills/new/?source=blank", "/purchases/new/"):
+            html = self.client.get(url).content.decode()
+            self.assertIn("if(el && (!rebuild || !Number(el.value)))", html, url)
+            self.assertIn("el.value = Number(rp.qty).toFixed(3)", html, url)
+            self.assertNotIn("if(el && !Number(el.value) && n)", html, url)
+
     def test_entry_screens_include_bold_amount_styles(self):
         urls = [
             "/bills/new/?source=blank",
