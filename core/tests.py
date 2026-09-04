@@ -1855,6 +1855,7 @@ class UserAccessGrantTests(TestCase):
         self.assertNotEqual(r.url, "/settings/users/")
 
 
+@override_settings(REQUIRE_OWNER_2FA=False)
 class ApiAuthHardeningTests(TestCase):
     """HTTP Basic must not open a CSRF-free path into the state-changing APIs."""
 

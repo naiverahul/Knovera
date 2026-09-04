@@ -101,7 +101,11 @@ OPEN_URLS = frozenset({
     "two-factor-verify", "two-factor-setup", "two-factor-disable", "recovery-codes",
     "security-home",
     "session-revoke", "session-revoke-others", "trusted-device-forget",
+    "mobile-sw", "mobile-manifest",
 })
+
+# Any signed-in user may open the mobile shell. Per-tab APIs still check keys.
+MOBILE_SHELL_URLS = frozenset({"mobile-app", "mobile-bootstrap"})
 
 # Static map: url_name → access key. Dynamic names are handled in resolve_feature.
 URL_FEATURES = {
@@ -187,6 +191,7 @@ URL_FEATURES = {
     "report-stock-under": "report.stock",
     "report-stock-over": "report.stock",
     "report-stock-aging": "report.stock",
+    "factory-stock": "report.stock",
     "report-loss": "report.loss",
     "report-cost-margin": "report.cost_margin",
     "report-gst": "report.gst",
@@ -361,6 +366,26 @@ def resolve_feature(request) -> str | None:
     name = match.url_name
     if not name or name in OPEN_URLS:
         return None
+    if name in MOBILE_SHELL_URLS:
+        return None
+    if name == "mobile-home":
+        return "__mobile_home__"
+    if name == "mobile-analytics":
+        return "__mobile_analytics__"
+    if name == "mobile-reports":
+        return "__mobile_reports__"
+    if name in {"mobile-stock", "mobile-stock-detail"}:
+        return "__mobile_stock__"
+    if name == "mobile-search":
+        return "__mobile_search__"
+    if name in {"mobile-dispatches", "mobile-dispatch-detail"}:
+        return "__mobile_dispatch__"
+    if name == "mobile-party":
+        return "__mobile_party__"
+    if name in {
+        "mobile-notif-list", "mobile-notif-read", "mobile-notif-read-all", "mobile-notif-prefs",
+    }:
+        return "notifications"
     if name in NOTIF_URLS:
         return "notifications"
     if name == "rate-eval":
@@ -396,6 +421,30 @@ def _allowed_for_request(user, feature: str) -> bool:
         return has_any(user, "dispatch", "report.dispatch")
     if feature in {"expenses", "report.expenses"}:
         return has_any(user, "expenses", "report.expenses")
+    if feature == "__mobile_home__":
+        return has_any(user, "dashboard", "gate", "dispatch")
+    if feature == "__mobile_analytics__":
+        return has_any(
+            user, "dashboard", "report.sales", "report.purchase", "report.stock",
+            "report.cost_margin", "report.dispatch", "report.expenses",
+        )
+    if feature == "__mobile_reports__":
+        return has_any(
+            user, "report.sales", "report.purchase", "report.stock", "report.dispatch",
+            "report.pending_slips", "report.loss", "report.cost_margin", "report.expenses",
+            "report.customer_ledger", "report.supplier_ledger",
+        )
+    if feature == "__mobile_stock__":
+        return has_any(user, "report.stock", "products", "dashboard", "gate")
+    if feature == "__mobile_search__":
+        return has_any(
+            user, "dashboard", "customers", "suppliers", "products", "dispatch",
+            "gate", "bills", "purchases",
+        )
+    if feature == "__mobile_dispatch__":
+        return has_any(user, "dispatch", "report.dispatch", "gate")
+    if feature == "__mobile_party__":
+        return has_any(user, "customers", "suppliers", "report.customer_ledger", "report.supplier_ledger")
     return has_access(user, feature)
 
 
@@ -403,4 +452,6 @@ def deny_response(request):
     if request.path.startswith("/api/"):
         return JsonResponse({"detail": "You do not have access to that."}, status=403)
     messages.error(request, "You do not have access to that screen.")
+    if getattr(request, "is_mobile_host", False) or request.path.startswith("/app/"):
+        return redirect(reverse("mobile-app"))
     return redirect(reverse(fallback_url_name(request.user)))

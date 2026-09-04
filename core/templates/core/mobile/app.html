@@ -1,0 +1,35 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{ app_name }}</title>
+<link rel="manifest" href="{% url 'mobile-manifest' %}">
+<link rel="apple-touch-icon" href="{% static 'core/icons/apple-touch-icon.png' %}">
+<link rel="icon" href="{% static 'core/icons/favicon.ico' %}">
+<meta name="theme-color" content="#b46a46">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="{{ app_name }}">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="{% static 'core/mobile/app.css' %}">
+</head>
+<body class="app">
+<div id="net" class="net" hidden>SYNCED</div>
+<div id="app"></div>
+<nav class="nav" id="tabbar"></nav>
+<script>
+window.KNOVERA = {
+  csrf: "{{ csrf_token }}",
+  icon: "{% static 'core/icons/icon-192.png' %}",
+  login: "{% url 'login' %}?next=/app/",
+  logout: "{% url 'logout' %}",
+  setup2fa: "{% url 'two-factor-setup' %}?next=/app/"
+};
+</script>
+<script src="{% static 'core/chart.umd.js' %}"></script>
+<script src="{% static 'core/mobile/jsQR.js' %}"></script>
+<script src="{% static 'core/mobile/app.js' %}"></script>
+</body>
+</html>

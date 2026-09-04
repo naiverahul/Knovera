@@ -1,0 +1,23 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Recovery codes — {{ app_name }}</title>
+<link rel="stylesheet" href="{% static 'core/mobile/app.css' %}">
+<meta name="theme-color" content="#b46a46">
+</head>
+<body>
+<div class="login-wrap">
+  <img src="{% static 'core/icons/icon-192.png' %}" width="64" height="64" alt="{{ app_name }}" style="border-radius:16px">
+  <h1>Recovery codes</h1>
+  <p class="err" style="font-weight:650">Shown once. Save them somewhere safe.</p>
+  <p class="muted">If the phone with Google Authenticator is lost, one of these codes signs you in. Each code works a single time.</p>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-family:var(--mono);font-size:14px;margin:16px 0">
+    {% for code in codes %}<div style="padding:10px 8px;background:var(--surface);border:1px solid var(--border);border-radius:10px;text-align:center">{{ code }}</div>{% endfor %}
+  </div>
+  <a class="btn" href="{{ continue_url|default:'/app/' }}">I have saved them</a>
+</div>
+</body>
+</html>

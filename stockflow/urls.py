@@ -4,7 +4,7 @@ from django.contrib.auth import views as auth_views
 from django.urls import path
 from django.views.generic import RedirectView
 
-from core import api, expense_views, views, views_auth
+from core import api, expense_views, mobile, views, views_auth
 
 urlpatterns = [
     # Stockflow User Manager replaces Django's /admin/ screen
@@ -106,6 +106,24 @@ urlpatterns = [
 
     path("gate/", views.gate_scan_page, name="gate-scan-page"),
 
+    path("app/", mobile.mobile_app, name="mobile-app"),
+    path("app/manifest.json", mobile.mobile_manifest, name="mobile-manifest"),
+    path("app/sw.js", mobile.mobile_sw, name="mobile-sw"),
+    path("api/mobile/bootstrap/", mobile.mobile_bootstrap, name="mobile-bootstrap"),
+    path("api/mobile/home/", mobile.mobile_home, name="mobile-home"),
+    path("api/mobile/stock/", mobile.mobile_stock, name="mobile-stock"),
+    path("api/mobile/stock/<int:pk>/", mobile.mobile_stock_detail, name="mobile-stock-detail"),
+    path("api/mobile/dispatches/", mobile.mobile_dispatches, name="mobile-dispatches"),
+    path("api/mobile/dispatch/<int:pk>/", mobile.mobile_dispatch_detail, name="mobile-dispatch-detail"),
+    path("api/mobile/party/<int:pk>/", mobile.mobile_party, name="mobile-party"),
+    path("api/mobile/analytics/", mobile.mobile_analytics, name="mobile-analytics"),
+    path("api/mobile/reports/", mobile.mobile_reports, name="mobile-reports"),
+    path("api/mobile/search/", mobile.mobile_search, name="mobile-search"),
+    path("api/mobile/notifications/", mobile.mobile_notifications, name="mobile-notif-list"),
+    path("api/mobile/notifications/read-all/", mobile.mobile_notification_read_all, name="mobile-notif-read-all"),
+    path("api/mobile/notifications/prefs/", mobile.mobile_notification_prefs, name="mobile-notif-prefs"),
+    path("api/mobile/notifications/<int:pk>/read/", mobile.mobile_notification_read, name="mobile-notif-read"),
+
     path("reports/sales/", views.report_sales, name="report-sales"),
     path("reports/sales/invoice-register/", views.report_sales_invoice_register, name="report-sales-invoice-register"),
     path("reports/sales/product/", views.report_sales_product, name="report-sales-product"),
@@ -132,6 +150,7 @@ urlpatterns = [
     path("reports/stock-under/", views.report_stock_under, name="report-stock-under"),
     path("reports/stock-over/", views.report_stock_over, name="report-stock-over"),
     path("reports/stock-aging/", views.report_stock_aging, name="report-stock-aging"),
+    path("reports/factory-stock/", views.factory_stock_dashboard, name="factory-stock"),
     path("reports/loss/", views.report_loss, name="report-loss"),
     path("reports/cost-margin/", views.report_cost_margin, name="report-cost-margin"),
     path("reports/gst/", views.report_gst, name="report-gst"),

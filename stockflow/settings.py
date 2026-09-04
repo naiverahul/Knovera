@@ -40,6 +40,17 @@ ALLOWED_HOSTS = [
     if h.strip()
 ]
 
+# app.voltxresources.com serves the mobile PWA at /. Desktop ERP stays on the primary host.
+# /app/ works on every host for local testing.
+MOBILE_HOSTS = tuple(
+    h.strip()
+    for h in os.environ.get("STOCKFLOW_MOBILE_HOSTS", "app.voltxresources.com,app.localhost").split(",")
+    if h.strip()
+)
+for _h in MOBILE_HOSTS:
+    if _h not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(_h)
+
 
 def _csrf_trusted_origins():
     extra = [
@@ -81,6 +92,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'core.middleware.MobileHostMiddleware',
     'django.middleware.csp.ContentSecurityPolicyMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
