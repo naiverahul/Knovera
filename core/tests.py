@@ -475,6 +475,8 @@ class RateEngineTests(TestCase):
         self.cat.variables.filter(code="drawing").update(sort_order=0)
         self.cat.variables.filter(code="rod_rate").update(sort_order=1)
         self.cat.formulas.filter(code="net_weight").update(sort_order=0)
+        self.cat.formulas.filter(code="reels_weight").update(sort_order=1)
+        self.cat.formulas.filter(code="rate").update(sort_order=2)
         party = Party.objects.create(name="Buyer order", state_code="27")
         product = Product.objects.create(name="8.3 Wire O", category=self.cat)
         bill = Bill.objects.create(party=party)
