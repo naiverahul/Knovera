@@ -15,6 +15,7 @@ Built and in-repo:
 - Negative stock report, reports/charts, company profile, user manager (feature/report/notification grants, `0030`), 2FA + signed-in devices, login lockout, CSP.
 - Clay/Intercom chrome, dashboard split panes, in-app + ntfy, backup pipeline, smoke tests, bulk e-invoice JSON.
 - **Lookup** search pane (`core/static/core/lookup.js` + `lookup.css`): INTAC-style overlay over a hidden `<select>`. Type name/code, ↑↓ Enter Esc. Used for product / customer / supplier / account / bank pickers (see below). Do **not** add Select2/TomSelect.
+- **Mobile search menu** (`core/static/core/mobile/app.js` + `app.css`): bottom sheet + shared search-bar chrome on `/app/`. See [MOBILE_SEARCH.md](MOBILE_SEARCH.md).
 - Purchase line rate-calc snapshot (`0031`).
 - Stock qty = one number in `Product.unit` (`core/stock.py`). Ledger still stores `delta_units` + `delta_kg`; writers fill the matching column. Uncommitted migration `0033` (3-decimal dispatch/ledger qty) may sit in the working tree with dashboard / product / dispatch / stock-report display updates.
 
@@ -72,6 +73,7 @@ Tick **features** (screens), **reports**, and **notifications** per user. Search
 | Forms | `core/forms.py` |
 | Web UI | `core/views.py` + `core/templates/core/` |
 | Master picker (search pane) | `core/static/core/lookup.js` + `lookup.css` |
+| Mobile search menu | `core/static/core/mobile/app.js` (`openSearchMenu`) + `app.css` |
 | Auth / 2FA / devices | `core/views_auth.py`, `core/totp.py`, `core/two_factor_policy.py` |
 | Grants | `core/access.py` + `core/middleware.py` |
 | API (scale / gate / bill / backup / booking) | `core/api.py` |

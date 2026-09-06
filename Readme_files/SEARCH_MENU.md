@@ -1,5 +1,7 @@
 # Search menu (Lookup pane)
 
+Desktop overlay. Phone `/app/` uses a bottom-sheet search menu — [MOBILE_SEARCH.md](MOBILE_SEARCH.md).
+
 Master pickers (customer, supplier, product, account, bank) are **not** OS `<select>` dropdowns.
 
 Closed control is a button: current name on the left, `⌕ search` on the right. Click, type a letter, ↓, or F2 — overlay opens.

@@ -151,6 +151,7 @@ Chrome brand: **Knovera**. Full token contract: [DESIGN.md](DESIGN.md).
 
 ### Lookup overlays
 - Parties, products, accounts, banks use the search overlay (not native `<select>`). Keys: type to filter, ↑↓, Enter, Esc. See [SEARCH_MENU.md](SEARCH_MENU.md).
+- Phone `/app/` uses one search-bar chrome and a bottom-sheet picker (name + number). See [MOBILE_SEARCH.md](MOBILE_SEARCH.md).
 
 ## UI design
 
