@@ -118,6 +118,10 @@ class MobilePwaTests(TestCase):
         js = self.client.get("/app/app.js")
         self.assertEqual(js.status_code, 200)
         self.assertIn(b"brandbar", js.content)
+        self.assertIn(b"/api/mobile/", js.content)
+        self.assertIn(b"/api/gate/scan/", js.content)
+        self.assertNotIn(b"Sharma Electricals", js.content)
+        self.assertNotIn(b"INV26090618", js.content)
 
     def test_desktop_client_hint_keeps_erp(self):
         self.client.force_login(self.office)
@@ -318,7 +322,7 @@ class MobilePwaTests(TestCase):
         self.assertIn(b'"theme_color": "#000000"', r.content)
         r = self.client.get("/app/sw.js")
         self.assertEqual(r.status_code, 200)
-        self.assertIn(b"knovera-app-v4", r.content)
+        self.assertIn(b"knovera-app-v5", r.content)
         self.assertIn("no-store", r["Cache-Control"])
 
     def test_reports_cards_respect_grants(self):
@@ -330,6 +334,69 @@ class MobilePwaTests(TestCase):
         self.client.force_login(self.gate)
         r = self.client.get("/api/mobile/reports/")
         self.assertEqual(r.status_code, 403)
+
+    def test_parties_list_for_office(self):
+        self.client.force_login(self.office)
+        r = self.client.get("/api/mobile/parties/?type=customer")
+        self.assertEqual(r.status_code, 200)
+        names = [p["name"] for p in r.json()["parties"]]
+        self.assertIn("ABC Cables", names)
+        self.assertIn("has_next", r.json())
+
+    def test_gate_forbidden_on_parties_and_bills(self):
+        self.client.force_login(self.gate)
+        r = self.client.get("/api/mobile/parties/?type=customer")
+        self.assertEqual(r.status_code, 403)
+        r = self.client.post(
+            "/api/mobile/bill/",
+            {"party_id": self.party.pk, "lines": [{"product_id": self.wire.pk, "qty": "1", "rate": "1"}]},
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 403)
+
+    def test_owner_creates_bill_and_dispatch(self):
+        self.client.force_login(self.owner)
+        r = self.client.post(
+            "/api/mobile/bill/",
+            {
+                "party_id": self.party.pk,
+                "kind": "invoice",
+                "lines": [{"product_id": self.wire.pk, "qty": "2", "rate": "400", "gst": "18"}],
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 201, r.content)
+        data = r.json()
+        self.assertTrue(data["ok"])
+        self.assertTrue(data["no"])
+        detail = self.client.get(f"/api/mobile/bill/{data['id']}/")
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(detail.json()["party"], "ABC Cables")
+        r = self.client.post(
+            "/api/mobile/dispatch/",
+            {
+                "party_id": self.party.pk,
+                "vehicle": "MH12XY9999",
+                "lines": [{"product_id": self.wire.pk, "qty": "10"}],
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertTrue(r.json()["slip_no"].startswith("DS"))
+
+    def test_products_paginated_and_lookups(self):
+        self.client.force_login(self.office)
+        r = self.client.get("/api/mobile/products/?limit=1")
+        self.assertEqual(r.status_code, 200)
+        data = r.json()
+        self.assertEqual(len(data["products"]), 1)
+        self.assertTrue(data["has_next"])
+        r = self.client.get("/api/mobile/lookups/?kind=customers&q=ABC")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.json()["items"])
+        r = self.client.get("/api/mobile/product/%s/" % self.wire.pk)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["name"], "PVC Copper Wire 2.5mm")
 
 
 @override_settings(

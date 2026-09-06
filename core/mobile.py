@@ -24,7 +24,10 @@ from .access import granted_keys, has_access, has_any, notification_kinds
 from .inr import inr_compact as _inr
 from .models import (
     AppNotification,
+    BackupRun,
     Bill,
+    Booking,
+    BookingLine,
     CompanyProfile,
     Dispatch,
     NotificationPreference,
@@ -32,6 +35,7 @@ from .models import (
     Product,
     ProductCategory,
     Purchase,
+    PurchaseLine,
     StockLedger,
 )
 from .stock import StockQty
@@ -62,6 +66,7 @@ REPORT_CARDS = (
     ("profit", "Profitability", "report.cost_margin", "report-cost-margin"),
     ("receivables", "Receivables", "report.customer_ledger", "report-receivable-summary"),
     ("payables", "Payables", "report.supplier_ledger", "report-payable-summary"),
+    ("backups", "Backup health", "report.backups", "report-backups"),
 )
 
 
@@ -224,6 +229,20 @@ def _nav_for(user) -> dict:
         "search": search,
         "notifications": notifs,
         "dispatches": has_any(user, "dispatch", "report.dispatch", "gate"),
+        "customers": has_any(user, "customers", "report.customer_ledger"),
+        "suppliers": has_any(user, "suppliers", "report.supplier_ledger"),
+        "products": has_access(user, "products"),
+        "bills": has_access(user, "bills"),
+        "purchases": has_access(user, "purchases"),
+        "bookings": has_access(user, "bookings"),
+        "production": has_access(user, "production"),
+        "receipts": has_access(user, "receipts"),
+        "payments": has_access(user, "payments"),
+        "expenses": has_any(user, "expenses", "electricity", "employees", "sales_persons"),
+        "company": has_access(user, "company"),
+        "users": has_access(user, "users"),
+        "devices": has_access(user, "devices"),
+        "einvoice": has_access(user, "einvoice"),
     }
 
 
@@ -266,7 +285,15 @@ def _note_route(entity_type: str, entity_id: str, action: str, kind: str) -> str
     if action == "VIEW_STOCK" and entity_id:
         return f"/stock/{entity_id}"
     if action == "VIEW_CUSTOMER" and entity_id:
-        return f"/party/{entity_id}"
+        return f"/customers/{entity_id}"
+    if kind == "salary":
+        return "/expenses/salary"
+    if kind == "electricity":
+        return "/expenses/electricity"
+    if kind == "backup":
+        return "/reports/backups"
+    if kind == "entry":
+        return "/production"
     return {"dispatch": "/dispatches", "stock": "/stock"}.get(kind, "/notifications")
 
 
@@ -323,6 +350,10 @@ def _dispatch_row(d: Dispatch) -> dict:
         "status": st,
         "time": timezone.localtime(when).strftime("%H:%M") if when else "",
         "gated": d.gated_at is not None,
+        "party_id": d.party_id,
+        "billed": d.is_billed,
+        "billing": d.billing_label,
+        "transport": d.transport_name or "",
     }
 
 
@@ -417,20 +448,39 @@ def mobile_home(request):
     payload = {"ok": True, "kpis": [], "factory": None, "attention": [], "dispatches": []}
     if has_any(user, "dashboard", "bills", "report.sales"):
         sales = _money_sum(Bill.objects.filter(bill_date=today), Bill.signed_total_expr())
-        payload["kpis"].append({"key": "sales", "label": "Today's Sales", "value": _inr(sales), "raw": str(sales)})
+        payload["kpis"].append({"key": "sales", "label": "Today's Sales", "value": _inr(sales), "raw": str(sales), "route": "/sales"})
     if has_any(user, "dashboard", "purchases", "report.purchase"):
         purch = _money_sum(Purchase.objects.filter(purchase_date=today), Purchase.signed_expr("grand_total"))
-        payload["kpis"].append({"key": "purchase", "label": "Today's Purchase", "value": _inr(purch), "raw": str(purch)})
+        payload["kpis"].append({"key": "purchase", "label": "Today's Purchase", "value": _inr(purch), "raw": str(purch), "route": "/purchases"})
     if has_any(user, "dashboard", "dispatch", "gate", "report.dispatch"):
         n = Dispatch.objects.filter(gated_at__date=today).count()
-        payload["kpis"].append({"key": "dispatch", "label": "Today's Dispatch", "value": str(n), "raw": str(n)})
+        payload["kpis"].append({"key": "dispatch", "label": "Today's Dispatch", "value": str(n), "raw": str(n), "route": "/dispatches"})
     if has_access(user, "dashboard"):
         recv, pay = _receivables_payables()
-        payload["kpis"].append({"key": "receivables", "label": "Receivables", "value": _inr(recv), "raw": str(recv)})
-        payload["kpis"].append({"key": "payables", "label": "Payables", "value": _inr(pay), "raw": str(pay)})
+        payload["kpis"].append({"key": "receivables", "label": "Receivables", "value": _inr(recv), "raw": str(recv), "route": "/reports/receivable-statement"})
+        payload["kpis"].append({"key": "payables", "label": "Payables", "value": _inr(pay), "raw": str(pay), "route": "/reports/payable-statement"})
     if has_any(user, "dashboard", "expenses"):
         today_exp = expense.dashboard_kpis(today)["total_today"]
-        payload["kpis"].append({"key": "expenses", "label": "Today's Expenses", "value": _inr(today_exp), "raw": str(today_exp)})
+        payload["kpis"].append({"key": "expenses", "label": "Today's Expenses", "value": _inr(today_exp), "raw": str(today_exp), "route": "/expenses"})
+    if has_any(user, "dashboard", "production"):
+        prod = StockLedger.objects.filter(
+            reason=StockLedger.Reason.PRODUCTION, created_at__date=today,
+        ).aggregate(kg=Sum("delta_kg"), units=Sum("delta_units"))
+        kg = prod.get("kg") or ZERO
+        units = prod.get("units") or ZERO
+        payload["kpis"].insert(0, {
+            "key": "production", "label": "Production Today",
+            "value": f"{_dec(kg)} kg" if kg else _dec(units),
+            "raw": str(kg or units),
+            "route": "/production",
+        })
+    if has_any(user, "dashboard", "report.stock", "products"):
+        finished = list(Product.objects.filter(is_active=True).select_related("unit")[:400])
+        stock_value = sum((p.on_hand * (p.sale_rate or ZERO) for p in finished), ZERO)
+        payload["kpis"].append({
+            "key": "stock_value", "label": "Stock Value", "value": _inr(stock_value), "raw": str(stock_value),
+            "route": "/stock",
+        })
     if has_any(user, "dashboard", "report.stock", "production"):
         payload["factory"] = {
             "raw": _factory_block(ProductCategory.GoodsType.RAW_MATERIAL, today),
@@ -458,8 +508,39 @@ def mobile_home(request):
                     "priority": "warning",
                     "title": f"{low_n} product(s) below minimum level.",
                     "action": "VIEW STOCK",
-                    "route": "/stock",
+                    "route": "/stock?filter=low",
                 })
+            lows = []
+            for pid, qv in totals.items():
+                if qv < threshold:
+                    lows.append(pid)
+            low_products = Product.objects.filter(pk__in=lows[:8]).select_related("unit")
+            payload["low_stock"] = [{
+                "id": p.pk, "name": p.name, "qty": _dec(totals.get(p.pk, ZERO)),
+                "unit": p.unit.code if p.unit_id else "NOS",
+            } for p in low_products]
+    last_backup = BackupRun.objects.filter(result=BackupRun.Result.SUCCESS).first()
+    if last_backup and has_any(user, "dashboard", "report.backups"):
+        age_h = int((timezone.now() - last_backup.started_at).total_seconds() // 3600)
+        payload["backup"] = {"age_h": age_h, "ok": age_h < 36}
+        payload["attention"].append({
+            "kind": "backup",
+            "priority": "warning" if age_h >= 36 else "information",
+            "title": f"Backup verified {age_h} hour(s) ago." if age_h else "Backup verified just now.",
+            "action": "VIEW",
+            "route": "/reports/backups",
+        })
+    if has_any(user, "dashboard", "report.stock", "production", "gate"):
+        recent = (
+            StockLedger.objects.select_related("product", "product__unit")
+            .exclude(stock_reports.cancelled_dispatch_q())[:8]
+        )
+        payload["recent"] = [{
+            "title": r.product.name,
+            "sub": f"{r.get_reason_display()} · {_dec(r.qty)}",
+            "at": timezone.localtime(r.created_at).strftime("%d %b %H:%M"),
+            "route": f"/stock/{r.product_id}",
+        } for r in recent]
     if has_any(user, "dispatch", "gate", "report.dispatch"):
         slips = (
             Dispatch.objects.filter(
@@ -482,22 +563,56 @@ def mobile_stock(request):
     )
     ids = [p.pk for p in products]
     totals, _, _ = stock_reports._qty_maps(ids)
+    reserved_map = Booking.reserved_qty_map(ids)
+    incoming = {
+        r["product_id"]: r["q"] or ZERO
+        for r in BookingLine.objects.filter(
+            product_id__in=ids,
+            booking__status__in=Booking.COMMITTED_STATUSES,
+            booking__kind=Booking.Kind.PURCHASE,
+        ).values("product_id").annotate(q=Sum("qty"))
+    }
+    drawn_in = {
+        r["booking_line__product_id"]: r["q"] or ZERO
+        for r in PurchaseLine.objects.filter(
+            booking_line__product_id__in=ids,
+            booking_line__booking__status__in=Booking.COMMITTED_STATUSES,
+            booking_line__booking__kind=Booking.Kind.PURCHASE,
+        ).values("booking_line__product_id").annotate(q=Sum("qty"))
+    }
+    q = (request.query_params.get("q") or "").strip().lower()
+    want_low = (request.query_params.get("filter") or "") == "low"
     raw_ids = set(_product_ids(ProductCategory.GoodsType.RAW_MATERIAL))
     raw, finished = [], []
     for p in products:
+        if q and q not in p.name.lower() and q not in (p.code or "").lower():
+            continue
         qty = totals.get(p.pk, ZERO)
+        if want_low and not (threshold > 0 and qty < threshold):
+            continue
         unit = p.unit.code if p.unit_id else "NOS"
         is_raw = p.pk in raw_ids
         rate = costing.average_raw_cost(p) if is_raw else (p.sale_rate or ZERO)
         if not is_raw and rate == 0:
             rate = costing.unit_cost(p)
         value = qty * rate
+        res = reserved_map.get(p.pk, ZERO)
+        inc = (incoming.get(p.pk, ZERO) - drawn_in.get(p.pk, ZERO))
+        if inc < 0:
+            inc = ZERO
+        avail = qty - res
+        if avail < 0:
+            avail = ZERO
         status = "Low Stock" if threshold > 0 and qty < threshold else "Healthy"
         row = {
             "id": p.pk,
             "name": p.name,
             "code": p.code,
             "qty": _dec(qty),
+            "reserved": _dec(res),
+            "available": _dec(avail),
+            "incoming": _dec(inc),
+            "avg_cost": _inr(rate),
             "unit": unit,
             "value": _inr(value),
             "value_raw": str(value),
@@ -524,6 +639,10 @@ def mobile_stock_detail(request, pk: int):
     unit = product.unit.code if product.unit_id else "NOS"
     qty = product.on_hand
     threshold = CompanyProfile.get().low_stock_threshold or ZERO
+    reserved = Booking.reserved_qty_map([product.pk]).get(product.pk, ZERO)
+    avail = qty - reserved
+    if avail < 0:
+        avail = ZERO
     return Response({
         "ok": True,
         "id": product.pk,
@@ -531,6 +650,13 @@ def mobile_stock_detail(request, pk: int):
         "code": product.code,
         "unit": unit,
         "qty": _dec(qty),
+        "reserved": _dec(reserved),
+        "available": _dec(avail),
+        "avg_cost": _inr(costing.unit_cost(product)),
+        "sale_rate": _inr(product.sale_rate or 0),
+        "gst": _dec(product.gst_percent),
+        "hsn": product.hsn_code or "",
+        "category": product.category.name if product.category_id else "",
         "status": "Low Stock" if threshold > 0 and qty < threshold else "Healthy",
         "today": {
             "received": _dec(abs(reasons.get(StockLedger.Reason.RAW_PURCHASE) or ZERO)),
@@ -559,16 +685,23 @@ def mobile_stock_detail(request, pk: int):
 @permission_classes([IsAuthenticated])
 def mobile_dispatches(request):
     today = timezone.localdate()
-    qs = (
-        Dispatch.objects.filter(
+    filt = (request.query_params.get("filter") or "today").strip()
+    q = (request.query_params.get("q") or "").strip()
+    qs = Dispatch.objects.select_related("party").prefetch_related("lines__product__unit", "bill")
+    if filt == "pending":
+        qs = qs.filter(status=Dispatch.Status.DRAFT, gated_at__isnull=True)
+    elif filt == "unbilled":
+        qs = qs.filter(bill__isnull=True).exclude(status=Dispatch.Status.CANCELLED)
+    elif filt == "all":
+        qs = qs.exclude(status=Dispatch.Status.CANCELLED)
+    else:
+        qs = qs.filter(
             Q(gated_at__date=today) | Q(created_at__date=today) | Q(gated_at__isnull=True, status=Dispatch.Status.DRAFT)
-        )
-        .exclude(status=Dispatch.Status.CANCELLED)
-        .select_related("party")
-        .prefetch_related("lines__product__unit")
-        .distinct()[:80]
-    )
-    return Response({"ok": True, "dispatches": [_dispatch_row(d) for d in qs]})
+        ).exclude(status=Dispatch.Status.CANCELLED)
+    if q:
+        qs = qs.filter(Q(slip_no__icontains=q) | Q(party__name__icontains=q) | Q(vehicle_number__icontains=q))
+    qs = qs.distinct()[:80]
+    return Response({"ok": True, "filter": filt, "dispatches": [_dispatch_row(d) for d in qs]})
 
 
 @api_view(["GET"])
@@ -605,11 +738,32 @@ def mobile_party(request, pk: int):
         "id": party.pk,
         "name": party.name,
         "code": party.code,
-        "city": party.city if hasattr(party, "city") else "",
-        "phone": party.phone or party.mobile,
-        "type": party.get_party_type_display(),
+        "city": party.city or "",
+        "phone": party.phone or party.mobile or "",
+        "mobile": party.mobile or "",
+        "email": party.email or "",
+        "gstin": party.gstin or "",
+        "state": party.state or "",
+        "state_code": party.state_code or "",
+        "address": party.address or "",
+        "address_line1": party.address_line1 or "",
+        "address_line2": party.address_line2 or "",
+        "address_line3": party.address_line3 or "",
+        "contact_person": party.contact_person or "",
+        "credit_days": party.credit_days,
+        "credit_limit": _inr(party.credit_limit or 0),
+        "credit_limit_raw": str(party.credit_limit or 0),
+        "pan_no": party.pan_no or "",
+        "transport": party.transport or "",
+        "is_active": party.is_active,
+        "is_customer": party.is_customer,
+        "is_supplier": party.is_supplier,
+        "type": party.party_type,
+        "type_label": party.get_party_type_display(),
         "balance": _inr(abs(bal)),
+        "balance_raw": str(bal),
         "side": side,
+        "outstanding": (party.is_customer and bal > 0) or (party.is_supplier and bal < 0),
     })
 
 
@@ -747,8 +901,20 @@ def mobile_reports(request):
             "view_url": f"{view_url}{q}" if view_url else "",
             "csv_url": f"{view_url}{q}&csv=1" if view_url else "",
         })
+    kind_alias = {
+        "receivable-statement": "receivables",
+        "payable-statement": "payables",
+        "sales-book": "sales",
+        "purchase-book": "purchase",
+    }
+    kind = kind_alias.get(kind, kind)
     summary = {}
+    rows = []
     if kind == "sales" and has_any(user, "report.sales", "bills", "dashboard"):
+        bills = (
+            Bill.objects.filter(bill_date__gte=date_from, bill_date__lte=date_to)
+            .select_related("party")[:40]
+        )
         summary = {
             "title": "Sales",
             "total": _inr(_money_sum(
@@ -756,7 +922,15 @@ def mobile_reports(request):
                 Bill.signed_total_expr(),
             )),
         }
+        rows = [{
+            "id": b.pk, "title": b.bill_no, "sub": f"{b.party.name} · {b.bill_date.strftime('%d %b')}",
+            "value": _inr(b.grand_total), "route": f"/sales/{b.pk}",
+        } for b in bills]
     elif kind == "purchase" and has_any(user, "report.purchase", "purchases", "dashboard"):
+        purs = (
+            Purchase.objects.filter(purchase_date__gte=date_from, purchase_date__lte=date_to)
+            .select_related("party")[:40]
+        )
         summary = {
             "title": "Purchase",
             "total": _inr(_money_sum(
@@ -764,9 +938,21 @@ def mobile_reports(request):
                 Purchase.signed_expr("grand_total"),
             )),
         }
+        rows = [{
+            "id": p.pk, "title": p.purchase_no, "sub": f"{p.party.name} · {p.purchase_date.strftime('%d %b')}",
+            "value": _inr(p.grand_total), "route": f"/purchases/{p.pk}",
+        } for p in purs]
     elif kind == "dispatch" and has_any(user, "report.dispatch", "dispatch", "gate"):
+        slips = (
+            Dispatch.objects.filter(gated_at__date__gte=date_from, gated_at__date__lte=date_to)
+            .select_related("party")[:40]
+        )
         n = Dispatch.objects.filter(gated_at__date__gte=date_from, gated_at__date__lte=date_to).count()
         summary = {"title": "Dispatch", "total": str(n)}
+        rows = [{
+            "id": d.pk, "title": d.slip_no, "sub": d.party.name,
+            "value": _dispatch_status(d), "route": f"/dispatch/{d.pk}",
+        } for d in slips]
     elif kind == "expenses" and has_any(user, "expenses", "report.expenses"):
         from .expense_models import ExpenseLedger
 
@@ -774,9 +960,13 @@ def mobile_reports(request):
             expense_date__gte=date_from, expense_date__lte=date_to,
         ).aggregate(t=Sum("amount")).get("t") or ZERO
         summary = {"title": "Expenses", "total": _inr(total)}
-    elif kind in {"receivables", "payables"} and has_access(user, "dashboard"):
+    elif kind in {"receivables", "payables"} and has_any(user, "dashboard", "report.customer_ledger", "report.supplier_ledger"):
         recv, pay = _receivables_payables()
         summary = {"title": kind.title(), "total": _inr(recv if kind == "receivables" else pay)}
+    elif kind == "backups" and has_any(user, "report.backups", "dashboard"):
+        last = BackupRun.objects.filter(result=BackupRun.Result.SUCCESS).first()
+        age = int((timezone.now() - last.started_at).total_seconds() // 3600) if last else None
+        summary = {"title": "Backup", "total": f"{age}h ago" if age is not None else "No backup"}
     return Response({
         "ok": True,
         "range": key,
@@ -784,6 +974,7 @@ def mobile_reports(request):
         "to": date_to.isoformat(),
         "cards": cards,
         "summary": summary,
+        "rows": rows,
     })
 
 
@@ -817,7 +1008,7 @@ def mobile_search(request):
 
     if has_any(user, "products", "report.stock", "dashboard"):
         products = Product.objects.filter(Q(name__icontains=q) | Q(code__icontains=q), is_active=True)[:8]
-        items = [{"id": p.pk, "title": p.name, "subtitle": p.code, "route": f"/stock/{p.pk}"} for p in products]
+        items = [{"id": p.pk, "title": p.name, "subtitle": p.code, "route": f"/products/{p.pk}"} for p in products]
         if items:
             groups.append({"key": "product", "label": "PRODUCT", "items": items})
 
@@ -827,7 +1018,10 @@ def mobile_search(request):
             pq = pq.filter(party_type__in=["customer", "both"])
         elif not has_any(user, "customers", "report.customer_ledger"):
             pq = pq.filter(party_type__in=["supplier", "both"])
-        items = [{"id": p.pk, "title": p.name, "subtitle": p.code, "route": f"/party/{p.pk}"} for p in pq[:8]]
+        items = [{
+            "id": p.pk, "title": p.name, "subtitle": p.code,
+            "route": f"/customers/{p.pk}" if p.is_customer else f"/suppliers/{p.pk}",
+        } for p in pq[:8]]
         if items:
             groups.append({"key": "party", "label": "CUSTOMER / SUPPLIER", "items": items})
 
@@ -835,7 +1029,7 @@ def mobile_search(request):
         bills = Bill.objects.filter(Q(bill_no__icontains=q) | Q(party__name__icontains=q)).select_related("party")[:6]
         items = [{
             "id": b.pk, "title": b.bill_no, "subtitle": f"{b.party.name} · {_inr(b.grand_total)}",
-            "route": f"/search", "href": reverse("bill-edit", args=[b.pk]),
+            "route": f"/sales/{b.pk}",
         } for b in bills]
         if items:
             groups.append({"key": "bill", "label": "INVOICE", "items": items})
@@ -846,7 +1040,7 @@ def mobile_search(request):
         ).select_related("party")[:6]
         items = [{
             "id": p.pk, "title": p.purchase_no, "subtitle": f"{p.party.name} · {_inr(p.grand_total)}",
-            "route": "/search", "href": reverse("purchase-edit", args=[p.pk]),
+            "route": f"/purchases/{p.pk}",
         } for p in purs]
         if items:
             groups.append({"key": "purchase", "label": "PURCHASE", "items": items})

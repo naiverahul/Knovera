@@ -18,7 +18,8 @@
 <body class="app">
 <div id="net" class="net" hidden>SYNCED</div>
 <div id="app"></div>
-<nav class="nav" id="tabbar"></nav>
+<nav class="nav" id="tabbar" aria-label="Primary"></nav>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script>
 window.KNOVERA = {
   csrf: "{{ csrf_token }}",
