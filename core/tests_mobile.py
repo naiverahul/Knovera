@@ -123,6 +123,19 @@ class MobilePwaTests(TestCase):
         self.assertNotIn(b"Sharma Electricals", js.content)
         self.assertNotIn(b"INV26090618", js.content)
 
+    def test_mobile_shell_scrolls_inside_app_root(self):
+        css = self.client.get("/app/app.css").content.decode()
+        self.assertNotRegex(css, r"html,\s*body\s*\{[^}]*overflow-x:\s*hidden")
+        self.assertRegex(css, r"body\.app\s*\{[^}]*overflow:\s*hidden")
+        self.assertRegex(css, r"#app\s*\{[^}]*overflow-y:\s*auto")
+        self.assertRegex(css, r"#app\s*\{[^}]*-webkit-overflow-scrolling:\s*touch")
+        self.assertRegex(css, r"\.nav\s*\{[^}]*position:\s*relative")
+        self.assertRegex(css, r"\.sticky-save\s*\{[^}]*bottom:\s*8px")
+        js = self.client.get("/app/app.js").content
+        self.assertIn(b"root.scrollTop = 0", js)
+        self.assertIn(b"scrollIntoView", js)
+        self.assertIn(b"visualViewport", js)
+
     def test_desktop_client_hint_keeps_erp(self):
         self.client.force_login(self.office)
         r = self.client.get("/", HTTP_SEC_CH_UA_MOBILE="?0")
