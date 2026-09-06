@@ -1958,6 +1958,56 @@ class UserAccessGrantTests(TestCase):
         r = self.client.get("/products/")
         self.assertEqual(r.status_code, 302)
 
+    def test_chrome_hides_ungranted_menus(self):
+        self.client.force_login(self.staff)
+        r = self.client.get("/parties/?type=customer")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Masters ▾")
+        self.assertContains(r, "Reports ▾")
+        self.assertNotContains(r, "Vouchers ▾")
+        self.assertNotContains(r, "Transactions ▾")
+        self.assertNotContains(r, 'href="/bills/new/"')
+        self.assertNotContains(r, 'href="/products/"')
+        self.assertNotContains(r, "User Manager")
+        self.assertNotContains(r, "Gate Scan")
+        self.assertContains(r, "Stock Reports")
+
+    def test_dashboard_hides_ungranted_actions(self):
+        from django.contrib.auth.models import User
+
+        from .models import UserAccess
+
+        clerk = User.objects.create_user("dash-only", password="x")
+        UserAccess.objects.create(user=clerk, keys=["dashboard"])
+        self.client.force_login(clerk)
+        r = self.client.get("/")
+        self.assertEqual(r.status_code, 200)
+        self.assertNotContains(r, "+ Book order")
+        self.assertNotContains(r, "+ Dispatch slip")
+        self.assertNotContains(r, "+ Bill")
+        self.assertNotContains(r, "+ Receipt")
+        self.assertNotContains(r, "+ Production entry")
+        self.assertNotContains(r, "Vouchers ▾")
+        self.assertNotContains(r, "full report")
+        self.assertNotContains(r, 'href="/settings/company/"')
+
+    def test_gate_chrome_hides_empty_menus(self):
+        from django.contrib.auth.models import User
+
+        from .models import UserAccess
+
+        gate = User.objects.create_user("gate-ui", password="x")
+        UserAccess.objects.create(user=gate, keys=["gate", "notif.dispatch"])
+        self.client.force_login(gate)
+        r = self.client.get("/gate/")
+        self.assertEqual(r.status_code, 200)
+        self.assertNotContains(r, "Masters ▾")
+        self.assertNotContains(r, "Vouchers ▾")
+        self.assertNotContains(r, "Transactions ▾")
+        self.assertNotContains(r, "Reports ▾")
+        self.assertContains(r, "Gate Scan")
+        self.assertContains(r, "Utility ▾")
+
     def test_report_grant_is_separate(self):
         self.client.force_login(self.staff)
         self.assertEqual(self.client.get("/reports/stock/").status_code, 200)

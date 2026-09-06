@@ -7,7 +7,7 @@
   <a class="btn dark" href="{% url 'dispatch-edit' dispatch.pk %}">Edit</a>
   <a class="btn secondary" href="{% url 'dispatch-print' dispatch.pk %}">Print</a>
   {% if not dispatch.is_billed %}
-  <a class="btn secondary" href="{% url 'dispatch-make-bill' dispatch.pk %}">Create bill</a>
+  {% if "bills" in access_keys %}<a class="btn secondary" href="{% url 'dispatch-make-bill' dispatch.pk %}">Create bill</a>{% endif %}
   {% endif %}
   <a class="btn secondary danger" href="{% url 'dispatch-cancel' dispatch.pk %}">Cancel slip</a>
   {% endif %}
@@ -63,7 +63,7 @@
   </p>
   <p style="margin:4px 0"><b>Billing:</b>
     {% if dispatch.is_billed and dispatch.bill %}
-      <a href="{% url 'bill-edit' dispatch.bill.pk %}">{{ dispatch.bill.bill_no }}</a>
+      {% if "bills" in access_keys %}<a href="{% url 'bill-edit' dispatch.bill.pk %}">{{ dispatch.bill.bill_no }}</a>{% else %}{{ dispatch.bill.bill_no }}{% endif %}
       (₹{{ dispatch.bill.grand_total|floatformat:2 }})
     {% else %}Unbilled{% endif %}
   </p>

@@ -150,6 +150,13 @@ class MobilePwaTests(TestCase):
         self.assertNotIn(b'class="search"', js)
         self.assertNotIn(b'id="pq"', js)
 
+    def test_mobile_js_hides_ungranted_create_actions(self):
+        js = self.client.get("/app/app.js").content
+        self.assertIn(b'if (can("dispatch")) qa.push(["/dispatch/new"', js)
+        self.assertNotIn(b'can("dispatches") || can("dispatch")', js)
+        self.assertIn(b"function hasNav", js)
+        self.assertIn(b'n.devices && ["/settings/devices"', js)
+
     def test_production_entry_shows_unit_stock_and_add_on_top(self):
         js = self.client.get("/app/app.js").content.decode()
         self.assertNotIn("Weighing-machine PRINT", js)
@@ -277,8 +284,15 @@ class MobilePwaTests(TestCase):
         nav = r.json()["nav"]
         self.assertTrue(nav["scan"])
         self.assertTrue(nav["home"])
+        self.assertTrue(nav["dispatches"])
         self.assertFalse(nav["analytics"])
         self.assertFalse(nav["reports"])
+        self.assertFalse(nav["stock"])
+        self.assertFalse(nav["products"])
+        self.assertFalse(nav["bills"])
+        self.assertFalse(nav["bookings"])
+        self.assertFalse(nav["devices"])
+        self.assertEqual(self.client.get("/api/mobile/stock/").status_code, 403)
 
     def test_office_nav_has_home_not_scan(self):
         self.client.force_login(self.office)
@@ -373,6 +387,43 @@ class MobilePwaTests(TestCase):
         today = self.client.get("/api/mobile/dispatches/", {"filter": "today"}).json()
         self.assertEqual(today["filter"], "today")
         self.assertEqual(today["dispatches"][0]["party"], "ABC Cables")
+
+    def test_dispatch_qr_png_matches_token(self):
+        from core.views import _qr_png_bytes
+
+        denied = self.client.get(f"/api/mobile/dispatch/{self.slip.pk}/qr/")
+        self.assertIn(denied.status_code, (401, 403))
+        self.client.force_login(self.gate)
+        r = self.client.get(f"/api/mobile/dispatch/{self.slip.pk}/qr/")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r["Content-Type"].startswith("image/png"))
+        self.assertTrue(r.content.startswith(b"\x89PNG"))
+        self.assertEqual(r.content, _qr_png_bytes(self.slip.qr_token, box_size=10))
+        self.assertIn(self.slip.slip_no, r["Content-Disposition"])
+        self.client.force_login(self.office)
+        blocked = self.client.get(f"/api/mobile/dispatch/{self.slip.pk}/qr/")
+        self.assertEqual(blocked.status_code, 403)
+        self.client.force_login(self.gate)
+        missing = self.client.get("/api/mobile/dispatch/999999/qr/")
+        self.assertEqual(missing.status_code, 404)
+
+    def test_dispatch_detail_shows_code_not_confirm(self):
+        js = self.client.get("/app/app.js").content.decode()
+        start = js.find("async function renderDispatch(id)")
+        self.assertGreater(start, 0)
+        chunk = js[start:js.find("async function renderDispatchNew", start)]
+        self.assertIn("showCode: true", chunk)
+        self.assertIn("shareQr", chunk)
+        self.assertIn("showQr", chunk)
+        self.assertIn("Show code", js)
+        self.assertNotIn("CONFIRM DISPATCH", chunk)
+        self.assertNotIn("/api/gate/scan/", chunk)
+        scan_start = js.find("function paintScan")
+        scan = js[scan_start:js.find("async function startCamera", scan_start)]
+        self.assertIn("CONFIRM DISPATCH", scan)
+        css = self.client.get("/app/app.css").content.decode()
+        self.assertIn(".slip-head", css)
+        self.assertIn(".qr-frame", css)
 
     def test_dispatch_list_all_first_and_scan_gap(self):
         css = self.client.get("/app/app.css").content.decode()

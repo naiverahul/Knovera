@@ -29,14 +29,14 @@
   </div>
 
   <div class="actions">
-    <a class="btn secondary" href="{% url 'booking-new' %}">+ Book order</a>
-    <a class="btn" href="{% url 'dispatch-new' %}">+ Dispatch slip</a>
-    <a class="btn dark" href="{% url 'bill-new' %}">+ Bill</a>
-    <a class="btn secondary" href="{% url 'voucher-new' 'receipt' %}">+ Receipt</a>
-    <a class="btn secondary" href="{% url 'production-new' %}">+ Production entry</a>
-    {% if pending_slips %}<a class="btn secondary" href="{% url 'report-pending-slips' %}">{{ pending_slips }} slip(s) awaiting gate</a>{% endif %}
-    {% if unbilled_slips %}<a class="btn secondary" href="{% url 'report-dispatch' %}?billing=unbilled">{{ unbilled_slips }} slip(s) awaiting bill</a>{% endif %}
-    {% if pending_bookings %}<a class="btn secondary" href="{% url 'booking-list' %}">{{ pending_bookings }} booking(s) open</a>{% endif %}
+    {% if "bookings" in access_keys %}<a class="btn secondary" href="{% url 'booking-new' %}">+ Book order</a>{% endif %}
+    {% if "dispatch" in access_keys %}<a class="btn" href="{% url 'dispatch-new' %}">+ Dispatch slip</a>{% endif %}
+    {% if "bills" in access_keys %}<a class="btn dark" href="{% url 'bill-new' %}">+ Bill</a>{% endif %}
+    {% if "receipts" in access_keys %}<a class="btn secondary" href="{% url 'voucher-new' 'receipt' %}">+ Receipt</a>{% endif %}
+    {% if "production" in access_keys %}<a class="btn secondary" href="{% url 'production-new' %}">+ Production entry</a>{% endif %}
+    {% if pending_slips %}{% if "report.pending_slips" in access_keys or "gate" in access_keys %}<a class="btn secondary" href="{% url 'report-pending-slips' %}">{{ pending_slips }} slip(s) awaiting gate</a>{% endif %}{% endif %}
+    {% if unbilled_slips %}{% if "bills" in access_keys or "report.dispatch" in access_keys %}<a class="btn secondary" href="{% url 'report-dispatch' %}?billing=unbilled">{{ unbilled_slips }} slip(s) awaiting bill</a>{% endif %}{% endif %}
+    {% if pending_bookings and "bookings" in access_keys %}<a class="btn secondary" href="{% url 'booking-list' %}">{{ pending_bookings }} booking(s) open</a>{% endif %}
   </div>
 
   <div class="dash-charts">
@@ -61,27 +61,27 @@
   </tbody></table>
 
   <h2>Raw-material cost &amp; stock alerts
-    <a href="{% url 'report-cost-margin' %}" style="font-size:var(--text-xs);font-weight:400;margin-left:8px">full report</a>
+    {% if "report.cost_margin" in access_keys %}<a href="{% url 'report-cost-margin' %}" style="font-size:var(--text-xs);font-weight:400;margin-left:8px">full report</a>{% endif %}
   </h2>
   {% if low_threshold > 0 and low_stock %}
   <div class="alert-card">
     <div class="label">Low stock (below {{ low_threshold }})</div>
     <ul style="margin:6px 0 0;padding-left:18px;font-size:var(--text-sm)">
       {% for r in low_stock %}
-      <li><a href="{% url 'product-price-history' r.p.pk %}">{{ r.p.code }}</a> — {{ r.on_hand }} on hand</li>
+      <li>{% if "products" in access_keys %}<a href="{% url 'product-price-history' r.p.pk %}">{{ r.p.code }}</a>{% else %}{{ r.p.code }}{% endif %} — {{ r.on_hand }} on hand</li>
       {% endfor %}
     </ul>
   </div>
   {% elif low_threshold <= 0 %}
   <p style="color:var(--muted);font-size:var(--text-sm)">Low-stock alerts off — set a threshold in
-    <a href="{% url 'company-settings' %}">Company Information</a>.</p>
+    {% if "company" in access_keys %}<a href="{% url 'company-settings' %}">Company Information</a>{% else %}Company Information{% endif %}.</p>
   {% endif %}
   <table class="grid" style="max-width:720px">
     <thead><tr><th>Raw / product</th><th class="num">Avg ₹</th><th class="num">Last buy ₹</th><th>Last buy date</th><th class="num">On hand</th></tr></thead>
     <tbody>
     {% for r in cost_rows %}
     <tr>
-      <td><a href="{% url 'product-price-history' r.p.pk %}">{{ r.p.code }}</a> {{ r.p.name }}</td>
+      <td>{% if "products" in access_keys %}<a href="{% url 'product-price-history' r.p.pk %}">{{ r.p.code }}</a>{% else %}{{ r.p.code }}{% endif %} {{ r.p.name }}</td>
       <td class="num">{{ r.avg }}</td>
       <td class="num">{% if r.last != None %}{{ r.last }}{% else %}—{% endif %}</td>
       <td>{% if r.last_date %}{{ r.last_date|date:"d/m/Y" }}{% else %}—{% endif %}</td>

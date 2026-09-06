@@ -9,7 +9,7 @@
   </form>
   {% endif %}
   {% if committed %}
-  {% if booking.kind == 'sale' %}
+  {% if booking.kind == 'sale' and "dispatch" in access_keys %}
   <form method="post" action="{% url 'booking-to-dispatch' booking.pk %}" style="margin:0">{% csrf_token %}
     <button class="btn" type="submit">Create dispatch slip</button>
   </form>
@@ -18,7 +18,7 @@
   {% if booking.status != 'fulfilled' and booking.status != 'cancelled' %}
   <a class="btn secondary danger" href="{% url 'booking-cancel' booking.pk %}">Cancel booking</a>
   {% endif %}
-  {% if booking.dispatch_id %}
+  {% if booking.dispatch_id and "dispatch" in access_keys %}
   <a class="btn secondary" href="{% url 'dispatch-detail' booking.dispatch_id %}">Open slip {{ booking.dispatch.slip_no }}</a>
   {% endif %}
   <a class="btn secondary" href="{% url 'booking-print' booking.pk %}">Print {{ booking.document_title }}</a>

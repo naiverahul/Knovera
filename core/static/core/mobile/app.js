@@ -25,6 +25,16 @@
     if (b.nav && b.nav[key]) return true;
     return (b.keys || []).indexOf(key) >= 0;
   }
+  function hasNav(key) {
+    return !!(state.boot && state.boot.nav && state.boot.nav[key]);
+  }
+  function chromeIcons(opts) {
+    opts = opts || {};
+    let html = "";
+    if (opts.bell !== false && hasNav("notifications")) html += iconBell();
+    if (opts.search !== false && hasNav("search")) html += iconSearch(opts.searchHref);
+    return html;
+  }
   function esc(s) {
     return String(s == null ? "" : s)
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -618,6 +628,9 @@
   function iconPlus(href) {
     return `<a class="icon-btn" href="#${href}" aria-label="Add">${svg('<path d="M12 5v14M5 12h14"/>')}</a>`;
   }
+  function iconShare(id) {
+    return `<button type="button" class="icon-btn" id="${id}" aria-label="Share QR">${svg('<path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7"/><path d="M16 6l-4-4-4 4"/><path d="M12 2v14"/>')}</button>`;
+  }
   function top(title, opts) {
     opts = opts || {};
     const fallback = normalizePath(opts.fallback || fallbackFor(route()));
@@ -806,7 +819,7 @@
   /* ───── HOME ───── */
   async function renderHome() {
     navOn("home");
-    root.innerHTML = top("Knovera", { back: false, sub: (state.boot && state.boot.company) || "", right: iconBell() + iconSearch() }) + skel();
+    root.innerHTML = top("Knovera", { back: false, sub: (state.boot && state.boot.company) || "", right: chromeIcons() }) + skel();
     let data;
     try { data = await api("/api/mobile/home/"); }
     catch (e) { root.innerHTML = top("Knovera", { back: false }) + `<main class="page">${failBox(e)}</main>`; bindRetry(renderHome); return; }
@@ -819,7 +832,7 @@
     const kpiHtml = kpis.map((k) => `<a class="kpi" href="#${esc(k.route || "/")}"><div class="lbl">${esc(k.label)}</div><div class="val">${esc(k.value)}</div></a>`).join("");
     const qa = [];
     if (can("bookings")) qa.push(["/bookings/new", "Book Order"]);
-    if (can("dispatches") || can("dispatch")) qa.push(["/dispatch/new", "Dispatch"]);
+    if (can("dispatch")) qa.push(["/dispatch/new", "Dispatch"]);
     if (can("bills")) qa.push(["/sales/new/choice", "Bill"]);
     if (can("receipts")) qa.push(["/receipts/new", "Receipt"]);
     if (can("production")) qa.push(["/production/new", "Production"]);
@@ -828,7 +841,7 @@
     const lows = (data.low_stock || []).map((p) => `<a class="card" href="#/stock/${p.id}" style="display:block">
       <div class="h3">${esc(p.name)}</div><div class="muted">${esc(p.qty)} ${esc(p.unit)}</div></a>`).join("");
     const recent = (data.recent || []).map((r) => `<a class="list-item" href="#${esc(r.route)}"><div class="grow"><div class="t">${esc(r.title)}</div><div class="s">${esc(r.sub)} · ${esc(r.at)}</div></div></a>`).join("");
-    root.innerHTML = `${top("Knovera", { back: false, sub: b.company || "", right: iconBell() + iconSearch() })}
+    root.innerHTML = `${top("Knovera", { back: false, sub: b.company || "", right: chromeIcons() })}
     <section class="home-head">
       <p class="hi">${esc(b.greeting || "Hello")}, ${esc((b.user && b.user.name) || "")}</p>
       <p class="co">${esc(b.date || "")} · ${esc(b.company || "")}</p>
@@ -864,15 +877,68 @@
     if (!value) return null;
     return looksUuid(value) ? { qr_token: value } : { slip_no: value.toUpperCase() };
   }
-  function slipCard(d, extra) {
+  function slipCard(d, extra, opts) {
+    opts = opts || {};
     const line = (d.lines && d.lines[0]) || {};
     const more = (d.lines && d.lines.length > 1) ? `<div class="muted">+${d.lines.length - 1} more line(s)</div>` : "";
-    return `<div class="num" style="font-size:28px;font-weight:750">${esc(d.slip_no)}</div>
+    const codeBtn = opts.showCode
+      ? `<button type="button" class="btn secondary code-btn" id="showQr">Show code</button>`
+      : "";
+    return `<div class="slip-head"><div class="num slip-no">${esc(d.slip_no)}</div>${codeBtn}</div>
       <div class="h2" style="margin:6px 0">${esc(d.party)}</div>
       <div>${esc(line.product || "")}</div>${more}
       <div class="kv"><span class="k">Quantity</span><span class="v">${esc(line.units || "")} ${esc(line.unit || "")}</span></div>
       <div class="kv"><span class="k">Vehicle</span><span class="v">${esc(d.vehicle || "—")}</span></div>
       ${extra || ""}`;
+  }
+  function qrUrl(id) {
+    return "/api/mobile/dispatch/" + id + "/qr/";
+  }
+  async function qrFile(d) {
+    const r = await fetch(qrUrl(d.id), { credentials: "same-origin" });
+    if (!r.ok) throw new Error("Could not load QR");
+    const blob = await r.blob();
+    const name = (d.slip_no || "dispatch") + "-gate-qr.png";
+    return new File([blob], name, { type: "image/png" });
+  }
+  async function shareDispatchQr(d) {
+    try {
+      const file = await qrFile(d);
+      const text = (d.slip_no || "Dispatch") + " — scan at gate";
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: d.slip_no || "Dispatch", text: text });
+        return;
+      }
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(file);
+      a.download = file.name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      toast("QR saved");
+    } catch (e) {
+      if (e && e.name === "AbortError") return;
+      toast((e && e.message) || "Share failed");
+    }
+  }
+  function openQrSheet(d) {
+    ensureConfirmSheet();
+    clearTimeout(confirmMenu.closeTimer);
+    const sh = confirmMenu.sheet;
+    const bg = confirmMenu.bg;
+    sh.innerHTML = `<div class="grabber" aria-hidden="true"></div>
+      <div class="sheet-head"><h2 id="confirmTitle">${esc(d.slip_no || "Gate QR")}</h2>
+        <button class="btn ghost" type="button" id="qrClose">Close</button></div>
+      <div class="qr-frame"><img alt="Gate QR" src="${esc(qrUrl(d.id))}"></div>
+      <p class="qr-hint">Scan at gate to fetch this slip</p>
+      <div class="confirm-actions"><button type="button" class="btn" id="qrShare">Share QR</button></div>`;
+    sh.hidden = false;
+    requestAnimationFrame(() => {
+      if (bg) bg.classList.add("open");
+      sh.classList.add("open");
+    });
+    setPageInert(true);
+    document.getElementById("qrClose").onclick = closeConfirmSheet;
+    document.getElementById("qrShare").onclick = () => shareDispatchQr(d);
   }
   function impactHtml(d) {
     return (d.stock_impact || []).map((r) => `<div class="sec">Stock impact · ${esc(r.product)}</div>
@@ -935,7 +1001,7 @@
     const mode = state.scan.mode;
     const p = state.scan.pending;
     let body = "";
-    if (!can("scan")) {
+    if (!hasNav("scan")) {
       body = empty("You don't have permission to scan dispatches.");
     } else if (mode === "idle") {
       body = `<div class="video-wrap"><video id="scanVideo" playsinline autoplay muted></video><div class="scan-frame"></div></div>
@@ -964,7 +1030,7 @@
         <button class="btn" id="nextBtn">Try again</button>`;
     }
     navOn("scan");
-    root.innerHTML = top("Scan", { back: false, right: iconBell() }) + `<main class="page">${body}</main>`;
+    root.innerHTML = top("Scan", { back: false, right: chromeIcons({ search: false }) }) + `<main class="page">${body}</main>`;
     const fetchBtn = document.getElementById("fetchBtn");
     const slipIn = document.getElementById("slipIn");
     if (fetchBtn && slipIn) {
@@ -1027,7 +1093,7 @@
       try { d = await api("/api/mobile/stock/" + id + "/"); }
       catch (e) { root.innerHTML = top("Stock") + `<main class="page">${failBox(e)}</main>`; bindRetry(() => renderStock(id)); return; }
       const t = d.today || {};
-      root.innerHTML = `${top(d.name, { fallback: "/stock", right: iconSearch() })}
+      root.innerHTML = `${top(d.name, { fallback: "/stock", right: chromeIcons({ bell: false }) })}
       <main class="page">
         <div class="muted">${esc(d.code)}</div>
         ${chipStatus(d.status)}
@@ -1047,7 +1113,7 @@
         <div class="sec">Recent movement</div>
         <div class="card">${(d.recent || []).map((r) => `<div class="kv"><span class="k">${esc(r.at)} · ${esc(r.reason)}</span><span class="v">${esc(r.qty)}</span></div>`).join("") || empty("No movement")}</div>
         <div class="stack-actions">
-          <a class="btn secondary" href="#/products/${d.id}">Open product</a>
+          ${can("products") ? `<a class="btn secondary" href="#/products/${d.id}">Open product</a>` : ""}
           ${can("bookings") ? `<a class="btn ghost" href="#/bookings/new">Book order</a>` : ""}
         </div>
       </main>`;
@@ -1055,7 +1121,7 @@
     }
     const f = qs().filter || "all";
     const q = qs().q || "";
-    root.innerHTML = top("Stock", { back: false, right: iconSearch() }) + skel();
+    root.innerHTML = top("Stock", { back: false, right: chromeIcons({ bell: false }) }) + skel();
     let d;
     try {
       const params = [];
@@ -1073,7 +1139,7 @@
         <div class="kv"><span class="k">Value</span><span class="v">${esc(r.value)}</span></div>
       </a>`).join("") || empty("No records found");
     }
-    root.innerHTML = `${top("Stock", { back: false, right: iconSearch() })}
+    root.innerHTML = `${top("Stock", { back: false, right: chromeIcons({ bell: false }) })}
     <main class="page">
       ${searchBarHtml({ id: "stockQ", placeholder: "Search stock", value: q })}
       ${filters([["all","All"],["low","Low stock"]], f)}
@@ -1118,29 +1184,24 @@
     let d;
     try { d = await api("/api/mobile/dispatch/" + id + "/"); }
     catch (e) { root.innerHTML = top("Dispatch") + `<main class="page">${failBox(e)}</main>`; bindRetry(() => renderDispatch(id)); return; }
-    const confirm = can("scan") && d.can_dispatch;
     const bill = can("bills") && !d.is_billed;
-    root.innerHTML = `${top(d.slip_no, { fallback: "/dispatches" })}
+    root.innerHTML = `${top(d.slip_no, { fallback: "/dispatches", right: iconShare("shareQr") })}
     <main class="page">
-      <div class="card">${slipCard(d)}${impactHtml(d)}
+      <div class="card">${slipCard(d, "", { showCode: true })}${impactHtml(d)}
         <div class="kv"><span class="k">Gate</span><span class="v">${chipStatus(d.mobile_status || d.status_display)}</span></div>
         <div class="kv"><span class="k">Billing</span><span class="v">${esc(d.billing || (d.is_billed ? "Billed" : "Unbilled"))}</span></div>
         <div class="kv"><span class="k">Transport</span><span class="v">${esc(d.transport || "—")}</span></div>
       </div>
-      ${confirm ? `<button class="btn" id="confirmBtn">CONFIRM DISPATCH</button>` : ""}
       <div class="stack-actions">
         ${bill ? `<a class="btn" href="#/sales/new?source=dispatch&dispatch=${d.id}&customer=${d.party_id || ""}">Create Bill</a>` : ""}
-        ${d.party_id ? `<a class="btn secondary" href="#/customers/${d.party_id}">Customer</a>` : ""}
+        ${d.party_id && can("customers") ? `<a class="btn secondary" href="#/customers/${d.party_id}">Customer</a>` : ""}
         ${can("dispatch") && !d.is_billed && d.can_dispatch ? `<button class="btn danger" id="cancelDisp">Cancel</button>` : ""}
       </div>
     </main>`;
-    const btn = document.getElementById("confirmBtn");
-    if (btn) btn.onclick = async () => {
-      btn.disabled = true; btn.textContent = "Saving…";
-      try { await api("/api/gate/scan/", { method: "POST", body: { slip_no: d.slip_no } }); }
-      catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "CONFIRM DISPATCH"; return; }
-      await renderDispatch(id);
-    };
+    const showQr = document.getElementById("showQr");
+    if (showQr) showQr.onclick = () => openQrSheet(d);
+    const shareQr = document.getElementById("shareQr");
+    if (shareQr) shareQr.onclick = () => shareDispatchQr(d);
     const cd = document.getElementById("cancelDisp");
     if (cd) cd.onclick = async () => {
       if (!confirm("Cancel this dispatch?")) return;
@@ -1149,6 +1210,10 @@
     };
   }
   async function renderDispatchNew() {
+    if (!can("dispatch")) {
+      root.innerHTML = top("New dispatch", { fallback: "/dispatches" }) + `<main class="page">${empty("You don't have access to that.")}</main>`;
+      return;
+    }
     const q = qs();
     root.innerHTML = top("New dispatch", { fallback: "/dispatches" }) + `<main class="page">
       <div class="field"><label>Customer *</label>${pickHtml({ id: "pickParty", placeholder: "Select customer" })}</div>
@@ -1246,24 +1311,24 @@
         ["/security", "My security"],
         n.company && ["/settings/company", "Company"],
         n.users && ["/settings/users", "Users"],
-        ["/settings/devices", "Devices"],
+        n.devices && ["/settings/devices", "Devices"],
         n.einvoice && ["/utility/einvoice", "Bulk e-invoice JSON"],
       ].filter(Boolean)],
     ];
     const desk = [];
     if (can("bill_formats")) desk.push(["/settings/pdf-formats/", "Bill PDF designer"]);
-    if (can("rate_sheets") || can("categories")) desk.push(["/categories/", "Rate sheet / categories"]);
-    root.innerHTML = `${top("More", { back: false, right: iconBell() })}
+    if (can("categories")) desk.push(["/categories/", can("rate_sheets") ? "Rate sheet / categories" : "Product categories"]);
+    root.innerHTML = `${top("More", { back: false, right: chromeIcons({ search: false }) })}
     <main class="page">
       <div class="card"><div class="h3">${esc((b.user && b.user.name) || "")}</div>
         <div class="muted">${esc(b.company || "")}${b.user && b.user.is_owner ? " · Owner" : ""}</div></div>
-      <a class="more-link" href="#/search"><span>Search</span><span class="arrow">›</span></a>
+      ${n.search ? `<a class="more-link" href="#/search"><span>Search</span><span class="arrow">›</span></a>` : ""}
       ${sections.map(([title, items]) => items.length ? `<div class="sec">${esc(title)}</div>
         <div class="card" style="padding:4px 14px">${items.map(([href, label]) =>
           `<a class="more-link" href="#${href}"><span>${esc(label)}</span><span class="arrow">›</span></a>`).join("")}</div>` : "").join("")}
       ${desk.length ? `<div class="sec">Desktop tools</div><div class="card" style="padding:4px 14px">${desk.map(([href, label]) =>
         `<a class="more-link" href="${esc(href)}"><span>${esc(label)}</span><span class="arrow">›</span></a>`).join("")}</div>` : ""}
-      ${deskCard("Full ERP, Bill PDF designer, Rate Sheet designer")}
+      ${deskCard("Open the full desktop app")}
       <form method="post" action="${cfg.logout}"><input type="hidden" name="csrfmiddlewaretoken" value="${csrf()}">
         <button class="btn secondary" type="submit">Sign Out</button></form>
     </main>`;
@@ -2056,12 +2121,23 @@
   }
   async function renderAnalytics(section) {
     navOn("more");
-    section = section || "sales";
+    const tabs = [];
+    if (can("report.sales") || can("bills")) tabs.push(["sales", "sales"]);
+    if (can("report.purchase") || can("purchases")) tabs.push(["purchase", "purchase"]);
+    if (can("report.stock") || can("products")) tabs.push(["inventory", "inventory"]);
+    if (can("report.stock") || can("production")) tabs.push(["factory", "factory"]);
+    if (can("report.cost_margin")) tabs.push(["profit", "profit"]);
+    if (!tabs.length) {
+      root.innerHTML = top("Analytics", { fallback: "/more" }) + `<main class="page">${empty("You don't have access to that.")}</main>`;
+      return;
+    }
+    const allowed = tabs.map((t) => t[0]);
+    section = section || allowed[0];
+    if (allowed.indexOf(section) < 0) section = allowed[0];
     root.innerHTML = top("Analytics", { fallback: "/more" }) + skel();
     try {
       const d = await api("/api/mobile/analytics/?section=" + encodeURIComponent(section));
-      const tabs = ["sales", "purchase", "inventory", "factory", "profit"];
-      let body = filters(tabs.map((s) => [s, s]), section, "data-sec");
+      let body = filters(tabs, section, "data-sec");
       if (section === "sales" || section === "purchase") {
         body += `<div class="kpis"><div class="kpi"><div class="lbl">Today</div><div class="val">${esc(d.today)}</div></div>
           <div class="kpi"><div class="lbl">This month</div><div class="val">${esc(d.month)}</div></div></div>
@@ -2093,6 +2169,10 @@
   }
   async function renderSearch() {
     navOn("more");
+    if (!hasNav("search")) {
+      root.innerHTML = top("Search", { fallback: "/more" }) + `<main class="page">${empty("You don't have access to that.")}</main>`;
+      return;
+    }
     root.innerHTML = `${top("Search", { fallback: "/more" })}
     <main class="page">${searchBarHtml({ id: "q", placeholder: "Search slips, parties, products, invoices…", autofocus: true })}<div id="results"></div></main>`;
     const q = document.getElementById("q");
@@ -2181,6 +2261,7 @@
       return;
     }
     if (section === "users") {
+      if (!can("users")) { root.innerHTML = top("Users") + `<main class="page">${empty("No access")}</main>`; return; }
       try {
         const d = await api("/api/mobile/users/");
         root.innerHTML = `${top("Users", { fallback: "/more" })}
@@ -2196,7 +2277,7 @@
         root.innerHTML = `${top("Devices", { fallback: "/more" })}
         <main class="page">${(d.sessions || []).map((s) => `<div class="card"><div class="h3">${esc(s.label)}</div>
           <div class="muted">${esc(s.user)} · ${esc(s.ip)}</div></div>`).join("")}
-          <a class="btn secondary" href="/settings/devices/">Open desktop devices</a></main>`;
+          ${can("devices") ? `<a class="btn secondary" href="/settings/devices/">Open desktop devices</a>` : ""}</main>`;
       } catch (e) { root.innerHTML = top("Devices") + `<main class="page">${failBox(e)}</main>`; }
       return;
     }
@@ -2219,6 +2300,7 @@
 
   async function tick() {
     closeSearchMenu();
+    closeConfirmSheet();
     const p = parts();
     const head = p[0] || "";
     if (head !== "scan") stopCamera();

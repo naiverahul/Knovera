@@ -45,8 +45,8 @@
       </tr>
       {% empty %}
       <tr><td colspan="7">No unbilled dispatch slips.
-        <a href="{% url 'bill-new' %}?source=blank">Make new bill</a> instead,
-        or <a href="{% url 'dispatch-new' %}">create a slip</a> first.</td></tr>
+        <a href="{% url 'bill-new' %}?source=blank">Make new bill</a> instead{% if "dispatch" in access_keys %},
+        or <a href="{% url 'dispatch-new' %}">create a slip</a> first{% endif %}.</td></tr>
       {% endfor %}
       </tbody>
     </table>

@@ -381,7 +381,7 @@ def resolve_feature(request) -> str | None:
         return "__mobile_stock__"
     if name == "mobile-search":
         return "__mobile_search__"
-    if name in {"mobile-dispatches", "mobile-dispatch-detail"}:
+    if name in {"mobile-dispatches", "mobile-dispatch-detail", "mobile-dispatch-qr"}:
         return "__mobile_dispatch__"
     if name == "mobile-party":
         return "__mobile_party__"
@@ -416,7 +416,7 @@ def resolve_feature(request) -> str | None:
     if name == "mobile-devices":
         return "__mobile_devices__"
     if name == "mobile-materials":
-        return "__mobile_stock__"
+        return "__mobile_materials__"
     if name in {
         "mobile-notif-list", "mobile-notif-read", "mobile-notif-read-all", "mobile-notif-prefs",
     }:
@@ -460,8 +460,8 @@ def _allowed_for_request(user, feature: str) -> bool:
         return has_any(user, "dashboard", "gate", "dispatch")
     if feature == "__mobile_analytics__":
         return has_any(
-            user, "dashboard", "report.sales", "report.purchase", "report.stock",
-            "report.cost_margin", "report.dispatch", "report.expenses",
+            user, "report.sales", "report.purchase", "report.stock",
+            "report.cost_margin", "bills", "purchases", "products", "production",
         )
     if feature == "__mobile_reports__":
         return has_any(
@@ -470,7 +470,9 @@ def _allowed_for_request(user, feature: str) -> bool:
             "report.customer_ledger", "report.supplier_ledger",
         )
     if feature == "__mobile_stock__":
-        return has_any(user, "report.stock", "products", "dashboard", "gate")
+        return has_any(user, "report.stock", "products")
+    if feature == "__mobile_materials__":
+        return has_any(user, "report.stock", "products", "production")
     if feature == "__mobile_search__":
         return has_any(
             user, "dashboard", "customers", "suppliers", "products", "dispatch",

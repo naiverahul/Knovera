@@ -1476,7 +1476,7 @@ def mobile_devices(request):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def mobile_materials(request):
-    if not has_any(request.user, "dashboard", "report.stock", "production"):
+    if not has_any(request.user, "report.stock", "products", "production"):
         return _fail("You do not have access to that.", 403)
     from .mobile import _factory_block
     today = timezone.localdate()

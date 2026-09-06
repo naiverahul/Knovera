@@ -36,7 +36,7 @@
       <button class="btn small secondary" type="submit">Search</button>
       <a class="btn small secondary" href="{% url 'party-list' %}?type={{ kind }}">Clear All</a>
       <a class="btn small" href="{% url 'party-new' %}?type={{ kind }}">New {% if kind == 'supplier' %}Supplier{% else %}Customer{% endif %} (F2)</a>
-      <a class="btn small secondary" href="{% url 'dashboard' %}">Back</a>
+      <a class="btn small secondary" href="{{ home_url }}">Back</a>
     </div>
   </form>
 

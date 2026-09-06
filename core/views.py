@@ -1545,13 +1545,17 @@ def dispatch_form(request, pk=None):
     })
 
 
-def _qr_data_uri(text: str) -> str:
+def _qr_png_bytes(text: str, *, box_size: int = 6, border: int = 2) -> bytes:
     import qrcode
 
-    img = qrcode.make(text, box_size=6, border=2)
+    img = qrcode.make(text, box_size=box_size, border=border)
     buf = io.BytesIO()
     img.save(buf, format="PNG")
-    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    return buf.getvalue()
+
+
+def _qr_data_uri(text: str) -> str:
+    return "data:image/png;base64," + base64.b64encode(_qr_png_bytes(text)).decode()
 
 
 @office
