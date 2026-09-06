@@ -61,14 +61,14 @@
   </p>
 
   <div style="margin-top:14px">
-    <button class="btn" type="submit">{% if dispatch %}Save &amp; print{% else %}Save &amp; print slip{% endif %}</button>
+    <button class="btn" type="submit">{% if dispatch %}Save &amp; print{% else %}Publish &amp; print slip{% endif %}</button>
     <a class="btn secondary" href="{% url 'report-dispatch' %}">Cancel</a>
     {% if dispatch %}
     <a class="btn secondary" href="{% url 'dispatch-print' dispatch.pk %}">Print only</a>
     {% endif %}
   </div>
 </form>
-<p style="color:var(--muted)">Qty is in the product’s stock unit (NOS / KG / …). Gate scans the slip QR, reviews lines, then marks dispatched — stock reduces then. Negative balances allowed (Reports → Stock Reports → Negative Stock).</p>
+<p style="color:var(--muted)">Qty is in the product’s stock unit (NOS / KG / …). Save publishes the slip and notifies gate. Stock reduces only when gate scans the QR or types the slip number. Billing is a separate step.</p>
 {% endblock %}
 {% block scripts %}
 <script src="{% static 'core/lookup.js' %}"></script>

@@ -74,7 +74,7 @@ CATALOG: tuple[AccessItem, ...] = (
     AccessItem("report.backups", "Backup health", KIND_REPORT, "dump s3"),
     AccessItem("report.expenses", "Expense reports", KIND_REPORT, "ledger category summary"),
     AccessItem("notif.entry", "Production entry alerts", KIND_NOTIF, "weigh line"),
-    AccessItem("notif.dispatch", "Dispatch / gate alerts", KIND_NOTIF, "first scan"),
+    AccessItem("notif.dispatch", "Dispatch / gate alerts", KIND_NOTIF, "publish, gate, bill"),
     AccessItem("notif.backup", "Backup alerts", KIND_NOTIF, "dump run"),
     AccessItem("notif.stock", "Low stock alerts", KIND_NOTIF, "threshold"),
     AccessItem("notif.electricity", "Electricity bill alerts", KIND_NOTIF, "due overdue"),

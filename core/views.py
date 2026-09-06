@@ -209,9 +209,8 @@ def dashboard(request):
     if last_backup:
         backup_age_h = int((timezone.now() - last_backup.started_at).total_seconds() // 3600)
 
-    pending_slips = Dispatch.objects.filter(
-        status=Dispatch.Status.DRAFT, gated_at__isnull=True
-    ).count()
+    pending_slips = Dispatch.pending_gate().count()
+    unbilled_slips = Dispatch.pending_bill().count()
 
     # Raw-material cost snapshot: products used as BOM inputs with price history.
     raw_ids = set(
@@ -248,6 +247,7 @@ def dashboard(request):
         "top_customers": top_customers,
         "recent": recent, "backup_age_h": backup_age_h,
         "pending_slips": pending_slips,
+        "unbilled_slips": unbilled_slips,
         "cost_rows": cost_rows, "low_stock": low_stock, "low_threshold": low_threshold,
         "pending_bookings": Booking.objects.filter(
             status__in=Booking.COMMITTED_STATUSES,
@@ -1493,13 +1493,21 @@ def dispatch_form(request, pk=None):
             obj = form.save(commit=False)
             if dispatch is None:
                 obj.created_by = request.user
+            if obj.status != Dispatch.Status.CANCELLED:
+                obj.status = Dispatch.Status.PUBLISHED
             obj.save()
             formset.instance = obj
             formset.save()
-            messages.success(
-                request,
-                f"Dispatch slip {obj.slip_no} saved.",
-            )
+            if dispatch is None:
+                messages.success(
+                    request,
+                    f"Dispatch slip {obj.slip_no} published.",
+                )
+            else:
+                messages.success(
+                    request,
+                    f"Dispatch slip {obj.slip_no} saved.",
+                )
             return redirect("dispatch-print", pk=obj.pk)
 
     # Unit + live stock for each active product (dispatch qty is in product's unit).
@@ -1714,7 +1722,7 @@ def bill_form(request, pk=None):
                             raise ValidationError("Voucher amount must be greater than zero.")
                         Booking.refresh_status_ids(set(prev_ids) | set(touched))
                         if obj.needs_dispatch and obj.dispatch_id:
-                            was_stub = (obj.dispatch.notes or "").startswith("Stub for new bill")
+                            was_stub = (obj.dispatch.notes or "").startswith(Dispatch.STUB_NOTE_PREFIX)
                             if was_stub and obj.lines.filter(product__isnull=False).exists():
                                 slip = obj.ensure_dispatch_slip(user=request.user)
                                 messages.info(
@@ -1878,11 +1886,11 @@ def bill_delete(request, pk):
             f"Cannot delete bill {no}: other records still point at it.",
         )
         return redirect(edit_url)
-    if dispatch is not None:
-        if dispatch.gated_at:
-            dispatch.status = Dispatch.Status.PUBLISHED
-        else:
+    if dispatch is not None and dispatch.status != Dispatch.Status.CANCELLED:
+        if dispatch.is_bill_stub and dispatch.gated_at is None:
             dispatch.status = Dispatch.Status.DRAFT
+        else:
+            dispatch.status = Dispatch.Status.PUBLISHED
         dispatch.save(update_fields=["status"])
     messages.success(
         request,
@@ -2138,8 +2146,8 @@ def booking_to_dispatch(request, pk):
         slip = booking.to_dispatch(user=request.user)
         messages.success(
             request,
-            f"Dispatch slip {slip.slip_no} created from {booking.booking_no}. "
-            "Stock stay reserved until the gate scan.",
+            f"Dispatch slip {slip.slip_no} published from {booking.booking_no}. "
+            "Stock stays reserved until the gate scan.",
         )
         return redirect("dispatch-detail", pk=slip.pk)
     except ValidationError as exc:
@@ -3775,10 +3783,7 @@ def report_gst(request):
 
 @office
 def report_pending_slips(request):
-    slips = (
-        Dispatch.objects.filter(status=Dispatch.Status.DRAFT, gated_at__isnull=True)
-        .select_related("party")
-    )
+    slips = Dispatch.pending_gate().select_related("party")
     return render(request, "core/report_pending_slips.html", {"slips": slips})
 
 
@@ -3825,7 +3830,7 @@ def report_backups(request):
 
 @office
 def notification_list(request):
-    """In-app feed: production entry, gate dispatch, backup events."""
+    """In-app feed: production entry, dispatch / gate / bill reminders, backup events."""
     from .access import notification_kinds
 
     allowed = notification_kinds(request.user)

@@ -278,6 +278,7 @@
     products: { title: "Select product", placeholder: "Product name or number…", toast: "Product" },
   };
   const searchMenu = { bg: null, sheet: null, opener: null, onPick: null, fetch: null, loadTimer: 0, closeTimer: 0, activeIndex: -1, items: [] };
+  const confirmMenu = { bg: null, sheet: null, closeTimer: 0 };
 
   function searchBarHtml(opts) {
     opts = opts || {};
@@ -635,6 +636,135 @@
   }
   function sticky(label, id) {
     return `<div class="sticky-save"><button class="btn" type="button" id="${id || "saveBtn"}">${esc(label)}</button></div>`;
+  }
+  function productLine(p, extra) {
+    return Object.assign({
+      product_id: p.id || p.product_id,
+      name: p.name || p.product || "",
+      code: p.code || "",
+      unit: p.unit || "",
+      qty: "1",
+    }, extra || {});
+  }
+  function lineFieldHtml(ln, i, key, opts) {
+    opts = opts || {};
+    const labels = { qty: "Qty *", rate: opts.rateLabel || "Rate *", disc: "Disc %", gst: "GST %" };
+    const steps = { qty: "0.001", rate: "0.01", disc: "any", gst: "any" };
+    let meta = "";
+    if (key === "qty" && ln.unit) meta = `<span class="qty-meta">${esc(ln.unit)}</span>`;
+    return `<div class="field"><label>${esc(labels[key] || key)}${meta ? " " + meta : ""}</label><input data-i="${i}" data-f="${key}" type="number" step="${steps[key] || "any"}" value="${esc(ln[key] == null ? "" : ln[key])}"></div>`;
+  }
+  function lineCardHtml(ln, i, fields, opts) {
+    opts = opts || {};
+    fields = fields && fields.length ? fields : ["qty"];
+    const has = (k) => fields.indexOf(k) >= 0;
+    let body = has("rate")
+      ? `<div class="row2">${lineFieldHtml(ln, i, "qty", opts)}${lineFieldHtml(ln, i, "rate", opts)}</div>`
+      : lineFieldHtml(ln, i, "qty", opts);
+    if (has("disc") || has("gst")) {
+      body += `<div class="row2">${has("disc") ? lineFieldHtml(ln, i, "disc", opts) : ""}${has("gst") ? lineFieldHtml(ln, i, "gst", opts) : ""}</div>`;
+    }
+    const stock = opts.stock && (ln.stock != null && ln.stock !== "")
+      ? `<div class="meta">On hand ${esc(ln.stock)}${ln.unit ? " " + esc(ln.unit) : ""}</div>` : "";
+    return `<div class="card line-card">
+      <div class="card-head">
+        <div class="h3">${esc(ln.name)}</div>
+        <button type="button" class="icon-btn line-remove" data-del="${i}" aria-label="Remove product">${svg('<path d="M6 6l12 12M18 6L6 18"/>')}</button>
+      </div>
+      ${ln.code ? `<div class="meta num">${esc(ln.code)}</div>` : ""}
+      ${stock}${body}
+    </div>`;
+  }
+  function lineCardsHtml(lines, fields, opts) {
+    opts = opts || {};
+    return (lines || []).map((ln, i) => lineCardHtml(ln, i, fields, opts)).join("") || empty(opts.empty || "Add a product");
+  }
+  function bindLineCards(lines, paint) {
+    root.querySelectorAll("[data-f]").forEach((inp) => {
+      inp.oninput = () => { lines[+inp.dataset.i][inp.dataset.f] = inp.value; };
+    });
+    root.querySelectorAll("[data-del]").forEach((b) => {
+      b.onclick = () => { lines.splice(+b.dataset.del, 1); paint(); };
+    });
+  }
+  function setPageInert(on) {
+    const app = document.getElementById("app");
+    const nav = document.getElementById("tabbar");
+    if (on) {
+      if (app) { app.setAttribute("inert", ""); app.setAttribute("aria-hidden", "true"); }
+      if (nav) { nav.setAttribute("inert", ""); nav.setAttribute("aria-hidden", "true"); }
+    } else {
+      if (app) { app.removeAttribute("inert"); app.removeAttribute("aria-hidden"); }
+      if (nav) { nav.removeAttribute("inert"); nav.removeAttribute("aria-hidden"); }
+    }
+  }
+  function closeConfirmSheet() {
+    const sh = confirmMenu.sheet;
+    const bg = confirmMenu.bg;
+    if (!sh || !sh.classList.contains("open")) return;
+    sh.classList.remove("open");
+    if (bg) bg.classList.remove("open");
+    setPageInert(false);
+    clearTimeout(confirmMenu.closeTimer);
+    confirmMenu.closeTimer = setTimeout(() => { sh.hidden = true; }, 220);
+  }
+  function ensureConfirmSheet() {
+    if (confirmMenu.sheet && confirmMenu.sheet.isConnected) return;
+    const bg = document.createElement("button");
+    bg.className = "sheet-bg";
+    bg.type = "button";
+    bg.setAttribute("aria-label", "Dismiss");
+    bg.tabIndex = -1;
+    const sh = document.createElement("section");
+    sh.className = "sheet confirm-sheet";
+    sh.id = "confirmSheet";
+    sh.setAttribute("role", "dialog");
+    sh.setAttribute("aria-modal", "true");
+    sh.setAttribute("aria-labelledby", "confirmTitle");
+    sh.hidden = true;
+    document.body.appendChild(bg);
+    document.body.appendChild(sh);
+    confirmMenu.bg = bg;
+    confirmMenu.sheet = sh;
+    bg.addEventListener("click", closeConfirmSheet);
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && confirmMenu.sheet && confirmMenu.sheet.classList.contains("open")) {
+        e.preventDefault();
+        closeConfirmSheet();
+      }
+    });
+  }
+  function confirmLines(lines, opts) {
+    opts = opts || {};
+    if (!lines || !lines.length) {
+      toast("Add at least one product");
+      return;
+    }
+    ensureConfirmSheet();
+    clearTimeout(confirmMenu.closeTimer);
+    const sh = confirmMenu.sheet;
+    const bg = confirmMenu.bg;
+    sh.innerHTML = `<div class="grabber" aria-hidden="true"></div>
+      <div class="sheet-head"><h2 id="confirmTitle">${esc(opts.title || "Check before save")}</h2>
+        <button class="btn ghost" type="button" id="confirmNo">Cancel</button></div>
+      <div class="confirm-lines">${lines.map((ln) =>
+        `<div class="kv"><span class="k">${esc(ln.name)}</span><span class="v num">${esc(ln.qty || "")}${ln.unit ? " " + esc(ln.unit) : ""}</span></div>`
+      ).join("")}</div>
+      <div class="confirm-actions"><button type="button" class="btn" id="confirmYes">Confirm</button></div>`;
+    document.getElementById("confirmNo").onclick = closeConfirmSheet;
+    document.getElementById("confirmYes").onclick = () => {
+      const yes = document.getElementById("confirmYes");
+      if (yes.disabled) return;
+      yes.disabled = true;
+      closeConfirmSheet();
+      if (opts.onOk) opts.onOk();
+    };
+    sh.hidden = false;
+    setPageInert(true);
+    requestAnimationFrame(() => {
+      sh.classList.add("open");
+      bg.classList.add("open");
+    });
   }
   function empty(msg) { return `<div class="empty">${esc(msg || "No records found")}</div>`; }
   function skel() {
@@ -1038,7 +1168,7 @@
         setPick(pickBtn, { name: b.party, code: b.party_code || "" }, "Select customer");
         (b.lines || []).forEach((ln) => {
           if (parseFloat(ln.remaining || ln.qty) > 0) {
-            lines.push({ product_id: ln.product_id, name: ln.name, code: ln.code || "", qty: ln.remaining || ln.qty });
+            lines.push(productLine(ln, { qty: ln.remaining || ln.qty }));
           }
         });
       } catch (e) { toast(e.message); }
@@ -1050,12 +1180,8 @@
       } catch (e) {}
     }
     function paintLines() {
-      document.getElementById("lines").innerHTML = lines.map((ln, i) => `<div class="card">
-        <div class="h3">${esc(ln.name)}</div>
-        ${ln.code ? `<div class="meta num">${esc(ln.code)}</div>` : ""}
-        <div class="field"><label>Qty *</label><input data-i="${i}" class="qty" type="number" step="0.001" value="${esc(ln.qty)}"></div>
-      </div>`).join("") || empty("Add a product");
-      root.querySelectorAll(".qty").forEach((inp) => { inp.oninput = () => { lines[+inp.dataset.i].qty = inp.value; }; });
+      document.getElementById("lines").innerHTML = lineCardsHtml(lines, ["qty"]);
+      bindLineCards(lines, paintLines);
     }
     paintLines();
     pickBtn.onclick = function () {
@@ -1065,11 +1191,12 @@
       }, pickBtn);
     };
     document.getElementById("addLine").onclick = function () {
-      pickProduct((p) => { lines.push({ product_id: p.id, name: p.name, code: p.code, qty: "1" }); paintLines(); }, this);
+      pickProduct((p) => { lines.push(productLine(p)); paintLines(); }, this);
     };
-    document.getElementById("saveDisp").onclick = async () => {
+    document.getElementById("saveDisp").onclick = () => confirmLines(lines, { onOk: postDisp });
+    async function postDisp() {
       const btn = document.getElementById("saveDisp");
-      if (btn.disabled) return;
+      if (!btn || btn.disabled) return;
       btn.disabled = true; btn.textContent = "Saving…";
       try {
         const body = {
@@ -1083,7 +1210,7 @@
         toast("Dispatch " + res.slip_no + " saved");
         go("/dispatch/" + res.id, { replace: true });
       } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Save dispatch"; }
-    };
+    }
   }
 
   /* ───── MORE ───── */
@@ -1508,9 +1635,10 @@
         state.draft.partyId = state.draft.partyId || d.party_id;
         state.draft.partyName = d.party;
         state.draft.partyCode = d.party_code || "";
-        state.draft.lines = (d.lines || []).map((ln) => ({
-          product_id: ln.product_id, name: ln.product, code: ln.code || "", qty: ln.units, unit: ln.unit, rate: "", disc: "0", gst: "",
-        }));
+        state.draft.lines = (d.lines || []).map((ln) => productLine(
+          { id: ln.product_id, name: ln.product, code: ln.code, unit: ln.unit },
+          { qty: ln.units, rate: "", disc: "0", gst: "" },
+        ));
       } catch (e) { toast(e.message); }
     }
     if (state.draft.partyId && !state.draft.partyName) {
@@ -1525,21 +1653,12 @@
           ${pickHtml({ id: "pickCust", name: state.draft.partyName, code: state.draft.partyCode, placeholder: "Select customer" })}</div>
         ${state.draft.dispatchId ? `<div class="flash">From dispatch</div>` : ""}
         <div class="sec">Lines</div>
-        <div id="lines">${lines.map((ln, i) => `<div class="card">
-          <div class="h3">${esc(ln.name)}</div>
-          ${ln.code ? `<div class="meta num">${esc(ln.code)}</div>` : ""}
-          <div class="row2"><div class="field"><label>Qty *</label><input data-i="${i}" data-f="qty" type="number" step="0.001" value="${esc(ln.qty)}"></div>
-            <div class="field"><label>Rate *</label><input data-i="${i}" data-f="rate" type="number" step="0.01" value="${esc(ln.rate)}"></div></div>
-          <div class="row2"><div class="field"><label>Disc %</label><input data-i="${i}" data-f="disc" type="number" value="${esc(ln.disc || 0)}"></div>
-            <div class="field"><label>GST %</label><input data-i="${i}" data-f="gst" type="number" value="${esc(ln.gst || "")}"></div></div>
-        </div>`).join("") || empty("Add a product")}</div>
+        <div id="lines">${lineCardsHtml(lines, ["qty", "rate", "disc", "gst"])}</div>
         <button class="btn secondary" id="addLine">Add product</button>
         <div class="field"><label>Salesman</label><input id="sm" value="${esc(state.draft.salesman || "")}"></div>
         ${sticky("Save invoice", "saveBill")}
       </main>`;
-      root.querySelectorAll("[data-f]").forEach((inp) => {
-        inp.oninput = () => { lines[+inp.dataset.i][inp.dataset.f] = inp.value; };
-      });
+      bindLineCards(lines, paint);
       document.getElementById("pickCust").onclick = function () {
         pickParty("customers", (p) => {
           state.draft.partyId = p.id; state.draft.partyName = p.name; state.draft.partyCode = p.code; paint();
@@ -1547,11 +1666,11 @@
       };
       document.getElementById("addLine").onclick = function () {
         pickProduct((p) => {
-          lines.push({ product_id: p.id, name: p.name, code: p.code, qty: "1", unit: p.unit, rate: p.rate, disc: "0", gst: p.gst });
+          lines.push(productLine(p, { rate: p.rate, disc: "0", gst: p.gst }));
           paint();
         }, this);
       };
-      document.getElementById("saveBill").onclick = saveBill;
+      document.getElementById("saveBill").onclick = () => confirmLines(lines, { onOk: saveBill });
     }
     async function saveBill() {
       const btn = document.getElementById("saveBill");
@@ -1615,31 +1734,28 @@
       <main class="page">
         <div class="field"><label>Supplier *</label>
           ${pickHtml({ id: "pick", name: draft.partyName, code: draft.partyCode, placeholder: "Select supplier" })}</div>
-        <div id="lines">${draft.lines.map((ln, i) => `<div class="card"><div class="h3">${esc(ln.name)}</div>
-          ${ln.code ? `<div class="meta num">${esc(ln.code)}</div>` : ""}
-          <div class="row2"><div class="field"><label>Qty *</label><input data-i="${i}" data-f="qty" type="number" value="${esc(ln.qty)}"></div>
-            <div class="field"><label>Rate *</label><input data-i="${i}" data-f="rate" type="number" value="${esc(ln.rate)}"></div></div>
-        </div>`).join("") || empty("Add a product")}</div>
+        <div id="lines">${lineCardsHtml(draft.lines, ["qty", "rate"])}</div>
         <button class="btn secondary" id="addLine">Add product</button>
         ${sticky("Save purchase", "savePur")}
       </main>`;
-      root.querySelectorAll("[data-f]").forEach((inp) => { inp.oninput = () => { draft.lines[+inp.dataset.i][inp.dataset.f] = inp.value; }; });
+      bindLineCards(draft.lines, paint);
       document.getElementById("pick").onclick = function () {
         pickParty("suppliers", (p) => { draft.partyId = p.id; draft.partyName = p.name; draft.partyCode = p.code; paint(); }, this);
       };
       document.getElementById("addLine").onclick = function () {
-        pickProduct((p) => { draft.lines.push({ product_id: p.id, name: p.name, code: p.code, qty: "1", rate: p.rate, gst: p.gst }); paint(); }, this);
+        pickProduct((p) => { draft.lines.push(productLine(p, { rate: p.rate, gst: p.gst })); paint(); }, this);
       };
-      document.getElementById("savePur").onclick = async () => {
+      document.getElementById("savePur").onclick = () => confirmLines(draft.lines, { onOk: postPur });
+      async function postPur() {
         const btn = document.getElementById("savePur");
-        if (btn.disabled) return;
+        if (!btn || btn.disabled) return;
         btn.disabled = true; btn.textContent = "Saving…";
         try {
           const res = await api("/api/mobile/purchase/", { method: "POST", body: { party_id: draft.partyId, lines: draft.lines } });
           toast("Saved " + res.no);
           go("/purchases/" + res.id, { replace: true });
         } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Save purchase"; }
-      };
+      }
     }
     paint();
   }
@@ -1765,31 +1881,28 @@
       root.innerHTML = `${top("New booking", { fallback: "/bookings" })}
       <main class="page">
         <div class="field"><label>Customer *</label>${pickHtml({ id: "pick", name: draft.partyName, code: draft.partyCode, placeholder: "Select customer" })}</div>
-        <div id="lines">${draft.lines.map((ln, i) => `<div class="card"><div class="h3">${esc(ln.name)}</div>
-          ${ln.code ? `<div class="meta num">${esc(ln.code)}</div>` : ""}
-          <div class="row2"><div class="field"><label>Qty *</label><input data-i="${i}" data-f="qty" value="${esc(ln.qty)}"></div>
-            <div class="field"><label>Rate</label><input data-i="${i}" data-f="rate" value="${esc(ln.rate)}"></div></div>
-        </div>`).join("") || empty("Add a product")}</div>
+        <div id="lines">${lineCardsHtml(draft.lines, ["qty", "rate"], { rateLabel: "Rate" })}</div>
         <button class="btn secondary" id="addLine">Add product</button>
         ${sticky("Save booking", "saveBk")}
       </main>`;
-      root.querySelectorAll("[data-f]").forEach((inp) => { inp.oninput = () => { draft.lines[+inp.dataset.i][inp.dataset.f] = inp.value; }; });
+      bindLineCards(draft.lines, paint);
       document.getElementById("pick").onclick = function () {
         pickParty("customers", (p) => { draft.partyId = p.id; draft.partyName = p.name; draft.partyCode = p.code; paint(); }, this);
       };
       document.getElementById("addLine").onclick = function () {
-        pickProduct((p) => { draft.lines.push({ product_id: p.id, name: p.name, code: p.code, qty: "1", rate: p.rate }); paint(); }, this);
+        pickProduct((p) => { draft.lines.push(productLine(p, { rate: p.rate })); paint(); }, this);
       };
-      document.getElementById("saveBk").onclick = async () => {
+      document.getElementById("saveBk").onclick = () => confirmLines(draft.lines, { onOk: postBk });
+      async function postBk() {
         const btn = document.getElementById("saveBk");
-        if (btn.disabled) return;
+        if (!btn || btn.disabled) return;
         btn.disabled = true; btn.textContent = "Saving…";
         try {
           const res = await api("/api/booking/", { method: "POST", body: { party_id: draft.partyId, lines: draft.lines, status: "confirmed" } });
           toast("Booking saved");
           go("/bookings/" + res.id, { replace: true });
         } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Save booking"; }
-      };
+      }
     }
     paint();
   }
@@ -1826,33 +1939,28 @@
       const addBtn = `<button type="button" class="icon-btn" id="addLine" aria-label="Add product">${svg('<path d="M12 5v14M5 12h14"/>')}</button>`;
       root.innerHTML = `${top("Production entry", { fallback: "/production", right: addBtn })}
       <main class="page">
-        <div id="lines">${draft.lines.map((ln, i) => `<div class="card"><div class="h3">${esc(ln.name)}</div>
-          ${ln.code ? `<div class="meta num">${esc(ln.code)}</div>` : ""}
-          <div class="field"><label>Qty * <span class="qty-meta">${esc(ln.stock || "0")}${ln.unit ? " " + esc(ln.unit) : ""}</span></label><input data-i="${i}" class="qty" type="number" value="${esc(ln.qty)}"></div>
-        </div>`).join("") || empty("Add a finished product")}</div>
+        <div id="lines">${lineCardsHtml(draft.lines, ["qty"], { stock: true, empty: "Add a finished product" })}</div>
         <div class="field"><label>Remarks</label><input id="rmk" value="${esc(rmk)}"></div>
         ${sticky("Save production", "savePr")}
       </main>`;
-      root.querySelectorAll(".qty").forEach((inp) => { inp.oninput = () => { draft.lines[+inp.dataset.i].qty = inp.value; }; });
+      bindLineCards(draft.lines, paint);
       document.getElementById("addLine").onclick = function () {
         pickProduct((p) => {
-          draft.lines.push({
-            product_id: p.id, name: p.name, code: p.code, qty: "1",
-            unit: p.unit || "", stock: p.qty || "0",
-          });
+          draft.lines.push(productLine(p, { stock: p.qty || "0" }));
           paint();
         }, this);
       };
-      document.getElementById("savePr").onclick = async () => {
+      document.getElementById("savePr").onclick = () => confirmLines(draft.lines, { onOk: postPr });
+      async function postPr() {
         const btn = document.getElementById("savePr");
-        if (btn.disabled) return;
+        if (!btn || btn.disabled) return;
         btn.disabled = true; btn.textContent = "Saving…";
         try {
           const res = await api("/api/mobile/production/", { method: "POST", body: { lines: draft.lines, remarks: document.getElementById("rmk").value } });
           toast("Production posted");
           go("/production/" + res.id, { replace: true });
         } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Save production"; }
-      };
+      }
     }
     paint();
   }

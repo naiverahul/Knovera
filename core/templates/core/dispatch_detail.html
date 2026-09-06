@@ -59,7 +59,7 @@
     {% else %}No{% endif %}
   </p>
   <p style="margin:4px 0"><b>Confirm by:</b>
-    {% if dispatch.gate_confirm_method %}{{ dispatch.get_gate_confirm_method_display }}{% else %}—{% endif %}
+    {% if dispatch.gate_confirm_method %}{{ dispatch.get_gate_confirm_method_display }}{% elif dispatch.gated_at %}—{% else %}Pending — scan QR or type slip no{% endif %}
   </p>
   <p style="margin:4px 0"><b>Billing:</b>
     {% if dispatch.is_billed and dispatch.bill %}
