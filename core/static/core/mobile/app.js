@@ -269,6 +269,344 @@
   function svg(d) {
     return `<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">${d}</svg>`;
   }
+  const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>';
+  const CLEAR_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+  const CHEVRON_ICON = '<svg class="pick-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+  const SEARCH_META = {
+    customers: { title: "Select customer", placeholder: "Customer name or number…", toast: "Customer" },
+    suppliers: { title: "Select supplier", placeholder: "Supplier name or number…", toast: "Supplier" },
+    products: { title: "Select product", placeholder: "Product name or number…", toast: "Product" },
+  };
+  const searchMenu = { bg: null, sheet: null, opener: null, onPick: null, fetch: null, loadTimer: 0, closeTimer: 0, activeIndex: -1, items: [] };
+
+  function searchBarHtml(opts) {
+    opts = opts || {};
+    const id = opts.id || "searchQ";
+    const ph = esc(opts.placeholder || "Name or number…");
+    const val = esc(opts.value || "");
+    const extra = opts.autofocus ? " autofocus" : "";
+    const controls = opts.controls ? ` aria-controls="${esc(opts.controls)}"` : "";
+    return `<div class="search-wrap"><div class="search-bar">
+      ${SEARCH_ICON}
+      <input id="${id}" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="${ph}" value="${val}"${controls}${extra}>
+      <button class="search-clear" type="button" data-search-clear="${id}" aria-label="Clear search">${CLEAR_ICON}</button>
+    </div></div>`;
+  }
+  function bindSearchBar(input, onInput) {
+    if (!input) return;
+    const bar = input.closest(".search-bar");
+    const clearBtn = bar && bar.querySelector(".search-clear");
+    function syncClear() {
+      if (clearBtn) clearBtn.classList.toggle("show", !!(input.value || "").length);
+    }
+    syncClear();
+    input.addEventListener("input", () => { syncClear(); if (onInput) onInput(input); });
+    input.addEventListener("search", () => { syncClear(); if (onInput) onInput(input); });
+    if (clearBtn) {
+      clearBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        input.value = "";
+        syncClear();
+        input.focus();
+        if (onInput) onInput(input);
+      });
+    }
+  }
+  function refocusSearch(id, keep) {
+    if (!keep) return;
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.focus();
+    try { const n = (el.value || "").length; el.setSelectionRange(n, n); } catch (e) {}
+  }
+  function pickHtml(opts) {
+    opts = opts || {};
+    const has = !!(opts.name);
+    const ph = opts.placeholder || "Select";
+    return `<button type="button" class="pick${has ? " has-value" : ""}" id="${opts.id}" aria-haspopup="dialog" aria-expanded="false">
+      <span class="pick-main">
+        <span class="pick-name${has ? "" : " placeholder"}" data-role="name">${esc(opts.name || ph)}</span>
+        <span class="pick-code num" data-role="code"${has && opts.code ? "" : " hidden"}>${esc(opts.code || "")}</span>
+      </span>
+      ${CHEVRON_ICON}
+    </button>`;
+  }
+  function setPick(btn, item, placeholder) {
+    if (!btn) return;
+    const nameEl = btn.querySelector('[data-role="name"]');
+    const codeEl = btn.querySelector('[data-role="code"]');
+    if (!item || !item.name) {
+      if (nameEl) { nameEl.textContent = placeholder || "Select"; nameEl.classList.add("placeholder"); }
+      if (codeEl) { codeEl.hidden = true; codeEl.textContent = ""; }
+      btn.classList.remove("has-value");
+      btn.removeAttribute("aria-label");
+      return;
+    }
+    if (nameEl) { nameEl.textContent = item.name; nameEl.classList.remove("placeholder"); }
+    if (codeEl) {
+      codeEl.textContent = item.code || "";
+      codeEl.hidden = !item.code;
+    }
+    btn.classList.add("has-value");
+    btn.setAttribute("aria-label", item.name + (item.code ? ", " + item.code : ""));
+  }
+  function closeSearchMenu() {
+    clearTimeout(searchMenu.loadTimer);
+    const sh = searchMenu.sheet;
+    const bg = searchMenu.bg;
+    if (!sh || !sh.classList.contains("open")) {
+      searchMenu.onPick = null;
+      searchMenu.opener = null;
+      return;
+    }
+    sh.classList.remove("open");
+    if (bg) bg.classList.remove("open");
+    if (searchMenu.opener) searchMenu.opener.setAttribute("aria-expanded", "false");
+    const app = document.getElementById("app");
+    const nav = document.getElementById("tabbar");
+    if (app) { app.removeAttribute("inert"); app.removeAttribute("aria-hidden"); }
+    if (nav) { nav.removeAttribute("inert"); nav.removeAttribute("aria-hidden"); }
+    const restore = searchMenu.opener;
+    searchMenu.opener = null;
+    searchMenu.onPick = null;
+    searchMenu.activeIndex = -1;
+    const q = document.getElementById("sheetQ");
+    if (q) q.blur();
+    clearTimeout(searchMenu.closeTimer);
+    searchMenu.closeTimer = setTimeout(() => {
+      sh.hidden = true;
+      if (restore) try { restore.focus(); } catch (e) {}
+    }, 220);
+  }
+  function sheetHits() {
+    const box = document.getElementById("sheetResults");
+    return box ? Array.prototype.slice.call(box.querySelectorAll(".hit")) : [];
+  }
+  function setSheetActive(index) {
+    const list = sheetHits();
+    if (!list.length) return;
+    if (index < 0) index = list.length - 1;
+    if (index >= list.length) index = 0;
+    searchMenu.activeIndex = index;
+    const q = document.getElementById("sheetQ");
+    list.forEach((btn, i) => {
+      const on = i === searchMenu.activeIndex;
+      btn.setAttribute("aria-selected", on ? "true" : "false");
+      if (on) {
+        btn.focus();
+        if (q) q.setAttribute("aria-activedescendant", btn.id);
+      }
+    });
+  }
+  function showSheetLoading() {
+    const status = document.getElementById("sheetStatus");
+    const box = document.getElementById("sheetResults");
+    if (status) status.textContent = "Loading…";
+    if (box) {
+      box.setAttribute("aria-busy", "true");
+      box.innerHTML = `<div class="sheet-skel" aria-busy="true">${[0, 1, 2, 3].map(() =>
+        `<div class="skel-row"><div class="skel-bar short"></div><div class="skel-bar code"></div></div>`).join("")}</div>`;
+    }
+  }
+  function showSheetError(msg) {
+    const status = document.getElementById("sheetStatus");
+    const box = document.getElementById("sheetResults");
+    if (status) status.textContent = "";
+    if (!box) return;
+    box.removeAttribute("aria-busy");
+    box.innerHTML = `<div class="state-panel is-error">
+      <p class="state-title">Couldn’t load results</p>
+      <p class="state-body">${esc(msg || "Check the connection, then try again.")}</p>
+      <button type="button" class="btn secondary" id="sheetRetry" style="width:auto;margin:0 auto;min-width:120px">Retry</button>
+    </div>`;
+    const retry = document.getElementById("sheetRetry");
+    if (retry) {
+      retry.onclick = () => { showSheetLoading(); runSheetSearch(); };
+      retry.focus();
+    }
+  }
+  function showSheetEmpty(term) {
+    const status = document.getElementById("sheetStatus");
+    const box = document.getElementById("sheetResults");
+    if (status) status.textContent = "0 matches";
+    if (!box) return;
+    box.removeAttribute("aria-busy");
+    const detail = term
+      ? "No name or number matches “" + esc(term) + "”."
+      : "Nothing to show for this list.";
+    box.innerHTML = `<div class="state-panel">
+      <p class="state-title">No matches</p>
+      <p class="state-body">${detail}</p>
+      ${term ? `<button type="button" class="btn secondary" id="sheetClearEmpty" style="width:auto;margin:0 auto;min-width:120px">Clear search</button>` : ""}
+    </div>`;
+    const c = document.getElementById("sheetClearEmpty");
+    if (c) c.onclick = () => {
+      const q = document.getElementById("sheetQ");
+      if (q) {
+        q.value = "";
+        const bar = q.closest(".search-bar");
+        const cl = bar && bar.querySelector(".search-clear");
+        if (cl) cl.classList.remove("show");
+        q.focus();
+      }
+      showSheetLoading();
+      runSheetSearch();
+    };
+  }
+  function paintSheetHits(term) {
+    const status = document.getElementById("sheetStatus");
+    const box = document.getElementById("sheetResults");
+    searchMenu.activeIndex = -1;
+    const items = searchMenu.items || [];
+    if (!items.length) { showSheetEmpty(term); return; }
+    if (status) status.textContent = items.length + (items.length === 1 ? " match" : " matches");
+    if (!box) return;
+    box.removeAttribute("aria-busy");
+    box.innerHTML = items.map((item, i) => {
+      const name = item.name || item.party || "";
+      const code = item.code || item.slip_no || "";
+      const id = "hit-" + i + "-" + String(item.id || code || i).replace(/[^a-zA-Z0-9_-]/g, "-");
+      return `<button type="button" class="hit" role="option" id="${id}" data-index="${i}" aria-selected="false">
+        <span class="hit-name">${esc(name)}</span>
+        <span class="hit-code num">${esc(code)}</span>
+      </button>`;
+    }).join("");
+    box.querySelectorAll(".hit").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const item = searchMenu.items[+btn.dataset.index];
+        const pick = searchMenu.onPick;
+        closeSearchMenu();
+        if (pick && item) pick(item);
+      });
+    });
+  }
+  async function runSheetSearch() {
+    const q = document.getElementById("sheetQ");
+    const term = ((q && q.value) || "").trim();
+    if (!searchMenu.fetch) return;
+    try {
+      const items = await searchMenu.fetch(term);
+      searchMenu.items = items || [];
+      paintSheetHits(term);
+    } catch (e) {
+      showSheetError(e.message);
+    }
+  }
+  function ensureSearchMenu() {
+    if (searchMenu.sheet && searchMenu.sheet.isConnected) return;
+    const bg = document.createElement("button");
+    bg.className = "sheet-bg";
+    bg.type = "button";
+    bg.setAttribute("aria-label", "Dismiss search");
+    bg.tabIndex = -1;
+    const sh = document.createElement("section");
+    sh.className = "sheet";
+    sh.id = "searchSheet";
+    sh.setAttribute("role", "dialog");
+    sh.setAttribute("aria-modal", "true");
+    sh.setAttribute("aria-labelledby", "searchTitle");
+    sh.hidden = true;
+    sh.innerHTML = `<div class="grabber" aria-hidden="true"></div>
+      <div class="sheet-head">
+        <h2 id="searchTitle">Select</h2>
+        <button class="btn ghost" type="button" id="sheetCancel">Cancel</button>
+      </div>
+      ${searchBarHtml({ id: "sheetQ", placeholder: "Name or number…", controls: "sheetResults" })}
+      <div class="status-line" id="sheetStatus" aria-live="polite"></div>
+      <div class="sheet-results" id="sheetResults" role="listbox" aria-label="Matches"></div>`;
+    document.body.appendChild(bg);
+    document.body.appendChild(sh);
+    searchMenu.bg = bg;
+    searchMenu.sheet = sh;
+    bg.addEventListener("click", closeSearchMenu);
+    document.getElementById("sheetCancel").addEventListener("click", closeSearchMenu);
+    const q = document.getElementById("sheetQ");
+    bindSearchBar(q, () => {
+      clearTimeout(searchMenu.loadTimer);
+      showSheetLoading();
+      searchMenu.loadTimer = setTimeout(runSheetSearch, 120);
+    });
+    q.addEventListener("keydown", (e) => {
+      const list = sheetHits();
+      if (e.key === "ArrowDown" && list.length) {
+        e.preventDefault();
+        setSheetActive(searchMenu.activeIndex < 0 ? 0 : searchMenu.activeIndex + 1);
+      } else if (e.key === "ArrowUp" && list.length) {
+        e.preventDefault();
+        setSheetActive(searchMenu.activeIndex < 0 ? list.length - 1 : searchMenu.activeIndex - 1);
+      } else if (e.key === "Enter" && searchMenu.activeIndex >= 0 && list[searchMenu.activeIndex]) {
+        e.preventDefault();
+        list[searchMenu.activeIndex].click();
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && searchMenu.sheet && searchMenu.sheet.classList.contains("open")) {
+        e.preventDefault();
+        closeSearchMenu();
+      }
+    });
+  }
+  function openSearchMenu(opts) {
+    opts = opts || {};
+    ensureSearchMenu();
+    clearTimeout(searchMenu.closeTimer);
+    searchMenu.onPick = opts.onPick || null;
+    searchMenu.fetch = opts.fetch;
+    searchMenu.opener = opts.opener || null;
+    searchMenu.activeIndex = -1;
+    searchMenu.items = [];
+    const title = document.getElementById("searchTitle");
+    const q = document.getElementById("sheetQ");
+    const status = document.getElementById("sheetStatus");
+    if (title) title.textContent = opts.title || "Select";
+    if (q) {
+      q.value = "";
+      q.placeholder = opts.placeholder || "Name or number…";
+      q.removeAttribute("aria-activedescendant");
+      const bar = q.closest(".search-bar");
+      const cl = bar && bar.querySelector(".search-clear");
+      if (cl) cl.classList.remove("show");
+    }
+    if (status) status.textContent = "";
+    const sh = searchMenu.sheet;
+    const bg = searchMenu.bg;
+    sh.hidden = false;
+    const app = document.getElementById("app");
+    const nav = document.getElementById("tabbar");
+    if (app) { app.setAttribute("inert", ""); app.setAttribute("aria-hidden", "true"); }
+    if (nav) { nav.setAttribute("inert", ""); nav.setAttribute("aria-hidden", "true"); }
+    if (searchMenu.opener) searchMenu.opener.setAttribute("aria-expanded", "true");
+    showSheetLoading();
+    requestAnimationFrame(() => {
+      sh.classList.add("open");
+      bg.classList.add("open");
+    });
+    clearTimeout(searchMenu.loadTimer);
+    searchMenu.loadTimer = setTimeout(() => {
+      runSheetSearch().then(() => { if (q) q.focus(); });
+    }, 180);
+  }
+  function pickParty(kind, cb, opener) {
+    const k = kind === "customer" ? "customers" : kind === "supplier" ? "suppliers" : kind;
+    const m = SEARCH_META[k] || { title: "Select", placeholder: "Name or number…", toast: "Selected" };
+    openSearchMenu({
+      title: m.title,
+      placeholder: m.placeholder,
+      opener: opener,
+      fetch: (q) => api("/api/mobile/lookups/?kind=" + encodeURIComponent(k) + "&q=" + encodeURIComponent(q)).then((d) => d.items || []),
+      onPick: (item) => { toast(m.toast + " · " + (item.code || item.name)); if (cb) cb(item); },
+    });
+  }
+  function pickProduct(cb, opener) {
+    const m = SEARCH_META.products;
+    openSearchMenu({
+      title: m.title,
+      placeholder: m.placeholder,
+      opener: opener,
+      fetch: (q) => api("/api/mobile/lookups/?kind=products&q=" + encodeURIComponent(q)).then((d) => d.items || []),
+      onPick: (item) => { toast(m.toast + " · " + (item.code || item.name)); if (cb) cb(item); },
+    });
+  }
   function iconSearch(href) {
     return `<a class="icon-btn rel" href="#${href || "/search"}" aria-label="Search">${svg('<circle cx="11" cy="11" r="7"/><path d="M20 20l-3-3"/>')}</a>`;
   }
@@ -332,7 +670,7 @@
   }
 
   function resetDraft() {
-    state.draft = { kind: "invoice", source: "blank", dispatchId: "", partyId: "", lines: [], salesman: "" };
+    state.draft = { kind: "invoice", source: "blank", dispatchId: "", partyId: "", partyName: "", partyCode: "", lines: [], salesman: "" };
   }
 
   /* ───── HOME ───── */
@@ -472,7 +810,7 @@
     } else if (mode === "idle") {
       body = `<div class="video-wrap"><video id="scanVideo" playsinline autoplay muted></video><div class="scan-frame"></div></div>
         <p class="muted" style="text-align:center;margin:10px 0">Point camera at the dispatch slip QR</p>
-        <input class="search" id="slipIn" placeholder="Or type slip no (DS…)">
+        ${searchBarHtml({ id: "slipIn", placeholder: "Or type slip no (DS…)" })}
         <button class="btn secondary" id="fetchBtn">Fetch slip</button>`;
     } else if (mode === "preview" && p) {
       body = `<div class="card">${slipCard(p.slip)}${impactHtml(p.slip)}</div>
@@ -500,6 +838,7 @@
     const fetchBtn = document.getElementById("fetchBtn");
     const slipIn = document.getElementById("slipIn");
     if (fetchBtn && slipIn) {
+      bindSearchBar(slipIn);
       fetchBtn.onclick = () => lookupSlip(slipIn.value);
       slipIn.addEventListener("keydown", (e) => { if (e.key === "Enter") lookupSlip(slipIn.value); });
     }
@@ -606,7 +945,7 @@
     }
     root.innerHTML = `${top("Stock", { back: false, right: iconSearch() })}
     <main class="page">
-      <input class="search" id="stockQ" placeholder="Search stock" value="${esc(q)}">
+      ${searchBarHtml({ id: "stockQ", placeholder: "Search stock", value: q })}
       ${filters([["all","All"],["low","Low stock"]], f)}
       <div class="sec">Raw material</div>${cards(d.raw)}
       <div class="sec">Finished goods</div>${cards(d.finished)}
@@ -614,13 +953,13 @@
     bindPills((v) => go(withQuery("/stock", { filter: v, q: (document.getElementById("stockQ") || {}).value || q })));
     let t = 0;
     const sq = document.getElementById("stockQ");
-    if (sq) sq.oninput = () => { clearTimeout(t); t = setTimeout(() => go(withQuery("/stock", { filter: f, q: sq.value })), 220); };
+    bindSearchBar(sq, (el) => { clearTimeout(t); t = setTimeout(() => go(withQuery("/stock", { filter: f, q: el.value })), 220); });
   }
 
   /* ───── DISPATCH ───── */
   async function renderDispatches() {
     navOn("dispatch");
-    const f = qs().filter || "today";
+    const f = qs().filter || "all";
     const q = qs().q || "";
     root.innerHTML = top("Dispatches", { back: false, right: can("dispatch") ? iconPlus("/dispatch/new") : "" }) + skel();
     let d;
@@ -629,8 +968,8 @@
     root.innerHTML = `${top("Dispatches", { back: false, right: can("dispatch") ? iconPlus("/dispatch/new") : "" })}
     <main class="page">
       ${can("scan") ? `<a class="btn" href="#/scan">SCAN DISPATCH</a>` : ""}
-      <input class="search" id="dispQ" placeholder="Search slips" value="${esc(q)}">
-      ${filters([["today","Today"],["pending","Pending gate"],["unbilled","Unbilled"],["all","All"]], f)}
+      ${searchBarHtml({ id: "dispQ", placeholder: "Search slips", value: q })}
+      ${filters([["all","All"],["today","Today"],["pending","Pending gate"],["unbilled","Unbilled"]], f)}
       ${(d.dispatches || []).map((x) => `<a class="card" href="#/dispatch/${x.id}" style="display:block">
         <div style="display:flex;justify-content:space-between"><div class="num">${esc(x.slip_no)}</div>${chipStatus(x.status)}</div>
         <div class="h3" style="margin-top:6px">${esc(x.party)}</div>
@@ -640,7 +979,7 @@
     bindPills((v) => go(withQuery("/dispatches", { filter: v, q: (document.getElementById("dispQ") || {}).value || q })));
     let t = 0;
     const dq = document.getElementById("dispQ");
-    if (dq) dq.oninput = () => { clearTimeout(t); t = setTimeout(() => go(withQuery("/dispatches", { filter: f, q: dq.value })), 220); };
+    bindSearchBar(dq, (el) => { clearTimeout(t); t = setTimeout(() => go(withQuery("/dispatches", { filter: f, q: el.value })), 220); });
   }
   async function renderDispatch(id) {
     navOn("dispatch");
@@ -682,7 +1021,7 @@
   async function renderDispatchNew() {
     const q = qs();
     root.innerHTML = top("New dispatch", { fallback: "/dispatches" }) + `<main class="page">
-      <div class="field"><label>Customer *</label><input id="partyQ" class="search" placeholder="Search customer"><div id="partyPick"></div></div>
+      <div class="field"><label>Customer *</label>${pickHtml({ id: "pickParty", placeholder: "Select customer" })}</div>
       <input type="hidden" id="partyId" value="${esc(q.customer || q.party || "")}">
       <div class="field"><label>Vehicle</label><input id="veh"></div>
       <div class="field"><label>Transporter</label><input id="tr"></div>
@@ -691,45 +1030,43 @@
       ${sticky("Save dispatch", "saveDisp")}
     </main>`;
     const lines = [];
+    const pickBtn = document.getElementById("pickParty");
     if (q.booking) {
       try {
         const b = await api("/api/mobile/booking/" + q.booking + "/");
         document.getElementById("partyId").value = b.party_id;
-        document.getElementById("partyQ").value = b.party;
+        setPick(pickBtn, { name: b.party, code: b.party_code || "" }, "Select customer");
         (b.lines || []).forEach((ln) => {
           if (parseFloat(ln.remaining || ln.qty) > 0) {
-            lines.push({ product_id: ln.product_id, name: ln.name, qty: ln.remaining || ln.qty });
+            lines.push({ product_id: ln.product_id, name: ln.name, code: ln.code || "", qty: ln.remaining || ln.qty });
           }
         });
       } catch (e) { toast(e.message); }
+    } else if (q.customer || q.party) {
+      try {
+        const p = await api("/api/mobile/party/" + (q.customer || q.party) + "/");
+        document.getElementById("partyId").value = p.id;
+        setPick(pickBtn, { name: p.name, code: p.code }, "Select customer");
+      } catch (e) {}
     }
     function paintLines() {
       document.getElementById("lines").innerHTML = lines.map((ln, i) => `<div class="card">
         <div class="h3">${esc(ln.name)}</div>
+        ${ln.code ? `<div class="meta num">${esc(ln.code)}</div>` : ""}
         <div class="field"><label>Qty *</label><input data-i="${i}" class="qty" type="number" step="0.001" value="${esc(ln.qty)}"></div>
       </div>`).join("") || empty("Add a product");
       root.querySelectorAll(".qty").forEach((inp) => { inp.oninput = () => { lines[+inp.dataset.i].qty = inp.value; }; });
     }
     paintLines();
-    let t = 0;
-    document.getElementById("partyQ").oninput = () => {
-      clearTimeout(t);
-      t = setTimeout(async () => {
-        const d = await api("/api/mobile/lookups/?kind=customers&q=" + encodeURIComponent(document.getElementById("partyQ").value));
-        document.getElementById("partyPick").innerHTML = (d.items || []).map((p) =>
-          `<button type="button" class="more-link" data-pid="${p.id}"><span>${esc(p.name)}</span><span class="meta">${esc(p.code)}</span></button>`).join("");
-        root.querySelectorAll("[data-pid]").forEach((b) => {
-          b.onclick = () => {
-            const p = (d.items || []).find((x) => String(x.id) === b.dataset.pid);
-            if (!p) return;
-            document.getElementById("partyId").value = p.id;
-            document.getElementById("partyQ").value = p.name;
-            document.getElementById("partyPick").innerHTML = "";
-          };
-        });
-      }, 200);
+    pickBtn.onclick = function () {
+      pickParty("customers", (p) => {
+        document.getElementById("partyId").value = p.id;
+        setPick(pickBtn, p, "Select customer");
+      }, pickBtn);
     };
-    document.getElementById("addLine").onclick = () => pickProduct((p) => { lines.push({ product_id: p.id, name: p.name, qty: "1" }); paintLines(); });
+    document.getElementById("addLine").onclick = function () {
+      pickProduct((p) => { lines.push({ product_id: p.id, name: p.name, code: p.code, qty: "1" }); paintLines(); }, this);
+    };
     document.getElementById("saveDisp").onclick = async () => {
       const btn = document.getElementById("saveDisp");
       if (btn.disabled) return;
@@ -747,48 +1084,6 @@
         go("/dispatch/" + res.id, { replace: true });
       } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Save dispatch"; }
     };
-  }
-
-  function pickProduct(cb) {
-    const bg = document.createElement("div"); bg.className = "sheet-bg";
-    const sh = document.createElement("div"); sh.className = "sheet";
-    sh.innerHTML = `<div class="h3">Add product</div><input class="search" id="pq" placeholder="Search products"><div id="pres"></div>
-      <button class="btn secondary" id="ovClose" style="margin-top:12px">Close</button>`;
-    document.body.appendChild(bg); document.body.appendChild(sh);
-    const close = () => { bg.remove(); sh.remove(); };
-    bg.onclick = close; document.getElementById("ovClose").onclick = close;
-    let t = 0;
-    document.getElementById("pq").oninput = () => {
-      clearTimeout(t);
-      t = setTimeout(async () => {
-        const d = await api("/api/mobile/lookups/?kind=products&q=" + encodeURIComponent(document.getElementById("pq").value));
-        document.getElementById("pres").innerHTML = (d.items || []).map((p) =>
-          `<button type="button" class="more-link" data-id="${p.id}"><span>${esc(p.name)}</span><span class="meta">${esc(p.code)} · ${esc(p.available)} ${esc(p.unit)}</span></button>`).join("") || empty("No matches");
-        sh.querySelectorAll("[data-id]").forEach((b) => {
-          b.onclick = () => { const p = (d.items || []).find((x) => String(x.id) === b.dataset.id); close(); if (p) cb(p); };
-        });
-      }, 180);
-    };
-  }
-  function pickParty(kind, cb) {
-    const bg = document.createElement("div"); bg.className = "sheet-bg";
-    const sh = document.createElement("div"); sh.className = "sheet";
-    sh.innerHTML = `<div class="h3">Select</div><input class="search" id="pq" placeholder="Search"><div id="pres"></div>
-      <button class="btn secondary" id="ovClose" style="margin-top:12px">Close</button>`;
-    document.body.appendChild(bg); document.body.appendChild(sh);
-    const close = () => { bg.remove(); sh.remove(); };
-    bg.onclick = close; document.getElementById("ovClose").onclick = close;
-    let t = 0;
-    async function run() {
-      const d = await api("/api/mobile/lookups/?kind=" + kind + "&q=" + encodeURIComponent(document.getElementById("pq").value));
-      document.getElementById("pres").innerHTML = (d.items || []).map((p) =>
-        `<button type="button" class="more-link" data-id="${p.id}"><span>${esc(p.name)}</span><span class="meta">${esc(p.code)}</span></button>`).join("") || empty("No matches");
-      sh.querySelectorAll("[data-id]").forEach((b) => {
-        b.onclick = () => { const p = (d.items || []).find((x) => String(x.id) === b.dataset.id); close(); if (p) cb(p); };
-      });
-    }
-    document.getElementById("pq").oninput = () => { clearTimeout(t); t = setTimeout(run, 180); };
-    run();
   }
 
   /* ───── MORE ───── */
@@ -856,14 +1151,16 @@
     root.innerHTML = top(title, { fallback: "/more", right: canEdit ? iconPlus("/" + type + "/new") : "" }) + skel();
     let page = 1, rows = [];
     async function load(reset) {
-      const d = await api("/api/mobile/parties/?type=" + (type === "customers" ? "customer" : "supplier") + "&filter=" + encodeURIComponent(f) + "&page=" + page + "&q=" + encodeURIComponent((document.getElementById("partyQ") || {}).value || qs().q || ""));
+      const qval = (document.getElementById("partyQ") || {}).value || qs().q || "";
+      const keep = document.activeElement && document.activeElement.id === "partyQ";
+      const d = await api("/api/mobile/parties/?type=" + (type === "customers" ? "customer" : "supplier") + "&filter=" + encodeURIComponent(f) + "&page=" + page + "&q=" + encodeURIComponent(qval));
       if (reset) rows = d.parties || []; else rows = rows.concat(d.parties || []);
-      paint(d);
+      paint(d, qval, keep);
     }
-    function paint(d) {
+    function paint(d, qval, keep) {
       root.innerHTML = `${top(title, { fallback: "/more", right: canEdit ? iconPlus("/" + type + "/new") : "" })}
       <main class="page">
-        <input class="search" id="partyQ" placeholder="Search ${title.toLowerCase()}" value="${esc(qs().q || "")}">
+        ${searchBarHtml({ id: "partyQ", placeholder: "Search " + title.toLowerCase(), value: qval || "" })}
         ${filters([["all","All"],["outstanding","Outstanding"],["active","Active"],["inactive","Inactive"]], f)}
         ${rows.map((p) => `<div class="card">
           <div class="h3">${esc(p.name)}</div>
@@ -878,10 +1175,10 @@
         </div>`).join("") || empty("No records found")}
         ${loadMore(d)}
       </main>`;
-      bindPills((v) => go("/" + type + "?filter=" + v));
+      bindPills((v) => go(withQuery("/" + type, { filter: v, q: (document.getElementById("partyQ") || {}).value || "" })));
       let t = 0;
-      const qel = document.getElementById("partyQ");
-      qel.oninput = () => { clearTimeout(t); t = setTimeout(() => { page = 1; load(true); }, 220); };
+      bindSearchBar(document.getElementById("partyQ"), () => { clearTimeout(t); t = setTimeout(() => { page = 1; load(true); }, 220); });
+      refocusSearch("partyQ", keep);
       const mb = document.getElementById("moreBtn");
       if (mb) mb.onclick = () => { page += 1; load(false); };
     }
@@ -1025,11 +1322,12 @@
     let page = 1, rows = [];
     async function load(reset) {
       const q = (document.getElementById("prodQ") || {}).value || "";
+      const keep = document.activeElement && document.activeElement.id === "prodQ";
       const d = await api("/api/mobile/products/?page=" + page + "&q=" + encodeURIComponent(q));
       if (reset) rows = d.products || []; else rows = rows.concat(d.products || []);
       root.innerHTML = `${top("Products", { fallback: "/more", right: can("products") ? iconPlus("/products/new") : "" })}
       <main class="page">
-        <input class="search" id="prodQ" placeholder="Search products" value="${esc(q)}">
+        ${searchBarHtml({ id: "prodQ", placeholder: "Search products", value: q })}
         ${rows.map((p) => `<a class="card" href="#/products/${p.id}" style="display:block">
           <div class="h3">${esc(p.name)}</div>
           <div class="meta">${esc(p.code)} · ${esc(p.category)}</div>
@@ -1038,7 +1336,8 @@
         ${loadMore(d)}
       </main>`;
       let t = 0;
-      document.getElementById("prodQ").oninput = () => { clearTimeout(t); t = setTimeout(() => { page = 1; load(true); }, 220); };
+      bindSearchBar(document.getElementById("prodQ"), () => { clearTimeout(t); t = setTimeout(() => { page = 1; load(true); }, 220); });
+      refocusSearch("prodQ", keep);
       const mb = document.getElementById("moreBtn");
       if (mb) mb.onclick = () => { page += 1; load(false); };
     }
@@ -1093,11 +1392,13 @@
       root.innerHTML = top("Sales", { fallback: "/more", right: can("bills") ? iconPlus("/sales/new/choice") : "" }) + skel();
       let page = 1, rows = [];
       async function load(reset) {
-        const d = await api("/api/mobile/bills/?filter=" + encodeURIComponent(f) + "&page=" + page + "&q=" + encodeURIComponent((document.getElementById("billQ") || {}).value || "") + (party ? "&customer=" + encodeURIComponent(party) : ""));
+        const qval = (document.getElementById("billQ") || {}).value || qs().q || "";
+        const keep = document.activeElement && document.activeElement.id === "billQ";
+        const d = await api("/api/mobile/bills/?filter=" + encodeURIComponent(f) + "&page=" + page + "&q=" + encodeURIComponent(qval) + (party ? "&customer=" + encodeURIComponent(party) : ""));
         if (reset) rows = d.bills || []; else rows = rows.concat(d.bills || []);
         root.innerHTML = `${top("Sales", { fallback: "/more", right: can("bills") ? iconPlus("/sales/new/choice") : "" })}
         <main class="page">
-          <input class="search" id="billQ" placeholder="Search invoices">
+          ${searchBarHtml({ id: "billQ", placeholder: "Search invoices", value: qval })}
           ${filters([["all","All"],["invoice","Invoice"],["credit","Credit"],["export","Export"]], f)}
           ${rows.map((b) => `<a class="card" href="#/sales/${b.id}" style="display:block">
             <div style="display:flex;justify-content:space-between"><div class="num">${esc(b.no)}</div>${chipStatus(b.kind)}</div>
@@ -1106,9 +1407,10 @@
           </a>`).join("") || empty("No records found")}
           ${loadMore(d)}
         </main>`;
-        bindPills((v) => go("/sales?filter=" + v));
+        bindPills((v) => go(withQuery("/sales", { filter: v, q: (document.getElementById("billQ") || {}).value || "", customer: party })));
         let t = 0;
-        document.getElementById("billQ").oninput = () => { clearTimeout(t); t = setTimeout(() => { page = 1; load(true); }, 220); };
+        bindSearchBar(document.getElementById("billQ"), () => { clearTimeout(t); t = setTimeout(() => { page = 1; load(true); }, 220); });
+        refocusSearch("billQ", keep);
         const mb = document.getElementById("moreBtn");
         if (mb) mb.onclick = () => { page += 1; load(false); };
       }
@@ -1162,20 +1464,36 @@
     let d;
     try { d = await api("/api/mobile/lookups/?kind=unbilled" + (q.customer ? "&party=" + q.customer : "")); }
     catch (e) { root.innerHTML = top("Fetch Dispatch") + `<main class="page">${failBox(e)}</main>`; return; }
+    const items = d.items || [];
     root.innerHTML = `${top("Fetch Dispatch", { fallback: "/sales/new/choice" })}
-    <main class="page">${(d.items || []).map((x) => `<button class="card" style="width:100%;text-align:left" data-fetch="${x.id}" data-party="${x.party_id || ""}">
-      <div class="num">${esc(x.slip_no)}</div><div class="h3">${esc(x.party)}</div>
-      <div class="meta">${esc(x.quantity)}</div>
-    </button>`).join("") || empty("No unbilled dispatches")}</main>`;
-    root.querySelectorAll("[data-fetch]").forEach((b) => {
-      b.onclick = () => {
-        resetDraft();
-        state.draft.source = "dispatch";
-        state.draft.dispatchId = b.dataset.fetch;
-        state.draft.partyId = q.customer || b.dataset.party;
-        go(withQuery("/sales/new", { source: "dispatch", dispatch: b.dataset.fetch, customer: state.draft.partyId }));
-      };
-    });
+    <main class="page">
+      ${searchBarHtml({ id: "fetchQ", placeholder: "Name or number…" })}
+      <div id="fetchList"></div>
+    </main>`;
+    function paintFetch(qval) {
+      const term = (qval || "").trim().toLowerCase();
+      const rows = !term ? items : items.filter((x) => {
+        const blob = ((x.party || "") + " " + (x.slip_no || "")).toLowerCase();
+        return term.split(/\s+/).every((t) => blob.indexOf(t) >= 0);
+      });
+      const box = document.getElementById("fetchList");
+      if (!box) return;
+      box.innerHTML = rows.map((x) => `<button class="card" style="width:100%;text-align:left" data-fetch="${x.id}" data-party="${x.party_id || ""}">
+        <div class="num">${esc(x.slip_no)}</div><div class="h3">${esc(x.party)}</div>
+        <div class="meta">${esc(x.quantity)}</div>
+      </button>`).join("") || empty(term ? "No matches" : "No unbilled dispatches");
+      box.querySelectorAll("[data-fetch]").forEach((b) => {
+        b.onclick = () => {
+          resetDraft();
+          state.draft.source = "dispatch";
+          state.draft.dispatchId = b.dataset.fetch;
+          state.draft.partyId = q.customer || b.dataset.party;
+          go(withQuery("/sales/new", { source: "dispatch", dispatch: b.dataset.fetch, customer: state.draft.partyId }));
+        };
+      });
+    }
+    bindSearchBar(document.getElementById("fetchQ"), (el) => paintFetch(el.value));
+    paintFetch("");
   }
   async function renderBillForm() {
     const q = qs();
@@ -1189,13 +1507,14 @@
         const d = await api("/api/mobile/dispatch/" + state.draft.dispatchId + "/");
         state.draft.partyId = state.draft.partyId || d.party_id;
         state.draft.partyName = d.party;
+        state.draft.partyCode = d.party_code || "";
         state.draft.lines = (d.lines || []).map((ln) => ({
-          product_id: ln.product_id, name: ln.product, qty: ln.units, unit: ln.unit, rate: "", disc: "0", gst: "",
+          product_id: ln.product_id, name: ln.product, code: ln.code || "", qty: ln.units, unit: ln.unit, rate: "", disc: "0", gst: "",
         }));
       } catch (e) { toast(e.message); }
     }
     if (state.draft.partyId && !state.draft.partyName) {
-      try { const p = await api("/api/mobile/party/" + state.draft.partyId + "/"); state.draft.partyName = p.name; }
+      try { const p = await api("/api/mobile/party/" + state.draft.partyId + "/"); state.draft.partyName = p.name; state.draft.partyCode = p.code; }
       catch (e) {}
     }
     const lines = state.draft.lines;
@@ -1203,11 +1522,12 @@
       root.innerHTML = `${top("New invoice", { fallback: "/sales/new/choice" })}
       <main class="page">
         <div class="field"><label>Customer *</label>
-          <button class="btn secondary" id="pickCust">${esc(state.draft.partyName || "Select customer")}</button></div>
+          ${pickHtml({ id: "pickCust", name: state.draft.partyName, code: state.draft.partyCode, placeholder: "Select customer" })}</div>
         ${state.draft.dispatchId ? `<div class="flash">From dispatch</div>` : ""}
         <div class="sec">Lines</div>
         <div id="lines">${lines.map((ln, i) => `<div class="card">
           <div class="h3">${esc(ln.name)}</div>
+          ${ln.code ? `<div class="meta num">${esc(ln.code)}</div>` : ""}
           <div class="row2"><div class="field"><label>Qty *</label><input data-i="${i}" data-f="qty" type="number" step="0.001" value="${esc(ln.qty)}"></div>
             <div class="field"><label>Rate *</label><input data-i="${i}" data-f="rate" type="number" step="0.01" value="${esc(ln.rate)}"></div></div>
           <div class="row2"><div class="field"><label>Disc %</label><input data-i="${i}" data-f="disc" type="number" value="${esc(ln.disc || 0)}"></div>
@@ -1220,13 +1540,17 @@
       root.querySelectorAll("[data-f]").forEach((inp) => {
         inp.oninput = () => { lines[+inp.dataset.i][inp.dataset.f] = inp.value; };
       });
-      document.getElementById("pickCust").onclick = () => pickParty("customers", (p) => {
-        state.draft.partyId = p.id; state.draft.partyName = p.name; paint();
-      });
-      document.getElementById("addLine").onclick = () => pickProduct((p) => {
-        lines.push({ product_id: p.id, name: p.name, qty: "1", unit: p.unit, rate: p.rate, disc: "0", gst: p.gst });
-        paint();
-      });
+      document.getElementById("pickCust").onclick = function () {
+        pickParty("customers", (p) => {
+          state.draft.partyId = p.id; state.draft.partyName = p.name; state.draft.partyCode = p.code; paint();
+        }, this);
+      };
+      document.getElementById("addLine").onclick = function () {
+        pickProduct((p) => {
+          lines.push({ product_id: p.id, name: p.name, code: p.code, qty: "1", unit: p.unit, rate: p.rate, disc: "0", gst: p.gst });
+          paint();
+        }, this);
+      };
       document.getElementById("saveBill").onclick = saveBill;
     }
     async function saveBill() {
@@ -1282,16 +1606,17 @@
   }
   async function renderPurchaseForm() {
     const q = qs();
-    const draft = { partyId: q.supplier || "", partyName: "", lines: [] };
+    const draft = { partyId: q.supplier || "", partyName: "", partyCode: "", lines: [] };
     if (draft.partyId) {
-      try { const p = await api("/api/mobile/party/" + draft.partyId + "/"); draft.partyName = p.name; } catch (e) {}
+      try { const p = await api("/api/mobile/party/" + draft.partyId + "/"); draft.partyName = p.name; draft.partyCode = p.code; } catch (e) {}
     }
     function paint() {
       root.innerHTML = `${top("New purchase", { fallback: "/purchases" })}
       <main class="page">
         <div class="field"><label>Supplier *</label>
-          <button class="btn secondary" id="pick">${esc(draft.partyName || "Select supplier")}</button></div>
+          ${pickHtml({ id: "pick", name: draft.partyName, code: draft.partyCode, placeholder: "Select supplier" })}</div>
         <div id="lines">${draft.lines.map((ln, i) => `<div class="card"><div class="h3">${esc(ln.name)}</div>
+          ${ln.code ? `<div class="meta num">${esc(ln.code)}</div>` : ""}
           <div class="row2"><div class="field"><label>Qty *</label><input data-i="${i}" data-f="qty" type="number" value="${esc(ln.qty)}"></div>
             <div class="field"><label>Rate *</label><input data-i="${i}" data-f="rate" type="number" value="${esc(ln.rate)}"></div></div>
         </div>`).join("") || empty("Add a product")}</div>
@@ -1299,8 +1624,12 @@
         ${sticky("Save purchase", "savePur")}
       </main>`;
       root.querySelectorAll("[data-f]").forEach((inp) => { inp.oninput = () => { draft.lines[+inp.dataset.i][inp.dataset.f] = inp.value; }; });
-      document.getElementById("pick").onclick = () => pickParty("suppliers", (p) => { draft.partyId = p.id; draft.partyName = p.name; paint(); });
-      document.getElementById("addLine").onclick = () => pickProduct((p) => { draft.lines.push({ product_id: p.id, name: p.name, qty: "1", rate: p.rate, gst: p.gst }); paint(); });
+      document.getElementById("pick").onclick = function () {
+        pickParty("suppliers", (p) => { draft.partyId = p.id; draft.partyName = p.name; draft.partyCode = p.code; paint(); }, this);
+      };
+      document.getElementById("addLine").onclick = function () {
+        pickProduct((p) => { draft.lines.push({ product_id: p.id, name: p.name, code: p.code, qty: "1", rate: p.rate, gst: p.gst }); paint(); }, this);
+      };
       document.getElementById("savePur").onclick = async () => {
         const btn = document.getElementById("savePur");
         if (btn.disabled) return;
@@ -1350,18 +1679,28 @@
   }
   function renderVoucherForm(kind, vtype) {
     const q = qs();
-    const draft = { partyId: q.customer || q.supplier || "", partyName: "", amount: "" };
+    const draft = { partyId: q.customer || q.supplier || "", partyName: "", partyCode: "" };
     root.innerHTML = `${top("New " + (vtype === "payment" ? "payment" : "receipt"), { fallback: "/" + kind })}
     <main class="page">
-      <div class="field"><label>Party *</label><button class="btn secondary" id="pick">${esc(draft.partyName || "Select")}</button></div>
+      <div class="field"><label>Party *</label>${pickHtml({ id: "pick", placeholder: vtype === "payment" ? "Select supplier" : "Select customer" })}</div>
       <div class="field"><label>Amount *</label><input id="amt" type="number" step="0.01"></div>
       <div class="field"><label>Against bills</label><input id="ag"></div>
       <div class="field"><label>Note</label><input id="note"></div>
       ${sticky("Save", "saveV")}
     </main>`;
-    document.getElementById("pick").onclick = () => pickParty(vtype === "payment" ? "suppliers" : "customers", (p) => {
-      draft.partyId = p.id; document.getElementById("pick").textContent = p.name;
-    });
+    const pickBtn = document.getElementById("pick");
+    if (draft.partyId) {
+      api("/api/mobile/party/" + draft.partyId + "/").then((p) => {
+        draft.partyName = p.name; draft.partyCode = p.code;
+        setPick(pickBtn, p, vtype === "payment" ? "Select supplier" : "Select customer");
+      }).catch(() => {});
+    }
+    pickBtn.onclick = function () {
+      pickParty(vtype === "payment" ? "suppliers" : "customers", (p) => {
+        draft.partyId = p.id;
+        setPick(pickBtn, p, vtype === "payment" ? "Select supplier" : "Select customer");
+      }, pickBtn);
+    };
     document.getElementById("saveV").onclick = async () => {
       const btn = document.getElementById("saveV");
       if (btn.disabled) return;
@@ -1421,12 +1760,13 @@
     } catch (e) { root.innerHTML = top("Booking") + `<main class="page">${failBox(e)}</main>`; }
   }
   function renderBookingForm() {
-    const draft = { partyId: "", partyName: "", lines: [] };
+    const draft = { partyId: "", partyName: "", partyCode: "", lines: [] };
     function paint() {
       root.innerHTML = `${top("New booking", { fallback: "/bookings" })}
       <main class="page">
-        <div class="field"><label>Customer *</label><button class="btn secondary" id="pick">${esc(draft.partyName || "Select customer")}</button></div>
+        <div class="field"><label>Customer *</label>${pickHtml({ id: "pick", name: draft.partyName, code: draft.partyCode, placeholder: "Select customer" })}</div>
         <div id="lines">${draft.lines.map((ln, i) => `<div class="card"><div class="h3">${esc(ln.name)}</div>
+          ${ln.code ? `<div class="meta num">${esc(ln.code)}</div>` : ""}
           <div class="row2"><div class="field"><label>Qty *</label><input data-i="${i}" data-f="qty" value="${esc(ln.qty)}"></div>
             <div class="field"><label>Rate</label><input data-i="${i}" data-f="rate" value="${esc(ln.rate)}"></div></div>
         </div>`).join("") || empty("Add a product")}</div>
@@ -1434,8 +1774,12 @@
         ${sticky("Save booking", "saveBk")}
       </main>`;
       root.querySelectorAll("[data-f]").forEach((inp) => { inp.oninput = () => { draft.lines[+inp.dataset.i][inp.dataset.f] = inp.value; }; });
-      document.getElementById("pick").onclick = () => pickParty("customers", (p) => { draft.partyId = p.id; draft.partyName = p.name; paint(); });
-      document.getElementById("addLine").onclick = () => pickProduct((p) => { draft.lines.push({ product_id: p.id, name: p.name, qty: "1", rate: p.rate }); paint(); });
+      document.getElementById("pick").onclick = function () {
+        pickParty("customers", (p) => { draft.partyId = p.id; draft.partyName = p.name; draft.partyCode = p.code; paint(); }, this);
+      };
+      document.getElementById("addLine").onclick = function () {
+        pickProduct((p) => { draft.lines.push({ product_id: p.id, name: p.name, code: p.code, qty: "1", rate: p.rate }); paint(); }, this);
+      };
       document.getElementById("saveBk").onclick = async () => {
         const btn = document.getElementById("saveBk");
         if (btn.disabled) return;
@@ -1478,18 +1822,27 @@
   function renderProductionForm() {
     const draft = { lines: [] };
     function paint() {
-      root.innerHTML = `${top("Production entry", { fallback: "/production" })}
+      const rmk = (document.getElementById("rmk") || {}).value || "";
+      const addBtn = `<button type="button" class="icon-btn" id="addLine" aria-label="Add product">${svg('<path d="M12 5v14M5 12h14"/>')}</button>`;
+      root.innerHTML = `${top("Production entry", { fallback: "/production", right: addBtn })}
       <main class="page">
-        <p class="muted">Manual voucher. Weighing-machine PRINT posts through the scale agent, not this form.</p>
         <div id="lines">${draft.lines.map((ln, i) => `<div class="card"><div class="h3">${esc(ln.name)}</div>
-          <div class="field"><label>Qty *</label><input data-i="${i}" class="qty" type="number" value="${esc(ln.qty)}"></div>
+          ${ln.code ? `<div class="meta num">${esc(ln.code)}</div>` : ""}
+          <div class="field"><label>Qty * <span class="qty-meta">${esc(ln.stock || "0")}${ln.unit ? " " + esc(ln.unit) : ""}</span></label><input data-i="${i}" class="qty" type="number" value="${esc(ln.qty)}"></div>
         </div>`).join("") || empty("Add a finished product")}</div>
-        <button class="btn secondary" id="addLine">Add product</button>
-        <div class="field"><label>Remarks</label><input id="rmk"></div>
+        <div class="field"><label>Remarks</label><input id="rmk" value="${esc(rmk)}"></div>
         ${sticky("Save production", "savePr")}
       </main>`;
       root.querySelectorAll(".qty").forEach((inp) => { inp.oninput = () => { draft.lines[+inp.dataset.i].qty = inp.value; }; });
-      document.getElementById("addLine").onclick = () => pickProduct((p) => { draft.lines.push({ product_id: p.id, name: p.name, qty: "1" }); paint(); });
+      document.getElementById("addLine").onclick = function () {
+        pickProduct((p) => {
+          draft.lines.push({
+            product_id: p.id, name: p.name, code: p.code, qty: "1",
+            unit: p.unit || "", stock: p.qty || "0",
+          });
+          paint();
+        }, this);
+      };
       document.getElementById("savePr").onclick = async () => {
         const btn = document.getElementById("savePr");
         if (btn.disabled) return;
@@ -1633,7 +1986,7 @@
   async function renderSearch() {
     navOn("more");
     root.innerHTML = `${top("Search", { fallback: "/more" })}
-    <main class="page"><input class="search" id="q" placeholder="Search slips, parties, products, invoices…" autofocus><div id="results"></div></main>`;
+    <main class="page">${searchBarHtml({ id: "q", placeholder: "Search slips, parties, products, invoices…", autofocus: true })}<div id="results"></div></main>`;
     const q = document.getElementById("q");
     let t = 0;
     async function run() {
@@ -1646,7 +1999,7 @@
         ).join("") || (q.value.trim() ? empty("No matches") : "");
       } catch (e) { document.getElementById("results").innerHTML = failBox(e); }
     }
-    q.addEventListener("input", () => { clearTimeout(t); t = setTimeout(run, 180); });
+    bindSearchBar(q, () => { clearTimeout(t); t = setTimeout(run, 180); });
   }
   async function renderNotes(tab) {
     navOn("more");
@@ -1757,6 +2110,7 @@
   }
 
   async function tick() {
+    closeSearchMenu();
     const p = parts();
     const head = p[0] || "";
     if (head !== "scan") stopCamera();

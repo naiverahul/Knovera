@@ -136,6 +136,35 @@ class MobilePwaTests(TestCase):
         self.assertIn(b"scrollIntoView", js)
         self.assertIn(b"visualViewport", js)
 
+    def test_mobile_search_menu_chrome(self):
+        css = self.client.get("/app/app.css").content.decode()
+        self.assertIn(".search-bar:focus-within", css)
+        self.assertIn(".pick-name", css)
+        self.assertIn(".hit-code", css)
+        self.assertIn(".sheet-results", css)
+        js = self.client.get("/app/app.js").content
+        self.assertIn(b"searchBarHtml", js)
+        self.assertIn(b"openSearchMenu", js)
+        self.assertIn(b"pickHtml", js)
+        self.assertNotIn(b'class="search"', js)
+        self.assertNotIn(b'id="pq"', js)
+
+    def test_production_entry_shows_unit_stock_and_add_on_top(self):
+        js = self.client.get("/app/app.js").content.decode()
+        self.assertNotIn("Weighing-machine PRINT", js)
+        start = js.find("function renderProductionForm")
+        self.assertGreater(start, 0)
+        chunk = js[start:js.find("async function renderMaterials", start)]
+        self.assertIn('id="addLine"', chunk)
+        self.assertIn('aria-label="Add product"', chunk)
+        self.assertIn("right: addBtn", chunk)
+        self.assertNotIn(">Add product</button>", chunk)
+        self.assertIn("qty-meta", chunk)
+        self.assertIn("p.unit", chunk)
+        self.assertIn("p.qty", chunk)
+        css = self.client.get("/app/app.css").content.decode()
+        self.assertIn(".qty-meta", css)
+
     def test_desktop_client_hint_keeps_erp(self):
         self.client.force_login(self.office)
         r = self.client.get("/", HTTP_SEC_CH_UA_MOBILE="?0")
@@ -293,9 +322,27 @@ class MobilePwaTests(TestCase):
         self.client.force_login(self.gate)
         r = self.client.get("/api/mobile/dispatches/")
         self.assertEqual(r.status_code, 200)
-        row = r.json()["dispatches"][0]
+        data = r.json()
+        self.assertEqual(data["filter"], "all")
+        row = data["dispatches"][0]
         self.assertEqual(row["status"], "READY")
         self.assertEqual(row["party"], "ABC Cables")
+        today = self.client.get("/api/mobile/dispatches/", {"filter": "today"}).json()
+        self.assertEqual(today["filter"], "today")
+        self.assertEqual(today["dispatches"][0]["party"], "ABC Cables")
+
+    def test_dispatch_list_all_first_and_scan_gap(self):
+        css = self.client.get("/app/app.css").content.decode()
+        self.assertIn(".btn + .search-wrap", css)
+        js = self.client.get("/app/app.js").content.decode()
+        start = js.find("async function renderDispatches")
+        self.assertGreater(start, 0)
+        chunk = js[start:js.find("async function renderDispatch(", start)]
+        self.assertIn('qs().filter || "all"', chunk)
+        self.assertIn(
+            '["all","All"],["today","Today"],["pending","Pending gate"],["unbilled","Unbilled"]',
+            chunk,
+        )
 
     def test_notifications_and_prefs(self):
         AppNotification.objects.create(
@@ -407,6 +454,11 @@ class MobilePwaTests(TestCase):
         r = self.client.get("/api/mobile/lookups/?kind=customers&q=ABC")
         self.assertEqual(r.status_code, 200)
         self.assertTrue(r.json()["items"])
+        r = self.client.get("/api/mobile/lookups/?kind=products&q=PVC")
+        self.assertEqual(r.status_code, 200)
+        item = next(i for i in r.json()["items"] if i["name"] == "PVC Copper Wire 2.5mm")
+        self.assertEqual(item["unit"], "KG")
+        self.assertTrue("qty" in item)
         r = self.client.get("/api/mobile/product/%s/" % self.wire.pk)
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["name"], "PVC Copper Wire 2.5mm")

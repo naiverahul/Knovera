@@ -454,7 +454,7 @@ def mobile_home(request):
         payload["kpis"].append({"key": "purchase", "label": "Today's Purchase", "value": _inr(purch), "raw": str(purch), "route": "/purchases"})
     if has_any(user, "dashboard", "dispatch", "gate", "report.dispatch"):
         n = Dispatch.objects.filter(gated_at__date=today).count()
-        payload["kpis"].append({"key": "dispatch", "label": "Today's Dispatch", "value": str(n), "raw": str(n), "route": "/dispatches"})
+        payload["kpis"].append({"key": "dispatch", "label": "Today's Dispatch", "value": str(n), "raw": str(n), "route": "/dispatches?filter=today"})
     if has_access(user, "dashboard"):
         recv, pay = _receivables_payables()
         payload["kpis"].append({"key": "receivables", "label": "Receivables", "value": _inr(recv), "raw": str(recv), "route": "/reports/receivable-statement"})
@@ -494,7 +494,7 @@ def mobile_home(request):
                 "priority": "action",
                 "title": f"{pending} Gate Entries are waiting for verification.",
                 "action": "REVIEW",
-                "route": "/dispatches",
+                "route": "/dispatches?filter=pending",
             })
     if has_any(user, "dashboard", "report.stock", "products"):
         threshold = CompanyProfile.get().low_stock_threshold or ZERO
@@ -685,19 +685,19 @@ def mobile_stock_detail(request, pk: int):
 @permission_classes([IsAuthenticated])
 def mobile_dispatches(request):
     today = timezone.localdate()
-    filt = (request.query_params.get("filter") or "today").strip()
+    filt = (request.query_params.get("filter") or "all").strip()
     q = (request.query_params.get("q") or "").strip()
     qs = Dispatch.objects.select_related("party").prefetch_related("lines__product__unit", "bill")
     if filt == "pending":
         qs = qs.filter(status=Dispatch.Status.DRAFT, gated_at__isnull=True)
     elif filt == "unbilled":
         qs = qs.filter(bill__isnull=True).exclude(status=Dispatch.Status.CANCELLED)
-    elif filt == "all":
-        qs = qs.exclude(status=Dispatch.Status.CANCELLED)
-    else:
+    elif filt == "today":
         qs = qs.filter(
             Q(gated_at__date=today) | Q(created_at__date=today) | Q(gated_at__isnull=True, status=Dispatch.Status.DRAFT)
         ).exclude(status=Dispatch.Status.CANCELLED)
+    else:
+        qs = qs.exclude(status=Dispatch.Status.CANCELLED)
     if q:
         qs = qs.filter(Q(slip_no__icontains=q) | Q(party__name__icontains=q) | Q(vehicle_number__icontains=q))
     qs = qs.distinct()[:80]

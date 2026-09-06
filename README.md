@@ -9,6 +9,7 @@ Factory accounting + inventory. Django monolith, Postgres on the factory box, Au
 | [Readme_files/README.md](Readme_files/README.md) | Run, API, backups, env |
 | [Readme_files/SPEC.md](Readme_files/SPEC.md) | Product rules (entry + dispatch) |
 | [Readme_files/FEATURES.md](Readme_files/FEATURES.md) | Modules, screens, numbering |
+| [Readme_files/SCREENS.md](Readme_files/SCREENS.md) | Every webapp page (URL, grant, what) |
 | [Readme_files/DESIGN.md](Readme_files/DESIGN.md) | Clay + Intercom design system |
 | [Readme_files/PLAN.md](Readme_files/PLAN.md) | Architecture and decisions |
 | [Readme_files/deploy.md](Readme_files/deploy.md) | CI, `dev` → `main`, instance, DR |
