@@ -1796,7 +1796,7 @@
       root.innerHTML = top("Error") + `<main class="page">${failBox(e)}</main>`;
       bindRetry(tick);
     }
-    try { window.scrollTo(0, 0); } catch (e) {}
+    try { root.scrollTop = 0; window.scrollTo(0, 0); } catch (e) {}
   }
 
   function paintTabbar() {
@@ -1855,6 +1855,20 @@
   });
   window.addEventListener("online", () => { setNet("synced"); tick(); });
   window.addEventListener("offline", () => setNet("offline"));
+  root.addEventListener("focusin", (e) => {
+    const el = e.target;
+    if (!el || !el.matches || !el.matches("input, textarea, select")) return;
+    try { el.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch (err) {}
+  });
+  function fitKeyboard() {
+    const vv = window.visualViewport;
+    if (!vv || !document.body.classList.contains("app")) return;
+    document.body.style.height = Math.round(vv.height) + "px";
+  }
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", fitKeyboard);
+    window.visualViewport.addEventListener("scroll", fitKeyboard);
+  }
 
   async function boot() {
     try {
