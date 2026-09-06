@@ -18,7 +18,7 @@
 <tbody>
 <tr><td>{{ date_from|date:"d/m/Y" }}</td><td>Opening balance</td><td></td>
     <td class="num"></td><td class="num"></td>
-    <td class="num">{{ party.opening_balance|floatformat:2 }}</td></tr>
+    <td class="num">{{ opening|floatformat:2 }}</td></tr>
 {% for r in rows %}
 <tr><td>{{ r.date|date:"d/m/Y" }}</td><td>{{ r.particular }}</td><td>{{ r.lf }}</td>
     <td class="num">{% if r.debit %}{{ r.debit|floatformat:2 }}{% endif %}</td>

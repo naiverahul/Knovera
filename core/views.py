@@ -86,6 +86,7 @@ from . import (
     ar_reports, booking_position, costing, factory_stock, purchase_reports, rate_engine,
     sales_reports, stock_reports, supplier_reports,
 )
+from .party_balance import ar_ap_totals
 
 DEC0 = Value(Decimal("0"), output_field=DecimalField())
 
@@ -161,18 +162,7 @@ def _monthly_chart(qs, date_field, amount_expr):
 
 def _receivables_payables():
     """Split party ledger nets: customer Dr → AR, supplier Cr → AP."""
-    receivables = Decimal("0")
-    payables = Decimal("0")
-    parties = Party.objects.filter(is_active=True).prefetch_related(
-        "bills", "purchases", "vouchers", "voucher_lines__voucher",
-    )
-    for party in parties:
-        bal = party.current_balance
-        if bal > 0 and party.is_customer:
-            receivables += bal
-        elif bal < 0 and party.is_supplier:
-            payables += -bal
-    return receivables, payables
+    return ar_ap_totals()
 
 
 @office
@@ -290,7 +280,7 @@ def party_list(request):
         Party.objects.exclude(city="")
         .values_list("city", flat=True).distinct().order_by("city")
     )
-    parties = [(p, p.current_balance) for p in qs]
+    parties = [(p, p.cached_balance) for p in qs]
     return render(request, "core/party_list.html", {
         "parties": parties, "kind": kind, "cities": cities,
         "name_q": name_q, "city_q": city_q, "code_q": code_q, "search_q": search_q,
@@ -358,7 +348,7 @@ def party_print(request, pk):
     party = get_object_or_404(Party, pk=pk)
     company = CompanyProfile.get()
     return render(request, "core/party_print.html", {
-        "party": party, "company": company, "balance": party.current_balance,
+        "party": party, "company": company, "balance": party.cached_balance,
     })
 
 
@@ -390,14 +380,15 @@ def party_check_code(request):
 def party_ledger(request, pk):
     party = get_object_or_404(Party, pk=pk)
     date_from, date_to = _date_range(request, default_days=365)
-    rows = party.ledger_rows(date_from=None, date_to=date_to)  # balance needs full history
-    visible = [r for r in rows if r["date"] >= date_from]
-    total_dr = sum(r["debit"] for r in visible)
-    total_cr = sum(r["credit"] for r in visible)
-    closing = rows[-1]["balance"] if rows else party.opening_balance
+    rows = party.ledger_rows(date_from=date_from, date_to=date_to)
+    total_dr = sum(r["debit"] for r in rows)
+    total_cr = sum(r["credit"] for r in rows)
+    opening = party.balance_as_of(date_from - timedelta(days=1))
+    closing = rows[-1]["balance"] if rows else opening
     return render(request, "core/party_ledger.html", {
-        "party": party, "rows": visible, "date_from": date_from, "date_to": date_to,
+        "party": party, "rows": rows, "date_from": date_from, "date_to": date_to,
         "total_dr": total_dr, "total_cr": total_cr, "closing": closing,
+        "opening": opening,
     })
 
 

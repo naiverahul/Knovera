@@ -1,10 +1,17 @@
 from django.contrib.auth.signals import user_logged_out
-from django.db.models.signals import post_save, pre_save
+from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
 from django.urls import reverse
 
-from .models import BackupRun, Bill, Dispatch, StockLedger, UserSession, WeighLine
+from .models import (
+    BackupRun, Bill, Dispatch, PartyVoucher, PartyVoucherLine, Purchase,
+    StockLedger, UserSession, WeighLine,
+)
 from .notify import on_dispatch_billed, on_dispatch_cancelled, on_dispatch_gated, on_dispatch_published, push
+from .party_balance import (
+    BILL_LEDGER_FIELDS, PURCHASE_LEDGER_FIELDS, VOUCHER_LEDGER_FIELDS,
+    VOUCHER_LINE_LEDGER_FIELDS, ledger_fields_changed, touch_parties,
+)
 
 
 @receiver(user_logged_out)
@@ -58,9 +65,129 @@ def dispatch_notification(sender, instance: Dispatch, created, **kwargs):
         on_dispatch_published(instance)
 
 
+@receiver(pre_save, sender=Bill)
+def _bill_stash_ledger(sender, instance: Bill, **kwargs):
+    instance._ledger_prev = None
+    if instance.pk:
+        instance._ledger_prev = (
+            Bill.objects.filter(pk=instance.pk).values("party_id", "bill_date").first()
+        )
+
+
 @receiver(post_save, sender=Bill)
 def bill_closes_create_bill_reminder(sender, instance: Bill, **kwargs):
     on_dispatch_billed(instance.dispatch_id)
+
+
+@receiver(post_save, sender=Bill)
+def bill_refresh_party_balance(sender, instance: Bill, **kwargs):
+    if not ledger_fields_changed(kwargs.get("update_fields"), BILL_LEDGER_FIELDS):
+        return
+    prev = getattr(instance, "_ledger_prev", None)
+    dates = [instance.bill_date]
+    pids = [instance.party_id]
+    if prev:
+        pids.append(prev.get("party_id"))
+        dates.append(prev.get("bill_date"))
+    dates = [d for d in dates if d]
+    touch_parties(*pids, invalidate_from=min(dates) if dates else None)
+
+
+@receiver(post_delete, sender=Bill)
+def bill_delete_refresh_party_balance(sender, instance: Bill, **kwargs):
+    touch_parties(instance.party_id, invalidate_from=instance.bill_date)
+
+
+@receiver(pre_save, sender=Purchase)
+def _purchase_stash_ledger(sender, instance: Purchase, **kwargs):
+    instance._ledger_prev = None
+    if instance.pk:
+        instance._ledger_prev = (
+            Purchase.objects.filter(pk=instance.pk).values("party_id", "purchase_date").first()
+        )
+
+
+@receiver(post_save, sender=Purchase)
+def purchase_refresh_party_balance(sender, instance: Purchase, **kwargs):
+    if not ledger_fields_changed(kwargs.get("update_fields"), PURCHASE_LEDGER_FIELDS):
+        return
+    prev = getattr(instance, "_ledger_prev", None)
+    dates = [instance.purchase_date]
+    pids = [instance.party_id]
+    if prev:
+        pids.append(prev.get("party_id"))
+        dates.append(prev.get("purchase_date"))
+    dates = [d for d in dates if d]
+    touch_parties(*pids, invalidate_from=min(dates) if dates else None)
+
+
+@receiver(post_delete, sender=Purchase)
+def purchase_delete_refresh_party_balance(sender, instance: Purchase, **kwargs):
+    touch_parties(instance.party_id, invalidate_from=instance.purchase_date)
+
+
+@receiver(pre_save, sender=PartyVoucher)
+def _voucher_stash_ledger(sender, instance: PartyVoucher, **kwargs):
+    instance._ledger_prev = None
+    if instance.pk:
+        instance._ledger_prev = (
+            PartyVoucher.objects.filter(pk=instance.pk)
+            .values("party_id", "voucher_date")
+            .first()
+        )
+
+
+@receiver(post_save, sender=PartyVoucher)
+def voucher_refresh_party_balance(sender, instance: PartyVoucher, **kwargs):
+    if not ledger_fields_changed(kwargs.get("update_fields"), VOUCHER_LEDGER_FIELDS):
+        return
+    prev = getattr(instance, "_ledger_prev", None)
+    dates = [instance.voucher_date]
+    pids = [instance.party_id]
+    if prev:
+        pids.append(prev.get("party_id"))
+        dates.append(prev.get("voucher_date"))
+    dates = [d for d in dates if d]
+    touch_parties(*pids, invalidate_from=min(dates) if dates else None)
+
+
+@receiver(post_delete, sender=PartyVoucher)
+def voucher_delete_refresh_party_balance(sender, instance: PartyVoucher, **kwargs):
+    touch_parties(instance.party_id, invalidate_from=instance.voucher_date)
+
+
+@receiver(pre_save, sender=PartyVoucherLine)
+def _voucher_line_stash_ledger(sender, instance: PartyVoucherLine, **kwargs):
+    instance._ledger_prev = None
+    if instance.pk:
+        instance._ledger_prev = (
+            PartyVoucherLine.objects.filter(pk=instance.pk).values("party_id").first()
+        )
+
+
+@receiver(post_save, sender=PartyVoucherLine)
+def voucher_line_refresh_party_balance(sender, instance: PartyVoucherLine, **kwargs):
+    if not ledger_fields_changed(kwargs.get("update_fields"), VOUCHER_LINE_LEDGER_FIELDS):
+        return
+    prev = getattr(instance, "_ledger_prev", None)
+    pids = [instance.party_id]
+    if prev:
+        pids.append(prev.get("party_id"))
+    vdate = None
+    if instance.voucher_id:
+        vdate = instance.voucher.voucher_date
+    touch_parties(*pids, invalidate_from=vdate)
+
+
+@receiver(post_delete, sender=PartyVoucherLine)
+def voucher_line_delete_refresh_party_balance(sender, instance: PartyVoucherLine, **kwargs):
+    vdate = None
+    voucher_id = instance.voucher_id
+    if voucher_id:
+        vdate = (
+            PartyVoucher.objects.filter(pk=voucher_id).values_list("voucher_date", flat=True).first()
+        )
+    touch_parties(instance.party_id, invalidate_from=vdate)
 
 
 @receiver(post_save, sender=BackupRun)

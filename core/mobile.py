@@ -112,18 +112,8 @@ def _money_sum(qs, expr) -> Decimal:
 
 
 def _receivables_payables():
-    receivables = ZERO
-    payables = ZERO
-    parties = Party.objects.filter(is_active=True).prefetch_related(
-        "bills", "purchases", "vouchers", "voucher_lines__voucher",
-    )
-    for party in parties:
-        bal = party.current_balance
-        if bal > 0 and party.is_customer:
-            receivables += bal
-        elif bal < 0 and party.is_supplier:
-            payables += -bal
-    return receivables, payables
+    from .party_balance import ar_ap_totals
+    return ar_ap_totals()
 
 
 def _product_ids(goods_type: str) -> list[int]:
@@ -766,7 +756,7 @@ def mobile_party(request, pk: int):
     if party.is_customer and not has_any(request.user, "customers", "report.customer_ledger"):
         if not (party.is_supplier and has_any(request.user, "suppliers", "report.supplier_ledger")):
             return Response({"detail": "You do not have access to that."}, status=403)
-    bal = party.current_balance
+    bal = party.cached_balance
     side = "Dr" if bal > 0 else ("Cr" if bal < 0 else "")
     return Response({
         "ok": True,

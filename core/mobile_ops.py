@@ -217,15 +217,15 @@ def mobile_parties(request):
             qs = qs.filter(is_active=True) if status_f == "active" else qs
 
     if status_f == "outstanding":
-        rows = []
-        for party in qs[:300]:
-            row = _party_row(party)
-            if row["outstanding"]:
-                rows.append(row)
+        if kind == "customer":
+            qs = qs.filter(cached_balance__gt=0)
+        else:
+            qs = qs.filter(cached_balance__lt=0)
+        rows = [_party_row(p, balance=p.cached_balance) for p in qs[:300]]
         return Response({"ok": True, "type": kind, "parties": rows, "page": 1, "pages": 1, "count": len(rows), "has_next": False})
 
     page_obj, meta = _pager(request, qs)
-    parties = [_party_row(p) for p in page_obj]
+    parties = [_party_row(p, balance=p.cached_balance) for p in page_obj]
     return Response({"ok": True, "type": kind, "parties": parties, **meta})
 
 
