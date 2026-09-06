@@ -56,9 +56,7 @@
       {{ d.get_gate_confirm_method_display }}
     {% elif d.gated_at %}
       —
-    {% else %}
-      Pending
-    {% endif %}
+    {% else %}Pending — scan QR or type slip no{% endif %}
   </td>
   <td>{% if d.gated_at %}{{ d.gated_at|date:"d/m H:i" }}{% if d.gated_by %}<br><small>{{ d.gated_by.username }}</small>{% endif %}{% endif %}</td>
   <td>

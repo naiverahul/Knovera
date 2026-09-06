@@ -35,6 +35,7 @@
     <a class="btn secondary" href="{% url 'voucher-new' 'receipt' %}">+ Receipt</a>
     <a class="btn secondary" href="{% url 'production-new' %}">+ Production entry</a>
     {% if pending_slips %}<a class="btn secondary" href="{% url 'report-pending-slips' %}">{{ pending_slips }} slip(s) awaiting gate</a>{% endif %}
+    {% if unbilled_slips %}<a class="btn secondary" href="{% url 'report-dispatch' %}?billing=unbilled">{{ unbilled_slips }} slip(s) awaiting bill</a>{% endif %}
     {% if pending_bookings %}<a class="btn secondary" href="{% url 'booking-list' %}">{{ pending_bookings }} booking(s) open</a>{% endif %}
   </div>
 

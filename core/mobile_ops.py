@@ -726,7 +726,7 @@ def mobile_bill_save(request):
             if bill.grand_total <= 0:
                 raise ValidationError("Voucher amount must be greater than zero.")
             if bill.needs_dispatch and bill.dispatch_id:
-                was_stub = (bill.dispatch.notes or "").startswith("Stub for new bill")
+                was_stub = (bill.dispatch.notes or "").startswith(Dispatch.STUB_NOTE_PREFIX)
                 if was_stub and bill.lines.filter(product__isnull=False).exists():
                     bill.ensure_dispatch_slip(user=request.user)
             elif dispatch:

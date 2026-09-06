@@ -779,7 +779,7 @@ Grant: `report.purchase`. Sub-nav `_purchase_analysis_nav.html`.
 | Booking Ledger | `/reports/booking-ledger/` | `report_booking_ledger.html` | `bookings` | Movement / standing of bookings |
 | Booking Profit / Loss | `/reports/booking-pnl/` | `report_booking_pnl.html` | `report.booking_pnl` | Booked rate vs billed |
 | Dispatch Report | `/reports/dispatch/` | `report_dispatch.html` | `report.dispatch` or `dispatch` | Date, publish, billed/unbilled. Create bill from row |
-| Pending Gate Slips | `/reports/pending-slips/` | `report_pending_slips.html` | `report.pending_slips` | Draft slips not yet scanned |
+| Pending Gate Slips | `/reports/pending-slips/` | `report_pending_slips.html` | `report.pending_slips` | Published slips not yet scanned |
 | GST Summary | `/reports/gst/` | `report_gst.html` | `report.gst` | Taxable + tax by rate |
 | Expense Report | `/expenses/report/` | `expense_ledger.html` | `report.expenses` | Same page as Expense Ledger |
 | Backup Health | `/reports/backups/` | `report_backups.html` | `report.backups` | Every BackupRun; last verified age; red after 36 h |

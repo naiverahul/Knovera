@@ -3,8 +3,8 @@ from django.db.models.signals import post_save, pre_save
 from django.dispatch import receiver
 from django.urls import reverse
 
-from .models import BackupRun, Dispatch, StockLedger, UserSession, WeighLine
-from .notify import push
+from .models import BackupRun, Bill, Dispatch, StockLedger, UserSession, WeighLine
+from .notify import on_dispatch_billed, on_dispatch_cancelled, on_dispatch_gated, on_dispatch_published, push
 
 
 @receiver(user_logged_out)
@@ -33,30 +33,34 @@ def weigh_line_notification(sender, instance: WeighLine, created, **kwargs):
 
 
 @receiver(pre_save, sender=Dispatch)
-def _dispatch_stash_gated(sender, instance: Dispatch, **kwargs):
-    """Remember prior gated_at so we only notify on the first gate."""
+def _dispatch_stash_status(sender, instance: Dispatch, **kwargs):
+    """Remember prior gate/cancel so we only fire those events once."""
     if not instance.pk:
         instance._was_gated = False
+        instance._was_cancelled = False
         return
-    instance._was_gated = Dispatch.objects.filter(pk=instance.pk, gated_at__isnull=False).exists()
+    prev = Dispatch.objects.filter(pk=instance.pk).values("gated_at", "status").first()
+    instance._was_gated = bool(prev and prev["gated_at"])
+    instance._was_cancelled = bool(prev and prev["status"] == Dispatch.Status.CANCELLED)
 
 
 @receiver(post_save, sender=Dispatch)
 def dispatch_notification(sender, instance: Dispatch, created, **kwargs):
-    if getattr(instance, "_was_gated", True):
+    """Publish → gate + bill reminders. First gate → confirmed ping. Cancel closes both."""
+    if instance.status == Dispatch.Status.CANCELLED:
+        if created or not getattr(instance, "_was_cancelled", False):
+            on_dispatch_cancelled(instance)
         return
-    if not instance.gated_at or instance.status != Dispatch.Status.PUBLISHED:
+    if instance.gated_at and not getattr(instance, "_was_gated", True):
+        on_dispatch_gated(instance)
         return
-    push(
-        "dispatch",
-        f"Dispatched: {instance.party.name}",
-        f"Slip {instance.slip_no}, vehicle {instance.vehicle_number or '—'}, "
-        f"transport {instance.transport_name or '—'}",
-        link=reverse("dispatch-detail", args=[instance.pk]),
-        entity_type="dispatch",
-        entity_id=str(instance.pk),
-        action="VIEW_DISPATCH",
-    )
+    if instance.status == Dispatch.Status.PUBLISHED:
+        on_dispatch_published(instance)
+
+
+@receiver(post_save, sender=Bill)
+def bill_closes_create_bill_reminder(sender, instance: Bill, **kwargs):
+    on_dispatch_billed(instance.dispatch_id)
 
 
 @receiver(post_save, sender=BackupRun)

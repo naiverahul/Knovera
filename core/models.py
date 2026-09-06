@@ -1131,12 +1131,16 @@ class ProductionEntryLine(models.Model):
 
 
 class Dispatch(models.Model):
-    """Dispatch slip. Stock falls when marked dispatched (gate QR or auto from bill).
+    """Dispatch slip. Three independent stages:
 
-    Two independent flags (UI columns):
-      * publish status — Draft / Published (billed slips are always Published)
-      * billing — Unbilled / Billed (derived from linked Bill)
+      1. Make slip → Published + notification (stock not reduced yet)
+      2. Gate QR / typed slip no → Gate confirmed (stock out)
+      3. Create bill → Billed
+
+    Draft is only for blank-bill stub slips until lines exist.
     """
+
+    STUB_NOTE_PREFIX = "Stub for new bill"
 
     class Status(models.TextChoices):
         DRAFT = "draft", "Draft"
@@ -1152,7 +1156,7 @@ class Dispatch(models.Model):
     party = models.ForeignKey(Party, on_delete=models.PROTECT, related_name="dispatches")
     transport_name = models.CharField(max_length=120, blank=True, default="")
     vehicle_number = models.CharField(max_length=12, blank=True, default="")
-    status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PUBLISHED)
     qr_token = models.CharField(max_length=36, unique=True, blank=True)
     gated_at = models.DateTimeField(null=True, blank=True)
     gated_by = models.ForeignKey(
@@ -1195,6 +1199,20 @@ class Dispatch(models.Model):
     def is_editable(self) -> bool:
         """Any non-cancelled slip can be opened for edit from the report/list."""
         return self.status != self.Status.CANCELLED
+
+    @property
+    def is_bill_stub(self) -> bool:
+        return (self.notes or "").startswith(self.STUB_NOTE_PREFIX)
+
+    @classmethod
+    def pending_gate(cls):
+        """Published slips waiting for QR / typed slip-no at the gate."""
+        return cls.objects.filter(status=cls.Status.PUBLISHED, gated_at__isnull=True)
+
+    @classmethod
+    def pending_bill(cls):
+        """Published slips still unbilled (gate and billing are independent)."""
+        return cls.objects.filter(status=cls.Status.PUBLISHED, bill__isnull=True)
 
     def save(self, *args, **kwargs):
         self.vehicle_number = normalize_vehicle_number(self.vehicle_number)
@@ -1276,7 +1294,7 @@ class Dispatch(models.Model):
 
     @transaction.atomic
     def gate_scan(self, user=None, confirm_method=""):
-        """Mark material dispatched. Idempotent. Publishes the slip.
+        """Mark material dispatched. Idempotent. Stock-out only — billing stays separate.
 
         Reduces finished stock by each line's qty (that product's unit).
         If composition exists and those units were not produced, also deducts
@@ -1287,6 +1305,8 @@ class Dispatch(models.Model):
             return False
         if self.status == self.Status.CANCELLED:
             raise ValidationError("Dispatch is cancelled; cannot gate.")
+        if self.status == self.Status.DRAFT:
+            raise ValidationError("Slip is not published yet — save the dispatch slip first.")
         from .stock import StockQty
 
         for line in self.lines.select_related("product", "product__unit").prefetch_related(
@@ -3249,7 +3269,7 @@ class Bill(models.Model):
                 transport_name=self.transporter or "",
                 vehicle_number=normalize_vehicle_number(self.vehicle_number or ""),
                 status=Dispatch.Status.DRAFT,
-                notes="Stub for new bill",
+                notes=Dispatch.STUB_NOTE_PREFIX,
                 created_by_id=self.created_by_id,
             )
             stub.save()
@@ -4208,7 +4228,7 @@ class BackupRun(models.Model):
 
 
 class AppNotification(models.Model):
-    """In-app feed for automated events (production entry, gate dispatch, backup).
+    """In-app feed for automated events (production, dispatch/gate/bill reminders, backup).
 
     Also pushed to ntfy when STOCKFLOW_NTFY_URL is set. Created via notify.push().
     """

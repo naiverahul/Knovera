@@ -130,7 +130,7 @@ Chrome brand: **Knovera**. Full token contract: [DESIGN.md](DESIGN.md).
 40. Cost & margin — sale rate vs weighted purchase avg / BOM unit cost
 41. Booking ledger / Booking profit & loss (booked vs billed)
 42. Dispatch report — slips with billing/publish status (unbilled filter; create bill from row)
-43. Pending gate slips — draft slips not yet scanned
+43. Pending gate slips — published slips not yet scanned
 44. GST summary — taxable value + tax by rate
 45. Expense report / category summary
 46. Backup health — every BackupRun, last verified age, red after 36 h

@@ -14,7 +14,8 @@ from django.utils import timezone
 from .einvoice import SCHEMA_VERSION, build_payload, preflight
 from . import rate_engine
 from .models import (
-    BankAccount, Bill, BillChargeLine, BillLine, BomLine, CompanyProfile, EntryMode, Party, PartyVoucher,
+    AppNotification, BankAccount, Bill, BillChargeLine, BillLine, BomLine, CompanyProfile, Dispatch,
+    DispatchLine, EntryMode, Party, PartyVoucher,
     PartyVoucherBillAdjust, Product,
     ProductCategory, ProductRateValue, Purchase, PurchaseChargeAccount, PurchaseLine,
     RateCardEntry,
@@ -2300,6 +2301,123 @@ class MasterDeleteTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, f'action="/products/{product.pk}/delete/"')
         self.assertNotContains(r, f'href="/products/{product.pk}/delete/"')
+
+
+@override_settings(REQUIRE_OWNER_2FA=False)
+class DispatchPublishFlowTests(TestCase):
+    """Make slip → published + notify. Gate QR/slip no → stock. Bill → billed."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+
+        Unit.ensure_standards()
+        self.nos = Unit.objects.get(code="NOS")
+        CompanyProfile.objects.create(name="ORFLAX", gstin="27AAAAA0000A1Z5", state_code="27")
+        self.party = Party.objects.create(
+            name="Gate Buyer", party_type="customer", state_code="27", gstin="27EEEEE4444E1Z5",
+        )
+        self.product = Product.objects.create(
+            name="Sheet", unit=self.nos, sale_rate=Decimal("100"), gst_percent=Decimal("18"),
+        )
+        self.user = User.objects.create_user("office-disp", password="x", is_superuser=True)
+        self.client.force_login(self.user)
+
+    def test_form_publishes_and_notifies_without_gating(self):
+        page = self.client.get("/dispatch/new/")
+        self.assertContains(page, "Publish &amp; print slip")
+        r = self.client.post("/dispatch/new/", {
+            "party": str(self.party.pk),
+            "transport_name": "Om Logistics",
+            "vehicle_number": "MH12AB1234",
+            "notes": "",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-product": str(self.product.pk),
+            "lines-0-units": "10",
+        })
+        self.assertEqual(r.status_code, 302, r.content[:500])
+        slip = Dispatch.objects.get()
+        self.assertEqual(slip.status, Dispatch.Status.PUBLISHED)
+        self.assertIsNone(slip.gated_at)
+        self.assertFalse(slip.is_billed)
+        self.assertTrue(Dispatch.pending_gate().filter(pk=slip.pk).exists())
+        notes = AppNotification.objects.filter(
+            kind=AppNotification.Kind.DISPATCH, entity_id=str(slip.pk),
+        )
+        self.assertEqual(notes.count(), 2)
+        self.assertTrue(notes.filter(action="CONFIRM_GATE", is_read=False).exists())
+        self.assertTrue(notes.filter(action="CREATE_BILL", is_read=False).exists())
+        self.assertIn(slip.slip_no, notes.get(action="CONFIRM_GATE").title)
+        self.assertEqual(self.product.on_hand, Decimal("0"))
+        pending = self.client.get("/reports/pending-slips/")
+        self.assertContains(pending, slip.slip_no)
+
+    def test_gate_scan_then_bill_are_independent_steps(self):
+        slip = Dispatch.objects.create(
+            party=self.party, transport_name="Om", vehicle_number="MH12AB1234",
+        )
+        DispatchLine.objects.create(dispatch=slip, product=self.product, units=Decimal("4"), rate=Decimal("100"))
+        self.assertEqual(slip.status, Dispatch.Status.PUBLISHED)
+        self.assertTrue(slip.gate_scan(user=self.user, confirm_method=Dispatch.GateConfirm.SLIP_NO))
+        slip.refresh_from_db()
+        self.assertEqual(slip.status, Dispatch.Status.PUBLISHED)
+        self.assertIsNotNone(slip.gated_at)
+        self.assertEqual(slip.gate_confirm_method, Dispatch.GateConfirm.SLIP_NO)
+        self.assertFalse(slip.is_billed)
+        self.assertEqual(self.product.on_hand, Decimal("-4"))
+        self.assertFalse(Dispatch.pending_gate().filter(pk=slip.pk).exists())
+        notes = AppNotification.objects.filter(
+            kind=AppNotification.Kind.DISPATCH, entity_id=str(slip.pk),
+        )
+        self.assertTrue(notes.filter(action="CONFIRM_GATE", is_read=True).exists())
+        self.assertTrue(notes.filter(action="CREATE_BILL", is_read=False).exists())
+        self.assertTrue(notes.filter(title__startswith="Gate confirmed").exists())
+        self.assertTrue(Dispatch.pending_bill().filter(pk=slip.pk).exists())
+        bill = Bill.from_dispatch(slip, user=self.user)
+        slip.refresh_from_db()
+        self.assertTrue(slip.is_billed)
+        self.assertEqual(slip.status, Dispatch.Status.PUBLISHED)
+        self.assertEqual(bill.party_id, self.party.pk)
+        self.assertTrue(
+            AppNotification.objects.filter(
+                kind=AppNotification.Kind.DISPATCH, entity_id=str(slip.pk),
+                action="CREATE_BILL", is_read=True,
+            ).exists()
+        )
+        self.assertFalse(Dispatch.pending_bill().filter(pk=slip.pk).exists())
+
+    def test_blank_bill_stub_stays_draft_until_lines(self):
+        bill = Bill.objects.create(party=self.party, created_by=self.user)
+        stub = bill.dispatch
+        self.assertTrue(stub.is_bill_stub)
+        self.assertEqual(stub.status, Dispatch.Status.DRAFT)
+        self.assertFalse(
+            AppNotification.objects.filter(
+                kind=AppNotification.Kind.DISPATCH, entity_id=str(stub.pk),
+            ).exists()
+        )
+        with self.assertRaises(Exception):
+            stub.gate_scan(user=self.user, confirm_method=Dispatch.GateConfirm.QR)
+
+    def test_deleting_bill_keeps_real_slip_published(self):
+        slip = Dispatch.objects.create(
+            party=self.party, transport_name="Om", vehicle_number="MH12CD3456",
+        )
+        DispatchLine.objects.create(dispatch=slip, product=self.product, units=Decimal("1"), rate=Decimal("100"))
+        bill = Bill.from_dispatch(slip, user=self.user)
+        r = self.client.post(f"/bills/{bill.pk}/delete/")
+        self.assertEqual(r.status_code, 302)
+        slip.refresh_from_db()
+        self.assertFalse(slip.is_billed)
+        self.assertEqual(slip.status, Dispatch.Status.PUBLISHED)
+        self.assertTrue(
+            AppNotification.objects.filter(
+                kind=AppNotification.Kind.DISPATCH, entity_id=str(slip.pk),
+                action="CREATE_BILL", is_read=False,
+            ).exists()
+        )
 
 
 @override_settings(REQUIRE_OWNER_2FA=False)

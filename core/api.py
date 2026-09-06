@@ -144,7 +144,9 @@ def _dispatch_payload(dispatch: Dispatch, *, confirm_method: str = "") -> dict:
         "gated": dispatch.gated_at is not None,
         "gated_at": dispatch.gated_at.isoformat() if dispatch.gated_at else None,
         "gated_by": gated_by,
-        "can_dispatch": dispatch.gated_at is None and dispatch.status != Dispatch.Status.CANCELLED,
+        "can_dispatch": (
+            dispatch.gated_at is None and dispatch.status == Dispatch.Status.PUBLISHED
+        ),
         "lines": lines,
         "stock_impact": _stock_impact_rows(dispatch),
         "confirm_method": confirm_method or dispatch.gate_confirm_method,
@@ -292,6 +294,7 @@ def _booking_payload(booking: Booking) -> dict:
                 "product_id": ln.product_id,
                 "code": ln.product.code,
                 "name": ln.product.name,
+                "unit": ln.product.unit.code if ln.product_id and ln.product.unit_id else "NOS",
                 "qty": _dec(ln.qty),
                 "drawn": _dec(ln.drawn_qty()),
                 "remaining": _dec(ln.remaining_qty()),
@@ -305,7 +308,7 @@ def _booking_payload(booking: Booking) -> dict:
                 "goods_type": ln.goods_type,
                 "rate_calc": ln.rate_calc,
             }
-            for ln in booking.lines.select_related("product")
+            for ln in booking.lines.select_related("product", "product__unit")
         ],
     }
 

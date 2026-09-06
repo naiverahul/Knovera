@@ -1,8 +1,8 @@
 {% extends "core/base.html" %}
 {% block topbar_title %}Pending challan{% endblock %}
 {% block content %}
-<h1>Pending gate (draft slips not yet gated)</h1>
-<p style="color:var(--muted)">Dispatch slips waiting for gate QR confirm. Billing is separate — use Sales / Bill.</p>
+<h1>Pending gate (published slips not yet gated)</h1>
+<p style="color:var(--muted)">Dispatch slips waiting for gate QR / typed slip number. Billing is separate — use Sales / Bill.</p>
 <table class="grid">
 <thead><tr><th>Slip</th><th>Party</th><th>Vehicle</th><th>Created</th><th></th></tr></thead>
 <tbody>
@@ -10,7 +10,7 @@
 <tr><td>{{ d.slip_no }}</td><td>{{ d.party.name }}</td><td>{{ d.vehicle_number }}</td>
     <td>{{ d.created_at|date:"d/m/Y H:i" }}</td>
     <td><a class="btn small" href="{% url 'dispatch-print' d.pk %}">Print slip</a></td></tr>
-{% empty %}<tr><td colspan="5">No pending draft slips.</td></tr>{% endfor %}
+{% empty %}<tr><td colspan="5">No slips waiting for gate.</td></tr>{% endfor %}
 </tbody>
 </table>
 {% endblock %}

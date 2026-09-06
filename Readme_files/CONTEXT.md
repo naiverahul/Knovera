@@ -98,7 +98,7 @@ Migrations through **`0032`** (`0022`–`0025` dispatch/billing link, `0026` in-
 ## Notifications (in-app + ntfy)
 
 - Titlebar **bell** (dropdown) → `/notifications/` feed (filter by type / unread).
-- Events: production weigh line (`entry`), first gate on slip (`dispatch`), backup run (`backup`), low stock (`stock` when on-hand &lt; `CompanyProfile.low_stock_threshold`).
+- Events: production weigh line (`entry`), published slip + gate confirm + unbilled reminder (`dispatch`), backup run (`backup`), low stock (`stock` when on-hand &lt; `CompanyProfile.low_stock_threshold`).
 - Stored as `AppNotification`; also pushed to ntfy when `STOCKFLOW_NTFY_URL` set.
 - Unread badge on bell via context processor.
 
@@ -144,7 +144,7 @@ Session auth + CSRF. No HTTP Basic.
 - **Negative Stock** — products with ledger balance &lt; 0 (over-dispatch allowed).
 - **Cost &amp; Margin** — sale rate vs weighted avg / BOM unit cost.
 - **Stock Report** — on-hand with negative row highlight; machine vs manual production split.
-- **Pending Gate Slips** — draft slips not yet gated.
+- **Pending Gate Slips** — published slips not yet gated.
 - **Booking Profit / Loss** — booked rate vs billed sold rate.
 - **Stock ledger** — every movement; product filter is Lookup.
 

@@ -280,6 +280,10 @@ def _priority_bucket(note: AppNotification) -> str:
 
 
 def _note_route(entity_type: str, entity_id: str, action: str, kind: str) -> str:
+    if action == "CONFIRM_GATE":
+        return "/scan"
+    if action == "CREATE_BILL" and entity_id:
+        return f"/sales/new?source=dispatch&dispatch={entity_id}"
     if action == "VIEW_DISPATCH" and entity_id:
         return f"/dispatch/{entity_id}"
     if action == "VIEW_STOCK" and entity_id:
@@ -487,7 +491,7 @@ def mobile_home(request):
             "finished": _factory_block(ProductCategory.GoodsType.FINISHED_GOODS, today),
         }
     if has_any(user, "gate", "dispatch", "report.pending_slips", "dashboard"):
-        pending = Dispatch.objects.filter(status=Dispatch.Status.DRAFT, gated_at__isnull=True).count()
+        pending = Dispatch.pending_gate().count()
         if pending:
             payload["attention"].append({
                 "kind": "dispatch",
@@ -495,6 +499,16 @@ def mobile_home(request):
                 "title": f"{pending} Gate Entries are waiting for verification.",
                 "action": "REVIEW",
                 "route": "/dispatches?filter=pending",
+            })
+    if has_any(user, "bills", "dispatch", "report.dispatch"):
+        unbilled = Dispatch.pending_bill().count()
+        if unbilled:
+            payload["attention"].append({
+                "kind": "dispatch",
+                "priority": "action",
+                "title": f"{unbilled} slip(s) waiting for bill.",
+                "action": "BILL",
+                "route": "/dispatches?filter=unbilled",
             })
     if has_any(user, "dashboard", "report.stock", "products"):
         threshold = CompanyProfile.get().low_stock_threshold or ZERO
@@ -544,7 +558,9 @@ def mobile_home(request):
     if has_any(user, "dispatch", "gate", "report.dispatch"):
         slips = (
             Dispatch.objects.filter(
-                Q(gated_at__date=today) | Q(created_at__date=today) | Q(gated_at__isnull=True, status=Dispatch.Status.DRAFT)
+                Q(gated_at__date=today) | Q(created_at__date=today) | Q(
+                    status=Dispatch.Status.PUBLISHED, gated_at__isnull=True,
+                )
             )
             .select_related("party")
             .prefetch_related("lines__product__unit")
@@ -689,12 +705,14 @@ def mobile_dispatches(request):
     q = (request.query_params.get("q") or "").strip()
     qs = Dispatch.objects.select_related("party").prefetch_related("lines__product__unit", "bill")
     if filt == "pending":
-        qs = qs.filter(status=Dispatch.Status.DRAFT, gated_at__isnull=True)
+        qs = qs.filter(status=Dispatch.Status.PUBLISHED, gated_at__isnull=True)
     elif filt == "unbilled":
         qs = qs.filter(bill__isnull=True).exclude(status=Dispatch.Status.CANCELLED)
     elif filt == "today":
         qs = qs.filter(
-            Q(gated_at__date=today) | Q(created_at__date=today) | Q(gated_at__isnull=True, status=Dispatch.Status.DRAFT)
+            Q(gated_at__date=today) | Q(created_at__date=today) | Q(
+                status=Dispatch.Status.PUBLISHED, gated_at__isnull=True,
+            )
         ).exclude(status=Dispatch.Status.CANCELLED)
     else:
         qs = qs.exclude(status=Dispatch.Status.CANCELLED)

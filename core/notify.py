@@ -35,6 +35,10 @@ KIND_ACTION = {
     "salary": "VIEW_EXPENSE",
 }
 
+ACTION_CONFIRM_GATE = "CONFIRM_GATE"
+ACTION_CREATE_BILL = "CREATE_BILL"
+ACTION_VIEW_DISPATCH = "VIEW_DISPATCH"
+
 
 def _record(
     kind: str,
@@ -80,3 +84,108 @@ def push(
         return
     topic = f"{settings.NTFY_TOPIC_PREFIX}-{kind}"
     threading.Thread(target=_post, args=(topic, title, message, priority), daemon=True).start()
+
+
+def close_open(*, kind: str, entity_id: str, action: str, entity_type: str = "dispatch") -> None:
+    """Mark matching unread reminders done so they stop nagging."""
+    from .models import AppNotification
+
+    AppNotification.objects.filter(
+        kind=kind,
+        entity_type=entity_type,
+        entity_id=str(entity_id),
+        action=action,
+        is_read=False,
+    ).update(is_read=True)
+
+
+def _open_exists(*, kind: str, entity_id: str, action: str) -> bool:
+    from .models import AppNotification
+
+    return AppNotification.objects.filter(
+        kind=kind, entity_id=str(entity_id), action=action, is_read=False,
+    ).exists()
+
+
+def remind_confirm_gate(dispatch) -> None:
+    """Open reminder until the slip is gated (QR or typed slip no)."""
+    from django.urls import reverse
+
+    from .models import Dispatch
+
+    if dispatch.status != Dispatch.Status.PUBLISHED or dispatch.gated_at:
+        return
+    eid = str(dispatch.pk)
+    if _open_exists(kind="dispatch", entity_id=eid, action=ACTION_CONFIRM_GATE):
+        return
+    push(
+        "dispatch",
+        f"Confirm gate: {dispatch.slip_no}",
+        f"{dispatch.party.name}, vehicle {dispatch.vehicle_number or '—'} — "
+        f"scan QR or type slip number",
+        "high",
+        link=reverse("gate-scan-page"),
+        entity_type="dispatch",
+        entity_id=eid,
+        action=ACTION_CONFIRM_GATE,
+    )
+
+
+def remind_create_bill(dispatch) -> None:
+    """Open reminder until the slip is billed."""
+    from django.urls import reverse
+
+    from .models import Bill, Dispatch
+
+    if dispatch.status != Dispatch.Status.PUBLISHED:
+        return
+    if Bill.objects.filter(dispatch_id=dispatch.pk).exists():
+        return
+    eid = str(dispatch.pk)
+    if _open_exists(kind="dispatch", entity_id=eid, action=ACTION_CREATE_BILL):
+        return
+    push(
+        "dispatch",
+        f"Create bill: {dispatch.slip_no}",
+        f"{dispatch.party.name} is unbilled — open the slip and create bill",
+        "high",
+        link=reverse("dispatch-make-bill", args=[dispatch.pk]),
+        entity_type="dispatch",
+        entity_id=eid,
+        action=ACTION_CREATE_BILL,
+    )
+
+
+def on_dispatch_published(dispatch) -> None:
+    remind_confirm_gate(dispatch)
+    remind_create_bill(dispatch)
+
+
+def on_dispatch_gated(dispatch) -> None:
+    from django.urls import reverse
+
+    eid = str(dispatch.pk)
+    close_open(kind="dispatch", entity_id=eid, action=ACTION_CONFIRM_GATE)
+    push(
+        "dispatch",
+        f"Gate confirmed: {dispatch.slip_no}",
+        f"{dispatch.party.name}, vehicle {dispatch.vehicle_number or '—'} — stock out",
+        "high",
+        link=reverse("dispatch-detail", args=[dispatch.pk]),
+        entity_type="dispatch",
+        entity_id=eid,
+        action=ACTION_VIEW_DISPATCH,
+    )
+    remind_create_bill(dispatch)
+
+
+def on_dispatch_billed(dispatch_id) -> None:
+    if not dispatch_id:
+        return
+    close_open(kind="dispatch", entity_id=str(dispatch_id), action=ACTION_CREATE_BILL)
+
+
+def on_dispatch_cancelled(dispatch) -> None:
+    eid = str(dispatch.pk)
+    close_open(kind="dispatch", entity_id=eid, action=ACTION_CONFIRM_GATE)
+    close_open(kind="dispatch", entity_id=eid, action=ACTION_CREATE_BILL)

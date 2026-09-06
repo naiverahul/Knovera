@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from .models import (
     AppNotification,
+    Booking,
     Dispatch,
     DispatchLine,
     Party,
@@ -159,11 +160,53 @@ class MobilePwaTests(TestCase):
         self.assertIn('aria-label="Add product"', chunk)
         self.assertIn("right: addBtn", chunk)
         self.assertNotIn(">Add product</button>", chunk)
-        self.assertIn("qty-meta", chunk)
-        self.assertIn("p.unit", chunk)
+        self.assertIn("lineCardsHtml", chunk)
+        self.assertIn("stock: true", chunk)
+        self.assertIn("productLine", chunk)
         self.assertIn("p.qty", chunk)
+        self.assertIn("confirmLines", chunk)
         css = self.client.get("/app/app.css").content.decode()
         self.assertIn(".qty-meta", css)
+        self.assertIn(".card-head", css)
+        self.assertIn(".line-remove", css)
+        self.assertIn(".confirm-lines", css)
+
+    def test_line_cards_shared_across_draft_vouchers(self):
+        js = self.client.get("/app/app.js").content.decode()
+        self.assertIn("function productLine", js)
+        self.assertIn("function lineCardHtml", js)
+        self.assertIn("function lineCardsHtml", js)
+        self.assertIn("function bindLineCards", js)
+        self.assertIn("function confirmLines", js)
+        self.assertIn('aria-label="Remove product"', js)
+        self.assertIn("Check before save", js)
+        chunks = [
+            ("async function renderDispatchNew", "function renderMore"),
+            ("async function renderBillForm", "async function renderPurchases"),
+            ("async function renderPurchaseForm", "async function renderVoucher"),
+            ("function renderBookingForm", "async function renderProduction"),
+            ("function renderProductionForm", "async function renderMaterials"),
+        ]
+        for start_token, end_token in chunks:
+            start = js.find(start_token)
+            self.assertGreater(start, 0, start_token)
+            chunk = js[start:js.find(end_token, start)]
+            self.assertIn("lineCardsHtml", chunk, start_token)
+            self.assertIn("bindLineCards", chunk, start_token)
+            self.assertIn("confirmLines", chunk, start_token)
+            self.assertIn("productLine", chunk, start_token)
+
+    def test_booking_line_payload_includes_unit(self):
+        self.client.force_login(self.owner)
+        booking = Booking.create_reserved(
+            party=self.party,
+            lines=[{"product_id": self.wire.pk, "qty": "5", "rate": "400"}],
+        )
+        r = self.client.get(f"/api/mobile/booking/{booking.pk}/")
+        self.assertEqual(r.status_code, 200)
+        line = r.json()["lines"][0]
+        self.assertEqual(line["unit"], "KG")
+        self.assertEqual(line["name"], "PVC Copper Wire 2.5mm")
 
     def test_desktop_client_hint_keeps_erp(self):
         self.client.force_login(self.office)
@@ -368,6 +411,17 @@ class MobilePwaTests(TestCase):
         hidden = self.client.get("/api/mobile/notifications/").json()["notifications"]
         self.assertEqual(hidden, [])
 
+    def test_gate_and_bill_reminder_routes(self):
+        self.client.force_login(self.gate)
+        r = self.client.get("/api/mobile/notifications/")
+        self.assertEqual(r.status_code, 200)
+        by_action = {n["action"]: n for n in r.json()["notifications"]}
+        self.assertEqual(by_action["CONFIRM_GATE"]["route"], "/scan")
+        self.assertEqual(
+            by_action["CREATE_BILL"]["route"],
+            f"/sales/new?source=dispatch&dispatch={self.slip.pk}",
+        )
+
     def test_office_cannot_gate_scan(self):
         self.client.force_login(self.office)
         r = self.client.post("/api/gate/scan/", {"qr_token": self.slip.qr_token})
@@ -443,6 +497,13 @@ class MobilePwaTests(TestCase):
         )
         self.assertEqual(r.status_code, 201, r.content)
         self.assertTrue(r.json()["slip_no"].startswith("DS"))
+        created = Dispatch.objects.get(pk=r.json()["id"])
+        self.assertEqual(created.status, Dispatch.Status.PUBLISHED)
+        self.assertIsNone(created.gated_at)
+        pending = self.client.get("/api/mobile/dispatches/?filter=pending")
+        self.assertEqual(pending.status_code, 200)
+        ids = [x["id"] for x in pending.json()["dispatches"]]
+        self.assertIn(created.pk, ids)
 
     def test_products_paginated_and_lookups(self):
         self.client.force_login(self.office)
