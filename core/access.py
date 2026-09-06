@@ -385,6 +385,38 @@ def resolve_feature(request) -> str | None:
         return "__mobile_dispatch__"
     if name == "mobile-party":
         return "__mobile_party__"
+    if name in {"mobile-parties", "mobile-party-save", "mobile-party-ledger", "mobile-party-bills"}:
+        return "__mobile_party__"
+    if name in {"mobile-products", "mobile-product-detail"}:
+        return "__mobile_products__"
+    if name in {"mobile-bills", "mobile-bill-detail"}:
+        return "__mobile_bills__"
+    if name == "mobile-bill-save":
+        return "bills"
+    if name in {"mobile-purchases", "mobile-purchase-detail"}:
+        return "__mobile_purchases__"
+    if name == "mobile-purchase-save":
+        return "purchases"
+    if name in {"mobile-bookings", "mobile-booking-detail", "mobile-booking-dispatch", "mobile-booking-action"}:
+        return "bookings"
+    if name in {"mobile-production", "mobile-production-detail"}:
+        return "production"
+    if name in {"mobile-vouchers", "mobile-voucher-detail"}:
+        return "__mobile_vouchers__"
+    if name in {"mobile-dispatch-save", "mobile-dispatch-cancel"}:
+        return "dispatch"
+    if name in {"mobile-expenses", "mobile-expense-action"}:
+        return "__mobile_expenses__"
+    if name == "mobile-lookups":
+        return "__mobile_search__"
+    if name == "mobile-company":
+        return "company"
+    if name == "mobile-users":
+        return "users"
+    if name == "mobile-devices":
+        return "__mobile_devices__"
+    if name == "mobile-materials":
+        return "__mobile_stock__"
     if name in {
         "mobile-notif-list", "mobile-notif-read", "mobile-notif-read-all", "mobile-notif-prefs",
     }:
@@ -446,8 +478,20 @@ def _allowed_for_request(user, feature: str) -> bool:
         )
     if feature == "__mobile_dispatch__":
         return has_any(user, "dispatch", "report.dispatch", "gate")
+    if feature == "__mobile_bills__":
+        return has_any(user, "bills", "report.sales")
+    if feature == "__mobile_purchases__":
+        return has_any(user, "purchases", "report.purchase")
     if feature == "__mobile_party__":
         return has_any(user, "customers", "suppliers", "report.customer_ledger", "report.supplier_ledger")
+    if feature == "__mobile_products__":
+        return has_any(user, "products", "report.stock", "dashboard")
+    if feature == "__mobile_vouchers__":
+        return has_any(user, "receipts", "payments")
+    if feature == "__mobile_expenses__":
+        return has_any(user, "expenses", "electricity", "employees", "sales_persons", "report.expenses")
+    if feature == "__mobile_devices__":
+        return True
     return has_access(user, feature)
 
 

@@ -4,7 +4,7 @@ from django.contrib.auth import views as auth_views
 from django.urls import path
 from django.views.generic import RedirectView
 
-from core import api, expense_views, mobile, views, views_auth
+from core import api, expense_views, mobile, mobile_ops, views, views_auth
 
 urlpatterns = [
     # Stockflow User Manager replaces Django's /admin/ screen
@@ -126,6 +126,36 @@ urlpatterns = [
     path("api/mobile/notifications/read-all/", mobile.mobile_notification_read_all, name="mobile-notif-read-all"),
     path("api/mobile/notifications/prefs/", mobile.mobile_notification_prefs, name="mobile-notif-prefs"),
     path("api/mobile/notifications/<int:pk>/read/", mobile.mobile_notification_read, name="mobile-notif-read"),
+
+    path("api/mobile/parties/", mobile_ops.mobile_parties, name="mobile-parties"),
+    path("api/mobile/party/<int:pk>/save/", mobile_ops.mobile_party_save, name="mobile-party-save"),
+    path("api/mobile/party/<int:pk>/ledger/", mobile_ops.mobile_party_ledger, name="mobile-party-ledger"),
+    path("api/mobile/party/<int:pk>/bills/", mobile_ops.mobile_party_bills, name="mobile-party-bills"),
+    path("api/mobile/products/", mobile_ops.mobile_products, name="mobile-products"),
+    path("api/mobile/product/<int:pk>/", mobile_ops.mobile_product_detail, name="mobile-product-detail"),
+    path("api/mobile/bills/", mobile_ops.mobile_bills, name="mobile-bills"),
+    path("api/mobile/bill/<int:pk>/", mobile_ops.mobile_bill_detail, name="mobile-bill-detail"),
+    path("api/mobile/bill/", mobile_ops.mobile_bill_save, name="mobile-bill-save"),
+    path("api/mobile/purchases/", mobile_ops.mobile_purchases, name="mobile-purchases"),
+    path("api/mobile/purchase/<int:pk>/", mobile_ops.mobile_purchase_detail, name="mobile-purchase-detail"),
+    path("api/mobile/purchase/", mobile_ops.mobile_purchase_save, name="mobile-purchase-save"),
+    path("api/mobile/bookings/", mobile_ops.mobile_bookings, name="mobile-bookings"),
+    path("api/mobile/booking/<int:pk>/", mobile_ops.mobile_booking_detail, name="mobile-booking-detail"),
+    path("api/mobile/booking/<int:pk>/dispatch/", mobile_ops.mobile_booking_dispatch, name="mobile-booking-dispatch"),
+    path("api/mobile/booking/<int:pk>/action/", mobile_ops.mobile_booking_action, name="mobile-booking-action"),
+    path("api/mobile/production/", mobile_ops.mobile_production, name="mobile-production"),
+    path("api/mobile/production/<int:pk>/", mobile_ops.mobile_production_detail, name="mobile-production-detail"),
+    path("api/mobile/vouchers/", mobile_ops.mobile_vouchers, name="mobile-vouchers"),
+    path("api/mobile/voucher/<int:pk>/", mobile_ops.mobile_voucher_detail, name="mobile-voucher-detail"),
+    path("api/mobile/dispatch/", mobile_ops.mobile_dispatch_save, name="mobile-dispatch-save"),
+    path("api/mobile/dispatch/<int:pk>/cancel/", mobile_ops.mobile_dispatch_cancel, name="mobile-dispatch-cancel"),
+    path("api/mobile/expenses/", mobile_ops.mobile_expenses, name="mobile-expenses"),
+    path("api/mobile/expenses/action/", mobile_ops.mobile_expense_action, name="mobile-expense-action"),
+    path("api/mobile/lookups/", mobile_ops.mobile_lookups, name="mobile-lookups"),
+    path("api/mobile/company/", mobile_ops.mobile_company, name="mobile-company"),
+    path("api/mobile/users/", mobile_ops.mobile_users, name="mobile-users"),
+    path("api/mobile/devices/", mobile_ops.mobile_devices, name="mobile-devices"),
+    path("api/mobile/materials/", mobile_ops.mobile_materials, name="mobile-materials"),
 
     path("reports/sales/", views.report_sales, name="report-sales"),
     path("reports/sales/invoice-register/", views.report_sales_invoice_register, name="report-sales-invoice-register"),

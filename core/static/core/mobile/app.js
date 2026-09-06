@@ -1,33 +1,40 @@
-/* Knovera mobile SPA. Hash routes. Stock writes only via /api/gate/scan/. */
+/* Knovera mobile SPA. Prototype chrome. Real /api/mobile/* + /api/gate/*. */
 (function () {
   const cfg = window.KNOVERA || {};
   const root = document.getElementById("app");
+  const navEl = document.getElementById("tabbar");
+  const toastEl = document.getElementById("toast");
   const state = {
     boot: null,
     net: navigator.onLine ? "synced" : "offline",
     scan: { stream: null, raf: 0, pending: null, mode: "idle", error: "", busy: false },
     chart: null,
+    flash: "",
+    draft: null,
+    busy: false,
   };
+  const navState = { stack: ["/"], current: "/" };
+  let navBusy = false;
 
   function csrf() {
     const m = document.cookie.match(/csrftoken=([^;]+)/);
     return (m && decodeURIComponent(m[1])) || cfg.csrf || "";
   }
-
-  function go(path) {
-    if (!path.startsWith("/")) path = "/" + path;
-    location.hash = "#" + path;
+  function can(key) {
+    const b = state.boot || {};
+    if (b.nav && b.nav[key]) return true;
+    return (b.keys || []).indexOf(key) >= 0;
   }
-
-  function route() {
-    const h = (location.hash || "#/").replace(/^#/, "");
-    return h.startsWith("/") ? h : "/" + h;
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
-
-  function parts() {
-    return route().split("/").filter(Boolean);
+  function toast(msg) {
+    if (!toastEl) return;
+    toastEl.textContent = msg;
+    toastEl.classList.add("show");
+    setTimeout(() => toastEl.classList.remove("show"), 2200);
   }
-
   function setNet(s) {
     state.net = s;
     const el = document.getElementById("net");
@@ -42,7 +49,17 @@
       synced: "SYNCED",
     })[s] || s;
   }
-
+  function httpError(r, data) {
+    data = data || {};
+    if (r.status === 401) return "Session expired. Please sign in again.";
+    if (r.status === 403) return data.detail || data.error || "You don't have permission to perform this action.";
+    if (r.status === 404) return data.error || "Not found.";
+    if (r.status === 409) return data.error || "This record was changed by another user.";
+    if (r.status === 422 || r.status === 400) return data.error || data.detail || "Check the form and try again.";
+    if (r.status === 429) return "Too many requests. Try again shortly.";
+    if (r.status >= 500) return "Something went wrong. Try again.";
+    return data.error || data.detail || "Request failed.";
+  }
   async function api(url, opts) {
     opts = opts || {};
     const headers = Object.assign({ "X-CSRFToken": csrf() }, opts.headers || {});
@@ -52,108 +69,318 @@
     }
     if (!navigator.onLine) {
       setNet("waiting");
-      throw new Error("offline");
+      const err = new Error("No internet connection. Your data could not be loaded.");
+      err.offline = true;
+      throw err;
     }
     if (opts.method && opts.method !== "GET") setNet("syncing");
     const r = await fetch(url, Object.assign({ credentials: "same-origin" }, opts, { headers }));
     let data = {};
     try { data = await r.json(); } catch (e) { data = { ok: false, error: "Bad response" }; }
-    if (r.status === 403) {
+    if (r.status === 403 && data.code === "2fa_setup") {
       setNet("synced");
-      if (data.code === "2fa_setup") {
-        location.href = cfg.setup2fa || "/security/2fa/setup/?next=/app/";
-        throw new Error(data.detail || "2FA setup required");
-      }
-      throw new Error(data.detail || "No access");
+      location.href = cfg.setup2fa || "/security/2fa/setup/?next=/app/";
+      throw new Error(data.detail || "2FA setup required");
     }
-    if (!r.ok && data.ok === false) {
+    if (r.status === 401) {
+      location.href = cfg.login || "/login/?next=/app/";
+      throw new Error("Session expired. Please sign in again.");
+    }
+    if (!r.ok) {
       setNet(opts.method && opts.method !== "GET" ? "failed" : "synced");
-      return data;
+      const err = new Error(httpError(r, data));
+      err.status = r.status;
+      err.data = data;
+      throw err;
     }
     setNet("synced");
     return data;
   }
 
-  function esc(s) {
-    return String(s == null ? "" : s)
-      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  function pathOnly(path) {
+    return String(path || "/").split("?")[0];
   }
-
-  function navOn(key) {
-    document.querySelectorAll(".nav a, .nav .scan-fab").forEach((el) => {
-      el.classList.toggle("on", el.dataset.tab === key);
+  function normalizePath(path) {
+    path = String(path || "/");
+    if (!path.startsWith("/")) path = "/" + path;
+    const i = path.indexOf("?");
+    const q = i >= 0 ? path.slice(i) : "";
+    let p = i >= 0 ? path.slice(0, i) : path;
+    p = p.replace(/\/+$/, "") || "/";
+    return p + q;
+  }
+  function sameRoute(a, b) {
+    return normalizePath(a) === normalizePath(b);
+  }
+  function route() {
+    const h = (location.hash || "#/").replace(/^#/, "");
+    return normalizePath(h.startsWith("/") ? h : "/" + h);
+  }
+  function parts() {
+    return pathOnly(route()).split("/").filter(Boolean);
+  }
+  function qsFrom(path) {
+    const i = String(path).indexOf("?");
+    const out = {};
+    if (i < 0) return out;
+    new URLSearchParams(path.slice(i + 1)).forEach((v, k) => { out[k] = v; });
+    return out;
+  }
+  function qs() { return qsFrom(route()); }
+  function withQuery(path, obj) {
+    const u = new URLSearchParams();
+    Object.keys(obj || {}).forEach((k) => {
+      if (obj[k] !== undefined && obj[k] !== null && obj[k] !== "") u.set(k, obj[k]);
     });
+    const q = u.toString();
+    return q ? path + "?" + q : path;
   }
-
-  function topbar(extra) {
-    const b = state.boot || {};
-    const unread = b.unread || 0;
-    const name = (b.user && b.user.name) || "";
-    return `<header class="chrome">
-      <div class="brandbar">
-        <span class="brand">Knovera</span>
-        <span class="spacer"></span>
-        ${extra || ""}
-        ${b.nav && b.nav.notifications ? `<button class="icon-btn" id="bell" aria-label="Notifications">
-          <svg width="18" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-          ${unread ? `<span class="badge">${unread > 9 ? "9+" : unread}</span>` : ""}
-        </button>` : ""}
-        <button class="icon-btn" id="me" aria-label="Profile">${(name || "?").slice(0, 1)}</button>
-      </div>
-      <div class="greet"><div class="hi">${esc(b.greeting || "Knovera")} ${esc(name)}</div>
-      <div class="dt">${esc(b.date || "")}</div></div>
+  function isPrimaryRoot(path) {
+    const h = pathOnly(path).slice(1);
+    return !h || h === "scan" || h === "stock" || h === "dispatches" || h === "more";
+  }
+  function fallbackFor(path) {
+    const segs = pathOnly(path).split("/").filter(Boolean);
+    const h = segs[0] || "";
+    if (!h) return "/";
+    if (h === "dispatch") return "/dispatches";
+    if (h === "stock" && segs[1]) return "/stock";
+    if (h === "sales" && segs[1]) return "/sales";
+    if (h === "purchases" && segs[1]) return "/purchases";
+    if (h === "customers" && segs[1]) return "/customers";
+    if (h === "suppliers" && segs[1]) return "/suppliers";
+    if (h === "products" && segs[1]) return "/products";
+    if (h === "bookings" && segs[1]) return "/bookings";
+    if (h === "production" && segs[1]) return "/production";
+    if (h === "receipts" && segs[1]) return "/receipts";
+    if (h === "payments" && segs[1]) return "/payments";
+    if (h === "expenses" && segs[1]) return "/expenses";
+    if (h === "reports" && segs[1]) return "/reports";
+    if (["customers", "suppliers", "products", "sales", "purchases", "bookings", "production", "receipts", "payments", "expenses", "reports", "analytics", "search", "notifications", "settings", "security", "materials"].indexOf(h) >= 0) {
+      return segs[1] ? "/" + h : "/more";
+    }
+    return "/more";
+  }
+  function chainFromState() {
+    if (history.state && Array.isArray(history.state.chain) && history.state.chain.length) {
+      return history.state.chain.slice();
+    }
+    return navState.stack.length ? navState.stack.slice() : [route()];
+  }
+  function applyHash(path, mode, chain) {
+    path = normalizePath(path);
+    const next = "#" + path;
+    const url = location.pathname + location.search + next;
+    const st = { knovera: true, path, chain: chain.slice() };
+    navBusy = true;
+    try {
+      if (mode === "replace" || location.hash === next) history.replaceState(st, "", url);
+      else history.pushState(st, "", url);
+    } finally { navBusy = false; }
+  }
+  function collapseDupes(chain) {
+    while (chain.length >= 2 && sameRoute(chain[chain.length - 1], chain[chain.length - 2])) chain.pop();
+    return chain;
+  }
+  function navigate(path, options) {
+    options = options || {};
+    path = normalizePath(path);
+    const current = navState.current || route();
+    if (options.reset) {
+      navState.stack = [path];
+      navState.current = path;
+      applyHash(path, "replace", navState.stack);
+      tick();
+      return;
+    }
+    if (options.root) {
+      navState.stack = [path];
+      navState.current = path;
+      applyHash(path, isPrimaryRoot(current) ? "replace" : "push", navState.stack);
+      tick();
+      return;
+    }
+    if (sameRoute(current, path)) { if (!options.skipRender) tick(); return; }
+    let chain = chainFromState();
+    if (!chain.length) chain = [current];
+    if (!options.push && pathOnly(current) === pathOnly(path)) {
+      chain[chain.length - 1] = path;
+      navState.stack = collapseDupes(chain);
+      navState.current = path;
+      applyHash(path, "replace", navState.stack);
+      if (!options.skipRender) tick();
+      return;
+    }
+    if (!options.replace && chain.length >= 2 && sameRoute(chain[chain.length - 2], path)) {
+      goBack();
+      return;
+    }
+    if (options.replace) {
+      if (chain.length) chain[chain.length - 1] = path;
+      else chain = [path];
+    } else chain.push(path);
+    navState.stack = collapseDupes(chain);
+    navState.current = path;
+    applyHash(path, options.replace ? "replace" : "push", navState.stack);
+    if (!options.skipRender) tick();
+  }
+  function go(path, options) { navigate(path, options); }
+  function goBack(fallback) {
+    fallback = fallback ? normalizePath(fallback) : fallbackFor(navState.current || route());
+    const chain = chainFromState();
+    if (chain.length > 1) {
+      const expect = chain[chain.length - 2];
+      const before = route();
+      navBusy = true;
+      try { history.back(); } catch (e) {}
+      if (sameRoute(route(), before)) {
+        const nextChain = chain.slice(0, -1);
+        navState.stack = nextChain;
+        navState.current = expect;
+        history.replaceState({ knovera: true, path: expect, chain: nextChain }, "", location.pathname + location.search + "#" + expect);
+      } else if (history.state && Array.isArray(history.state.chain) && history.state.chain.length) {
+        navState.stack = history.state.chain.slice();
+        navState.current = route();
+      } else {
+        navState.stack = chain.slice(0, -1);
+        navState.current = expect;
+        if (!sameRoute(route(), expect)) {
+          history.replaceState({ knovera: true, path: expect, chain: navState.stack }, "", location.pathname + location.search + "#" + expect);
+        }
+      }
+      navBusy = false;
+      tick();
+      return;
+    }
+    if (fallback && !sameRoute(route(), fallback)) navigate(fallback, { replace: true });
+  }
+  function tabFor(path) {
+    const h = pathOnly(path).split("/").filter(Boolean)[0] || "";
+    if (!h) return "home";
+    if (h === "stock") return "stock";
+    if (h === "scan") return "scan";
+    if (h === "dispatch" || h === "dispatches") return "dispatch";
+    return "more";
+  }
+  function navOn(key) {
+    if (!navEl) return;
+    navEl.querySelectorAll("a").forEach((el) => el.classList.toggle("on", el.dataset.tab === key));
+  }
+  function svg(d) {
+    return `<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">${d}</svg>`;
+  }
+  function iconSearch(href) {
+    return `<a class="icon-btn rel" href="#${href || "/search"}" aria-label="Search">${svg('<circle cx="11" cy="11" r="7"/><path d="M20 20l-3-3"/>')}</a>`;
+  }
+  function iconBell() {
+    const n = (state.boot && state.boot.unread) || 0;
+    return `<a class="icon-btn rel" href="#/notifications" aria-label="Notifications">${svg('<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>')}${n ? `<span class="badge">${n > 9 ? "9+" : n}</span>` : ""}</a>`;
+  }
+  function iconPlus(href) {
+    return `<a class="icon-btn" href="#${href}" aria-label="Add">${svg('<path d="M12 5v14M5 12h14"/>')}</a>`;
+  }
+  function top(title, opts) {
+    opts = opts || {};
+    const fallback = normalizePath(opts.fallback || fallbackFor(route()));
+    const showBack = opts.back === false ? navState.stack.length > 1 : opts.back !== false;
+    const right = opts.right || "";
+    return `<header class="topbar brandbar" data-od-id="topbar">
+      ${showBack ? `<button type="button" class="icon-btn" data-back data-fallback="${esc(fallback)}" aria-label="Back">${svg('<path d="M15 18l-6-6 6-6"/>')}</button>` : `<span style="width:44px"></span>`}
+      <div class="title">${esc(title)}${opts.sub ? `<span class="sub">${esc(opts.sub)}</span>` : ""}</div>
+      ${right || `<span style="width:44px"></span>`}
     </header>`;
   }
-
-  function bindTop() {
-    const bell = document.getElementById("bell");
-    if (bell) bell.onclick = () => go("/notifications");
-    const me = document.getElementById("me");
-    if (me) me.onclick = () => go("/more");
+  function filters(items, active, attr) {
+    attr = attr || "data-filter";
+    return `<div class="filters">${items.map(([v, l]) =>
+      `<button type="button" class="pill ${v === active ? "on" : ""}" ${attr}="${esc(v)}">${esc(l)}</button>`).join("")}</div>`;
+  }
+  function sticky(label, id) {
+    return `<div class="sticky-save"><button class="btn" type="button" id="${id || "saveBtn"}">${esc(label)}</button></div>`;
+  }
+  function empty(msg) { return `<div class="empty">${esc(msg || "No records found")}</div>`; }
+  function skel() {
+    return `<main class="page"><div class="sk h"></div><div class="sk"></div><div class="sk"></div><div class="sk h"></div></main>`;
+  }
+  function failBox(err) {
+    const msg = (err && err.message) || "Something went wrong.";
+    const retry = err && err.offline;
+    return `<div class="offline-card"><div class="err-banner">${esc(msg)}</div>
+      ${retry ? `<button class="btn" id="retryBtn">Retry</button>` : `<button class="btn secondary" data-back>Go Back</button>`}</div>`;
+  }
+  function deskCard(why) {
+    return `<a class="desk-card" href="${esc(cfg.choose || "/choose/")}"><div class="ttl">Desktop Experience</div><div class="muted" style="margin-top:4px">${esc(why)}</div></a>`;
+  }
+  function chipStatus(st) {
+    const s = String(st || "").toLowerCase();
+    let k = "info";
+    if (s.indexOf("low") >= 0 || s.indexOf("pending") >= 0 || s === "ready") k = "warn";
+    if (s.indexOf("ok") >= 0 || s.indexOf("paid") >= 0 || s.indexOf("confirm") >= 0 || s === "healthy" || s === "gated") k = "ok";
+    if (s.indexOf("cancel") >= 0 || s.indexOf("fail") >= 0) k = "bad";
+    return `<span class="chip ${k}">${esc(st)}</span>`;
+  }
+  function loadMore(meta) {
+    if (!meta || !meta.has_next) return "";
+    return `<button class="btn secondary" id="moreBtn" style="margin-top:8px">Load more</button>`;
+  }
+  function bindPills(cb) {
+    root.querySelectorAll("[data-filter]").forEach((b) => { b.onclick = () => cb(b.getAttribute("data-filter")); });
+  }
+  function bindRetry(fn) {
+    const b = document.getElementById("retryBtn");
+    if (b) b.onclick = fn;
   }
 
-  function maxBar(rows) {
-    let m = 0;
-    (rows || []).forEach((r) => { const n = Math.abs(parseFloat(r.qty) || 0); if (n > m) m = n; });
-    return m || 1;
+  function resetDraft() {
+    state.draft = { kind: "invoice", source: "blank", dispatchId: "", partyId: "", lines: [], salesman: "" };
   }
 
-  function factoryBlock(title, block) {
-    if (!block) return "";
-    const max = maxBar(block.rows);
-    const rows = (block.rows || []).map((r) => {
-      const pct = Math.round((Math.abs(parseFloat(r.qty) || 0) / max) * 100);
-      const big = r.label.indexOf("Closing") >= 0 || r.label.indexOf("Opening") >= 0;
-      return `<div class="row"><div class="lbl">${esc(r.label)}${r.trend ? ` <span class="trend ${r.trend}">${r.trend === "up" ? "▲" : r.trend === "down" ? "▼" : "–"}</span>` : ""}</div>
-        <div class="val ${big ? "big" : ""}">${esc(r.qty)}</div></div>
-        <div class="bar"><i style="width:${pct}%"></i></div>`;
-    }).join("");
-    return `<section class="card"><div class="sec" style="margin-top:0">${esc(title)}</div>${rows}</section>`;
-  }
-
+  /* ───── HOME ───── */
   async function renderHome() {
     navOn("home");
-    const data = await api("/api/mobile/home/");
-    const kpis = (data.kpis || []).map((k) => `<div class="kpi"><div class="lbl">${esc(k.label)}</div><div class="num">${esc(k.value)}</div></div>`).join("");
-    const attn = (data.attention || []).map((a) => `<div class="card attn"><div class="txt">${esc(a.title)}</div>
-      <button class="btn secondary" style="width:auto;min-height:40px;padding:0 14px" data-go="${esc(a.route)}">${esc(a.action)}</button></div>`).join("");
-    const slips = (data.dispatches || []).map((d) => `<a class="list-item" href="#/dispatch/${d.id}">
-      <div class="meta"><div class="title">${esc(d.slip_no)}</div><div class="sub">${esc(d.party)} · ${esc(d.vehicle)}</div></div>
-      <div><div class="qty">${esc(d.quantity)}</div><span class="chip ${d.status.toLowerCase()}">${esc(d.status)}</span></div></a>`).join("");
-    const scan = state.boot && state.boot.nav && state.boot.nav.scan;
-    root.innerHTML = topbar() + `<main class="page">
-      ${scan ? `<button class="btn scan-cta" id="goScan">SCAN DISPATCH</button>` : ""}
-      ${kpis ? `<div class="sec">Business overview</div><div class="kpis">${kpis}</div>` : ""}
-      ${data.factory ? `<div class="sec">Factory today</div>${factoryBlock("Raw material", data.factory.raw)}${factoryBlock("Finished goods", data.factory.finished)}` : ""}
-      ${attn ? `<div class="sec">Needs attention</div>${attn}` : ""}
-      ${slips ? `<div class="sec">Today's dispatches</div><div class="card">${slips}</div>` : ""}
+    root.innerHTML = top("Knovera", { back: false, sub: (state.boot && state.boot.company) || "", right: iconBell() + iconSearch() }) + skel();
+    let data;
+    try { data = await api("/api/mobile/home/"); }
+    catch (e) { root.innerHTML = top("Knovera", { back: false }) + `<main class="page">${failBox(e)}</main>`; bindRetry(renderHome); return; }
+    const b = state.boot || {};
+    const order = ["production", "dispatch", "stock_value", "receivables", "payables"];
+    const kpis = (data.kpis || []).slice().sort((a, c) => {
+      const ia = order.indexOf(a.key); const ib = order.indexOf(c.key);
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+    });
+    const kpiHtml = kpis.map((k) => `<a class="kpi" href="#${esc(k.route || "/")}"><div class="lbl">${esc(k.label)}</div><div class="val">${esc(k.value)}</div></a>`).join("");
+    const qa = [];
+    if (can("bookings")) qa.push(["/bookings/new", "Book Order"]);
+    if (can("dispatches") || can("dispatch")) qa.push(["/dispatch/new", "Dispatch"]);
+    if (can("bills")) qa.push(["/sales/new/choice", "Bill"]);
+    if (can("receipts")) qa.push(["/receipts/new", "Receipt"]);
+    if (can("production")) qa.push(["/production/new", "Production"]);
+    const attn = (data.attention || []).map((a) => `<div class="card attn"><div class="txt"><strong>${esc(a.title)}</strong></div>
+      <a class="btn secondary" style="width:auto;padding:0 14px" href="#${esc(a.route)}">${esc(a.action || "View")}</a></div>`).join("");
+    const lows = (data.low_stock || []).map((p) => `<a class="card" href="#/stock/${p.id}" style="display:block">
+      <div class="h3">${esc(p.name)}</div><div class="muted">${esc(p.qty)} ${esc(p.unit)}</div></a>`).join("");
+    const recent = (data.recent || []).map((r) => `<a class="list-item" href="#${esc(r.route)}"><div class="grow"><div class="t">${esc(r.title)}</div><div class="s">${esc(r.sub)} · ${esc(r.at)}</div></div></a>`).join("");
+    root.innerHTML = `${top("Knovera", { back: false, sub: b.company || "", right: iconBell() + iconSearch() })}
+    <section class="home-head">
+      <p class="hi">${esc(b.greeting || "Hello")}, ${esc((b.user && b.user.name) || "")}</p>
+      <p class="co">${esc(b.date || "")} · ${esc(b.company || "")}</p>
+    </section>
+    <main class="page">
+      ${state.flash ? `<div class="flash">${esc(state.flash)}</div>` : ""}
+      ${kpiHtml ? `<div class="sec">Overview</div><div class="kpis">${kpiHtml}</div>` : ""}
+      ${qa.length ? `<div class="sec">Quick actions</div><div class="qa">${qa.map((x, i) => `<a href="#${x[0]}"${i === qa.length - 1 && qa.length % 2 ? ` style="grid-column:1/-1"` : ""}>${esc(x[1])}</a>`).join("")}</div>` : ""}
+      ${attn ? `<div class="sec">Alerts</div>${attn}` : ""}
+      ${lows ? `<div class="sec">Low stock</div>${lows}` : ""}
+      ${recent ? `<div class="sec">Recent activity</div><div class="card">${recent}</div>` : ""}
+      ${can("customers") ? `<a class="more-link" href="#/customers"><span>Customers</span><span class="arrow">›</span></a>` : ""}
+      ${can("products") ? `<a class="more-link" href="#/products"><span>Products</span><span class="arrow">›</span></a>` : ""}
+      ${can("expenses") ? `<a class="more-link" href="#/expenses"><span>Expenses & payroll</span><span class="arrow">›</span></a>` : ""}
+      ${can("reports") ? `<a class="more-link" href="#/reports"><span>Reports catalog</span><span class="arrow">›</span></a>` : ""}
     </main>`;
-    bindTop();
-    const goScan = document.getElementById("goScan");
-    if (goScan) goScan.onclick = () => go("/scan");
-    root.querySelectorAll("[data-go]").forEach((b) => { b.onclick = () => go(b.getAttribute("data-go")); });
+    state.flash = "";
   }
 
+  /* ───── SCAN ───── */
   function stopCamera() {
     const s = state.scan;
     if (s.raf) cancelAnimationFrame(s.raf);
@@ -161,46 +388,32 @@
     if (s.stream) s.stream.getTracks().forEach((t) => t.stop());
     s.stream = null;
   }
-
   function looksUuid(s) {
     return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
   }
-
   function scanBody(raw) {
     const value = (raw || "").trim();
     if (!value) return null;
     return looksUuid(value) ? { qr_token: value } : { slip_no: value.toUpperCase() };
   }
-
-  function renderScanChrome(inner) {
-    navOn("scan");
-    root.innerHTML = topbar() + `<main class="page">${inner}</main>`;
-    bindTop();
-  }
-
   function slipCard(d, extra) {
     const line = (d.lines && d.lines[0]) || {};
     const more = (d.lines && d.lines.length > 1) ? `<div class="muted">+${d.lines.length - 1} more line(s)</div>` : "";
-    return `<div class="slip-no">${esc(d.slip_no)}</div>
-      <div style="font-size:20px;font-weight:650;margin:6px 0">${esc(d.party)}</div>
+    return `<div class="num" style="font-size:28px;font-weight:750">${esc(d.slip_no)}</div>
+      <div class="h2" style="margin:6px 0">${esc(d.party)}</div>
       <div>${esc(line.product || "")}</div>${more}
-      <div class="row"><div class="lbl">Quantity</div><div class="val big">${esc(line.units || "")} ${esc(line.unit || "")}</div></div>
-      <div class="row"><div class="lbl">Vehicle</div><div class="val">${esc(d.vehicle || "—")}</div></div>
-      <div class="row"><div class="lbl">Dispatch Date</div><div class="val">${esc(d.dispatch_date || "")}</div></div>
+      <div class="kv"><span class="k">Quantity</span><span class="v">${esc(line.units || "")} ${esc(line.unit || "")}</span></div>
+      <div class="kv"><span class="k">Vehicle</span><span class="v">${esc(d.vehicle || "—")}</span></div>
       ${extra || ""}`;
   }
-
   function impactHtml(d) {
-    const rows = d.stock_impact || [];
-    if (!rows.length) return "";
-    return rows.map((r) => `<div class="sec">Stock impact · ${esc(r.product)}</div>
-      <div class="card impact">
-        <div class="col"><div class="muted">Before</div><b>${esc(r.before)}</b><div class="muted">${esc(r.unit)}</div></div>
-        <div class="col"><div class="muted">Dispatch</div><b>−${esc(r.dispatch)}</b></div>
-        <div class="col"><div class="muted">After</div><b>${esc(r.after)}</b></div>
+    return (d.stock_impact || []).map((r) => `<div class="sec">Stock impact · ${esc(r.product)}</div>
+      <div class="card impact" style="display:flex;gap:8px">
+        <div style="flex:1;text-align:center"><div class="muted">Before</div><b>${esc(r.before)}</b></div>
+        <div style="flex:1;text-align:center"><div class="muted">Dispatch</div><b>−${esc(r.dispatch)}</b></div>
+        <div style="flex:1;text-align:center"><div class="muted">After</div><b>${esc(r.after)}</b></div>
       </div>`).join("");
   }
-
   async function lookupSlip(raw) {
     const body = scanBody(raw);
     if (!body || state.scan.busy) return;
@@ -208,47 +421,34 @@
     try {
       const d = await api("/api/gate/lookup/", { method: "POST", body: body });
       if (!d.ok) {
-        state.scan.mode = "error";
-        state.scan.error = d.error || "Unknown slip";
-        state.scan.pending = null;
+        state.scan.mode = "error"; state.scan.error = d.error || "Unknown slip"; state.scan.pending = null;
       } else if (d.gated || !d.can_dispatch) {
-        state.scan.mode = "already";
-        state.scan.pending = { body, slip: d };
+        state.scan.mode = "already"; state.scan.pending = { body, slip: d };
       } else {
-        state.scan.mode = "preview";
-        state.scan.pending = { body, slip: d };
+        state.scan.mode = "preview"; state.scan.pending = { body, slip: d };
       }
       paintScan();
     } catch (e) {
       state.scan.mode = "error";
-      state.scan.error = "Network error — retry";
+      state.scan.error = e.message || "Network error — retry";
       paintScan();
     }
     state.scan.busy = false;
   }
-
   async function confirmSlip() {
     const p = state.scan.pending;
     if (!p || !p.body) return;
     const btn = document.getElementById("confirmBtn");
-    if (btn) btn.disabled = true;
+    if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
     try {
       const d = await api("/api/gate/scan/", { method: "POST", body: p.body });
-      if (!d.ok) {
-        state.scan.mode = "error";
-        state.scan.error = d.error || "Rejected";
-        paintScan();
-        return;
-      }
+      if (!d.ok) { state.scan.mode = "error"; state.scan.error = d.error || "Rejected"; paintScan(); return; }
       if (d.already_gated && !d.stock_reduced) {
-        state.scan.mode = "already";
-        state.scan.pending = { body: p.body, slip: d };
+        state.scan.mode = "already"; state.scan.pending = { body: p.body, slip: d };
       } else if (d.stock_reduced) {
-        state.scan.mode = "success";
-        state.scan.pending = { body: p.body, slip: d };
+        state.scan.mode = "success"; state.scan.pending = { body: p.body, slip: d };
       } else {
-        state.scan.mode = "already";
-        state.scan.pending = { body: p.body, slip: d };
+        state.scan.mode = "already"; state.scan.pending = { body: p.body, slip: d };
       }
       paintScan();
     } catch (e) {
@@ -258,47 +458,45 @@
       paintScan();
     }
   }
-
   function resetScan() {
-    state.scan.mode = "idle";
-    state.scan.pending = null;
-    state.scan.error = "";
-    paintScan();
-    startCamera();
+    state.scan.mode = "idle"; state.scan.pending = null; state.scan.error = "";
+    paintScan(); startCamera();
   }
-
   function paintScan() {
     if (state.scan.mode !== "idle") stopCamera();
     const mode = state.scan.mode;
     const p = state.scan.pending;
     let body = "";
-    if (mode === "idle") {
+    if (!can("scan")) {
+      body = empty("You don't have permission to scan dispatches.");
+    } else if (mode === "idle") {
       body = `<div class="video-wrap"><video id="scanVideo" playsinline autoplay muted></video><div class="scan-frame"></div></div>
         <p class="muted" style="text-align:center;margin:10px 0">Point camera at the dispatch slip QR</p>
-        <input class="search-box" id="slipIn" placeholder="Or type slip no (DS…)">
-        <button class="btn secondary" id="fetchBtn" style="margin-top:8px">Fetch slip</button>`;
+        <input class="search" id="slipIn" placeholder="Or type slip no (DS…)">
+        <button class="btn secondary" id="fetchBtn">Fetch slip</button>`;
     } else if (mode === "preview" && p) {
       body = `<div class="card">${slipCard(p.slip)}${impactHtml(p.slip)}</div>
-        <button class="btn scan-cta" id="confirmBtn">CONFIRM DISPATCH</button>
+        <button class="btn" id="confirmBtn">CONFIRM DISPATCH</button>
         <button class="btn secondary" id="nextBtn">Cancel</button>`;
     } else if (mode === "already" && p) {
       const d = p.slip;
       body = `<div class="err-banner">ALREADY PROCESSED</div>
         <div class="card">${slipCard(d)}
-          <div class="row"><div class="lbl">Processed at</div><div class="val">${esc((d.gated_at || "").replace("T", " ").slice(0, 16))}</div></div>
-          <div class="row"><div class="lbl">Processed by</div><div class="val">${esc(d.gated_by || "—")}</div></div>
-          <div class="row"><div class="lbl">Status</div><div class="val">${esc(d.status_display)}</div></div>
+          <div class="kv"><span class="k">Processed at</span><span class="v">${esc((d.gated_at || "").replace("T", " ").slice(0, 16))}</span></div>
+          <div class="kv"><span class="k">Processed by</span><span class="v">${esc(d.gated_by || "—")}</span></div>
         </div>
-        <button class="btn scan-cta" id="nextBtn">SCAN NEXT</button>`;
+        <a class="btn secondary" href="#/dispatch/${d.id}" style="margin-top:8px;display:flex">View dispatch</a>
+        <button class="btn" id="nextBtn">SCAN NEXT</button>`;
     } else if (mode === "success" && p) {
-      body = `<div class="ok-banner">STOCK UPDATED</div>
+      body = `<div class="ok-banner"><div class="giant-ok">OK</div>STOCK UPDATED</div>
         <div class="card">${slipCard(p.slip)}${impactHtml(p.slip)}</div>
-        <button class="btn scan-cta" id="nextBtn">SCAN NEXT</button>`;
+        <button class="btn" id="nextBtn">SCAN NEXT</button>`;
     } else {
-      body = `<div class="err-banner">${esc(state.scan.error || "Error")}</div>
+      body = `<div class="err-banner">${esc(state.scan.error || "Invalid QR")}</div>
         <button class="btn" id="nextBtn">Try again</button>`;
     }
-    renderScanChrome(body);
+    navOn("scan");
+    root.innerHTML = top("Scan", { back: false, right: iconBell() }) + `<main class="page">${body}</main>`;
     const fetchBtn = document.getElementById("fetchBtn");
     const slipIn = document.getElementById("slipIn");
     if (fetchBtn && slipIn) {
@@ -310,7 +508,6 @@
     const nextBtn = document.getElementById("nextBtn");
     if (nextBtn) nextBtn.onclick = resetScan;
   }
-
   async function startCamera() {
     const video = document.getElementById("scanVideo");
     if (!video) return;
@@ -319,35 +516,31 @@
       state.scan.stream = stream;
       video.srcObject = stream;
       await video.play();
-    } catch (e) {
-      return;
-    }
+    } catch (e) { return; }
     let detector = null;
     if ("BarcodeDetector" in window) {
       try { detector = new BarcodeDetector({ formats: ["qr_code"] }); } catch (e) { detector = null; }
     }
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    const tick = async () => {
+    const tickCam = async () => {
       if (state.scan.mode !== "idle" || !document.getElementById("scanVideo")) return;
       try {
         if (detector) {
           const codes = await detector.detect(video);
           if (codes.length) { lookupSlip(codes[0].rawValue); return; }
         } else if (window.jsQR && video.videoWidth) {
-          canvas.width = video.videoWidth;
-          canvas.height = video.videoHeight;
+          canvas.width = video.videoWidth; canvas.height = video.videoHeight;
           ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
           const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
           const code = window.jsQR(img.data, img.width, img.height);
           if (code && code.data) { lookupSlip(code.data); return; }
         }
       } catch (e) {}
-      state.scan.raf = requestAnimationFrame(tick);
+      state.scan.raf = requestAnimationFrame(tickCam);
     };
-    state.scan.raf = requestAnimationFrame(tick);
+    state.scan.raf = requestAnimationFrame(tickCam);
   }
-
   async function renderScan() {
     stopCamera();
     state.scan.mode = "idle";
@@ -356,299 +549,1312 @@
     startCamera();
   }
 
+  /* ───── STOCK ───── */
   async function renderStock(id) {
-    navOn("more");
+    navOn("stock");
     if (id) {
-      const d = await api("/api/mobile/stock/" + id + "/");
-      if (!d.ok) { root.innerHTML = topbar() + `<main class="page"><div class="err-banner">${esc(d.error)}</div></main>`; bindTop(); return; }
+      root.innerHTML = top("Stock", { fallback: "/stock" }) + skel();
+      let d;
+      try { d = await api("/api/mobile/stock/" + id + "/"); }
+      catch (e) { root.innerHTML = top("Stock") + `<main class="page">${failBox(e)}</main>`; bindRetry(() => renderStock(id)); return; }
       const t = d.today || {};
-      root.innerHTML = topbar() + `<main class="page">
-        <div class="slip-no">${esc(d.name)}</div>
+      root.innerHTML = `${top(d.name, { fallback: "/stock", right: iconSearch() })}
+      <main class="page">
         <div class="muted">${esc(d.code)}</div>
+        ${chipStatus(d.status)}
         <div class="card">
-          <div class="row"><div class="lbl">Current stock</div><div class="val big">${esc(d.qty)} ${esc(d.unit)}</div></div>
-          <div class="row"><div class="lbl">Status</div><div class="val"><span class="chip ${d.status === "Healthy" ? "healthy" : "low"}">${esc(d.status)}</span></div></div>
+          <div class="kv"><span class="k">On hand</span><span class="v num">${esc(d.qty)} ${esc(d.unit)}</span></div>
+          <div class="kv"><span class="k">Reserved</span><span class="v">${esc(d.reserved || "0")}</span></div>
+          <div class="kv"><span class="k">Available</span><span class="v">${esc(d.available || d.qty)}</span></div>
+          <div class="kv"><span class="k">Avg cost</span><span class="v">${esc(d.avg_cost || "—")}</span></div>
+          <div class="kv"><span class="k">Sale rate</span><span class="v">${esc(d.sale_rate || "—")}</span></div>
+          <div class="kv"><span class="k">GST / HSN</span><span class="v">${esc(d.gst || "0")}% · ${esc(d.hsn || "—")}</span></div>
         </div>
         <div class="sec">Today</div>
         <div class="card">
-          <div class="row"><div class="lbl">Received</div><div class="val">${esc(t.received)}</div></div>
-          <div class="row"><div class="lbl">Consumed</div><div class="val">${esc(t.consumed)}</div></div>
-          <div class="row"><div class="lbl">Produced</div><div class="val">${esc(t.produced)}</div></div>
-          <div class="row"><div class="lbl">Dispatched</div><div class="val">${esc(t.dispatched)}</div></div>
-          <div class="row"><div class="lbl">Returned</div><div class="val">${esc(t.returned)}</div></div>
-          <div class="row"><div class="lbl">Wastage</div><div class="val">${esc(t.wastage)}</div></div>
+          ${["received","consumed","produced","dispatched","returned","wastage"].map((k) =>
+            `<div class="kv"><span class="k">${k}</span><span class="v">${esc(t[k] || "0")}</span></div>`).join("")}
         </div>
         <div class="sec">Recent movement</div>
-        <div class="card">${(d.recent || []).map((r) => `<div class="row"><div class="lbl">${esc(r.at)} · ${esc(r.reason)}</div><div class="val">${esc(r.qty)}</div></div>`).join("") || "<div class='empty'>No movement</div>"}</div>
+        <div class="card">${(d.recent || []).map((r) => `<div class="kv"><span class="k">${esc(r.at)} · ${esc(r.reason)}</span><span class="v">${esc(r.qty)}</span></div>`).join("") || empty("No movement")}</div>
+        <div class="stack-actions">
+          <a class="btn secondary" href="#/products/${d.id}">Open product</a>
+          ${can("bookings") ? `<a class="btn ghost" href="#/bookings/new">Book order</a>` : ""}
+        </div>
       </main>`;
-      bindTop();
       return;
     }
-    const d = await api("/api/mobile/stock/");
-    function block(title, rows) {
-      return `<div class="sec">${esc(title)}</div><div class="card">${(rows || []).map((r) => `<a class="list-item" href="#/stock/${r.id}">
-        <div class="meta"><div class="title">${esc(r.name)}</div><div class="sub">${esc(r.qty)} ${esc(r.unit)} · ${esc(r.value)}</div></div>
-        <span class="chip ${r.status === "Healthy" ? "healthy" : "low"}">${esc(r.status)}</span></a>`).join("") || "<div class='empty'>None</div>"}</div>`;
-    }
-    root.innerHTML = topbar() + `<main class="page">${block("Raw material stock", d.raw)}${block("Finished goods stock", d.finished)}</main>`;
-    bindTop();
-  }
-
-  async function renderDispatches() {
-    navOn("home");
-    const d = await api("/api/mobile/dispatches/");
-    const scan = state.boot && state.boot.nav && state.boot.nav.scan;
-    root.innerHTML = topbar() + `<main class="page">
-      ${scan ? `<button class="btn scan-cta" id="goScan">SCAN DISPATCH</button>` : ""}
-      <div class="sec">Today's dispatches</div>
-      <div class="card">${(d.dispatches || []).map((x) => `<a class="list-item" href="#/dispatch/${x.id}">
-        <div class="meta"><div class="title">${esc(x.slip_no)}</div><div class="sub">${esc(x.party)} · ${esc(x.vehicle)} · ${esc(x.time)}</div></div>
-        <div><div class="qty">${esc(x.quantity)}</div><span class="chip ${x.status.toLowerCase()}">${esc(x.status)}</span></div></a>`).join("") || "<div class='empty'>No slips today</div>"}</div>
-    </main>`;
-    bindTop();
-    const goScan = document.getElementById("goScan");
-    if (goScan) goScan.onclick = () => go("/scan");
-  }
-
-  async function renderDispatch(id) {
-    const d = await api("/api/mobile/dispatch/" + id + "/");
-    navOn("home");
-    if (!d.ok) { root.innerHTML = topbar() + `<main class="page"><div class="err-banner">${esc(d.error)}</div></main>`; bindTop(); return; }
-    const confirm = state.boot && state.boot.nav && state.boot.nav.scan && d.can_dispatch;
-    root.innerHTML = topbar() + `<main class="page"><div class="card">${slipCard(d)}${impactHtml(d)}
-      <div class="row"><div class="lbl">Status</div><div class="val"><span class="chip ${(d.mobile_status || "").toLowerCase()}">${esc(d.mobile_status || d.status_display)}</span></div></div>
-    </div>
-    ${confirm ? `<button class="btn scan-cta" id="confirmBtn">CONFIRM DISPATCH</button>` : ""}
-    ${d.gated ? `<div class="muted">Processed ${esc(d.gated_by || "")} ${esc((d.gated_at || "").slice(0, 16))}</div>` : ""}
-    </main>`;
-    bindTop();
-    const btn = document.getElementById("confirmBtn");
-    if (confirm && btn) {
-      btn.onclick = async () => {
-        btn.disabled = true;
-        try {
-          const res = await api("/api/gate/scan/", { method: "POST", body: { slip_no: d.slip_no } });
-          if (!res.ok) { btn.disabled = false; return; }
-        } catch (e) { btn.disabled = false; return; }
-        await renderDispatch(id);
-      };
-    }
-  }
-
-  async function renderParty(id) {
-    const d = await api("/api/mobile/party/" + id + "/");
-    navOn("more");
-    root.innerHTML = topbar() + `<main class="page"><div class="card">
-      <div class="slip-no">${esc(d.name)}</div>
-      <div class="muted">${esc(d.code)} · ${esc(d.type)}</div>
-      <div class="row"><div class="lbl">Balance</div><div class="val big">${esc(d.balance)} ${esc(d.side)}</div></div>
-      <div class="row"><div class="lbl">Phone</div><div class="val">${esc(d.phone || "—")}</div></div>
-    </div></main>`;
-    bindTop();
-  }
-
-  function drawChart(canvas, trend) {
-    if (state.chart) { try { state.chart.destroy(); } catch (e) {} state.chart = null; }
-    if (!window.Chart || !canvas || !trend) return;
-    var cfg = {
-      type: "bar",
-      data: {
-        labels: trend.labels || [],
-        datasets: [{ data: trend.values || [], backgroundColor: "#0071e3", borderRadius: 6, maxBarThickness: 28 }],
-      },
-      options: {
-        plugins: { legend: { display: false } },
-        scales: { x: { grid: { display: false } }, y: { grid: { color: "#e8e8ed" }, ticks: { display: false } } },
-        responsive: true, maintainAspectRatio: false,
-      },
-    };
-    state.chart = new Chart(canvas, window.INR ? INR.moneyChart(cfg) : cfg);
-  }
-
-  async function renderAnalytics(section) {
-    navOn("analytics");
-    section = section || "sales";
-    const tabs = ["sales", "purchase", "inventory", "factory", "profit"].map((s) =>
-      `<button class="pill ${s === section ? "on" : ""}" data-sec="${s}">${s}</button>`
-    ).join("");
-    let body = `<div class="tabs">${tabs}</div>`;
-    let d = null;
+    const f = qs().filter || "all";
+    const q = qs().q || "";
+    root.innerHTML = top("Stock", { back: false, right: iconSearch() }) + skel();
+    let d;
     try {
-      d = await api("/api/mobile/analytics/?section=" + encodeURIComponent(section));
-      if (section === "sales") {
-        body += `<div class="kpis"><div class="kpi"><div class="lbl">Today</div><div class="num">${esc(d.today)}</div></div>
-          <div class="kpi"><div class="lbl">This month</div><div class="num">${esc(d.month)}</div></div></div>
-          <div class="sec">Trend</div><div class="card"><canvas class="chart" id="c"></canvas></div>
-          <div class="sec">Top customers</div><div class="card">${(d.customers || []).map((c) => `<div class="row"><div class="lbl">${esc(c.name)}</div><div class="val">${esc(c.total)}</div></div>`).join("")}</div>
-          <div class="sec">Top products</div><div class="card">${(d.products || []).map((c) => `<div class="row"><div class="lbl">${esc(c.name)}</div><div class="val">${esc(c.total)}</div></div>`).join("")}</div>`;
-      } else if (section === "purchase") {
-        body += `<div class="kpis"><div class="kpi"><div class="lbl">Today</div><div class="num">${esc(d.today)}</div></div>
-          <div class="kpi"><div class="lbl">This month</div><div class="num">${esc(d.month)}</div></div></div>
-          <div class="sec">Trend</div><div class="card"><canvas class="chart" id="c"></canvas></div>
-          <div class="sec">Supplier spend</div><div class="card">${(d.suppliers || []).map((c) => `<div class="row"><div class="lbl">${esc(c.name)}</div><div class="val">${esc(c.total)}</div></div>`).join("")}</div>`;
-      } else if (section === "inventory") {
-        body += `<div class="kpis"><div class="kpi"><div class="lbl">Raw qty</div><div class="num">${esc(d.raw_qty)}</div></div>
-          <div class="kpi"><div class="lbl">Finished qty</div><div class="num">${esc(d.finished_qty)}</div></div>
-          <div class="kpi"><div class="lbl">Low stock</div><div class="num">${esc(d.low)}</div></div></div>
-          <div class="card">${(d.movement || []).map((m) => `<div class="row"><div class="lbl">${esc(m.label)}</div><div class="val">${esc(m.qty)}</div></div>`).join("")}</div>`;
-      } else if (section === "factory") {
-        body += factoryBlock("Raw material", d.raw) + factoryBlock("Finished goods", d.finished);
-      } else if (section === "profit") {
-        body += `<div class="kpis">
-          <div class="kpi"><div class="lbl">Revenue</div><div class="num">${esc(d.revenue)}</div></div>
-          <div class="kpi"><div class="lbl">Cost</div><div class="num">${esc(d.cost)}</div></div>
-          <div class="kpi"><div class="lbl">Gross</div><div class="num">${esc(d.gross)}</div></div>
-          <div class="kpi"><div class="lbl">Margin</div><div class="num">${esc(d.margin)}</div></div></div>
-          <div class="card"><div class="row"><div class="lbl">Leakage (negative SKUs)</div><div class="val">${esc(d.leakage)}</div></div>
-          <p class="muted">${esc(d.note || "")}</p></div>`;
-      }
-    } catch (e) {
-      body += `<div class="empty">${esc(e.message || "No access")}</div>`;
+      const params = [];
+      if (f === "low") params.push("filter=low");
+      if (q) params.push("q=" + encodeURIComponent(q));
+      d = await api("/api/mobile/stock/" + (params.length ? "?" + params.join("&") : ""));
     }
-    root.innerHTML = topbar() + `<main class="page">${body}</main>`;
-    bindTop();
-    root.querySelectorAll("[data-sec]").forEach((b) => { b.onclick = () => go("/analytics/" + b.dataset.sec); });
-    if (d && d.trend) drawChart(document.getElementById("c"), d.trend);
+    catch (e) { root.innerHTML = top("Stock", { back: false }) + `<main class="page">${failBox(e)}</main>`; bindRetry(renderStock); return; }
+    function cards(rows) {
+      return (rows || []).map((r) => `<a class="card" href="#/stock/${r.id}" style="display:block">
+        <div style="display:flex;justify-content:space-between;gap:8px"><div class="h3">${esc(r.name)}</div>${chipStatus(r.status)}</div>
+        <div class="meta">${esc(r.code)}</div>
+        <div class="kv"><span class="k">On hand</span><span class="v num">${esc(r.qty)} ${esc(r.unit)}</span></div>
+        <div class="kv"><span class="k">Reserved / avail</span><span class="v">${esc(r.reserved || "0")} / ${esc(r.available || r.qty)}</span></div>
+        <div class="kv"><span class="k">Value</span><span class="v">${esc(r.value)}</span></div>
+      </a>`).join("") || empty("No records found");
+    }
+    root.innerHTML = `${top("Stock", { back: false, right: iconSearch() })}
+    <main class="page">
+      <input class="search" id="stockQ" placeholder="Search stock" value="${esc(q)}">
+      ${filters([["all","All"],["low","Low stock"]], f)}
+      <div class="sec">Raw material</div>${cards(d.raw)}
+      <div class="sec">Finished goods</div>${cards(d.finished)}
+    </main>`;
+    bindPills((v) => go(withQuery("/stock", { filter: v, q: (document.getElementById("stockQ") || {}).value || q })));
+    let t = 0;
+    const sq = document.getElementById("stockQ");
+    if (sq) sq.oninput = () => { clearTimeout(t); t = setTimeout(() => go(withQuery("/stock", { filter: f, q: sq.value })), 220); };
   }
 
-  async function renderReports() {
-    navOn("reports");
-    const range = new URLSearchParams(location.hash.split("?")[1] || "").get("range") || "today";
-    const kind = parts()[1] || "";
-    const d = await api("/api/mobile/reports/?range=" + encodeURIComponent(range) + (kind ? "&kind=" + encodeURIComponent(kind) : ""));
-    const pills = ["today", "yesterday", "week", "month"].map((r) =>
-      `<button class="pill ${r === d.range ? "on" : ""}" data-range="${r}">${r === "week" ? "This week" : r === "month" ? "This month" : r}</button>`
-    ).join("");
-    const cards = (d.cards || []).map((c) => `<a class="list-item" href="#/reports/${c.key}">
-      <div class="meta"><div class="title">${esc(c.label)}</div></div></a>`).join("");
-    let extra = "";
-    if (d.summary && d.summary.title) {
-      extra = `<div class="card"><div class="sec" style="margin:0">${esc(d.summary.title)}</div>
-        <div class="slip-no">${esc(d.summary.total)}</div>
-        ${d.cards.filter((c) => c.key === kind && c.view_url).map((c) =>
-          `<a class="btn secondary" style="margin-top:10px" href="${esc(c.view_url)}">View</a>
-           <a class="btn secondary" style="margin-top:8px" href="${esc(c.csv_url)}">Excel / CSV</a>`).join("")}
-      </div>`;
+  /* ───── DISPATCH ───── */
+  async function renderDispatches() {
+    navOn("dispatch");
+    const f = qs().filter || "today";
+    const q = qs().q || "";
+    root.innerHTML = top("Dispatches", { back: false, right: can("dispatch") ? iconPlus("/dispatch/new") : "" }) + skel();
+    let d;
+    try { d = await api("/api/mobile/dispatches/?filter=" + encodeURIComponent(f) + (q ? "&q=" + encodeURIComponent(q) : "")); }
+    catch (e) { root.innerHTML = top("Dispatches", { back: false }) + `<main class="page">${failBox(e)}</main>`; bindRetry(renderDispatches); return; }
+    root.innerHTML = `${top("Dispatches", { back: false, right: can("dispatch") ? iconPlus("/dispatch/new") : "" })}
+    <main class="page">
+      ${can("scan") ? `<a class="btn" href="#/scan">SCAN DISPATCH</a>` : ""}
+      <input class="search" id="dispQ" placeholder="Search slips" value="${esc(q)}">
+      ${filters([["today","Today"],["pending","Pending gate"],["unbilled","Unbilled"],["all","All"]], f)}
+      ${(d.dispatches || []).map((x) => `<a class="card" href="#/dispatch/${x.id}" style="display:block">
+        <div style="display:flex;justify-content:space-between"><div class="num">${esc(x.slip_no)}</div>${chipStatus(x.status)}</div>
+        <div class="h3" style="margin-top:6px">${esc(x.party)}</div>
+        <div class="kv"><span class="k">${esc(x.vehicle)} · ${esc(x.time)}</span><span class="v">${esc(x.quantity)}</span></div>
+      </a>`).join("") || empty("No slips")}
+    </main>`;
+    bindPills((v) => go(withQuery("/dispatches", { filter: v, q: (document.getElementById("dispQ") || {}).value || q })));
+    let t = 0;
+    const dq = document.getElementById("dispQ");
+    if (dq) dq.oninput = () => { clearTimeout(t); t = setTimeout(() => go(withQuery("/dispatches", { filter: f, q: dq.value })), 220); };
+  }
+  async function renderDispatch(id) {
+    navOn("dispatch");
+    if (id === "new") return renderDispatchNew();
+    root.innerHTML = top("Dispatch", { fallback: "/dispatches" }) + skel();
+    let d;
+    try { d = await api("/api/mobile/dispatch/" + id + "/"); }
+    catch (e) { root.innerHTML = top("Dispatch") + `<main class="page">${failBox(e)}</main>`; bindRetry(() => renderDispatch(id)); return; }
+    const confirm = can("scan") && d.can_dispatch;
+    const bill = can("bills") && !d.is_billed;
+    root.innerHTML = `${top(d.slip_no, { fallback: "/dispatches" })}
+    <main class="page">
+      <div class="card">${slipCard(d)}${impactHtml(d)}
+        <div class="kv"><span class="k">Gate</span><span class="v">${chipStatus(d.mobile_status || d.status_display)}</span></div>
+        <div class="kv"><span class="k">Billing</span><span class="v">${esc(d.billing || (d.is_billed ? "Billed" : "Unbilled"))}</span></div>
+        <div class="kv"><span class="k">Transport</span><span class="v">${esc(d.transport || "—")}</span></div>
+      </div>
+      ${confirm ? `<button class="btn" id="confirmBtn">CONFIRM DISPATCH</button>` : ""}
+      <div class="stack-actions">
+        ${bill ? `<a class="btn" href="#/sales/new?source=dispatch&dispatch=${d.id}&customer=${d.party_id || ""}">Create Bill</a>` : ""}
+        ${d.party_id ? `<a class="btn secondary" href="#/customers/${d.party_id}">Customer</a>` : ""}
+        ${can("dispatch") && !d.is_billed && d.can_dispatch ? `<button class="btn danger" id="cancelDisp">Cancel</button>` : ""}
+      </div>
+    </main>`;
+    const btn = document.getElementById("confirmBtn");
+    if (btn) btn.onclick = async () => {
+      btn.disabled = true; btn.textContent = "Saving…";
+      try { await api("/api/gate/scan/", { method: "POST", body: { slip_no: d.slip_no } }); }
+      catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "CONFIRM DISPATCH"; return; }
+      await renderDispatch(id);
+    };
+    const cd = document.getElementById("cancelDisp");
+    if (cd) cd.onclick = async () => {
+      if (!confirm("Cancel this dispatch?")) return;
+      try { await api("/api/mobile/dispatch/" + id + "/cancel/", { method: "POST", body: {} }); toast("Cancelled"); go("/dispatches", { replace: true }); }
+      catch (e) { toast(e.message); }
+    };
+  }
+  async function renderDispatchNew() {
+    const q = qs();
+    root.innerHTML = top("New dispatch", { fallback: "/dispatches" }) + `<main class="page">
+      <div class="field"><label>Customer *</label><input id="partyQ" class="search" placeholder="Search customer"><div id="partyPick"></div></div>
+      <input type="hidden" id="partyId" value="${esc(q.customer || q.party || "")}">
+      <div class="field"><label>Vehicle</label><input id="veh"></div>
+      <div class="field"><label>Transporter</label><input id="tr"></div>
+      <div class="sec">Lines</div><div id="lines"></div>
+      <button class="btn secondary" id="addLine">Add product</button>
+      ${sticky("Save dispatch", "saveDisp")}
+    </main>`;
+    const lines = [];
+    if (q.booking) {
+      try {
+        const b = await api("/api/mobile/booking/" + q.booking + "/");
+        document.getElementById("partyId").value = b.party_id;
+        document.getElementById("partyQ").value = b.party;
+        (b.lines || []).forEach((ln) => {
+          if (parseFloat(ln.remaining || ln.qty) > 0) {
+            lines.push({ product_id: ln.product_id, name: ln.name, qty: ln.remaining || ln.qty });
+          }
+        });
+      } catch (e) { toast(e.message); }
     }
-    root.innerHTML = topbar() + `<main class="page"><div class="tabs">${pills}</div>${extra}<div class="card">${cards}</div></main>`;
-    bindTop();
-    root.querySelectorAll("[data-range]").forEach((b) => {
-      b.onclick = () => { location.hash = "#/reports" + (kind ? "/" + kind : "") + "?range=" + b.dataset.range; };
+    function paintLines() {
+      document.getElementById("lines").innerHTML = lines.map((ln, i) => `<div class="card">
+        <div class="h3">${esc(ln.name)}</div>
+        <div class="field"><label>Qty *</label><input data-i="${i}" class="qty" type="number" step="0.001" value="${esc(ln.qty)}"></div>
+      </div>`).join("") || empty("Add a product");
+      root.querySelectorAll(".qty").forEach((inp) => { inp.oninput = () => { lines[+inp.dataset.i].qty = inp.value; }; });
+    }
+    paintLines();
+    let t = 0;
+    document.getElementById("partyQ").oninput = () => {
+      clearTimeout(t);
+      t = setTimeout(async () => {
+        const d = await api("/api/mobile/lookups/?kind=customers&q=" + encodeURIComponent(document.getElementById("partyQ").value));
+        document.getElementById("partyPick").innerHTML = (d.items || []).map((p) =>
+          `<button type="button" class="more-link" data-pid="${p.id}"><span>${esc(p.name)}</span><span class="meta">${esc(p.code)}</span></button>`).join("");
+        root.querySelectorAll("[data-pid]").forEach((b) => {
+          b.onclick = () => {
+            const p = (d.items || []).find((x) => String(x.id) === b.dataset.pid);
+            if (!p) return;
+            document.getElementById("partyId").value = p.id;
+            document.getElementById("partyQ").value = p.name;
+            document.getElementById("partyPick").innerHTML = "";
+          };
+        });
+      }, 200);
+    };
+    document.getElementById("addLine").onclick = () => pickProduct((p) => { lines.push({ product_id: p.id, name: p.name, qty: "1" }); paintLines(); });
+    document.getElementById("saveDisp").onclick = async () => {
+      const btn = document.getElementById("saveDisp");
+      if (btn.disabled) return;
+      btn.disabled = true; btn.textContent = "Saving…";
+      try {
+        const body = {
+          party_id: document.getElementById("partyId").value,
+          vehicle: document.getElementById("veh").value,
+          transport: document.getElementById("tr").value,
+          lines: lines,
+          booking_id: q.booking || "",
+        };
+        const res = await api("/api/mobile/dispatch/", { method: "POST", body: body });
+        toast("Dispatch " + res.slip_no + " saved");
+        go("/dispatch/" + res.id, { replace: true });
+      } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Save dispatch"; }
+    };
+  }
+
+  function pickProduct(cb) {
+    const bg = document.createElement("div"); bg.className = "sheet-bg";
+    const sh = document.createElement("div"); sh.className = "sheet";
+    sh.innerHTML = `<div class="h3">Add product</div><input class="search" id="pq" placeholder="Search products"><div id="pres"></div>
+      <button class="btn secondary" id="ovClose" style="margin-top:12px">Close</button>`;
+    document.body.appendChild(bg); document.body.appendChild(sh);
+    const close = () => { bg.remove(); sh.remove(); };
+    bg.onclick = close; document.getElementById("ovClose").onclick = close;
+    let t = 0;
+    document.getElementById("pq").oninput = () => {
+      clearTimeout(t);
+      t = setTimeout(async () => {
+        const d = await api("/api/mobile/lookups/?kind=products&q=" + encodeURIComponent(document.getElementById("pq").value));
+        document.getElementById("pres").innerHTML = (d.items || []).map((p) =>
+          `<button type="button" class="more-link" data-id="${p.id}"><span>${esc(p.name)}</span><span class="meta">${esc(p.code)} · ${esc(p.available)} ${esc(p.unit)}</span></button>`).join("") || empty("No matches");
+        sh.querySelectorAll("[data-id]").forEach((b) => {
+          b.onclick = () => { const p = (d.items || []).find((x) => String(x.id) === b.dataset.id); close(); if (p) cb(p); };
+        });
+      }, 180);
+    };
+  }
+  function pickParty(kind, cb) {
+    const bg = document.createElement("div"); bg.className = "sheet-bg";
+    const sh = document.createElement("div"); sh.className = "sheet";
+    sh.innerHTML = `<div class="h3">Select</div><input class="search" id="pq" placeholder="Search"><div id="pres"></div>
+      <button class="btn secondary" id="ovClose" style="margin-top:12px">Close</button>`;
+    document.body.appendChild(bg); document.body.appendChild(sh);
+    const close = () => { bg.remove(); sh.remove(); };
+    bg.onclick = close; document.getElementById("ovClose").onclick = close;
+    let t = 0;
+    async function run() {
+      const d = await api("/api/mobile/lookups/?kind=" + kind + "&q=" + encodeURIComponent(document.getElementById("pq").value));
+      document.getElementById("pres").innerHTML = (d.items || []).map((p) =>
+        `<button type="button" class="more-link" data-id="${p.id}"><span>${esc(p.name)}</span><span class="meta">${esc(p.code)}</span></button>`).join("") || empty("No matches");
+      sh.querySelectorAll("[data-id]").forEach((b) => {
+        b.onclick = () => { const p = (d.items || []).find((x) => String(x.id) === b.dataset.id); close(); if (p) cb(p); };
+      });
+    }
+    document.getElementById("pq").oninput = () => { clearTimeout(t); t = setTimeout(run, 180); };
+    run();
+  }
+
+  /* ───── MORE ───── */
+  function renderMore() {
+    navOn("more");
+    const b = state.boot || {};
+    const n = b.nav || {};
+    const sections = [
+      ["Sales & parties", [
+        n.customers && ["/customers", "Customers"],
+        n.suppliers && ["/suppliers", "Suppliers"],
+        n.bills && ["/sales", "Sales / invoices"],
+        n.receipts && ["/receipts", "Receipts"],
+        n.bookings && ["/bookings", "Bookings"],
+      ].filter(Boolean)],
+      ["Inventory", [
+        n.products && ["/products", "Products"],
+        n.stock && ["/stock", "Stock"],
+        (n.production || n.stock) && ["/materials", "Materials"],
+        n.production && ["/production", "Production"],
+        n.dispatches && ["/dispatches", "Dispatches"],
+        n.purchases && ["/purchases", "Purchases"],
+        n.payments && ["/payments", "Payments"],
+      ].filter(Boolean)],
+      ["Finance", [
+        n.expenses && ["/expenses", "Expenses & payroll"],
+        n.analytics && ["/analytics", "Analytics"],
+        n.reports && ["/reports", "Reports"],
+      ].filter(Boolean)],
+      ["Settings", [
+        n.notifications && ["/notifications", "Notifications"],
+        n.notifications && ["/settings/notifications", "Notification settings"],
+        ["/security", "My security"],
+        n.company && ["/settings/company", "Company"],
+        n.users && ["/settings/users", "Users"],
+        ["/settings/devices", "Devices"],
+        n.einvoice && ["/utility/einvoice", "Bulk e-invoice JSON"],
+      ].filter(Boolean)],
+    ];
+    const desk = [];
+    if (can("bill_formats")) desk.push(["/settings/pdf-formats/", "Bill PDF designer"]);
+    if (can("rate_sheets") || can("categories")) desk.push(["/categories/", "Rate sheet / categories"]);
+    root.innerHTML = `${top("More", { back: false, right: iconBell() })}
+    <main class="page">
+      <div class="card"><div class="h3">${esc((b.user && b.user.name) || "")}</div>
+        <div class="muted">${esc(b.company || "")}${b.user && b.user.is_owner ? " · Owner" : ""}</div></div>
+      <a class="more-link" href="#/search"><span>Search</span><span class="arrow">›</span></a>
+      ${sections.map(([title, items]) => items.length ? `<div class="sec">${esc(title)}</div>
+        <div class="card" style="padding:4px 14px">${items.map(([href, label]) =>
+          `<a class="more-link" href="#${href}"><span>${esc(label)}</span><span class="arrow">›</span></a>`).join("")}</div>` : "").join("")}
+      ${desk.length ? `<div class="sec">Desktop tools</div><div class="card" style="padding:4px 14px">${desk.map(([href, label]) =>
+        `<a class="more-link" href="${esc(href)}"><span>${esc(label)}</span><span class="arrow">›</span></a>`).join("")}</div>` : ""}
+      ${deskCard("Full ERP, Bill PDF designer, Rate Sheet designer")}
+      <form method="post" action="${cfg.logout}"><input type="hidden" name="csrfmiddlewaretoken" value="${csrf()}">
+        <button class="btn secondary" type="submit">Sign Out</button></form>
+    </main>`;
+  }
+
+  /* ───── PARTIES ───── */
+  async function renderPartyList(type) {
+    navOn("more");
+    const f = qs().filter || "all";
+    const title = type === "customers" ? "Customers" : "Suppliers";
+    const canEdit = type === "customers" ? can("customers") : can("suppliers");
+    root.innerHTML = top(title, { fallback: "/more", right: canEdit ? iconPlus("/" + type + "/new") : "" }) + skel();
+    let page = 1, rows = [];
+    async function load(reset) {
+      const d = await api("/api/mobile/parties/?type=" + (type === "customers" ? "customer" : "supplier") + "&filter=" + encodeURIComponent(f) + "&page=" + page + "&q=" + encodeURIComponent((document.getElementById("partyQ") || {}).value || qs().q || ""));
+      if (reset) rows = d.parties || []; else rows = rows.concat(d.parties || []);
+      paint(d);
+    }
+    function paint(d) {
+      root.innerHTML = `${top(title, { fallback: "/more", right: canEdit ? iconPlus("/" + type + "/new") : "" })}
+      <main class="page">
+        <input class="search" id="partyQ" placeholder="Search ${title.toLowerCase()}" value="${esc(qs().q || "")}">
+        ${filters([["all","All"],["outstanding","Outstanding"],["active","Active"],["inactive","Inactive"]], f)}
+        ${rows.map((p) => `<div class="card">
+          <div class="h3">${esc(p.name)}</div>
+          <div class="meta">${esc(p.code)} · ${esc(p.city)}</div>
+          <div class="kv"><span class="k">Balance</span><span class="v num ${p.side === "Dr" ? "amt-dr" : p.side === "Cr" ? "amt-cr" : ""}">${esc(p.balance)} ${esc(p.side)}</span></div>
+          <div class="kv"><span class="k">Phone</span><span class="v">${esc(p.phone || "—")}</span></div>
+          <div class="stack-actions">
+            <a class="btn secondary" href="#/${type}/${p.id}">View</a>
+            <a class="btn ghost" href="#/${type}/${p.id}/ledger">Ledger</a>
+            ${canEdit ? `<a class="btn ghost" href="#/${type}/${p.id}/edit">Edit</a>` : ""}
+          </div>
+        </div>`).join("") || empty("No records found")}
+        ${loadMore(d)}
+      </main>`;
+      bindPills((v) => go("/" + type + "?filter=" + v));
+      let t = 0;
+      const qel = document.getElementById("partyQ");
+      qel.oninput = () => { clearTimeout(t); t = setTimeout(() => { page = 1; load(true); }, 220); };
+      const mb = document.getElementById("moreBtn");
+      if (mb) mb.onclick = () => { page += 1; load(false); };
+    }
+    try { await load(true); }
+    catch (e) { root.innerHTML = top(title) + `<main class="page">${failBox(e)}</main>`; bindRetry(() => renderPartyList(type)); }
+  }
+  async function renderPartyDetail(type, id, mode) {
+    navOn("more");
+    if (id === "new" || mode === "edit") return renderPartyForm(type, id === "new" ? null : id);
+    if (mode === "ledger") return renderPartyLedger(type, id);
+    root.innerHTML = top(type === "customers" ? "Customer" : "Supplier", { fallback: "/" + type }) + skel();
+    let d;
+    try { d = await api("/api/mobile/party/" + id + "/"); }
+    catch (e) { root.innerHTML = top("Party") + `<main class="page">${failBox(e)}</main>`; bindRetry(() => renderPartyDetail(type, id)); return; }
+    const isCust = d.is_customer;
+    const billHref = isCust ? "/sales/new/choice?customer=" + id : "/purchases/new?supplier=" + id;
+    root.innerHTML = `${top(d.name, { fallback: "/" + type })}
+    <main class="page">
+      <div class="muted">${esc(d.code)} · ${esc(d.city)}</div>
+      <div class="card">
+        <div class="kv"><span class="k">Balance</span><span class="v num ${d.side === "Dr" ? "amt-dr" : "amt-cr"}">${esc(d.balance)} ${esc(d.side)}</span></div>
+        <div class="kv"><span class="k">Phone</span><span class="v">${esc(d.phone || "—")}</span></div>
+        <div class="kv"><span class="k">GSTIN</span><span class="v">${esc(d.gstin || "—")}</span></div>
+        <div class="kv"><span class="k">Credit days</span><span class="v">${esc(d.credit_days || 0)}</span></div>
+        <div class="kv"><span class="k">Credit limit</span><span class="v">${esc(d.credit_limit || "—")}</span></div>
+      </div>
+      <div class="stack-actions">
+        ${(isCust ? can("bills") : can("purchases")) ? `<a class="btn" href="#${billHref}">New ${isCust ? "Bill" : "Purchase"}</a>` : ""}
+        <a class="btn secondary" href="#/${type}/${id}/ledger">Ledger</a>
+        ${isCust && (can("bills") || can("report.sales")) ? `<a class="btn ghost" href="#/sales?customer=${id}">Bills</a>` : ""}
+        ${!isCust && (can("purchases") || can("report.purchase")) ? `<a class="btn ghost" href="#/purchases?supplier=${id}">Purchases</a>` : ""}
+        ${(isCust ? can("customers") : can("suppliers")) ? `<a class="btn ghost" href="#/${type}/${id}/edit">Edit</a>` : ""}
+      </div>
+    </main>`;
+  }
+  async function renderPartyLedger(type, id) {
+    root.innerHTML = top("Ledger", { fallback: "/" + type + "/" + id }) + skel();
+    let d;
+    try { d = await api("/api/mobile/party/" + id + "/ledger/"); }
+    catch (e) { root.innerHTML = top("Ledger") + `<main class="page">${failBox(e)}</main>`; return; }
+    root.innerHTML = `${top("Ledger", { fallback: "/" + type + "/" + id })}
+    <main class="page">${(d.rows || []).map((r) => `<a class="report-row" href="${r.route ? "#" + r.route : "#"}">
+      <div class="muted">${esc(r.date)}</div>
+      <div class="h3">${esc(r.particular)}</div>
+      <div class="kv"><span class="k">${r.debit ? "Dr " + r.debit : ""} ${r.credit ? "Cr " + r.credit : ""}</span>
+        <span class="v">${esc(r.balance)} ${esc(r.side)}</span></div>
+    </a>`).join("") || empty("No records found")}</main>`;
+  }
+  async function renderPartyForm(type, id) {
+    let d = { is_active: true };
+    if (id) {
+      try { d = await api("/api/mobile/party/" + id + "/"); }
+      catch (e) { root.innerHTML = top("Edit") + `<main class="page">${failBox(e)}</main>`; return; }
+    }
+    root.innerHTML = `${top(id ? "Edit" : "New " + (type === "customers" ? "customer" : "supplier"), { fallback: id ? "/" + type + "/" + id : "/" + type })}
+    <main class="page">
+      <details class="acc" open><summary>Basic</summary><div class="acc-body">
+        <div class="field"><label>Name *</label><input id="name" value="${esc(d.name || "")}"></div>
+        <div class="row2"><div class="field"><label>Phone</label><input id="phone" value="${esc(d.phone || "")}"></div>
+          <div class="field"><label>Mobile</label><input id="mobile" value="${esc(d.mobile || "")}"></div></div>
+        <div class="field"><label>City</label><input id="city" value="${esc(d.city || "")}"></div>
+      </div></details>
+      <details class="acc"><summary>Tax</summary><div class="acc-body">
+        <div class="field"><label>GSTIN</label><input id="gstin" value="${esc(d.gstin || "")}"></div>
+        <div class="field"><label>PAN</label><input id="pan" value="${esc(d.pan_no || "")}"></div>
+        <div class="field"><label>State code</label><input id="state_code" value="${esc(d.state_code || "")}"></div>
+      </div></details>
+      <details class="acc"><summary>Address</summary><div class="acc-body">
+        <div class="field"><label>Line 1</label><input id="a1" value="${esc(d.address_line1 || "")}"></div>
+        <div class="field"><label>Line 2</label><input id="a2" value="${esc(d.address_line2 || "")}"></div>
+        <div class="field"><label>Line 3</label><input id="a3" value="${esc(d.address_line3 || "")}"></div>
+      </div></details>
+      <details class="acc"><summary>Financial</summary><div class="acc-body">
+        <div class="row2"><div class="field"><label>Credit days</label><input id="cdays" type="number" value="${esc(d.credit_days || 0)}"></div>
+          <div class="field"><label>Credit limit</label><input id="clim" value="${esc(d.credit_limit_raw || 0)}"></div></div>
+      </div></details>
+      ${sticky("Save", "saveParty")}
+    </main>`;
+    document.getElementById("saveParty").onclick = async () => {
+      const btn = document.getElementById("saveParty");
+      if (btn.disabled) return;
+      btn.disabled = true; btn.textContent = "Saving…";
+      const body = {
+        type: type === "customers" ? "customer" : "supplier",
+        name: document.getElementById("name").value,
+        phone: document.getElementById("phone").value,
+        mobile: document.getElementById("mobile").value,
+        city: document.getElementById("city").value,
+        gstin: document.getElementById("gstin").value,
+        pan_no: document.getElementById("pan").value,
+        state_code: document.getElementById("state_code").value,
+        address_line1: document.getElementById("a1").value,
+        address_line2: document.getElementById("a2").value,
+        address_line3: document.getElementById("a3").value,
+        credit_days: document.getElementById("cdays").value,
+        credit_limit: document.getElementById("clim").value,
+      };
+      try {
+        const url = id ? "/api/mobile/party/" + id + "/save/" : "/api/mobile/parties/";
+        const res = await api(url, { method: "POST", body: body });
+        toast("Saved");
+        go("/" + type + "/" + res.id, { replace: true });
+      } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Save"; }
+    };
+  }
+
+  /* ───── PRODUCTS ───── */
+  async function renderProducts(id, mode) {
+    navOn("more");
+    if (id === "new" || mode === "edit") return renderProductForm(id === "new" ? null : id);
+    if (id) {
+      root.innerHTML = top("Product", { fallback: "/products" }) + skel();
+      let d;
+      try { d = await api("/api/mobile/product/" + id + "/"); }
+      catch (e) { root.innerHTML = top("Product") + `<main class="page">${failBox(e)}</main>`; return; }
+      root.innerHTML = `${top(d.name, { fallback: "/products", right: can("products") ? `<a class="icon-btn" href="#/products/${id}/edit" aria-label="Edit">${svg('<path d="M4 20h4l10-10-4-4L4 16v4zM14 6l4 4"/>')}</a>` : "" })}
+      <main class="page">
+        <div class="muted">${esc(d.code)}</div>
+        <div class="card">
+          <div class="kv"><span class="k">Category</span><span class="v">${esc(d.category || "—")}</span></div>
+          <div class="kv"><span class="k">Unit</span><span class="v">${esc(d.unit)}</span></div>
+          <div class="kv"><span class="k">GST / HSN</span><span class="v">${esc(d.gst)}% · ${esc(d.hsn || "—")}</span></div>
+          <div class="kv"><span class="k">Sale price</span><span class="v">${esc(d.sale_rate)}</span></div>
+          <div class="kv"><span class="k">Avg cost</span><span class="v">${esc(d.avg_cost)}</span></div>
+          <div class="kv"><span class="k">On hand</span><span class="v">${esc(d.qty)}</span></div>
+          <div class="kv"><span class="k">Reserved</span><span class="v">${esc(d.reserved)}</span></div>
+          <div class="kv"><span class="k">Available</span><span class="v">${esc(d.available)}</span></div>
+        </div>
+        <div class="sec">BOM</div>
+        <div class="card">${(d.bom || []).map((b) => `<div class="kv"><span class="k">${esc(b.name)}</span><span class="v">${esc(b.qty_per_unit)} ${esc(b.unit)}</span></div>`).join("") || empty("No BOM")}</div>
+        <div class="sec">Price history</div>
+        <div class="card">${(d.prices || []).map((p) => `<div class="kv"><span class="k">${esc(p.date)}</span><span class="v">${esc(p.rate)}</span></div>`).join("") || empty("No history")}</div>
+        <div class="stack-actions">
+          <a class="btn secondary" href="#/stock/${d.id}">Stock detail</a>
+          ${can("products") ? `<a class="btn" href="#/products/${id}/edit">Edit</a>` : ""}
+        </div>
+      </main>`;
+      return;
+    }
+    root.innerHTML = top("Products", { fallback: "/more", right: can("products") ? iconPlus("/products/new") : "" }) + skel();
+    let page = 1, rows = [];
+    async function load(reset) {
+      const q = (document.getElementById("prodQ") || {}).value || "";
+      const d = await api("/api/mobile/products/?page=" + page + "&q=" + encodeURIComponent(q));
+      if (reset) rows = d.products || []; else rows = rows.concat(d.products || []);
+      root.innerHTML = `${top("Products", { fallback: "/more", right: can("products") ? iconPlus("/products/new") : "" })}
+      <main class="page">
+        <input class="search" id="prodQ" placeholder="Search products" value="${esc(q)}">
+        ${rows.map((p) => `<a class="card" href="#/products/${p.id}" style="display:block">
+          <div class="h3">${esc(p.name)}</div>
+          <div class="meta">${esc(p.code)} · ${esc(p.category)}</div>
+          <div class="kv"><span class="k">${esc(p.qty)} ${esc(p.unit)}</span><span class="v">${esc(p.sale_rate)}</span></div>
+        </a>`).join("") || empty("No records found")}
+        ${loadMore(d)}
+      </main>`;
+      let t = 0;
+      document.getElementById("prodQ").oninput = () => { clearTimeout(t); t = setTimeout(() => { page = 1; load(true); }, 220); };
+      const mb = document.getElementById("moreBtn");
+      if (mb) mb.onclick = () => { page += 1; load(false); };
+    }
+    try { await load(true); }
+    catch (e) { root.innerHTML = top("Products") + `<main class="page">${failBox(e)}</main>`; }
+  }
+  async function renderProductForm(id) {
+    let d = {};
+    if (id) {
+      try { d = await api("/api/mobile/product/" + id + "/"); }
+      catch (e) { root.innerHTML = top("Product") + `<main class="page">${failBox(e)}</main>`; return; }
+    }
+    const units = await api("/api/mobile/lookups/?kind=units").catch(() => ({ items: [] }));
+    const cats = await api("/api/mobile/lookups/?kind=categories").catch(() => ({ items: [] }));
+    root.innerHTML = `${top(id ? "Edit product" : "New product", { fallback: id ? "/products/" + id : "/products" })}
+    <main class="page">
+      <div class="field"><label>Name *</label><input id="name" value="${esc(d.name || "")}"></div>
+      <div class="field"><label>Unit</label><select id="unit">${(units.items || []).map((u) => `<option value="${u.id}" ${String(u.id) === String(d.unit_id) ? "selected" : ""}>${esc(u.code)}</option>`).join("")}</select></div>
+      <div class="field"><label>Category</label><select id="cat"><option value="">—</option>${(cats.items || []).map((c) => `<option value="${c.id}" ${String(c.id) === String(d.category_id) ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
+      <div class="row2"><div class="field"><label>GST %</label><input id="gst" value="${esc(d.gst || 0)}"></div>
+        <div class="field"><label>HSN</label><input id="hsn" value="${esc(d.hsn || "")}"></div></div>
+      <div class="field"><label>Sale price</label><input id="rate" value="${esc(d.sale_rate_raw || 0)}"></div>
+      ${sticky("Save", "saveProd")}
+    </main>`;
+    document.getElementById("saveProd").onclick = async () => {
+      const btn = document.getElementById("saveProd");
+      if (btn.disabled) return;
+      btn.disabled = true; btn.textContent = "Saving…";
+      const body = {
+        name: document.getElementById("name").value,
+        unit_id: document.getElementById("unit").value,
+        category_id: document.getElementById("cat").value,
+        gst_percent: document.getElementById("gst").value,
+        hsn: document.getElementById("hsn").value,
+        sale_rate: document.getElementById("rate").value,
+      };
+      try {
+        const url = id ? "/api/mobile/product/" + id + "/" : "/api/mobile/products/";
+        const res = await api(url, { method: "POST", body: body });
+        toast("Saved");
+        go("/products/" + res.id, { replace: true });
+      } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Save"; }
+    };
+  }
+
+  /* ───── SALES ───── */
+  async function renderSales(id, mode) {
+    navOn("more");
+    if (!id) {
+      const f = qs().filter || "all";
+      const party = qs().customer || qs().party || "";
+      root.innerHTML = top("Sales", { fallback: "/more", right: can("bills") ? iconPlus("/sales/new/choice") : "" }) + skel();
+      let page = 1, rows = [];
+      async function load(reset) {
+        const d = await api("/api/mobile/bills/?filter=" + encodeURIComponent(f) + "&page=" + page + "&q=" + encodeURIComponent((document.getElementById("billQ") || {}).value || "") + (party ? "&customer=" + encodeURIComponent(party) : ""));
+        if (reset) rows = d.bills || []; else rows = rows.concat(d.bills || []);
+        root.innerHTML = `${top("Sales", { fallback: "/more", right: can("bills") ? iconPlus("/sales/new/choice") : "" })}
+        <main class="page">
+          <input class="search" id="billQ" placeholder="Search invoices">
+          ${filters([["all","All"],["invoice","Invoice"],["credit","Credit"],["export","Export"]], f)}
+          ${rows.map((b) => `<a class="card" href="#/sales/${b.id}" style="display:block">
+            <div style="display:flex;justify-content:space-between"><div class="num">${esc(b.no)}</div>${chipStatus(b.kind)}</div>
+            <div class="h3" style="margin-top:6px">${esc(b.party)}</div>
+            <div class="kv"><span class="k">${esc(b.date)} · ${esc(b.qty)}</span><span class="v num">${esc(b.total)}</span></div>
+          </a>`).join("") || empty("No records found")}
+          ${loadMore(d)}
+        </main>`;
+        bindPills((v) => go("/sales?filter=" + v));
+        let t = 0;
+        document.getElementById("billQ").oninput = () => { clearTimeout(t); t = setTimeout(() => { page = 1; load(true); }, 220); };
+        const mb = document.getElementById("moreBtn");
+        if (mb) mb.onclick = () => { page += 1; load(false); };
+      }
+      try { await load(true); } catch (e) { root.innerHTML = top("Sales") + `<main class="page">${failBox(e)}</main>`; }
+      return;
+    }
+    if (id === "new" && mode === "choice") return renderSalesChoice();
+    if (id === "new" && (mode === "fetch" || (qs().source === "dispatch" && !qs().dispatch))) return renderFetchDispatch();
+    if (id === "new") return renderBillForm();
+    root.innerHTML = top("Invoice", { fallback: "/sales" }) + skel();
+    let d;
+    try { d = await api("/api/mobile/bill/" + id + "/"); }
+    catch (e) { root.innerHTML = top("Invoice") + `<main class="page">${failBox(e)}</main>`; return; }
+    root.innerHTML = `${top(d.no, { fallback: "/sales" })}
+    <main class="page">
+      ${chipStatus(d.kind_label)}
+      <div class="h2" style="margin:8px 0">${esc(d.party)}</div>
+      <div class="card">${(d.lines || []).map((ln) => `<div class="kv"><span class="k">${esc(ln.name)} · ${esc(ln.qty)} ${esc(ln.unit)}</span><span class="v">${esc(ln.total)}</span></div>`).join("")}</div>
+      <div class="total-bar"><div class="lbl">Grand total</div><div class="amt">${esc(d.grand_total || d.total)}</div></div>
+      <div class="stack-actions">
+        ${d.party_id ? `<a class="btn secondary" href="#/customers/${d.party_id}">Customer</a>` : ""}
+        ${d.dispatch_id ? `<a class="btn ghost" href="#/dispatch/${d.dispatch_id}">Dispatch</a>` : ""}
+        <a class="btn ghost" href="${esc(d.print_url)}">Print</a>
+      </div>
+    </main>`;
+  }
+  function renderSalesChoice() {
+    const cust = qs().customer;
+    const cq = cust ? { customer: cust } : {};
+    root.innerHTML = `${top("New Sales Invoice", { fallback: "/sales" })}
+    <main class="page">
+      ${cust ? `<div class="flash">Customer preselected</div>` : ""}
+      <p class="muted">Invoice / Export start here. Service and credit notes skip this.</p>
+      <button class="mode-card" id="fromDisp"><div class="ttl">Fetch from Dispatch slip</div><div class="muted" style="margin-top:4px">Unbilled slips · lines & party prefilled</div></button>
+      <button class="mode-card" id="blankBill"><div class="ttl">Make new bill</div><div class="muted" style="margin-top:4px">Blank voucher · creates stub slip</div></button>
+      <div class="sec">Other kinds</div>
+      <a class="more-link" href="#${withQuery("/sales/new", Object.assign({ kind: "service" }, cq))}"><span>Service Charges Invoice</span><span class="arrow">›</span></a>
+      <a class="more-link" href="#${withQuery("/sales/new", Object.assign({ kind: "credit" }, cq))}"><span>Credit Note</span><span class="arrow">›</span></a>
+    </main>`;
+    document.getElementById("fromDisp").onclick = () => go(withQuery("/sales/new/fetch", cq));
+    document.getElementById("blankBill").onclick = () => {
+      resetDraft();
+      state.draft.source = "blank";
+      if (cust) state.draft.partyId = cust;
+      go(withQuery("/sales/new", Object.assign({ source: "blank" }, cq)));
+    };
+  }
+  async function renderFetchDispatch() {
+    const q = qs();
+    root.innerHTML = top("Fetch Dispatch", { fallback: "/sales/new/choice" }) + skel();
+    let d;
+    try { d = await api("/api/mobile/lookups/?kind=unbilled" + (q.customer ? "&party=" + q.customer : "")); }
+    catch (e) { root.innerHTML = top("Fetch Dispatch") + `<main class="page">${failBox(e)}</main>`; return; }
+    root.innerHTML = `${top("Fetch Dispatch", { fallback: "/sales/new/choice" })}
+    <main class="page">${(d.items || []).map((x) => `<button class="card" style="width:100%;text-align:left" data-fetch="${x.id}" data-party="${x.party_id || ""}">
+      <div class="num">${esc(x.slip_no)}</div><div class="h3">${esc(x.party)}</div>
+      <div class="meta">${esc(x.quantity)}</div>
+    </button>`).join("") || empty("No unbilled dispatches")}</main>`;
+    root.querySelectorAll("[data-fetch]").forEach((b) => {
+      b.onclick = () => {
+        resetDraft();
+        state.draft.source = "dispatch";
+        state.draft.dispatchId = b.dataset.fetch;
+        state.draft.partyId = q.customer || b.dataset.party;
+        go(withQuery("/sales/new", { source: "dispatch", dispatch: b.dataset.fetch, customer: state.draft.partyId }));
+      };
     });
   }
+  async function renderBillForm() {
+    const q = qs();
+    if (!state.draft) resetDraft();
+    if (q.kind) state.draft.kind = q.kind;
+    if (q.customer) state.draft.partyId = q.customer;
+    if (q.dispatch) { state.draft.dispatchId = q.dispatch; state.draft.source = "dispatch"; }
+    if (q.source) state.draft.source = q.source;
+    if (state.draft.dispatchId && !state.draft.lines.length) {
+      try {
+        const d = await api("/api/mobile/dispatch/" + state.draft.dispatchId + "/");
+        state.draft.partyId = state.draft.partyId || d.party_id;
+        state.draft.partyName = d.party;
+        state.draft.lines = (d.lines || []).map((ln) => ({
+          product_id: ln.product_id, name: ln.product, qty: ln.units, unit: ln.unit, rate: "", disc: "0", gst: "",
+        }));
+      } catch (e) { toast(e.message); }
+    }
+    if (state.draft.partyId && !state.draft.partyName) {
+      try { const p = await api("/api/mobile/party/" + state.draft.partyId + "/"); state.draft.partyName = p.name; }
+      catch (e) {}
+    }
+    const lines = state.draft.lines;
+    function paint() {
+      root.innerHTML = `${top("New invoice", { fallback: "/sales/new/choice" })}
+      <main class="page">
+        <div class="field"><label>Customer *</label>
+          <button class="btn secondary" id="pickCust">${esc(state.draft.partyName || "Select customer")}</button></div>
+        ${state.draft.dispatchId ? `<div class="flash">From dispatch</div>` : ""}
+        <div class="sec">Lines</div>
+        <div id="lines">${lines.map((ln, i) => `<div class="card">
+          <div class="h3">${esc(ln.name)}</div>
+          <div class="row2"><div class="field"><label>Qty *</label><input data-i="${i}" data-f="qty" type="number" step="0.001" value="${esc(ln.qty)}"></div>
+            <div class="field"><label>Rate *</label><input data-i="${i}" data-f="rate" type="number" step="0.01" value="${esc(ln.rate)}"></div></div>
+          <div class="row2"><div class="field"><label>Disc %</label><input data-i="${i}" data-f="disc" type="number" value="${esc(ln.disc || 0)}"></div>
+            <div class="field"><label>GST %</label><input data-i="${i}" data-f="gst" type="number" value="${esc(ln.gst || "")}"></div></div>
+        </div>`).join("") || empty("Add a product")}</div>
+        <button class="btn secondary" id="addLine">Add product</button>
+        <div class="field"><label>Salesman</label><input id="sm" value="${esc(state.draft.salesman || "")}"></div>
+        ${sticky("Save invoice", "saveBill")}
+      </main>`;
+      root.querySelectorAll("[data-f]").forEach((inp) => {
+        inp.oninput = () => { lines[+inp.dataset.i][inp.dataset.f] = inp.value; };
+      });
+      document.getElementById("pickCust").onclick = () => pickParty("customers", (p) => {
+        state.draft.partyId = p.id; state.draft.partyName = p.name; paint();
+      });
+      document.getElementById("addLine").onclick = () => pickProduct((p) => {
+        lines.push({ product_id: p.id, name: p.name, qty: "1", unit: p.unit, rate: p.rate, disc: "0", gst: p.gst });
+        paint();
+      });
+      document.getElementById("saveBill").onclick = saveBill;
+    }
+    async function saveBill() {
+      const btn = document.getElementById("saveBill");
+      if (btn.disabled) return;
+      btn.disabled = true; btn.textContent = "Saving…";
+      state.draft.salesman = (document.getElementById("sm") || {}).value || "";
+      try {
+        const res = await api("/api/mobile/bill/", { method: "POST", body: {
+          kind: state.draft.kind || "invoice",
+          party_id: state.draft.partyId,
+          dispatch_id: state.draft.dispatchId || "",
+          salesman: state.draft.salesman,
+          lines: lines,
+        }});
+        state.flash = "Invoice " + res.no + " saved";
+        toast("Saved " + res.no);
+        resetDraft();
+        go("/sales/" + res.id, { replace: true });
+      } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Save invoice"; }
+    }
+    paint();
+  }
 
+  /* ───── PURCHASES ───── */
+  async function renderPurchases(id) {
+    navOn("more");
+    if (!id) {
+      const supplier = qs().supplier || qs().party || "";
+      root.innerHTML = top("Purchases", { fallback: "/more", right: can("purchases") ? iconPlus("/purchases/new") : "" }) + skel();
+      try {
+        const d = await api("/api/mobile/purchases/" + (supplier ? "?supplier=" + encodeURIComponent(supplier) : ""));
+        root.innerHTML = `${top("Purchases", { fallback: "/more", right: can("purchases") ? iconPlus("/purchases/new") : "" })}
+        <main class="page">${(d.purchases || []).map((p) => `<a class="card" href="#/purchases/${p.id}" style="display:block">
+          <div class="num">${esc(p.no)}</div><div class="h3">${esc(p.party)}</div>
+          <div class="kv"><span class="k">${esc(p.date)}</span><span class="v">${esc(p.total)}</span></div>
+        </a>`).join("") || empty("No records found")}</main>`;
+      } catch (e) { root.innerHTML = top("Purchases") + `<main class="page">${failBox(e)}</main>`; }
+      return;
+    }
+    if (id === "new") return renderPurchaseForm();
+    root.innerHTML = top("Purchase", { fallback: "/purchases" }) + skel();
+    try {
+      const d = await api("/api/mobile/purchase/" + id + "/");
+      root.innerHTML = `${top(d.no, { fallback: "/purchases" })}
+      <main class="page">
+        <div class="h2">${esc(d.party)}</div>
+        <div class="card">${(d.lines || []).map((ln) => `<div class="kv"><span class="k">${esc(ln.name)} · ${esc(ln.qty)}</span><span class="v">${esc(ln.total)}</span></div>`).join("")}</div>
+        <div class="total-bar"><div class="lbl">Grand total</div><div class="amt">${esc(d.grand_total || d.total)}</div></div>
+        ${d.party_id ? `<a class="btn secondary" href="#/suppliers/${d.party_id}">Supplier</a>` : ""}
+      </main>`;
+    } catch (e) { root.innerHTML = top("Purchase") + `<main class="page">${failBox(e)}</main>`; }
+  }
+  async function renderPurchaseForm() {
+    const q = qs();
+    const draft = { partyId: q.supplier || "", partyName: "", lines: [] };
+    if (draft.partyId) {
+      try { const p = await api("/api/mobile/party/" + draft.partyId + "/"); draft.partyName = p.name; } catch (e) {}
+    }
+    function paint() {
+      root.innerHTML = `${top("New purchase", { fallback: "/purchases" })}
+      <main class="page">
+        <div class="field"><label>Supplier *</label>
+          <button class="btn secondary" id="pick">${esc(draft.partyName || "Select supplier")}</button></div>
+        <div id="lines">${draft.lines.map((ln, i) => `<div class="card"><div class="h3">${esc(ln.name)}</div>
+          <div class="row2"><div class="field"><label>Qty *</label><input data-i="${i}" data-f="qty" type="number" value="${esc(ln.qty)}"></div>
+            <div class="field"><label>Rate *</label><input data-i="${i}" data-f="rate" type="number" value="${esc(ln.rate)}"></div></div>
+        </div>`).join("") || empty("Add a product")}</div>
+        <button class="btn secondary" id="addLine">Add product</button>
+        ${sticky("Save purchase", "savePur")}
+      </main>`;
+      root.querySelectorAll("[data-f]").forEach((inp) => { inp.oninput = () => { draft.lines[+inp.dataset.i][inp.dataset.f] = inp.value; }; });
+      document.getElementById("pick").onclick = () => pickParty("suppliers", (p) => { draft.partyId = p.id; draft.partyName = p.name; paint(); });
+      document.getElementById("addLine").onclick = () => pickProduct((p) => { draft.lines.push({ product_id: p.id, name: p.name, qty: "1", rate: p.rate, gst: p.gst }); paint(); });
+      document.getElementById("savePur").onclick = async () => {
+        const btn = document.getElementById("savePur");
+        if (btn.disabled) return;
+        btn.disabled = true; btn.textContent = "Saving…";
+        try {
+          const res = await api("/api/mobile/purchase/", { method: "POST", body: { party_id: draft.partyId, lines: draft.lines } });
+          toast("Saved " + res.no);
+          go("/purchases/" + res.id, { replace: true });
+        } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Save purchase"; }
+      };
+    }
+    paint();
+  }
+
+  /* ───── VOUCHERS / BOOKINGS / PRODUCTION ───── */
+  async function renderVoucher(kind, id) {
+    const vtype = kind === "payments" ? "payment" : "receipt";
+    const title = kind === "payments" ? "Payments" : "Receipts";
+    const feat = kind === "payments" ? "payments" : "receipts";
+    navOn("more");
+    if (!id) {
+      root.innerHTML = top(title, { fallback: "/more", right: can(feat) ? iconPlus("/" + kind + "/new") : "" }) + skel();
+      try {
+        const d = await api("/api/mobile/vouchers/?vtype=" + vtype);
+        root.innerHTML = `${top(title, { fallback: "/more", right: can(feat) ? iconPlus("/" + kind + "/new") : "" })}
+        <main class="page">${(d.vouchers || []).map((v) => `<a class="card" href="#/${kind}/${v.id}" style="display:block">
+          <div class="num">${esc(v.no)}</div><div class="h3">${esc(v.party)}</div>
+          <div class="kv"><span class="k">${esc(v.date)}</span><span class="v">${esc(v.amount)}</span></div>
+        </a>`).join("") || empty("No records found")}</main>`;
+      } catch (e) { root.innerHTML = top(title) + `<main class="page">${failBox(e)}</main>`; }
+      return;
+    }
+    if (id === "new") return renderVoucherForm(kind, vtype);
+    try {
+      const d = await api("/api/mobile/voucher/" + id + "/");
+      root.innerHTML = `${top(d.no, { fallback: "/" + kind })}
+      <main class="page">
+        <div class="h2">${esc(d.party)}</div>
+        <div class="card">
+          <div class="kv"><span class="k">Amount</span><span class="v num">${esc(d.amount)}</span></div>
+          <div class="kv"><span class="k">Mode</span><span class="v">${esc(d.mode)}</span></div>
+          <div class="kv"><span class="k">Against</span><span class="v">${esc(d.against || "—")}</span></div>
+        </div>
+        ${d.party_id ? `<a class="btn secondary" href="#/${vtype === "payment" ? "suppliers" : "customers"}/${d.party_id}">Party</a>` : ""}
+      </main>`;
+    } catch (e) { root.innerHTML = top(title) + `<main class="page">${failBox(e)}</main>`; }
+  }
+  function renderVoucherForm(kind, vtype) {
+    const q = qs();
+    const draft = { partyId: q.customer || q.supplier || "", partyName: "", amount: "" };
+    root.innerHTML = `${top("New " + (vtype === "payment" ? "payment" : "receipt"), { fallback: "/" + kind })}
+    <main class="page">
+      <div class="field"><label>Party *</label><button class="btn secondary" id="pick">${esc(draft.partyName || "Select")}</button></div>
+      <div class="field"><label>Amount *</label><input id="amt" type="number" step="0.01"></div>
+      <div class="field"><label>Against bills</label><input id="ag"></div>
+      <div class="field"><label>Note</label><input id="note"></div>
+      ${sticky("Save", "saveV")}
+    </main>`;
+    document.getElementById("pick").onclick = () => pickParty(vtype === "payment" ? "suppliers" : "customers", (p) => {
+      draft.partyId = p.id; document.getElementById("pick").textContent = p.name;
+    });
+    document.getElementById("saveV").onclick = async () => {
+      const btn = document.getElementById("saveV");
+      if (btn.disabled) return;
+      btn.disabled = true; btn.textContent = "Saving…";
+      try {
+        const res = await api("/api/mobile/vouchers/", { method: "POST", body: {
+          vtype, party_id: draft.partyId, amount: document.getElementById("amt").value,
+          against: document.getElementById("ag").value, note: document.getElementById("note").value,
+        }});
+        toast("Saved " + res.no);
+        go("/" + kind + "/" + res.id, { replace: true });
+      } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Save"; }
+    };
+  }
+  async function renderBookings(id) {
+    navOn("more");
+    if (!id) {
+      root.innerHTML = top("Bookings", { fallback: "/more", right: can("bookings") ? iconPlus("/bookings/new") : "" }) + skel();
+      try {
+        const d = await api("/api/mobile/bookings/");
+        root.innerHTML = `${top("Bookings", { fallback: "/more", right: can("bookings") ? iconPlus("/bookings/new") : "" })}
+        <main class="page">${(d.bookings || []).map((b) => `<a class="card" href="#/bookings/${b.id}" style="display:block">
+          <div style="display:flex;justify-content:space-between"><div class="num">${esc(b.no)}</div>${chipStatus(b.status)}</div>
+          <div class="h3">${esc(b.party)}</div>
+          <div class="kv"><span class="k">${esc(b.product)}</span><span class="v">${esc(b.qty)}</span></div>
+        </a>`).join("") || empty("No records found")}</main>`;
+      } catch (e) { root.innerHTML = top("Bookings") + `<main class="page">${failBox(e)}</main>`; }
+      return;
+    }
+    if (id === "new") return renderBookingForm();
+    try {
+      const d = await api("/api/mobile/booking/" + id + "/");
+      root.innerHTML = `${top(d.booking_no, { fallback: "/bookings" })}
+      <main class="page">
+        ${chipStatus((d.status || "").toUpperCase())}
+        <div class="h2" style="margin:8px 0">${esc(d.party)}</div>
+        <div class="card">${(d.lines || []).map((ln) => `<div class="kv"><span class="k">${esc(ln.name)}</span>
+          <span class="v">${esc(ln.remaining)} / ${esc(ln.qty)} @ ${esc(ln.booked_rate)}</span></div>`).join("")}</div>
+        <div class="stack-actions">
+          ${d.status === "draft" ? `<button class="btn" id="confirmBk">Confirm</button>` : ""}
+          ${can("dispatch") && d.kind === "sale" ? `<a class="btn" href="#/dispatch/new?booking=${d.id}">Dispatch</a>` : ""}
+          ${d.dispatch_id ? `<a class="btn secondary" href="#/dispatch/${d.dispatch_id}">Open dispatch</a>` : ""}
+          <button class="btn danger" id="cancelBk">Cancel</button>
+        </div>
+      </main>`;
+      const c = document.getElementById("confirmBk");
+      if (c) c.onclick = async () => {
+        try { await api("/api/mobile/booking/" + id + "/action/", { method: "POST", body: { action: "confirm" } }); toast("Confirmed"); renderBookings(id); }
+        catch (e) { toast(e.message); }
+      };
+      const x = document.getElementById("cancelBk");
+      if (x) x.onclick = async () => {
+        if (!confirm("Cancel booking and release hold?")) return;
+        try { await api("/api/mobile/booking/" + id + "/action/", { method: "POST", body: { action: "cancel" } }); toast("Cancelled"); go("/bookings", { replace: true }); }
+        catch (e) { toast(e.message); }
+      };
+    } catch (e) { root.innerHTML = top("Booking") + `<main class="page">${failBox(e)}</main>`; }
+  }
+  function renderBookingForm() {
+    const draft = { partyId: "", partyName: "", lines: [] };
+    function paint() {
+      root.innerHTML = `${top("New booking", { fallback: "/bookings" })}
+      <main class="page">
+        <div class="field"><label>Customer *</label><button class="btn secondary" id="pick">${esc(draft.partyName || "Select customer")}</button></div>
+        <div id="lines">${draft.lines.map((ln, i) => `<div class="card"><div class="h3">${esc(ln.name)}</div>
+          <div class="row2"><div class="field"><label>Qty *</label><input data-i="${i}" data-f="qty" value="${esc(ln.qty)}"></div>
+            <div class="field"><label>Rate</label><input data-i="${i}" data-f="rate" value="${esc(ln.rate)}"></div></div>
+        </div>`).join("") || empty("Add a product")}</div>
+        <button class="btn secondary" id="addLine">Add product</button>
+        ${sticky("Save booking", "saveBk")}
+      </main>`;
+      root.querySelectorAll("[data-f]").forEach((inp) => { inp.oninput = () => { draft.lines[+inp.dataset.i][inp.dataset.f] = inp.value; }; });
+      document.getElementById("pick").onclick = () => pickParty("customers", (p) => { draft.partyId = p.id; draft.partyName = p.name; paint(); });
+      document.getElementById("addLine").onclick = () => pickProduct((p) => { draft.lines.push({ product_id: p.id, name: p.name, qty: "1", rate: p.rate }); paint(); });
+      document.getElementById("saveBk").onclick = async () => {
+        const btn = document.getElementById("saveBk");
+        if (btn.disabled) return;
+        btn.disabled = true; btn.textContent = "Saving…";
+        try {
+          const res = await api("/api/booking/", { method: "POST", body: { party_id: draft.partyId, lines: draft.lines, status: "confirmed" } });
+          toast("Booking saved");
+          go("/bookings/" + res.id, { replace: true });
+        } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Save booking"; }
+      };
+    }
+    paint();
+  }
+  async function renderProduction(id) {
+    navOn("more");
+    if (!id) {
+      root.innerHTML = top("Production", { fallback: "/more", right: can("production") ? iconPlus("/production/new") : "" }) + skel();
+      try {
+        const d = await api("/api/mobile/production/");
+        root.innerHTML = `${top("Production", { fallback: "/more", right: can("production") ? iconPlus("/production/new") : "" })}
+        <main class="page">${(d.entries || []).map((x) => `<a class="card" href="#/production/${x.id}" style="display:block">
+          <div class="num">#${esc(x.doc_no)}</div><div class="h3">${esc(x.product)}</div>
+          <div class="kv"><span class="k">${esc(x.date)}</span><span class="v">${esc(x.qty)}</span></div>
+        </a>`).join("") || empty("No records found")}</main>`;
+      } catch (e) { root.innerHTML = top("Production") + `<main class="page">${failBox(e)}</main>`; }
+      return;
+    }
+    if (id === "new") return renderProductionForm();
+    try {
+      const d = await api("/api/mobile/production/" + id + "/");
+      root.innerHTML = `${top("PR #" + d.doc_no, { fallback: "/production" })}
+      <main class="page">${(d.lines || []).map((ln) => `<div class="card">
+        <div class="h3">${esc(ln.name)}</div>
+        <div class="kv"><span class="k">Qty</span><span class="v">${esc(ln.qty)} ${esc(ln.unit)}</span></div>
+        <div class="sec">BOM consumed</div>
+        ${(ln.bom || []).map((b) => `<div class="kv"><span class="k">${esc(b.name)}</span><span class="v">${esc(b.qty)} ${esc(b.unit)}</span></div>`).join("") || empty("No BOM")}
+      </div>`).join("")}</main>`;
+    } catch (e) { root.innerHTML = top("Production") + `<main class="page">${failBox(e)}</main>`; }
+  }
+  function renderProductionForm() {
+    const draft = { lines: [] };
+    function paint() {
+      root.innerHTML = `${top("Production entry", { fallback: "/production" })}
+      <main class="page">
+        <p class="muted">Manual voucher. Weighing-machine PRINT posts through the scale agent, not this form.</p>
+        <div id="lines">${draft.lines.map((ln, i) => `<div class="card"><div class="h3">${esc(ln.name)}</div>
+          <div class="field"><label>Qty *</label><input data-i="${i}" class="qty" type="number" value="${esc(ln.qty)}"></div>
+        </div>`).join("") || empty("Add a finished product")}</div>
+        <button class="btn secondary" id="addLine">Add product</button>
+        <div class="field"><label>Remarks</label><input id="rmk"></div>
+        ${sticky("Save production", "savePr")}
+      </main>`;
+      root.querySelectorAll(".qty").forEach((inp) => { inp.oninput = () => { draft.lines[+inp.dataset.i].qty = inp.value; }; });
+      document.getElementById("addLine").onclick = () => pickProduct((p) => { draft.lines.push({ product_id: p.id, name: p.name, qty: "1" }); paint(); });
+      document.getElementById("savePr").onclick = async () => {
+        const btn = document.getElementById("savePr");
+        if (btn.disabled) return;
+        btn.disabled = true; btn.textContent = "Saving…";
+        try {
+          const res = await api("/api/mobile/production/", { method: "POST", body: { lines: draft.lines, remarks: document.getElementById("rmk").value } });
+          toast("Production posted");
+          go("/production/" + res.id, { replace: true });
+        } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Save production"; }
+      };
+    }
+    paint();
+  }
+
+  async function renderMaterials() {
+    navOn("more");
+    root.innerHTML = top("Materials", { fallback: "/more" }) + skel();
+    try {
+      const d = await api("/api/mobile/materials/");
+      function block(title, block) {
+        if (!block) return "";
+        return `<div class="sec">${esc(title)}</div><div class="card">${(block.rows || []).map((r) =>
+          `<div class="kv"><span class="k">${esc(r.label)}</span><span class="v">${esc(r.qty)}</span></div>`).join("")}</div>`;
+      }
+      root.innerHTML = `${top("Materials", { fallback: "/more" })}<main class="page">${block("Raw material", d.raw)}${block("Finished goods", d.finished)}</main>`;
+    } catch (e) { root.innerHTML = top("Materials") + `<main class="page">${failBox(e)}</main>`; }
+  }
+
+  /* ───── EXPENSES ───── */
+  async function renderExpenses(kind, id) {
+    navOn("more");
+    if (!kind) {
+      root.innerHTML = top("Expenses", { fallback: "/more" }) + skel();
+      try {
+        const d = await api("/api/mobile/expenses/");
+        const k = d.kpis || {};
+        root.innerHTML = `${top("Expenses", { fallback: "/more" })}
+        <main class="page">
+          <div class="kpis">
+            <div class="kpi"><div class="lbl">Today</div><div class="val">${esc(k.today)}</div></div>
+            <div class="kpi"><div class="lbl">This month</div><div class="val">${esc(k.month)}</div></div>
+            <div class="kpi"><div class="lbl">Pending</div><div class="val">${esc(k.pending)}</div></div>
+          </div>
+          ${d.can && d.can.electricity ? `<a class="more-link" href="#/expenses/electricity"><span>Electricity</span><span class="arrow">›</span></a>` : ""}
+          ${d.can && d.can.salary ? `<a class="more-link" href="#/expenses/salary"><span>Salary</span><span class="arrow">›</span></a>` : ""}
+          ${d.can && d.can.salary ? `<a class="more-link" href="#/expenses/dihadi"><span>Dihadi</span><span class="arrow">›</span></a>` : ""}
+          ${d.can && d.can.commission ? `<a class="more-link" href="#/expenses/commission"><span>Commission</span><span class="arrow">›</span></a>` : ""}
+          ${d.can && d.can.other ? `<a class="more-link" href="#/expenses/other"><span>Other</span><span class="arrow">›</span></a>` : ""}
+        </main>`;
+      } catch (e) { root.innerHTML = top("Expenses") + `<main class="page">${failBox(e)}</main>`; }
+      return;
+    }
+    root.innerHTML = top(kind, { fallback: "/expenses" }) + skel();
+    try {
+      const d = await api("/api/mobile/expenses/?kind=" + encodeURIComponent(kind));
+      root.innerHTML = `${top(kind, { fallback: "/expenses" })}
+      <main class="page">${(d.rows || []).map((r) => `<div class="card">
+        <div class="h3">${esc(r.name || r.no)}</div>
+        <div class="kv"><span class="k">${esc(r.status || "")} ${esc(r.due || "")}</span><span class="v">${esc(r.amount)}</span></div>
+        ${r.can_pay ? `<div class="stack-actions"><button class="btn" data-pay="${r.id}">Pay</button><button class="btn danger" data-cancel="${r.id}">Cancel</button></div>` : ""}
+      </div>`).join("") || empty("No records found")}</main>`;
+      root.querySelectorAll("[data-pay]").forEach((b) => {
+        b.onclick = async () => {
+          b.disabled = true; b.textContent = "Saving…";
+          try { await api("/api/mobile/expenses/action/", { method: "POST", body: { kind, id: b.dataset.pay, action: "pay" } }); toast("Paid"); renderExpenses(kind); }
+          catch (e) { toast(e.message); b.disabled = false; b.textContent = "Pay"; }
+        };
+      });
+      root.querySelectorAll("[data-cancel]").forEach((b) => {
+        b.onclick = async () => {
+          if (!confirm("Cancel this entry?")) return;
+          try { await api("/api/mobile/expenses/action/", { method: "POST", body: { kind, id: b.dataset.cancel, action: "cancel" } }); toast("Cancelled"); renderExpenses(kind); }
+          catch (e) { toast(e.message); }
+        };
+      });
+    } catch (e) { root.innerHTML = top(kind) + `<main class="page">${failBox(e)}</main>`; }
+  }
+
+  /* ───── REPORTS / ANALYTICS / SEARCH / NOTIFS / SETTINGS ───── */
+  async function renderReports(kind) {
+    navOn("more");
+    const range = qs().range || "today";
+    root.innerHTML = top("Reports", { fallback: "/more" }) + skel();
+    try {
+      const d = await api("/api/mobile/reports/?range=" + encodeURIComponent(range) + (kind ? "&kind=" + encodeURIComponent(kind) : ""));
+      const pills = [["today","Today"],["yesterday","Yesterday"],["week","This week"],["month","This month"]];
+      const alias = { "receivable-statement": "receivables", "payable-statement": "payables", "sales-book": "sales", "purchase-book": "purchase" };
+      const cardKey = alias[kind] || kind;
+      root.innerHTML = `${top(kind ? (d.summary && d.summary.title) || kind : "Reports", { fallback: kind ? "/reports" : "/more" })}
+      <main class="page">
+        ${filters(pills, d.range, "data-range")}
+        ${d.summary && d.summary.title ? `<div class="total-bar"><div class="lbl">${esc(d.summary.title)}</div><div class="amt">${esc(d.summary.total)}</div></div>` : ""}
+        ${(d.rows || []).map((r) => `<a class="report-row" href="#${esc(r.route)}"><div class="h3">${esc(r.title)}</div><div class="kv"><span class="k">${esc(r.sub)}</span><span class="v">${esc(r.value)}</span></div></a>`).join("")}
+        ${!kind ? `<div class="card">${(d.cards || []).map((c) => `<a class="more-link" href="#/reports/${c.key}"><span>${esc(c.label)}</span><span class="arrow">›</span></a>`).join("")}</div>` : ""}
+        ${kind && (d.cards || []).filter((c) => (c.key === kind || c.key === cardKey) && c.view_url).map((c) =>
+          `<a class="btn secondary" href="${esc(c.view_url)}" style="margin-top:10px">Open desktop report</a>
+           <a class="btn ghost" href="${esc(c.csv_url)}">CSV</a>`).join("")}
+      </main>`;
+      root.querySelectorAll("[data-range]").forEach((b) => {
+        b.onclick = () => go("/reports" + (kind ? "/" + kind : "") + "?range=" + b.getAttribute("data-range"));
+      });
+    } catch (e) { root.innerHTML = top("Reports") + `<main class="page">${failBox(e)}</main>`; }
+  }
+  async function renderAnalytics(section) {
+    navOn("more");
+    section = section || "sales";
+    root.innerHTML = top("Analytics", { fallback: "/more" }) + skel();
+    try {
+      const d = await api("/api/mobile/analytics/?section=" + encodeURIComponent(section));
+      const tabs = ["sales", "purchase", "inventory", "factory", "profit"];
+      let body = filters(tabs.map((s) => [s, s]), section, "data-sec");
+      if (section === "sales" || section === "purchase") {
+        body += `<div class="kpis"><div class="kpi"><div class="lbl">Today</div><div class="val">${esc(d.today)}</div></div>
+          <div class="kpi"><div class="lbl">This month</div><div class="val">${esc(d.month)}</div></div></div>
+          <div class="card"><canvas class="chart" id="c"></canvas></div>
+          <div class="card">${((d.customers || d.suppliers || d.products) || []).map((c) => `<div class="kv"><span class="k">${esc(c.name)}</span><span class="v">${esc(c.total)}</span></div>`).join("")}</div>`;
+      } else if (section === "inventory") {
+        body += `<div class="kpis"><div class="kpi"><div class="lbl">Raw</div><div class="val">${esc(d.raw_qty)}</div></div>
+          <div class="kpi"><div class="lbl">Finished</div><div class="val">${esc(d.finished_qty)}</div></div>
+          <div class="kpi"><div class="lbl">Low</div><div class="val">${esc(d.low)}</div></div></div>`;
+      } else if (section === "factory") {
+        body += (d.raw ? `<div class="sec">Raw</div><div class="card">${(d.raw.rows || []).map((r) => `<div class="kv"><span class="k">${esc(r.label)}</span><span class="v">${esc(r.qty)}</span></div>`).join("")}</div>` : "");
+      } else if (section === "profit") {
+        body += `<div class="kpis"><div class="kpi"><div class="lbl">Revenue</div><div class="val">${esc(d.revenue)}</div></div>
+          <div class="kpi"><div class="lbl">Gross</div><div class="val">${esc(d.gross)}</div></div></div>
+          <p class="muted">${esc(d.note || "")}</p>`;
+      }
+      root.innerHTML = top("Analytics", { fallback: "/more" }) + `<main class="page">${body}</main>`;
+      root.querySelectorAll("[data-sec]").forEach((b) => { b.onclick = () => go("/analytics/" + b.getAttribute("data-sec")); });
+      if (d.trend && window.Chart) {
+        const canvas = document.getElementById("c");
+        if (state.chart) { try { state.chart.destroy(); } catch (e) {} }
+        if (canvas) {
+          const cfgC = { type: "bar", data: { labels: d.trend.labels || [], datasets: [{ data: d.trend.values || [], backgroundColor: "#0071e3", borderRadius: 6, maxBarThickness: 28 }] },
+            options: { plugins: { legend: { display: false } }, scales: { x: { grid: { display: false } }, y: { grid: { color: "#e8e8ed" }, ticks: { display: false } } }, responsive: true, maintainAspectRatio: false } };
+          state.chart = new Chart(canvas, window.INR ? INR.moneyChart(cfgC) : cfgC);
+        }
+      }
+    } catch (e) { root.innerHTML = top("Analytics") + `<main class="page">${failBox(e)}</main>`; }
+  }
   async function renderSearch() {
     navOn("more");
-    root.innerHTML = topbar() + `<main class="page">
-      <input class="search-box" id="q" placeholder="Search slips, parties, products…" autofocus>
-      <div id="results"></div>
-    </main>`;
-    bindTop();
+    root.innerHTML = `${top("Search", { fallback: "/more" })}
+    <main class="page"><input class="search" id="q" placeholder="Search slips, parties, products, invoices…" autofocus><div id="results"></div></main>`;
     const q = document.getElementById("q");
     let t = 0;
     async function run() {
-      const d = await api("/api/mobile/search/?q=" + encodeURIComponent(q.value.trim()));
-      document.getElementById("results").innerHTML = (d.groups || []).map((g) =>
-        `<div class="group-h">${esc(g.label)}</div><div class="card">${g.items.map((i) =>
-          `<a class="list-item" href="#${esc(i.route)}"><div class="meta"><div class="title">${esc(i.title)}</div><div class="sub">${esc(i.subtitle)}</div></div></a>`
-        ).join("")}</div>`
-      ).join("") || (q.value.trim() ? "<div class='empty'>No matches</div>" : "");
+      try {
+        const d = await api("/api/mobile/search/?q=" + encodeURIComponent(q.value.trim()));
+        document.getElementById("results").innerHTML = (d.groups || []).map((g) =>
+          `<div class="sec">${esc(g.label)}</div><div class="card">${g.items.map((i) =>
+            `<a class="list-item" href="#${esc(i.route)}"><div class="grow"><div class="t">${esc(i.title)}</div><div class="s">${esc(i.subtitle)}</div></div></a>`
+          ).join("")}</div>`
+        ).join("") || (q.value.trim() ? empty("No matches") : "");
+      } catch (e) { document.getElementById("results").innerHTML = failBox(e); }
     }
     q.addEventListener("input", () => { clearTimeout(t); t = setTimeout(run, 180); });
   }
-
   async function renderNotes(tab) {
-    navOn("home");
+    navOn("more");
     tab = tab || "all";
-    const d = await api("/api/mobile/notifications/?tab=" + encodeURIComponent(tab));
-    const pills = ["all", "unread", "critical", "action"].map((t) =>
-      `<button class="pill ${t === tab ? "on" : ""}" data-tab="${t}">${t === "action" ? "Action required" : t}</button>`
-    ).join("");
-    const rows = (d.notifications || []).map((n) => `<a class="note ${n.unread ? "unread" : ""}" href="#${esc(n.route)}" data-id="${n.id}">
-      <span class="dot ${esc(n.priority)}"></span>
-      <div class="meta"><div class="title">${esc(n.title)}</div><div class="sub">${esc(n.message)}</div>
-      <div class="muted">${esc(n.category)} · ${esc(n.at)}</div></div>
-    </a>`).join("") || "<div class='empty'>No notifications</div>";
-    root.innerHTML = topbar() + `<main class="page"><div class="tabs">${pills}</div>
-      <button class="btn secondary" id="readAll">Mark all read</button>
-      <div class="card">${rows}</div></main>`;
-    bindTop();
-    root.querySelectorAll("[data-tab]").forEach((b) => { b.onclick = () => go("/notifications/" + b.dataset.tab); });
-    document.getElementById("readAll").onclick = async () => { await api("/api/mobile/notifications/read-all/", { method: "POST", body: {} }); tick(); };
-    root.querySelectorAll(".note").forEach((a) => {
-      a.addEventListener("click", () => { api("/api/mobile/notifications/" + a.dataset.id + "/read/", { method: "POST", body: {} }); });
-    });
+    root.innerHTML = top("Notifications", { fallback: "/more" }) + skel();
+    try {
+      const d = await api("/api/mobile/notifications/?tab=" + encodeURIComponent(tab));
+      root.innerHTML = `${top("Notifications", { fallback: "/more" })}
+      <main class="page">
+        ${filters([["all","All"],["unread","Unread"],["critical","Critical"],["action","Action"]], tab)}
+        <button class="btn secondary" id="readAll">Mark all read</button>
+        <div class="card">${(d.notifications || []).map((n) => `<a class="list-item" href="#${esc(n.route)}" data-id="${n.id}">
+          <div class="grow"><div class="t">${esc(n.title)}</div><div class="s">${esc(n.message)}</div>
+          <div class="muted">${esc(n.category)} · ${esc(n.at)}</div></div>
+          ${n.unread ? `<span class="chip info">new</span>` : ""}
+        </a>`).join("") || empty("No notifications")}</div>
+      </main>`;
+      bindPills((v) => go("/notifications/" + v));
+      document.getElementById("readAll").onclick = async () => { await api("/api/mobile/notifications/read-all/", { method: "POST", body: {} }); if (state.boot) state.boot.unread = 0; tick(); };
+      root.querySelectorAll("[data-id]").forEach((a) => {
+        a.addEventListener("click", () => { api("/api/mobile/notifications/" + a.dataset.id + "/read/", { method: "POST", body: {} }); });
+      });
+    } catch (e) { root.innerHTML = top("Notifications") + `<main class="page">${failBox(e)}</main>`; }
   }
-
   async function renderPrefs() {
-    navOn("more");
-    const d = await api("/api/mobile/notifications/prefs/");
-    const rows = Object.keys(d.channels || {}).map((k) => {
-      const c = d.channels[k];
-      return `<div class="pref"><div><div class="title">${esc((d.labels && d.labels[k]) || k)}</div>
-        <div class="muted">In-app</div></div>
-        <button class="toggle ${c.in_app ? "on" : ""}" data-kind="${esc(k)}"><i></i></button></div>`;
-    }).join("");
-    root.innerHTML = topbar() + `<main class="page"><div class="sec">Notification settings</div>
-      <div class="card">${rows || "<div class='empty'>No notification grants</div>"}
-      <p class="muted">${esc(d.push_note || "")}</p></div></main>`;
-    bindTop();
-    root.querySelectorAll(".toggle").forEach((b) => {
-      b.onclick = async () => {
-        const kind = b.dataset.kind;
-        d.channels[kind].in_app = !d.channels[kind].in_app;
-        b.classList.toggle("on", d.channels[kind].in_app);
-        await api("/api/mobile/notifications/prefs/", { method: "POST", body: { channels: d.channels } });
-      };
-    });
+    root.innerHTML = top("Notification settings", { fallback: "/more" }) + skel();
+    try {
+      const d = await api("/api/mobile/notifications/prefs/");
+      root.innerHTML = `${top("Notification settings", { fallback: "/more" })}
+      <main class="page"><div class="card">${Object.keys(d.channels || {}).map((k) => {
+        const c = d.channels[k];
+        return `<div class="pref"><div class="grow"><div class="t">${esc((d.labels && d.labels[k]) || k)}</div></div>
+          <button class="toggle ${c.in_app ? "on" : ""}" data-kind="${esc(k)}"><i></i></button></div>`;
+      }).join("") || empty("No notification grants")}<p class="muted">${esc(d.push_note || "")}</p></div></main>`;
+      root.querySelectorAll(".toggle").forEach((b) => {
+        b.onclick = async () => {
+          const kind = b.dataset.kind;
+          d.channels[kind].in_app = !d.channels[kind].in_app;
+          b.classList.toggle("on", d.channels[kind].in_app);
+          await api("/api/mobile/notifications/prefs/", { method: "POST", body: { channels: d.channels } });
+        };
+      });
+    } catch (e) { root.innerHTML = top("Settings") + `<main class="page">${failBox(e)}</main>`; }
   }
-
-  async function renderMore() {
+  async function renderSettings(section) {
     navOn("more");
-    const b = state.boot || {};
-    const nav = b.nav || {};
-    const items = [];
-    if (nav.search) items.push(["/search", "Search"]);
-    if (nav.stock) items.push(["/stock", "Stock"]);
-    if (nav.dispatches) items.push(["/dispatches", "Today's dispatches"]);
-    if (nav.notifications) items.push(["/notifications", "Notifications"]);
-    if (nav.notifications) items.push(["/settings/notifications", "Notification settings"]);
-    items.push(["logout", "Sign out"]);
-    const chooseHref = (cfg && cfg.choose) || "/choose/";
-    root.innerHTML = topbar() + `<main class="page">
-      <div class="card"><div class="slip-no">${esc((b.user && b.user.name) || "")}</div>
-      <div class="muted">${esc(b.company || "")}${b.user && b.user.is_owner ? " · Owner" : ""}</div></div>
-      <div class="card">${items.map(([href, label]) => href === "logout"
-        ? `<form method="post" action="${cfg.logout}"><input type="hidden" name="csrfmiddlewaretoken" value="${csrf()}"><button class="list-item" style="width:100%;background:none;border:0;padding:12px 0"><div class="title">Sign out</div></button></form>`
-        : `<a class="list-item" href="#${href}"><div class="title">${esc(label)}</div></a>`).join("")}
-      <a class="list-item" href="${chooseHref}"><div class="title">Desktop experience</div></a></div>
+    if (section === "notifications") return renderPrefs();
+    if (section === "company") {
+      if (!can("company")) { root.innerHTML = top("Company") + `<main class="page">${empty("No access")}</main>`; return; }
+      try {
+        const d = await api("/api/mobile/company/");
+        root.innerHTML = `${top("Company", { fallback: "/more" })}
+        <main class="page">
+          <div class="field"><label>Name</label><input id="name" value="${esc(d.name)}"></div>
+          <div class="field"><label>GSTIN</label><input id="gstin" value="${esc(d.gstin)}"></div>
+          <div class="field"><label>Phone</label><input id="phone" value="${esc(d.phone)}"></div>
+          <div class="field"><label>Low-stock threshold</label><input id="thr" value="${esc(d.low_stock_threshold)}"></div>
+          ${sticky("Save", "saveCo")}
+          <a class="btn secondary" href="/settings/company/">Open desktop</a>
+        </main>`;
+        document.getElementById("saveCo").onclick = async () => {
+          try {
+            await api("/api/mobile/company/", { method: "POST", body: {
+              name: document.getElementById("name").value, gstin: document.getElementById("gstin").value,
+              phone: document.getElementById("phone").value, low_stock_threshold: document.getElementById("thr").value,
+            }});
+            toast("Saved");
+          } catch (e) { toast(e.message); }
+        };
+      } catch (e) { root.innerHTML = top("Company") + `<main class="page">${failBox(e)}</main>`; }
+      return;
+    }
+    if (section === "users") {
+      try {
+        const d = await api("/api/mobile/users/");
+        root.innerHTML = `${top("Users", { fallback: "/more" })}
+        <main class="page">${(d.users || []).map((u) => `<div class="card"><div class="h3">${esc(u.name)}</div>
+          <div class="muted">${esc(u.username)}${u.is_owner ? " · Owner" : ""}</div></div>`).join("")}
+          <a class="btn secondary" href="/settings/users/">Open desktop user manager</a></main>`;
+      } catch (e) { root.innerHTML = top("Users") + `<main class="page">${failBox(e)}</main>`; }
+      return;
+    }
+    if (section === "devices") {
+      try {
+        const d = await api("/api/mobile/devices/");
+        root.innerHTML = `${top("Devices", { fallback: "/more" })}
+        <main class="page">${(d.sessions || []).map((s) => `<div class="card"><div class="h3">${esc(s.label)}</div>
+          <div class="muted">${esc(s.user)} · ${esc(s.ip)}</div></div>`).join("")}
+          <a class="btn secondary" href="/settings/devices/">Open desktop devices</a></main>`;
+      } catch (e) { root.innerHTML = top("Devices") + `<main class="page">${failBox(e)}</main>`; }
+      return;
+    }
+    root.innerHTML = top("Settings") + `<main class="page">${empty("Unknown settings page")}</main>`;
+  }
+  function renderSecurity() {
+    root.innerHTML = `${top("Security", { fallback: "/more" })}
+    <main class="page">
+      <a class="more-link" href="/security/"><span>My Security (2FA, sessions)</span><span class="arrow">›</span></a>
+      <p class="muted">Authenticator setup and recovery codes use the existing signed-in security screens.</p>
     </main>`;
-    bindTop();
+  }
+  function renderEinvoice() {
+    root.innerHTML = `${top("E-invoice JSON", { fallback: "/more" })}
+    <main class="page">
+      <p class="muted">Bulk NIC ZIP download lives on desktop. Live GSTZen IRN is not wired.</p>
+      <a class="btn" href="/utility/einvoice-json/">Open desktop utility</a>
+    </main>`;
   }
 
   async function tick() {
     const p = parts();
     const head = p[0] || "";
     if (head !== "scan") stopCamera();
+    navOn(tabFor(route()));
     try {
       if (!head) await renderHome();
       else if (head === "scan") await renderScan();
-      else if (head === "analytics") await renderAnalytics(p[1]);
-      else if (head === "reports") await renderReports();
       else if (head === "stock") await renderStock(p[1]);
       else if (head === "dispatches") await renderDispatches();
       else if (head === "dispatch") await renderDispatch(p[1]);
-      else if (head === "party") await renderParty(p[1]);
+      else if (head === "more") renderMore();
+      else if (head === "customers") await (p[1] ? renderPartyDetail("customers", p[1], p[2]) : renderPartyList("customers"));
+      else if (head === "suppliers") await (p[1] ? renderPartyDetail("suppliers", p[1], p[2]) : renderPartyList("suppliers"));
+      else if (head === "party") await renderPartyDetail("customers", p[1], p[2]);
+      else if (head === "products") await renderProducts(p[1], p[2]);
+      else if (head === "sales") await renderSales(p[1], p[2]);
+      else if (head === "purchases") await renderPurchases(p[1]);
+      else if (head === "receipts") await renderVoucher("receipts", p[1]);
+      else if (head === "payments") await renderVoucher("payments", p[1]);
+      else if (head === "bookings") await renderBookings(p[1]);
+      else if (head === "production") await renderProduction(p[1]);
+      else if (head === "materials") await renderMaterials();
+      else if (head === "expenses") await renderExpenses(p[1], p[2]);
+      else if (head === "reports") await renderReports(p[1]);
+      else if (head === "analytics") await renderAnalytics(p[1]);
       else if (head === "search") await renderSearch();
       else if (head === "notifications") await renderNotes(p[1]);
-      else if (head === "settings") await renderPrefs();
-      else if (head === "more") await renderMore();
-      else await renderHome();
+      else if (head === "settings") await renderSettings(p[1]);
+      else if (head === "security") renderSecurity();
+      else if (head === "utility") renderEinvoice();
+      else {
+        root.innerHTML = `${top("Page not found", { fallback: "/" })}<main class="page"><h1 class="h2">Page not found</h1>
+          <p class="muted">The route “${esc(pathOnly(route()))}” does not exist.</p>
+          <a class="btn" href="#/">Go Home</a></main>`;
+      }
     } catch (e) {
-      root.innerHTML = topbar() + `<main class="page"><div class="err-banner">${esc(e.message || "Error")}</div></main>`;
-      bindTop();
+      root.innerHTML = top("Error") + `<main class="page">${failBox(e)}</main>`;
+      bindRetry(tick);
     }
+    try { window.scrollTo(0, 0); } catch (e) {}
   }
+
+  function paintTabbar() {
+    const n = (state.boot && state.boot.nav) || {};
+    const item = (tab, href, label, icon) =>
+      `<a data-tab="${tab}" href="#${href}">${icon}${esc(label)}</a>`;
+    const home = svg('<path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1v-9.5z"/>');
+    const stock = svg('<path d="M4 7h16v12H4zM4 7l2-3h12l2 3M9 11h6"/>');
+    const truck = svg('<path d="M3 7h11v10H3zM14 10h4l3 3v4h-7V10zM6 20a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm11 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z"/>');
+    const more = svg('<circle cx="6" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="18" cy="12" r="1.5"/>');
+    navEl.innerHTML = [
+      n.home ? item("home", "/", "Home", home) : "<span></span>",
+      n.stock ? item("stock", "/stock", "Stock", stock) : "<span></span>",
+      n.scan ? `<a class="scan-fab" data-tab="scan" href="#/scan">Scan</a>` : "<span></span>",
+      n.dispatches ? item("dispatch", "/dispatches", "Dispatch", truck) : "<span></span>",
+      item("more", "/more", "More", more),
+    ].join("");
+  }
+
+  document.addEventListener("click", (e) => {
+    const back = e.target.closest("[data-back]");
+    if (back) {
+      e.preventDefault();
+      goBack(back.getAttribute("data-fallback") || undefined);
+      return;
+    }
+    const a = e.target.closest("a[href^='#']");
+    if (!a) return;
+    const href = a.getAttribute("href");
+    if (!href || href === "#") return;
+    e.preventDefault();
+    const path = normalizePath(href.replace(/^#/, ""));
+    if (a.closest("#tabbar")) { navigate(path, { root: true }); return; }
+    navigate(path);
+  }, true);
+
+  function syncFromBrowser() {
+    const path = route();
+    if (history.state && Array.isArray(history.state.chain) && history.state.chain.length) {
+      navState.stack = history.state.chain.slice();
+    } else {
+      let idx = -1;
+      for (let i = navState.stack.length - 1; i >= 0; i--) {
+        if (sameRoute(navState.stack[i], path)) { idx = i; break; }
+      }
+      navState.stack = idx >= 0 ? navState.stack.slice(0, idx + 1) : [path];
+    }
+    navState.current = path;
+  }
+  window.addEventListener("popstate", () => { if (navBusy) return; syncFromBrowser(); tick(); });
+  window.addEventListener("hashchange", () => {
+    if (navBusy) return;
+    if (sameRoute(route(), navState.current)) return;
+    syncFromBrowser();
+    tick();
+  });
+  window.addEventListener("online", () => { setNet("synced"); tick(); });
+  window.addEventListener("offline", () => setNet("offline"));
 
   async function boot() {
     try {
@@ -658,35 +1864,22 @@
         <a class="btn" href="${cfg.login}">Login</a></main>`;
       return;
     }
-    const nav = state.boot.nav || {};
-    const bar = document.getElementById("tabbar");
-    const tabs = [];
-    if (nav.home) tabs.push(`<a data-tab="home" href="#/">Home</a>`);
-    if (nav.analytics) tabs.push(`<a data-tab="analytics" href="#/analytics">Analytics</a>`);
-    else tabs.push(`<span></span>`);
-    if (nav.scan) tabs.push(`<a class="scan-fab" data-tab="scan" href="#/scan">SCAN</a>`);
-    else tabs.push(`<span></span>`);
-    if (nav.reports) tabs.push(`<a data-tab="reports" href="#/reports">Reports</a>`);
-    else tabs.push(`<span></span>`);
-    tabs.push(`<a data-tab="more" href="#/more">More</a>`);
-    bar.innerHTML = tabs.join("");
-    window.addEventListener("hashchange", tick);
-    window.addEventListener("online", () => { setNet("synced"); tick(); });
-    window.addEventListener("offline", () => setNet("offline"));
+    paintTabbar();
+    const start = (!location.hash || location.hash === "#") ? "/" : route();
+    navState.stack = [start];
+    navState.current = start;
+    history.replaceState({ knovera: true, path: start, chain: [start] }, "", location.pathname + location.search + "#" + start);
     if ("serviceWorker" in navigator) {
       const ver = cfg.asset || "3";
       navigator.serviceWorker.getRegistrations().then((regs) => {
         return Promise.all(regs.map((r) => {
           const url = (r.active && r.active.scriptURL) || "";
-          if (url.indexOf("/app/sw.js") >= 0 && url.indexOf("v=" + ver) < 0) {
-            return r.unregister();
-          }
+          if (url.indexOf("/app/sw.js") >= 0 && url.indexOf("v=" + ver) < 0) return r.unregister();
           return null;
         }));
       }).then(() => navigator.serviceWorker.register("/app/sw.js?v=" + ver, { scope: "/app/" })).catch(() => {});
     }
     tick();
   }
-
   boot();
 })();
