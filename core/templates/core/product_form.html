@@ -63,7 +63,7 @@ button.ibar{font-family:inherit}
     {% if product %}
     <a class="ibar" href="{% url 'product-price-history' product.pk %}" title="Purchase price history"><span class="ii">₹</span>Prices</a>
     {% endif %}
-    <a class="ibar exit" href="{% url 'dashboard' %}" title="Exit"><span class="ii">EX</span>Exit</a>
+    <a class="ibar exit" href="{{ home_url }}" title="Exit"><span class="ii">EX</span>Exit</a>
   </div>
 
   <div class="intac-body">

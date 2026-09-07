@@ -1958,6 +1958,56 @@ class UserAccessGrantTests(TestCase):
         r = self.client.get("/products/")
         self.assertEqual(r.status_code, 302)
 
+    def test_chrome_hides_ungranted_menus(self):
+        self.client.force_login(self.staff)
+        r = self.client.get("/parties/?type=customer")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Masters ▾")
+        self.assertContains(r, "Reports ▾")
+        self.assertNotContains(r, "Vouchers ▾")
+        self.assertNotContains(r, "Transactions ▾")
+        self.assertNotContains(r, 'href="/bills/new/"')
+        self.assertNotContains(r, 'href="/products/"')
+        self.assertNotContains(r, "User Manager")
+        self.assertNotContains(r, "Gate Scan")
+        self.assertContains(r, "Stock Reports")
+
+    def test_dashboard_hides_ungranted_actions(self):
+        from django.contrib.auth.models import User
+
+        from .models import UserAccess
+
+        clerk = User.objects.create_user("dash-only", password="x")
+        UserAccess.objects.create(user=clerk, keys=["dashboard"])
+        self.client.force_login(clerk)
+        r = self.client.get("/")
+        self.assertEqual(r.status_code, 200)
+        self.assertNotContains(r, "+ Book order")
+        self.assertNotContains(r, "+ Dispatch slip")
+        self.assertNotContains(r, "+ Bill")
+        self.assertNotContains(r, "+ Receipt")
+        self.assertNotContains(r, "+ Production entry")
+        self.assertNotContains(r, "Vouchers ▾")
+        self.assertNotContains(r, "full report")
+        self.assertNotContains(r, 'href="/settings/company/"')
+
+    def test_gate_chrome_hides_empty_menus(self):
+        from django.contrib.auth.models import User
+
+        from .models import UserAccess
+
+        gate = User.objects.create_user("gate-ui", password="x")
+        UserAccess.objects.create(user=gate, keys=["gate", "notif.dispatch"])
+        self.client.force_login(gate)
+        r = self.client.get("/gate/")
+        self.assertEqual(r.status_code, 200)
+        self.assertNotContains(r, "Masters ▾")
+        self.assertNotContains(r, "Vouchers ▾")
+        self.assertNotContains(r, "Transactions ▾")
+        self.assertNotContains(r, "Reports ▾")
+        self.assertContains(r, "Gate Scan")
+        self.assertContains(r, "Utility ▾")
+
     def test_report_grant_is_separate(self):
         self.client.force_login(self.staff)
         self.assertEqual(self.client.get("/reports/stock/").status_code, 200)
@@ -3009,6 +3059,32 @@ class ProductionAndLookupTests(TestCase):
         self.assertEqual(r.status_code, 302)
         self.assertFalse(ProductionEntry.objects.exists())
         self.assertEqual(self.product.on_hand, Decimal("0"))
+
+    def test_production_list_newest_date_first_with_modify_delete(self):
+        from .models import ProductionEntry, ProductionEntryLine
+
+        older = ProductionEntry.objects.create(
+            doc_no=900, entry_date=timezone.localdate() - timedelta(days=10),
+        )
+        newer = ProductionEntry.objects.create(
+            doc_no=100, entry_date=timezone.localdate(),
+        )
+        ProductionEntryLine.objects.create(entry=older, product=self.product, qty=Decimal("1"))
+        ProductionEntryLine.objects.create(entry=newer, product=self.product, qty=Decimal("2"))
+        r = self.client.get("/production/")
+        self.assertEqual(r.status_code, 200)
+        entries = list(r.context["entries"])
+        self.assertEqual([e.pk for e in entries], [newer.pk, older.pk])
+        self.assertContains(r, "Modify")
+        self.assertContains(r, "Delete")
+        self.assertContains(r, f"/production/{newer.pk}/?mode=edit")
+        self.assertContains(r, f"/production/{newer.pk}/delete/")
+
+    def test_new_production_modify_opens_ledger(self):
+        r = self.client.get("/production/new/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, 'title="F3 Modify — pick from list"')
+        self.assertNotContains(r, 'ibar edit disabled')
 
     def test_copy_from_lists_previous_docs(self):
         from .models import ProductionEntry, ProductionEntryLine

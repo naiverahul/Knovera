@@ -557,6 +557,11 @@ class Party(models.Model):
         max_digits=14, decimal_places=2, default=Decimal("0"),
         help_text="Signed: positive = party owes us (Dr). Negative = we owe (Cr).",
     )
+    cached_balance = models.DecimalField(
+        max_digits=14, decimal_places=2, default=Decimal("0"),
+        editable=False,
+        help_text="Write-time projection of current_balance. Ledger rows stay source of truth.",
+    )
     credit_days = models.PositiveSmallIntegerField(default=0)
     interest_percent = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal("0"))
     credit_limit = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
@@ -637,7 +642,17 @@ class Party(models.Model):
         self.sync_address_and_opening()
         if not self.state_code and len(self.gstin) == 15:
             self.state_code = self.gstin[:2]
+        creating = self.pk is None
+        opening_changed = False
+        if creating:
+            self.cached_balance = self.opening_balance or Decimal("0")
+        else:
+            prev = type(self).objects.filter(pk=self.pk).values_list("opening_balance", flat=True).first()
+            opening_changed = prev is not None and prev != self.opening_balance
         super().save(*args, **kwargs)
+        if opening_changed:
+            from .party_balance import refresh_cached_balance
+            refresh_cached_balance(self.pk, reset_snapshots=True)
 
     @property
     def is_customer(self) -> bool:
@@ -678,9 +693,28 @@ class Party(models.Model):
         return not self.delete_blockers()
 
     def ledger_rows(self, date_from=None, date_to=None):
-        """Unified ledger: bills/purchases/receipts/payments as Dr/Cr rows with running balance."""
+        """Unified ledger: bills/purchases/receipts/payments as Dr/Cr rows with running balance.
+
+        Date window loads only in-range docs. Running balance seeds from the
+        snapshot+delta projection, not a full-history Python walk.
+        """
+        bills = self.bills.all()
+        purchases = self.purchases.all()
+        voucher_lines = self.voucher_lines.select_related("voucher")
+        vouchers = self.vouchers.all()
+        if date_from:
+            bills = bills.filter(bill_date__gte=date_from)
+            purchases = purchases.filter(purchase_date__gte=date_from)
+            voucher_lines = voucher_lines.filter(voucher__voucher_date__gte=date_from)
+            vouchers = vouchers.filter(voucher_date__gte=date_from)
+        if date_to:
+            bills = bills.filter(bill_date__lte=date_to)
+            purchases = purchases.filter(purchase_date__lte=date_to)
+            voucher_lines = voucher_lines.filter(voucher__voucher_date__lte=date_to)
+            vouchers = vouchers.filter(voucher_date__lte=date_to)
+
         rows = []
-        for bill in self.bills.all():
+        for bill in bills:
             if bill.is_credit:
                 debit, credit = Decimal("0"), bill.grand_total
             else:
@@ -689,7 +723,7 @@ class Party(models.Model):
                 "date": bill.bill_date, "particular": bill.ledger_particular,
                 "lf": bill.sales_account or "Sales", "debit": debit, "credit": credit, "obj": bill,
             })
-        for pur in self.purchases.all():
+        for pur in purchases:
             if not pur.hits_ledger:
                 continue
             if pur.is_debit:
@@ -702,7 +736,7 @@ class Party(models.Model):
             })
         # Party lines on multi-line vouchers, else header party amount (legacy / single).
         line_voucher_ids = set()
-        for line in self.voucher_lines.select_related("voucher"):
+        for line in voucher_lines:
             v = line.voucher
             line_voucher_ids.add(v.id)
             particular = (
@@ -720,7 +754,7 @@ class Party(models.Model):
                     "date": v.voucher_date, "particular": particular,
                     "lf": "CASHAC", "debit": line.amount, "credit": Decimal("0"), "obj": v,
                 })
-        for v in self.vouchers.all():
+        for v in vouchers:
             if v.id in line_voucher_ids:
                 continue
             if v.voucher_type == PartyVoucher.Type.RECEIPT:
@@ -737,19 +771,30 @@ class Party(models.Model):
                 })
         rows.sort(key=lambda r: r["date"])
         if date_from:
-            rows = [r for r in rows if r["date"] >= date_from]
-        if date_to:
-            rows = [r for r in rows if r["date"] <= date_to]
-        balance = self.opening_balance
+            from .party_balance import balance_as_of
+            balance = balance_as_of(self.pk, date_from - timedelta(days=1))
+        else:
+            balance = self.opening_balance
         for r in rows:
             balance += r["debit"] - r["credit"]
             r["balance"] = balance
         return rows
 
+    def balance_as_of(self, as_of=None):
+        from .party_balance import balance_as_of
+        if not self.pk:
+            return self.opening_balance or Decimal("0")
+        return balance_as_of(self.pk, as_of)
+
     @property
     def current_balance(self) -> Decimal:
-        rows = self.ledger_rows()
-        return rows[-1]["balance"] if rows else self.opening_balance
+        """Read-model balance. Always fetched from cached_balance so long-lived instances stay correct."""
+        if not self.pk:
+            return self.opening_balance or Decimal("0")
+        val = type(self).objects.filter(pk=self.pk).values_list("cached_balance", flat=True).first()
+        if val is None:
+            return self.opening_balance or Decimal("0")
+        return val
 
     def outstanding_bills(self):
         """Open sales bills + purchases still due after prior voucher adjusts.
@@ -819,6 +864,22 @@ class Party(models.Model):
                 })
         rows.sort(key=lambda r: (r["bill_date"] or timezone.localdate(), r["bill_no"]))
         return rows
+
+
+class PartyBalanceSnapshot(models.Model):
+    """Month/day materialization for as-of ledger queries (snapshot + delta)."""
+
+    party = models.ForeignKey(Party, on_delete=models.CASCADE, related_name="balance_snapshots")
+    as_of = models.DateField()
+    balance = models.DecimalField(max_digits=14, decimal_places=2)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["party", "as_of"], name="party_balance_snap_uniq"),
+        ]
+
+    def __str__(self):
+        return f"{self.party_id} @ {self.as_of} = {self.balance}"
 
 
 class StockLedger(models.Model):

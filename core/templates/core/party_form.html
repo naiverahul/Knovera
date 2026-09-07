@@ -70,7 +70,7 @@ button.ibar{font-family:inherit}
     {% endif %}
 
     <a class="ibar view" href="{% url 'party-list' %}?type={{ kind }}" title="Back to list"><span class="ii">LS</span>View</a>
-    <a class="ibar exit" href="{% url 'dashboard' %}" title="Exit"><span class="ii">EX</span>Exit</a>
+    <a class="ibar exit" href="{{ home_url }}" title="Exit"><span class="ii">EX</span>Exit</a>
 
     <div class="opening-box">
       <label for="id_opening_amount">Opening</label>

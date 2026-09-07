@@ -1,5 +1,6 @@
 """Mobile PWA: shell, host routing, APIs. Stock still goes through Dispatch.gate_scan."""
 
+from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth.models import User
@@ -14,6 +15,8 @@ from .models import (
     Party,
     Product,
     ProductCategory,
+    ProductionEntry,
+    ProductionEntryLine,
     StockLedger,
     Unit,
     UserAccess,
@@ -150,6 +153,13 @@ class MobilePwaTests(TestCase):
         self.assertNotIn(b'class="search"', js)
         self.assertNotIn(b'id="pq"', js)
 
+    def test_mobile_js_hides_ungranted_create_actions(self):
+        js = self.client.get("/app/app.js").content
+        self.assertIn(b'if (can("dispatch")) qa.push(["/dispatch/new"', js)
+        self.assertNotIn(b'can("dispatches") || can("dispatch")', js)
+        self.assertIn(b"function hasNav", js)
+        self.assertIn(b'n.devices && ["/settings/devices"', js)
+
     def test_production_entry_shows_unit_stock_and_add_on_top(self):
         js = self.client.get("/app/app.js").content.decode()
         self.assertNotIn("Weighing-machine PRINT", js)
@@ -165,6 +175,8 @@ class MobilePwaTests(TestCase):
         self.assertIn("productLine", chunk)
         self.assertIn("p.qty", chunk)
         self.assertIn("confirmLines", chunk)
+        self.assertIn("Previous entries", chunk)
+        self.assertIn('id="prDate"', chunk)
         css = self.client.get("/app/app.css").content.decode()
         self.assertIn(".qty-meta", css)
         self.assertIn(".card-head", css)
@@ -195,6 +207,59 @@ class MobilePwaTests(TestCase):
             self.assertIn("bindLineCards", chunk, start_token)
             self.assertIn("confirmLines", chunk, start_token)
             self.assertIn("productLine", chunk, start_token)
+
+    def test_mobile_production_ledger_sorted_modify_delete(self):
+        js = self.client.get("/app/app.js").content.decode()
+        self.assertIn("function sortProductionEntries", js)
+        self.assertIn("function productionCardHtml", js)
+        self.assertIn("function bindProductionDeletes", js)
+        self.assertIn('qa.push(["/production", "Production"])', js)
+        self.assertIn('method: "DELETE"', js)
+        self.assertIn("#/production/${id}/edit", js)
+        self.assertIn("#/production/${x.id}/edit", js)
+        start = js.find("async function renderProduction")
+        chunk = js[start:js.find("async function renderMaterials", start)]
+        self.assertIn("Modify", chunk)
+        self.assertIn("Delete", chunk)
+        self.assertIn("Previous entries", chunk)
+
+    def test_mobile_production_api_sort_update_delete(self):
+        self.client.force_login(self.owner)
+        older = ProductionEntry.objects.create(
+            doc_no=50, entry_date=timezone.localdate() - timedelta(days=8), created_by=self.owner,
+        )
+        newer = ProductionEntry.objects.create(
+            doc_no=9, entry_date=timezone.localdate(), created_by=self.owner,
+        )
+        ProductionEntryLine.objects.create(entry=older, product=self.wire, qty=Decimal("1"))
+        ProductionEntryLine.objects.create(entry=newer, product=self.wire, qty=Decimal("4"))
+        listed = self.client.get("/api/mobile/production/")
+        self.assertEqual(listed.status_code, 200)
+        ids = [row["id"] for row in listed.json()["entries"]]
+        self.assertEqual(ids[:2], [newer.pk, older.pk])
+        self.assertTrue(listed.json()["entries"][0]["entry_date"])
+
+        r = self.client.post(
+            f"/api/mobile/production/{newer.pk}/",
+            {
+                "remarks": "rewound",
+                "entry_date": newer.entry_date.isoformat(),
+                "lines": [{"product_id": self.wire.pk, "qty": "2"}],
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 200, r.content)
+        data = r.json()
+        self.assertEqual(data["remarks"], "rewound")
+        self.assertEqual(data["lines"][0]["qty"], "2")
+        self.wire.refresh_from_db()
+        # older 1 + updated newer 2; setup also posted 4250 kg on wire via StockLedger
+        self.assertEqual(ProductionEntryLine.objects.get(entry=newer).qty, Decimal("2.000"))
+
+        gone = self.client.delete(f"/api/mobile/production/{newer.pk}/")
+        self.assertEqual(gone.status_code, 200, gone.content)
+        self.assertFalse(ProductionEntry.objects.filter(pk=newer.pk).exists())
+        self.assertTrue(ProductionEntry.objects.filter(pk=older.pk).exists())
 
     def test_booking_line_payload_includes_unit(self):
         self.client.force_login(self.owner)
@@ -277,8 +342,15 @@ class MobilePwaTests(TestCase):
         nav = r.json()["nav"]
         self.assertTrue(nav["scan"])
         self.assertTrue(nav["home"])
+        self.assertTrue(nav["dispatches"])
         self.assertFalse(nav["analytics"])
         self.assertFalse(nav["reports"])
+        self.assertFalse(nav["stock"])
+        self.assertFalse(nav["products"])
+        self.assertFalse(nav["bills"])
+        self.assertFalse(nav["bookings"])
+        self.assertFalse(nav["devices"])
+        self.assertEqual(self.client.get("/api/mobile/stock/").status_code, 403)
 
     def test_office_nav_has_home_not_scan(self):
         self.client.force_login(self.office)
@@ -373,6 +445,43 @@ class MobilePwaTests(TestCase):
         today = self.client.get("/api/mobile/dispatches/", {"filter": "today"}).json()
         self.assertEqual(today["filter"], "today")
         self.assertEqual(today["dispatches"][0]["party"], "ABC Cables")
+
+    def test_dispatch_qr_png_matches_token(self):
+        from core.views import _qr_png_bytes
+
+        denied = self.client.get(f"/api/mobile/dispatch/{self.slip.pk}/qr/")
+        self.assertIn(denied.status_code, (401, 403))
+        self.client.force_login(self.gate)
+        r = self.client.get(f"/api/mobile/dispatch/{self.slip.pk}/qr/")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r["Content-Type"].startswith("image/png"))
+        self.assertTrue(r.content.startswith(b"\x89PNG"))
+        self.assertEqual(r.content, _qr_png_bytes(self.slip.qr_token, box_size=10))
+        self.assertIn(self.slip.slip_no, r["Content-Disposition"])
+        self.client.force_login(self.office)
+        blocked = self.client.get(f"/api/mobile/dispatch/{self.slip.pk}/qr/")
+        self.assertEqual(blocked.status_code, 403)
+        self.client.force_login(self.gate)
+        missing = self.client.get("/api/mobile/dispatch/999999/qr/")
+        self.assertEqual(missing.status_code, 404)
+
+    def test_dispatch_detail_shows_code_not_confirm(self):
+        js = self.client.get("/app/app.js").content.decode()
+        start = js.find("async function renderDispatch(id)")
+        self.assertGreater(start, 0)
+        chunk = js[start:js.find("async function renderDispatchNew", start)]
+        self.assertIn("showCode: true", chunk)
+        self.assertIn("shareQr", chunk)
+        self.assertIn("showQr", chunk)
+        self.assertIn("Show code", js)
+        self.assertNotIn("CONFIRM DISPATCH", chunk)
+        self.assertNotIn("/api/gate/scan/", chunk)
+        scan_start = js.find("function paintScan")
+        scan = js[scan_start:js.find("async function startCamera", scan_start)]
+        self.assertIn("CONFIRM DISPATCH", scan)
+        css = self.client.get("/app/app.css").content.decode()
+        self.assertIn(".slip-head", css)
+        self.assertIn(".qr-frame", css)
 
     def test_dispatch_list_all_first_and_scan_gap(self):
         css = self.client.get("/app/app.css").content.decode()

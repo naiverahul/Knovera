@@ -302,18 +302,19 @@ def totals_of(rows, *keys):
 
 def ledger_period(party, date_from, date_to):
     """Running-balance ledger. Opening is brought forward, not the master OB."""
-    rows = party.ledger_rows(date_from=None, date_to=date_to)
-    before = [r for r in rows if r["date"] < date_from]
-    visible = [r for r in rows if r["date"] >= date_from]
-    opening = before[-1]["balance"] if before else party.opening_balance
-    closing = visible[-1]["balance"] if visible else opening
+    from .party_balance import has_docs_through
+
+    rows = party.ledger_rows(date_from=date_from, date_to=date_to)
+    opening = party.balance_as_of(date_from - timedelta(days=1))
+    closing = rows[-1]["balance"] if rows else opening
+    before = has_docs_through(party.pk, date_from - timedelta(days=1))
     return {
-        "rows": visible,
+        "rows": rows,
         "opening": opening,
         "closing": closing,
-        "total_dr": sum((r["debit"] for r in visible), ZERO),
-        "total_cr": sum((r["credit"] for r in visible), ZERO),
-        "show_opening": opening != 0 or bool(before),
+        "total_dr": sum((r["debit"] for r in rows), ZERO),
+        "total_cr": sum((r["credit"] for r in rows), ZERO),
+        "show_opening": opening != 0 or before,
     }
 
 

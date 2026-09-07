@@ -217,15 +217,15 @@ def mobile_parties(request):
             qs = qs.filter(is_active=True) if status_f == "active" else qs
 
     if status_f == "outstanding":
-        rows = []
-        for party in qs[:300]:
-            row = _party_row(party)
-            if row["outstanding"]:
-                rows.append(row)
+        if kind == "customer":
+            qs = qs.filter(cached_balance__gt=0)
+        else:
+            qs = qs.filter(cached_balance__lt=0)
+        rows = [_party_row(p, balance=p.cached_balance) for p in qs[:300]]
         return Response({"ok": True, "type": kind, "parties": rows, "page": 1, "pages": 1, "count": len(rows), "has_next": False})
 
     page_obj, meta = _pager(request, qs)
-    parties = [_party_row(p) for p in page_obj]
+    parties = [_party_row(p, balance=p.cached_balance) for p in page_obj]
     return Response({"ok": True, "type": kind, "parties": parties, **meta})
 
 
@@ -946,70 +946,61 @@ def mobile_booking_action(request, pk: int):
     ))
 
 
-@api_view(["GET", "POST"])
-@permission_classes([IsAuthenticated])
-def mobile_production(request):
-    if request.method == "POST":
-        if not has_access(request.user, "production"):
-            return _fail("You don't have permission to perform this action.", 403)
-        data = request.data
-        lines_in = data.get("lines") or []
-        if not isinstance(lines_in, list) or not lines_in:
-            return _fail("Add at least one product line.", 422)
+def _parse_production_lines(lines_in):
+    if not isinstance(lines_in, list) or not lines_in:
+        raise ValidationError("Add at least one product line.")
+    parsed = []
+    for i, raw in enumerate(lines_in):
+        if not isinstance(raw, dict):
+            raise ValidationError("Unknown product.")
         try:
-            with transaction.atomic():
-                obj = ProductionEntry(
-                    remarks=(data.get("remarks") or "")[:200],
-                    created_by=request.user,
-                )
-                if data.get("entry_date"):
-                    d = _parse_date(data.get("entry_date"))
-                    if d:
-                        obj.entry_date = d
-                obj.save()
-                for i, raw in enumerate(lines_in):
-                    pid = int(raw.get("product_id") or 0)
-                    product = Product.objects.filter(pk=pid).first()
-                    if product is None:
-                        raise ValidationError("Unknown product.")
-                    qty = _parse_dec(raw.get("qty") or raw.get("units"))
-                    if qty <= 0:
-                        raise ValidationError("Qty must be greater than zero.")
-                    ProductionEntryLine.objects.create(
-                        entry=obj, product=product, qty=qty, sort_order=i,
-                    )
-        except ValidationError as exc:
-            return _fail(_ve(exc), 422)
-        return Response({"ok": True, "id": obj.pk, "doc_no": obj.doc_no}, status=201)
-
-    if not has_access(request.user, "production"):
-        return _fail("You do not have access to that.", 403)
-    qs = ProductionEntry.objects.prefetch_related("lines__product__unit")
-    page_obj, meta = _pager(request, qs)
-    rows = []
-    for e in page_obj:
-        first = e.lines.first()
-        qty = sum((ln.qty for ln in e.lines.all()), ZERO)
-        rows.append({
-            "id": e.pk,
-            "doc_no": e.doc_no,
-            "date": e.entry_date.strftime("%d %b %Y") if e.entry_date else "",
-            "product": first.product.name if first else "",
-            "qty": _dec(qty),
-            "remarks": e.remarks or "",
-            "status": "POSTED",
-        })
-    return Response({"ok": True, "entries": rows, "next_doc_no": ProductionEntry.next_doc_no(), **meta})
+            pid = int(raw.get("product_id") or 0)
+        except (TypeError, ValueError):
+            raise ValidationError("Unknown product.")
+        product = Product.objects.filter(pk=pid).first()
+        if product is None:
+            raise ValidationError("Unknown product.")
+        qty = _parse_dec(raw.get("qty") or raw.get("units"))
+        if qty <= 0:
+            raise ValidationError("Qty must be greater than zero.")
+        parsed.append((product, qty, i))
+    return parsed
 
 
-@api_view(["GET"])
-@permission_classes([IsAuthenticated])
-def mobile_production_detail(request, pk: int):
-    if not has_access(request.user, "production"):
-        return _fail("You do not have access to that.", 403)
-    e = ProductionEntry.objects.filter(pk=pk).prefetch_related("lines__product__unit", "lines__product__bom_lines__raw_material__unit").first()
-    if e is None:
-        return _fail("No such production entry.", 404)
+def _apply_production_header(obj, data):
+    obj.remarks = (data.get("remarks") or "")[:200]
+    if data.get("entry_date"):
+        d = _parse_date(data.get("entry_date"))
+        if d:
+            obj.entry_date = d
+
+
+def _replace_production_lines(entry, parsed):
+    for ln in list(entry.lines.all()):
+        ln.delete()
+    for product, qty, i in parsed:
+        ProductionEntryLine.objects.create(
+            entry=entry, product=product, qty=qty, sort_order=i,
+        )
+
+
+def _production_list_row(e):
+    lines = list(e.lines.all())
+    first = lines[0] if lines else None
+    qty = sum((ln.qty for ln in lines), ZERO)
+    return {
+        "id": e.pk,
+        "doc_no": e.doc_no,
+        "date": e.entry_date.strftime("%d %b %Y") if e.entry_date else "",
+        "entry_date": e.entry_date.isoformat() if e.entry_date else "",
+        "product": first.product.name if first else "",
+        "qty": _dec(qty),
+        "remarks": e.remarks or "",
+        "status": "POSTED",
+    }
+
+
+def _production_detail_payload(e):
     lines = []
     for ln in e.lines.all():
         bom = [
@@ -1030,13 +1021,75 @@ def mobile_production_detail(request, pk: int):
             "posted": ln.stock_posted,
             "bom": bom,
         })
-    return Response({
+    return {
         "ok": True, "id": e.pk, "doc_no": e.doc_no,
         "date": e.entry_date.strftime("%d %b %Y") if e.entry_date else "",
+        "entry_date": e.entry_date.isoformat() if e.entry_date else "",
         "remarks": e.remarks or "",
         "lines": lines,
         "print_url": f"/production/{e.pk}/print/",
-    })
+    }
+
+
+def _load_production(pk):
+    return ProductionEntry.objects.filter(pk=pk).prefetch_related(
+        "lines__product__unit", "lines__product__bom_lines__raw_material__unit",
+    ).first()
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def mobile_production(request):
+    if request.method == "POST":
+        if not has_access(request.user, "production"):
+            return _fail("You don't have permission to perform this action.", 403)
+        data = request.data
+        try:
+            parsed = _parse_production_lines(data.get("lines") or [])
+            with transaction.atomic():
+                obj = ProductionEntry(created_by=request.user)
+                _apply_production_header(obj, data)
+                obj.save()
+                _replace_production_lines(obj, parsed)
+        except ValidationError as exc:
+            return _fail(_ve(exc), 422)
+        return Response({"ok": True, "id": obj.pk, "doc_no": obj.doc_no}, status=201)
+
+    if not has_access(request.user, "production"):
+        return _fail("You do not have access to that.", 403)
+    qs = (
+        ProductionEntry.objects.prefetch_related("lines__product__unit")
+        .order_by("-entry_date", "-doc_no", "-pk")
+    )
+    page_obj, meta = _pager(request, qs)
+    rows = [_production_list_row(e) for e in page_obj]
+    return Response({"ok": True, "entries": rows, "next_doc_no": ProductionEntry.next_doc_no(), **meta})
+
+
+@api_view(["GET", "POST", "DELETE"])
+@permission_classes([IsAuthenticated])
+def mobile_production_detail(request, pk: int):
+    if not has_access(request.user, "production"):
+        return _fail("You do not have access to that.", 403)
+    e = _load_production(pk)
+    if e is None:
+        return _fail("No such production entry.", 404)
+    if request.method == "GET":
+        return Response(_production_detail_payload(e))
+    if request.method == "DELETE":
+        no = e.doc_no
+        e.delete()
+        return Response({"ok": True, "doc_no": no})
+    data = request.data
+    try:
+        parsed = _parse_production_lines(data.get("lines") or [])
+        with transaction.atomic():
+            _apply_production_header(e, data)
+            e.save()
+            _replace_production_lines(e, parsed)
+    except ValidationError as exc:
+        return _fail(_ve(exc), 422)
+    return Response(_production_detail_payload(_load_production(e.pk)))
 
 
 @api_view(["GET", "POST"])
@@ -1476,7 +1529,7 @@ def mobile_devices(request):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def mobile_materials(request):
-    if not has_any(request.user, "dashboard", "report.stock", "production"):
+    if not has_any(request.user, "report.stock", "products", "production"):
         return _fail("You do not have access to that.", 403)
     from .mobile import _factory_block
     today = timezone.localdate()

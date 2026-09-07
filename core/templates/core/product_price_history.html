@@ -13,7 +13,7 @@
 
 <div class="actions no-print">
   <a class="btn secondary" href="{% url 'product-edit' product.pk %}?mode=view">Back to product</a>
-  <a class="btn secondary" href="{% url 'report-cost-margin' %}">Cost &amp; margin report</a>
+  {% if "report.cost_margin" in access_keys %}<a class="btn secondary" href="{% url 'report-cost-margin' %}">Cost &amp; margin report</a>{% endif %}
 </div>
 
 <div class="filters no-print">
@@ -39,7 +39,7 @@
   <td class="num">{{ r.qty }}</td>
   <td class="num">{{ r.rate }}</td>
   <td class="num">{{ r.amount }}</td>
-  <td>{% if r.purchase_line %}<a href="{% url 'purchase-edit' r.purchase_line.purchase_id %}">{{ r.purchase_line.purchase.purchase_no }}</a>{% else %}—{% endif %}</td>
+  <td>{% if r.purchase_line %}{% if "purchases" in access_keys %}<a href="{% url 'purchase-edit' r.purchase_line.purchase_id %}">{{ r.purchase_line.purchase.purchase_no }}</a>{% else %}{{ r.purchase_line.purchase.purchase_no }}{% endif %}{% else %}—{% endif %}</td>
   <td>{{ r.note }}</td>
 </tr>
 {% empty %}

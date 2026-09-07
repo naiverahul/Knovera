@@ -118,6 +118,7 @@ urlpatterns = [
     path("api/mobile/stock/<int:pk>/", mobile.mobile_stock_detail, name="mobile-stock-detail"),
     path("api/mobile/dispatches/", mobile.mobile_dispatches, name="mobile-dispatches"),
     path("api/mobile/dispatch/<int:pk>/", mobile.mobile_dispatch_detail, name="mobile-dispatch-detail"),
+    path("api/mobile/dispatch/<int:pk>/qr/", mobile.mobile_dispatch_qr, name="mobile-dispatch-qr"),
     path("api/mobile/party/<int:pk>/", mobile.mobile_party, name="mobile-party"),
     path("api/mobile/analytics/", mobile.mobile_analytics, name="mobile-analytics"),
     path("api/mobile/reports/", mobile.mobile_reports, name="mobile-reports"),

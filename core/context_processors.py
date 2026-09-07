@@ -18,10 +18,15 @@ def notifications(request):
 
 def access(request):
     if not getattr(request, "user", None) or not request.user.is_authenticated:
-        return {"access_keys": frozenset()}
-    from .access import granted_keys
+        return {"access_keys": frozenset(), "home_url": "/"}
+    from django.urls import reverse
 
-    return {"access_keys": granted_keys(request.user)}
+    from .access import fallback_url_name, granted_keys
+
+    return {
+        "access_keys": granted_keys(request.user),
+        "home_url": reverse(fallback_url_name(request.user)),
+    }
 
 
 def branding(request):
