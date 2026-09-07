@@ -90,7 +90,7 @@ jobs:
         run: pip-audit -r requirements.txt
 
       - name: Bandit
-        run: bandit -q -r core stockflow -x core/tests.py,core/tests_mobile.py,core/test_expense.py,core/test_factory_stock.py,core/test_inr.py --severity-level low --confidence-level medium
+        run: bandit -q -r core stockflow -x core/tests.py,core/tests_mobile.py,core/test_expense.py,core/test_factory_stock.py,core/test_inr.py,core/tests_party_balance.py --severity-level low --confidence-level medium
 
       - name: Django deployment check
         run: python manage.py check --deploy --fail-level WARNING
