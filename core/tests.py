@@ -2964,6 +2964,9 @@ class ProductionAndLookupTests(TestCase):
         self.assertNotContains(r, 'id="eActual"')
         self.assertNotContains(r, "Saving increases finished stock")
         self.assertNotContains(r, "consumes BOM")
+        self.assertNotContains(r, "entryDeleteForm")
+        self.assertNotContains(r, "F4 Delete")
+        self.assertNotContains(r, "ibar del")
 
     def test_save_manual_entry_writes_stock(self):
         from .models import ProductionEntry, ProductionEntryLine
@@ -2997,6 +3000,9 @@ class ProductionAndLookupTests(TestCase):
         self.assertEqual(view.status_code, 200)
         self.assertContains(view, "Production Entry Screen")
         self.assertContains(view, "Copper 16 No.")
+        self.assertNotContains(view, "entryDeleteForm")
+        self.assertNotContains(view, "F4 Delete")
+        self.assertNotContains(view, "ibar del")
 
     def test_saved_entry_view_mode_renders_when_other_docs_exist(self):
         from .models import ProductionEntry, ProductionEntryLine

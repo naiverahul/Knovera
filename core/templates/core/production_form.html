@@ -78,11 +78,8 @@ button.ibar{font-family:inherit}
       <a class="ibar new" href="{% url 'production-new' %}" title="F2 New"><span class="ii">NW</span>New</a>
       {% if entry %}
       <a class="ibar edit" href="{% url 'production-edit' entry.pk %}?mode=edit" title="F3 Modify"><span class="ii">ED</span>Modify</a>
-      <button class="ibar del" type="submit" form="entryDeleteForm" title="F4 Delete"
-              onclick="return confirm('Delete production #{{ entry.doc_no }}? Stock will reverse.');"><span class="ii">✕</span>Delete</button>
       {% else %}
       <a class="ibar edit" href="{% url 'production-list' %}" title="F3 Modify — pick from list"><span class="ii">ED</span>Modify</a>
-      <span class="ibar del disabled"><span class="ii">✕</span>Delete</span>
       {% endif %}
       <button class="ibar save" type="submit" title="F5 Save"{% if readonly %} disabled{% endif %}><span class="ii">SV</span>Save</button>
       {% if entry %}
@@ -158,9 +155,6 @@ button.ibar{font-family:inherit}
       {% endfor %}
     </div>
   </form>
-  {% if entry %}
-  <form method="post" action="{% url 'production-delete' entry.pk %}" id="entryDeleteForm">{% csrf_token %}</form>
-  {% endif %}
 </div>
 
 <div class="profile-overlay" id="profileOverlay" aria-hidden="true">
@@ -457,11 +451,6 @@ document.addEventListener("DOMContentLoaded", () => {
     if(e.key === "F2"){ e.preventDefault(); location.href = "{% url 'production-new' %}"; }
     {% if entry %}
     if(e.key === "F3"){ e.preventDefault(); location.href = "{% url 'production-edit' entry.pk %}?mode=edit"; }
-    if(e.key === "F4"){
-      e.preventDefault();
-      const f = document.getElementById("entryDeleteForm");
-      if(f && confirm("Delete production #{{ entry.doc_no|escapejs }}? Stock will reverse.")) f.requestSubmit();
-    }
     if(e.key === "F6"){ e.preventDefault(); location.href = "{% url 'production-print' entry.pk %}"; }
     {% else %}
     if(e.key === "F3"){ e.preventDefault(); location.href = "{% url 'production-list' %}"; }
