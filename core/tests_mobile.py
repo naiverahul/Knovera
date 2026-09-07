@@ -1,5 +1,6 @@
 """Mobile PWA: shell, host routing, APIs. Stock still goes through Dispatch.gate_scan."""
 
+from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth.models import User
@@ -14,6 +15,8 @@ from .models import (
     Party,
     Product,
     ProductCategory,
+    ProductionEntry,
+    ProductionEntryLine,
     StockLedger,
     Unit,
     UserAccess,
@@ -172,6 +175,8 @@ class MobilePwaTests(TestCase):
         self.assertIn("productLine", chunk)
         self.assertIn("p.qty", chunk)
         self.assertIn("confirmLines", chunk)
+        self.assertIn("Previous entries", chunk)
+        self.assertIn('id="prDate"', chunk)
         css = self.client.get("/app/app.css").content.decode()
         self.assertIn(".qty-meta", css)
         self.assertIn(".card-head", css)
@@ -202,6 +207,59 @@ class MobilePwaTests(TestCase):
             self.assertIn("bindLineCards", chunk, start_token)
             self.assertIn("confirmLines", chunk, start_token)
             self.assertIn("productLine", chunk, start_token)
+
+    def test_mobile_production_ledger_sorted_modify_delete(self):
+        js = self.client.get("/app/app.js").content.decode()
+        self.assertIn("function sortProductionEntries", js)
+        self.assertIn("function productionCardHtml", js)
+        self.assertIn("function bindProductionDeletes", js)
+        self.assertIn('qa.push(["/production", "Production"])', js)
+        self.assertIn('method: "DELETE"', js)
+        self.assertIn("#/production/${id}/edit", js)
+        self.assertIn("#/production/${x.id}/edit", js)
+        start = js.find("async function renderProduction")
+        chunk = js[start:js.find("async function renderMaterials", start)]
+        self.assertIn("Modify", chunk)
+        self.assertIn("Delete", chunk)
+        self.assertIn("Previous entries", chunk)
+
+    def test_mobile_production_api_sort_update_delete(self):
+        self.client.force_login(self.owner)
+        older = ProductionEntry.objects.create(
+            doc_no=50, entry_date=timezone.localdate() - timedelta(days=8), created_by=self.owner,
+        )
+        newer = ProductionEntry.objects.create(
+            doc_no=9, entry_date=timezone.localdate(), created_by=self.owner,
+        )
+        ProductionEntryLine.objects.create(entry=older, product=self.wire, qty=Decimal("1"))
+        ProductionEntryLine.objects.create(entry=newer, product=self.wire, qty=Decimal("4"))
+        listed = self.client.get("/api/mobile/production/")
+        self.assertEqual(listed.status_code, 200)
+        ids = [row["id"] for row in listed.json()["entries"]]
+        self.assertEqual(ids[:2], [newer.pk, older.pk])
+        self.assertTrue(listed.json()["entries"][0]["entry_date"])
+
+        r = self.client.post(
+            f"/api/mobile/production/{newer.pk}/",
+            {
+                "remarks": "rewound",
+                "entry_date": newer.entry_date.isoformat(),
+                "lines": [{"product_id": self.wire.pk, "qty": "2"}],
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 200, r.content)
+        data = r.json()
+        self.assertEqual(data["remarks"], "rewound")
+        self.assertEqual(data["lines"][0]["qty"], "2")
+        self.wire.refresh_from_db()
+        # older 1 + updated newer 2; setup also posted 4250 kg on wire via StockLedger
+        self.assertEqual(ProductionEntryLine.objects.get(entry=newer).qty, Decimal("2.000"))
+
+        gone = self.client.delete(f"/api/mobile/production/{newer.pk}/")
+        self.assertEqual(gone.status_code, 200, gone.content)
+        self.assertFalse(ProductionEntry.objects.filter(pk=newer.pk).exists())
+        self.assertTrue(ProductionEntry.objects.filter(pk=older.pk).exists())
 
     def test_booking_line_payload_includes_unit(self):
         self.client.force_login(self.owner)

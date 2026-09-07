@@ -3060,6 +3060,32 @@ class ProductionAndLookupTests(TestCase):
         self.assertFalse(ProductionEntry.objects.exists())
         self.assertEqual(self.product.on_hand, Decimal("0"))
 
+    def test_production_list_newest_date_first_with_modify_delete(self):
+        from .models import ProductionEntry, ProductionEntryLine
+
+        older = ProductionEntry.objects.create(
+            doc_no=900, entry_date=timezone.localdate() - timedelta(days=10),
+        )
+        newer = ProductionEntry.objects.create(
+            doc_no=100, entry_date=timezone.localdate(),
+        )
+        ProductionEntryLine.objects.create(entry=older, product=self.product, qty=Decimal("1"))
+        ProductionEntryLine.objects.create(entry=newer, product=self.product, qty=Decimal("2"))
+        r = self.client.get("/production/")
+        self.assertEqual(r.status_code, 200)
+        entries = list(r.context["entries"])
+        self.assertEqual([e.pk for e in entries], [newer.pk, older.pk])
+        self.assertContains(r, "Modify")
+        self.assertContains(r, "Delete")
+        self.assertContains(r, f"/production/{newer.pk}/?mode=edit")
+        self.assertContains(r, f"/production/{newer.pk}/delete/")
+
+    def test_new_production_modify_opens_ledger(self):
+        r = self.client.get("/production/new/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, 'title="F3 Modify — pick from list"')
+        self.assertNotContains(r, 'ibar edit disabled')
+
     def test_copy_from_lists_previous_docs(self):
         from .models import ProductionEntry, ProductionEntryLine
 

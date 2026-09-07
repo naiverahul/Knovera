@@ -1279,7 +1279,8 @@ def _copy_docs_payload(exclude_pk=None):
 def production_list(request):
     entries = (
         ProductionEntry.objects.prefetch_related("lines__product")
-        .annotate(line_count=Count("lines"), total_qty=Coalesce(Sum("lines__qty"), DEC0))[:300]
+        .annotate(line_count=Count("lines"), total_qty=Coalesce(Sum("lines__qty"), DEC0))
+        .order_by("-entry_date", "-doc_no", "-pk")[:300]
     )
     return render(request, "core/production_list.html", {"entries": entries})
 

@@ -835,7 +835,7 @@
     if (can("dispatch")) qa.push(["/dispatch/new", "Dispatch"]);
     if (can("bills")) qa.push(["/sales/new/choice", "Bill"]);
     if (can("receipts")) qa.push(["/receipts/new", "Receipt"]);
-    if (can("production")) qa.push(["/production/new", "Production"]);
+    if (can("production")) qa.push(["/production", "Production"]);
     const attn = (data.attention || []).map((a) => `<div class="card attn"><div class="txt"><strong>${esc(a.title)}</strong></div>
       <a class="btn secondary" style="width:auto;padding:0 14px" href="#${esc(a.route)}">${esc(a.action || "View")}</a></div>`).join("");
     const lows = (data.low_stock || []).map((p) => `<a class="card" href="#/stock/${p.id}" style="display:block">
@@ -1971,42 +1971,124 @@
     }
     paint();
   }
-  async function renderProduction(id) {
+  function isoDateLocal(d) {
+    d = d || new Date();
+    const z = (n) => String(n).padStart(2, "0");
+    return d.getFullYear() + "-" + z(d.getMonth() + 1) + "-" + z(d.getDate());
+  }
+  function sortProductionEntries(rows) {
+    return (rows || []).slice().sort((a, b) => {
+      const dd = String(b.entry_date || "").localeCompare(String(a.entry_date || ""));
+      if (dd) return dd;
+      return (b.doc_no || 0) - (a.doc_no || 0);
+    });
+  }
+  function productionCardHtml(x, opts) {
+    opts = opts || {};
+    const actions = opts.actions && can("production")
+      ? `<div class="btn-row" style="margin-top:10px">
+          <a class="btn secondary" href="#/production/${x.id}/edit">Modify</a>
+          <button type="button" class="btn danger" data-del-pr="${x.id}" data-del-doc="${esc(x.doc_no)}">Delete</button>
+        </div>` : "";
+    return `<div class="card">
+      <a href="#/production/${x.id}" style="display:block">
+        <div class="num">#${esc(x.doc_no)}</div>
+        <div class="h3">${esc(x.product || "Production")}</div>
+        <div class="kv"><span class="k">${esc(x.date)}</span><span class="v">${esc(x.qty)}</span></div>
+        ${x.remarks ? `<div class="meta">${esc(x.remarks)}</div>` : ""}
+      </a>
+      ${actions}
+    </div>`;
+  }
+  function bindProductionDeletes(onGone) {
+    root.querySelectorAll("[data-del-pr]").forEach((b) => {
+      b.onclick = async () => {
+        const pk = b.getAttribute("data-del-pr");
+        const doc = b.getAttribute("data-del-doc") || pk;
+        if (!confirm("Delete production #" + doc + "? Stock will reverse.")) return;
+        try {
+          await api("/api/mobile/production/" + pk + "/", { method: "DELETE" });
+          toast("Deleted");
+          if (onGone) onGone(pk);
+        } catch (e) { toast(e.message); }
+      };
+    });
+  }
+  async function renderProduction(id, mode) {
     navOn("more");
     if (!id) {
       root.innerHTML = top("Production", { fallback: "/more", right: can("production") ? iconPlus("/production/new") : "" }) + skel();
       try {
         const d = await api("/api/mobile/production/");
+        const rows = sortProductionEntries(d.entries);
         root.innerHTML = `${top("Production", { fallback: "/more", right: can("production") ? iconPlus("/production/new") : "" })}
-        <main class="page">${(d.entries || []).map((x) => `<a class="card" href="#/production/${x.id}" style="display:block">
-          <div class="num">#${esc(x.doc_no)}</div><div class="h3">${esc(x.product)}</div>
-          <div class="kv"><span class="k">${esc(x.date)}</span><span class="v">${esc(x.qty)}</span></div>
-        </a>`).join("") || empty("No records found")}</main>`;
+        <main class="page">${rows.map((x) => productionCardHtml(x, { actions: true })).join("") || empty("No records found")}</main>`;
+        bindProductionDeletes(() => renderProduction());
       } catch (e) { root.innerHTML = top("Production") + `<main class="page">${failBox(e)}</main>`; }
       return;
     }
-    if (id === "new") return renderProductionForm();
+    if (id === "new" || mode === "edit") return renderProductionForm(id === "new" ? null : id);
     try {
       const d = await api("/api/mobile/production/" + id + "/");
-      root.innerHTML = `${top("PR #" + d.doc_no, { fallback: "/production" })}
+      const editBtn = can("production")
+        ? `<a class="icon-btn" href="#/production/${id}/edit" aria-label="Modify">${svg('<path d="M4 20h4l10-10-4-4L4 16v4zM14 6l4 4"/>')}</a>`
+        : "";
+      root.innerHTML = `${top("PR #" + d.doc_no, { fallback: "/production", right: editBtn })}
       <main class="page">${(d.lines || []).map((ln) => `<div class="card">
         <div class="h3">${esc(ln.name)}</div>
         <div class="kv"><span class="k">Qty</span><span class="v">${esc(ln.qty)} ${esc(ln.unit)}</span></div>
         <div class="sec">BOM consumed</div>
         ${(ln.bom || []).map((b) => `<div class="kv"><span class="k">${esc(b.name)}</span><span class="v">${esc(b.qty)} ${esc(b.unit)}</span></div>`).join("") || empty("No BOM")}
-      </div>`).join("")}</main>`;
+      </div>`).join("")}
+      ${d.remarks ? `<div class="card"><div class="kv"><span class="k">Remarks</span><span class="v">${esc(d.remarks)}</span></div><div class="kv"><span class="k">Date</span><span class="v">${esc(d.date)}</span></div></div>` : `<div class="card"><div class="kv"><span class="k">Date</span><span class="v">${esc(d.date)}</span></div></div>`}
+      ${can("production") ? `<div class="stack-actions">
+        <a class="btn" href="#/production/${id}/edit">Modify</a>
+        <button type="button" class="btn danger" id="delPr">Delete</button>
+      </div>` : ""}</main>`;
+      const del = document.getElementById("delPr");
+      if (del) del.onclick = async () => {
+        if (!confirm("Delete production #" + d.doc_no + "? Stock will reverse.")) return;
+        try {
+          await api("/api/mobile/production/" + id + "/", { method: "DELETE" });
+          toast("Deleted");
+          go("/production", { replace: true });
+        } catch (e) { toast(e.message); }
+      };
     } catch (e) { root.innerHTML = top("Production") + `<main class="page">${failBox(e)}</main>`; }
   }
-  function renderProductionForm() {
-    const draft = { lines: [] };
+  async function renderProductionForm(id) {
+    let existing = null;
+    let previous = [];
+    if (id) {
+      try { existing = await api("/api/mobile/production/" + id + "/"); }
+      catch (e) { root.innerHTML = top("Production") + `<main class="page">${failBox(e)}</main>`; return; }
+    } else {
+      try {
+        const d = await api("/api/mobile/production/");
+        previous = sortProductionEntries(d.entries);
+      } catch (e) { previous = []; }
+    }
+    const draft = {
+      lines: (existing && existing.lines ? existing.lines : []).map((ln) => productLine(ln, { qty: ln.qty })),
+      remarks: (existing && existing.remarks) || "",
+      date: (existing && existing.entry_date) || isoDateLocal(),
+    };
     function paint() {
-      const rmk = (document.getElementById("rmk") || {}).value || "";
+      const rmk = (document.getElementById("rmk") || {}).value;
+      const dt = (document.getElementById("prDate") || {}).value;
+      if (rmk != null && rmk !== undefined && document.getElementById("rmk")) draft.remarks = rmk;
+      if (dt) draft.date = dt;
       const addBtn = `<button type="button" class="icon-btn" id="addLine" aria-label="Add product">${svg('<path d="M12 5v14M5 12h14"/>')}</button>`;
-      root.innerHTML = `${top("Production entry", { fallback: "/production", right: addBtn })}
+      const prevHtml = !id && previous.length
+        ? `<div class="sec">Previous entries</div>${previous.map((x) => productionCardHtml(x, { actions: true })).join("")}`
+        : (!id ? `<a class="more-link" href="#/production"><span>Previous entries</span><span class="arrow">›</span></a>` : "");
+      root.innerHTML = `${top(id ? "Modify production" : "Production entry", { fallback: "/production", right: addBtn })}
       <main class="page">
         <div id="lines">${lineCardsHtml(draft.lines, ["qty"], { stock: true, empty: "Add a finished product" })}</div>
-        <div class="field"><label>Remarks</label><input id="rmk" value="${esc(rmk)}"></div>
+        <div class="field"><label>Date</label><input id="prDate" type="date" value="${esc(draft.date)}"></div>
+        <div class="field"><label>Remarks</label><input id="rmk" value="${esc(draft.remarks)}"></div>
         ${sticky("Save production", "savePr")}
+        ${prevHtml}
       </main>`;
       bindLineCards(draft.lines, paint);
       document.getElementById("addLine").onclick = function () {
@@ -2015,15 +2097,26 @@
           paint();
         }, this);
       };
+      bindProductionDeletes((pk) => {
+        previous = previous.filter((x) => String(x.id) !== String(pk));
+        paint();
+      });
       document.getElementById("savePr").onclick = () => confirmLines(draft.lines, { onOk: postPr });
       async function postPr() {
         const btn = document.getElementById("savePr");
         if (!btn || btn.disabled) return;
         btn.disabled = true; btn.textContent = "Saving…";
         try {
-          const res = await api("/api/mobile/production/", { method: "POST", body: { lines: draft.lines, remarks: document.getElementById("rmk").value } });
-          toast("Production posted");
-          go("/production/" + res.id, { replace: true });
+          const body = {
+            lines: draft.lines,
+            remarks: document.getElementById("rmk").value,
+            entry_date: document.getElementById("prDate").value,
+          };
+          const res = id
+            ? await api("/api/mobile/production/" + id + "/", { method: "POST", body })
+            : await api("/api/mobile/production/", { method: "POST", body });
+          toast(id ? "Production updated" : "Production posted");
+          go("/production/" + (res.id || id), { replace: true });
         } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Save production"; }
       }
     }
@@ -2321,7 +2414,7 @@
       else if (head === "receipts") await renderVoucher("receipts", p[1]);
       else if (head === "payments") await renderVoucher("payments", p[1]);
       else if (head === "bookings") await renderBookings(p[1]);
-      else if (head === "production") await renderProduction(p[1]);
+      else if (head === "production") await renderProduction(p[1], p[2]);
       else if (head === "materials") await renderMaterials();
       else if (head === "expenses") await renderExpenses(p[1], p[2]);
       else if (head === "reports") await renderReports(p[1]);
