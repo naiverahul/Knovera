@@ -446,8 +446,18 @@ class MobilePwaTests(TestCase):
         self.assertEqual(today["filter"], "today")
         self.assertEqual(today["dispatches"][0]["party"], "ABC Cables")
 
+    def test_lookup_accepts_uuid_without_dashes(self):
+        self.client.force_login(self.gate)
+        compact = self.slip.qr_token.replace("-", "")
+        self.assertNotIn("-", compact)
+        r = self.client.post("/api/gate/lookup/", {"qr_token": compact})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["id"], self.slip.pk)
+        self.slip.refresh_from_db()
+        self.assertIsNone(self.slip.gated_at)
+
     def test_dispatch_qr_png_matches_token(self):
-        from core.views import _qr_png_bytes
+        from core.qr import png_bytes
 
         denied = self.client.get(f"/api/mobile/dispatch/{self.slip.pk}/qr/")
         self.assertIn(denied.status_code, (401, 403))
@@ -456,7 +466,7 @@ class MobilePwaTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertTrue(r["Content-Type"].startswith("image/png"))
         self.assertTrue(r.content.startswith(b"\x89PNG"))
-        self.assertEqual(r.content, _qr_png_bytes(self.slip.qr_token, box_size=10))
+        self.assertEqual(r.content, png_bytes(self.slip.qr_token))
         self.assertIn(self.slip.slip_no, r["Content-Disposition"])
         self.client.force_login(self.office)
         blocked = self.client.get(f"/api/mobile/dispatch/{self.slip.pk}/qr/")

@@ -1362,6 +1362,11 @@ class Dispatch(models.Model):
         raw materials in each raw's unit (1 BOX → N KG copper).
         Negative stock is allowed — over-dispatch is reported under Reports → Stock Reports → Negative Stock.
         """
+        locked = type(self).objects.select_for_update().get(pk=self.pk)
+        self.gated_at = locked.gated_at
+        self.gated_by_id = locked.gated_by_id
+        self.gate_confirm_method = locked.gate_confirm_method
+        self.status = locked.status
         if self.gated_at is not None:
             return False
         if self.status == self.Status.CANCELLED:

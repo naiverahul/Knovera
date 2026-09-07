@@ -1558,9 +1558,21 @@ def dispatch_print(request, pk, doc=None):
         pk=pk,
     )
     company = CompanyProfile.get()
-    qr = _qr_data_uri(dispatch.qr_token)
+    from . import qr as gate_qr
+
+    try:
+        qr = gate_qr.svg_data_uri(dispatch.qr_token)
+    except gate_qr.QrIntegrityError:
+        return HttpResponse(
+            "QR failed verification. Print cancelled.",
+            status=500,
+            content_type="text/plain; charset=utf-8",
+        )
     return render(request, "core/print_docs.html", {
-        "dispatch": dispatch, "company": company, "qr": qr,
+        "dispatch": dispatch,
+        "company": company,
+        "qr": qr,
+        "qr_mm": gate_qr.print_size_mm(request.GET.get("qr")),
     })
 
 

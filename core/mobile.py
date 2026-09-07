@@ -737,9 +737,9 @@ def mobile_dispatch_qr(request, pk: int):
     dispatch = Dispatch.objects.filter(pk=pk).only("pk", "slip_no", "qr_token").first()
     if dispatch is None or not dispatch.qr_token:
         return Response({"ok": False, "error": "Unknown slip."}, status=404)
-    from .views import _qr_png_bytes
+    from .qr import png_bytes
 
-    png = _qr_png_bytes(dispatch.qr_token, box_size=10)
+    png = png_bytes(dispatch.qr_token)
     name = "".join(ch for ch in (dispatch.slip_no or "dispatch") if ch.isalnum() or ch in "-_") or "dispatch"
     resp = HttpResponse(png, content_type="image/png")
     resp["Content-Disposition"] = f'inline; filename="{name}-gate-qr.png"'

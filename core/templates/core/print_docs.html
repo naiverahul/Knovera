@@ -14,8 +14,13 @@
 .doc th{background:#eee;text-align:left}
 .doc td.num,.doc th.num{text-align:right}
 .sign{display:flex;justify-content:space-between;margin-top:44px;font-size:12px}
-.qrbox{text-align:right}
-@media print{.doc{border:none;margin:0;max-width:none}}
+.qrbox{text-align:right;flex:0 0 auto}
+.qrbox .qr{width:{{ qr_mm }}mm;height:{{ qr_mm }}mm;display:block;margin:0 0 8px auto}
+.qrbox .qr-slip{display:block;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;letter-spacing:.04em;margin:0 0 4px}
+@media print{
+  .doc{border:none;margin:0;max-width:none}
+  .qrbox .qr{width:{{ qr_mm }}mm !important;height:{{ qr_mm }}mm !important}
+}
 </style>
 {% endblock %}
 {% block content %}
@@ -41,7 +46,8 @@
       <b>Vehicle No:</b> {{ dispatch.vehicle_number }}
     </div>
     <div class="qrbox">
-      <img src="{{ qr }}" alt="QR" width="120"><br>
+      <img class="qr" src="{{ qr }}" alt="Gate QR {{ dispatch.slip_no }}">
+      <span class="qr-slip">{{ dispatch.slip_no }}</span>
       <small>Scan QR at gate<br>to fetch &amp; dispatch</small>
     </div>
   </div>

@@ -11,6 +11,7 @@ from rest_framework.response import Response
 
 from .models import BackupRun, Bill, Booking, Dispatch, EntryBatch, EntryMode, Party, Product, WeighLine
 from . import costing
+from .qr import normalize_qr_token
 
 
 @api_view(["POST"])
@@ -64,6 +65,7 @@ def _resolve_dispatch(request):
     slip_no = (request.data.get("slip_no") or request.query_params.get("slip_no") or "").strip().upper()
 
     if token:
+        token = normalize_qr_token(token)
         dispatch = Dispatch.objects.filter(qr_token=token).select_related(
             "party", "gated_by"
         ).prefetch_related(
