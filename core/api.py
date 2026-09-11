@@ -11,6 +11,7 @@ from rest_framework.response import Response
 
 from .models import BackupRun, Bill, Booking, Dispatch, EntryBatch, EntryMode, Party, Product, WeighLine
 from . import costing
+from .gate_cache import build_snapshot
 from .qr import normalize_qr_token
 
 
@@ -196,6 +197,14 @@ def gate_scan(request):
     payload["already_gated"] = not reduced
     payload["stock_reduced"] = reduced
     return Response(payload)
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def gate_pending_cache(request):
+    """Ed25519-signed pending slips for offline gate confirm."""
+    qs = Dispatch.pending_gate().select_related("party").order_by("pk")
+    return Response(build_snapshot(qs))
 
 
 @api_view(["POST"])

@@ -21,6 +21,7 @@ from rest_framework.response import Response
 
 from . import access, costing, expense, stock_reports
 from .access import granted_keys, has_access, has_any, notification_kinds
+from .gate_cache import public_key_b64
 from .inr import inr_compact as _inr
 from .models import (
     AppNotification,
@@ -431,6 +432,7 @@ def mobile_bootstrap(request):
         "unread": unread,
         "nav": _nav_for(user),
         "keys": sorted(granted_keys(user)),
+        "gate_cache_pubkey": public_key_b64(),
     })
 
 

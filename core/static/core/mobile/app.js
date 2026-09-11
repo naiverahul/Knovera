@@ -7,7 +7,7 @@
   const state = {
     boot: null,
     net: navigator.onLine ? "synced" : "offline",
-    scan: { stream: null, raf: 0, loop: null, torch: false, pending: null, mode: "idle", error: "", busy: false },
+    scan: { stream: null, raf: 0, loop: null, torch: false, pending: null, mode: "idle", error: "", busy: false, decoder: "" },
     chart: null,
     flash: "",
     draft: null,
@@ -950,32 +950,93 @@
         <div style="flex:1;text-align:center"><div class="muted">After</div><b>${esc(r.after)}</b></div>
       </div>`).join("");
   }
-  async function lookupSlip(raw) {
+  function applyLookup(d, body, decoder) {
+    const pending = { body: body, slip: d, decoder: decoder || "", offline: !!d._offline };
+    if (!d.ok) {
+      state.scan.mode = "error"; state.scan.error = d.error || "Unknown slip"; state.scan.pending = null;
+    } else if (d.gated || !d.can_dispatch) {
+      state.scan.mode = "already"; state.scan.pending = pending;
+    } else {
+      state.scan.mode = "preview"; state.scan.pending = pending;
+    }
+    paintScan();
+  }
+  async function lookupOffline(raw, body, decoder) {
+    const off = window.KnoveraGateOffline;
+    if (!off || !off.findSlip) {
+      state.scan.mode = "error";
+      state.scan.error = "QR read. Cannot confirm — no slip data on this phone.";
+      state.scan.pending = null;
+      paintScan();
+      return;
+    }
+    const found = await off.findSlip(raw);
+    if (found.reason === "session") {
+      state.scan.mode = "error"; state.scan.error = off.SESSION; state.scan.pending = null;
+    } else if (found.reason === "stale") {
+      state.scan.mode = "error"; state.scan.error = off.STALE; state.scan.pending = null;
+    } else if (found.reason !== "ok") {
+      state.scan.mode = "error"; state.scan.error = off.MISS; state.scan.pending = null;
+    } else {
+      applyLookup(Object.assign({ ok: true, _offline: true }, found.slip), body, decoder);
+    }
+    paintScan();
+  }
+  async function lookupSlip(raw, decoder) {
     const body = scanBody(raw);
     if (!body || state.scan.busy) return;
     state.scan.busy = true;
+    state.scan.decoder = decoder || "";
     try {
       const d = await api("/api/gate/lookup/", { method: "POST", body: body });
-      if (!d.ok) {
-        state.scan.mode = "error"; state.scan.error = d.error || "Unknown slip"; state.scan.pending = null;
-      } else if (d.gated || !d.can_dispatch) {
-        state.scan.mode = "already"; state.scan.pending = { body, slip: d };
-      } else {
-        state.scan.mode = "preview"; state.scan.pending = { body, slip: d };
-      }
-      paintScan();
+      applyLookup(d, body, decoder);
     } catch (e) {
-      state.scan.mode = "error";
-      state.scan.error = e.message || "Network error — retry";
-      paintScan();
+      if (e.status === 404) {
+        state.scan.mode = "error";
+        state.scan.error = (e.data && e.data.error) || "Unknown slip";
+        state.scan.pending = null;
+        paintScan();
+      } else {
+        await lookupOffline(raw, body, decoder);
+      }
     }
     state.scan.busy = false;
+  }
+  async function queueOfflineConfirm(p) {
+    const off = window.KnoveraGateOffline;
+    const slip = p.slip || {};
+    if (!off || !off.enqueue) {
+      state.scan.mode = "error";
+      state.scan.error = "QR read. Cannot confirm — no slip data on this phone.";
+      paintScan();
+      return;
+    }
+    if (!off.sessionAlive()) {
+      state.scan.mode = "error"; state.scan.error = off.SESSION; paintScan(); return;
+    }
+    const token = slip.qr_token || (p.body && p.body.qr_token) || "";
+    if (!slip.can_dispatch || !slip.id || !token) {
+      state.scan.mode = "error"; state.scan.error = off.MISS; paintScan(); return;
+    }
+    await off.enqueue({
+      qrToken: token,
+      dispatchId: slip.id,
+      decoder: p.decoder || state.scan.decoder || "",
+      onlineAtScan: navigator.onLine,
+    });
+    state.scan.mode = "queued";
+    state.scan.pending = p;
+    paintScan();
   }
   async function confirmSlip() {
     const p = state.scan.pending;
     if (!p || !p.body) return;
     const btn = document.getElementById("confirmBtn");
     if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
+    if (p.offline) {
+      await queueOfflineConfirm(p);
+      return;
+    }
     try {
       const d = await api("/api/gate/scan/", { method: "POST", body: p.body });
       if (!d.ok) { state.scan.mode = "error"; state.scan.error = d.error || "Rejected"; paintScan(); return; }
@@ -989,9 +1050,7 @@
       paintScan();
     } catch (e) {
       setNet("failed");
-      state.scan.mode = "error";
-      state.scan.error = "Not confirmed — stock unchanged. Retry.";
-      paintScan();
+      await queueOfflineConfirm(p);
     }
   }
   function resetScan() {
@@ -1027,6 +1086,10 @@
     } else if (mode === "success" && p) {
       body = `<div class="ok-banner"><div class="giant-ok">OK</div>STOCK UPDATED</div>
         <div class="card">${slipCard(p.slip)}${impactHtml(p.slip)}</div>
+        <button class="btn" id="nextBtn">SCAN NEXT</button>`;
+    } else if (mode === "queued" && p) {
+      body = `<div class="ok-banner">waiting for sync</div>
+        <div class="card">${slipCard(p.slip)}</div>
         <button class="btn" id="nextBtn">SCAN NEXT</button>`;
     } else {
       body = `<div class="err-banner">${esc(state.scan.error || "Invalid QR")}</div>
@@ -1090,7 +1153,7 @@
     }
     if (!window.KnoveraScanner || !window.KnoveraScanner.createLoop) return;
     state.scan.loop = window.KnoveraScanner.createLoop(video, {
-      onHit: function (r) { if (r && r.text) lookupSlip(r.text); },
+      onHit: function (r) { if (r && r.text) lookupSlip(r.text, r.engine || ""); },
       onMiss: function () { setScanHint("QR not detected"); },
       onHint: function (k) {
         if (k === "low-light") setScanHint("Low light — try the torch");
@@ -2535,6 +2598,10 @@
       root.innerHTML = `<main class="page"><div class="err-banner">Sign in required</div>
         <a class="btn" href="${cfg.login}">Login</a></main>`;
       return;
+    }
+    if (window.KnoveraGateOffline && hasNav("scan")) {
+      window.KnoveraGateOffline.markSession(true);
+      window.KnoveraGateOffline.startRefresh(state.boot.gate_cache_pubkey || "");
     }
     paintTabbar();
     const start = (!location.hash || location.hash === "#") ? "/" : route();

@@ -284,3 +284,7 @@ NTFY_AUTH_TOKEN = os.environ.get("STOCKFLOW_NTFY_TOKEN", "")
 # Scale entry rules
 MACHINE_MAX_WEIGHT_KG = 100.0   # above this, entry must be manual
 DEFAULT_UNITS_PER_PRINT = 10
+
+# 32-byte hex/base64 Ed25519 seed. Empty → derived from SECRET_KEY (dev/tests).
+GATE_CACHE_SIGNING_KEY = os.environ.get("STOCKFLOW_GATE_CACHE_SIGNING_KEY", "")
+GATE_CACHE_TTL_SECONDS = int(os.environ.get("STOCKFLOW_GATE_CACHE_TTL_SECONDS", "14400"))

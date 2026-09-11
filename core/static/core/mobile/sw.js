@@ -1,10 +1,11 @@
 /* Knovera mobile PWA — cache app shell only. Never cache stock POSTs. */
-const CACHE = "knovera-app-v6";
+const CACHE = "knovera-app-v7";
 const SHELL = [
   "/app/",
   "/app/manifest.json",
   "/app/app.css",
   "/app/app.js",
+  "/static/core/mobile/gate_offline.js",
   "/static/core/inr.js",
   "/static/core/chart.umd.js",
   "/static/core/icons/icon-192.png",

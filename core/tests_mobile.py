@@ -555,9 +555,10 @@ class MobilePwaTests(TestCase):
         self.assertIn(b'"theme_color": "#000000"', r.content)
         r = self.client.get("/app/sw.js")
         self.assertEqual(r.status_code, 200)
-        self.assertIn(b"knovera-app-v6", r.content)
+        self.assertIn(b"knovera-app-v7", r.content)
         self.assertIn("no-store", r["Cache-Control"])
         self.assertNotIn(b"jsQR.js", r.content)
+        self.assertIn(b"gate_offline.js", r.content)
 
     def test_scan_engine_lazy_and_shared(self):
         from pathlib import Path
@@ -605,6 +606,35 @@ class MobilePwaTests(TestCase):
         self.assertContains(gate, "QR not detected")
         self.assertContains(gate, "torchBtn")
         self.assertNotContains(gate, "BarcodeDetector")
+
+    def test_offline_queue_and_signed_cache_wired(self):
+        from pathlib import Path
+
+        self.client.force_login(self.gate)
+        shell = self.client.get("/app/")
+        self.assertContains(shell, "gate_offline.js")
+        off = (
+            Path(__file__).resolve().parent / "static" / "core" / "mobile" / "gate_offline.js"
+        ).read_text(encoding="utf-8")
+        self.assertIn("idempotencyKey", off)
+        self.assertIn("localEventId", off)
+        self.assertIn("onlineAtScan", off)
+        self.assertIn("Ed25519", off)
+        self.assertIn("QR read. Cannot confirm — no slip data on this phone.", off)
+        self.assertIn("waiting for sync", off)
+        self.assertIn("CACHE_MS", off)
+        js = self.client.get("/app/app.js").content.decode()
+        self.assertIn("KnoveraGateOffline", js)
+        self.assertIn("startRefresh", js)
+        self.assertIn("lookupOffline", js)
+        self.assertIn("queueOfflineConfirm", js)
+        self.assertIn("waiting for sync", js)
+        self.assertIn("mode === \"queued\"", js)
+        scan = js[js.find("function paintScan"):js.find("async function startCamera")]
+        self.assertIn("STOCK UPDATED", scan)
+        queued = scan[scan.find("queued"):]
+        self.assertIn("waiting for sync", queued)
+        self.assertNotIn("STOCK UPDATED", queued)
 
     def test_reports_cards_respect_grants(self):
         self.client.force_login(self.office)

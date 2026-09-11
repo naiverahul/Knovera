@@ -231,6 +231,7 @@ URL_FEATURES = {
     "scale-print": "production",
     "gate-lookup": "gate",
     "gate-scan": "gate",
+    "gate-pending-cache": "gate",
     "dispatch-to-bill": "bills",
     "backup-report": "report.backups",
     "raw-material-price-history": "products",
