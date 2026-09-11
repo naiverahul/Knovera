@@ -6,11 +6,13 @@ Handoff for humans and agents. Product rules stay in [CONTEXT.md](CONTEXT.md). D
 
 **Not written this way in CONTEXT until this change.** Earlier notes treated Aurora as the live writer. That is **wrong** for this factory box.
 
-| Store | Role |
-| --- | --- |
-| **Postgres on the ECS/EC2 instance** (100 GB disk) | **Live app DB.** Django `STOCKFLOW_DB_HOST=127.0.0.1`. All bills, formats, stock, users. |
-| **Aurora Serverless (RDS)** | **Backup / DR only.** App does not write here during the day. Hourly (and 2-hourly overnight) `pg_dump` from local → restore or dump-copy onto Aurora. |
-| Bill PDFs | **Not stored.** Print on the office PC. Format JSON + bill rows live in both copies of the DB after each backup. |
+
+| Store                                              | Role                                                                                                                                                   |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Postgres on the ECS/EC2 instance** (100 GB disk) | **Live app DB.** Django `STOCKFLOW_DB_HOST=127.0.0.1`. All bills, formats, stock, users.                                                               |
+| **Aurora Serverless (RDS)**                        | **Backup / DR only.** App does not write here during the day. Hourly (and 2-hourly overnight) `pg_dump` from local → restore or dump-copy onto Aurora. |
+| Bill PDFs                                          | **Not stored.** Print on the office PC. Format JSON + bill rows live in both copies of the DB after each backup.                                       |
+
 
 ```
 ECS/EC2 (100 GB)
@@ -45,29 +47,35 @@ STOCKFLOW_DB_PASSWORD=...          # local role, not the Aurora master unless yo
 
 ---
 
+
+
 ## CI vs production (no production DB write)
 
 GitHub Actions **never** talks to ECS Postgres or Aurora.
 
-| Job | Database | Writes production? |
-| --- | --- | --- |
-| `check` (`.github/workflows/ci.yml`) | Ephemeral `postgres:16` service on the runner (`127.0.0.1`, user/db `stockflow`) | **No.** `manage.py test` creates `test_stockflow`, destroys it. |
-| `security` | **No Postgres service.** `STOCKFLOW_DB_*` unset → settings default `127.0.0.1` / `stockflow` | **No.** `check --deploy`, pip-audit, bandit. Must not `migrate`. |
 
-**If you `migrate` in CI against real Aurora/ECS:** GitHub has no route (RDS internet gateway **Disabled**), no secrets in the workflow, and a merge would still not update the factory. That is expected. Schema changes land only when **you run migrate on the instance**.
+| Job                                  | Database                                                                                     | Writes production?                                               |
+| ------------------------------------ | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `check` (`.github/workflows/ci.yml`) | Ephemeral `postgres:16` service on the runner (`127.0.0.1`, user/db `stockflow`)             | **No.** `manage.py test` creates `test_stockflow`, destroys it.  |
+| `security`                           | **No Postgres service.** `STOCKFLOW_DB_`* unset → settings default `127.0.0.1` / `stockflow` | **No.** `check --deploy`, pip-audit, bandit. Must not `migrate`. |
+
+
+**If you** `migrate` **in CI against real Aurora/ECS:** GitHub has no route (RDS internet gateway **Disabled**), no secrets in the workflow, and a merge would still not update the factory. That is expected. Schema changes land only when **you run migrate on the instance**.
 
 **CI failure modes that look like “no database”:**
 
-1. **`check` job cannot reach the service** — runner postgres not healthy (`pg_isready` in `options`). Symptom: `connection refused` / `could not translate host`. Fix: leave the `services.postgres` block; do not delete it when copying “deploy-shaped” env.
-2. **`security` job runs `manage.py migrate` or tests** — no local Postgres on that job. Symptom: `connection refused` on `127.0.0.1:5432`. Fix: keep security to `check --deploy` + scanners only.
-3. **PR from `dev` to `main` is the only time `check` runs** — workflow `on:` is `push`/`pull_request` to **`main` only**. Pushing `dev` alone does **not** run CI. Merge via PR so tests run before `main` moves.
-4. **`DisallowedHost`** — not CI. Production `STOCKFLOW_ALLOWED_HOSTS` must include the public IP/DNS (e.g. `13.233.158.116`).
-5. **Missing `Pillow`** — `qrcode` needs it for 2FA QR. Install via `requirements.txt` on the instance after pull.
-6. **Tests creating `Bill` without dispatch** — live schema requires `Bill.dispatch`. Fixed in `Bill.save()` (stub slip). Instance must **pull that commit** or tests stay red on old `models.py`.
+1. `check` **job cannot reach the service** — runner postgres not healthy (`pg_isready` in `options`). Symptom: `connection refused` / `could not translate host`. Fix: leave the `services.postgres` block; do not delete it when copying “deploy-shaped” env.
+2. `security` **job runs** `manage.py migrate` **or tests** — no local Postgres on that job. Symptom: `connection refused` on `127.0.0.1:5432`. Fix: keep security to `check --deploy` + scanners only.
+3. **PR from** `dev` **to** `main` **is the only time** `check` **runs** — workflow `on:` is `push`/`pull_request` to `main` **only**. Pushing `dev` alone does **not** run CI. Merge via PR so tests run before `main` moves.
+4. `DisallowedHost` — not CI. Production `STOCKFLOW_ALLOWED_HOSTS` must include the public IP/DNS (e.g. `13.233.158.116`).
+5. **Missing** `Pillow` — `qrcode` needs it for 2FA QR. Install via `requirements.txt` on the instance after pull.
+6. **Tests creating** `Bill` **without dispatch** — live schema requires `Bill.dispatch`. Fixed in `Bill.save()` (stub slip). Instance must **pull that commit** or tests stay red on old `models.py`.
 
 GitHub `check --deploy` uses dummy `STOCKFLOW_SECRET_KEY` / `STOCKFLOW_ALLOWED_HOSTS=stockflow.example`. It does not prove ECS networking.
 
 ---
+
+
 
 ## Merge plan: `dev` → `main`
 
@@ -82,9 +90,11 @@ Work stays on `dev` until a release slice is ready.
 7. **Merge** the PR (merge commit or squash — match existing `main` history).
 8. **Deploy is not automatic.** GitHub CI never SSHs the box. After merge, follow **Redeploy after GitHub changes** below.
 
-First production track: **`main` on the instance** so factory code matches GitHub default branch.
+First production track: `main` **on the instance** so factory code matches GitHub default branch.
 
 ---
+
+
 
 ## Redeploy after GitHub changes
 
@@ -92,16 +102,20 @@ Do this every time `main` moves. **Pull + migrate + restart. Do not drop the dat
 
 ### Box facts (current factory instance)
 
-| Item | Value |
-| --- | --- |
-| SSH | `ssh -i /Users/admin/Stockflow.pem ubuntu@13.233.158.116` |
-| App dir | `~/orflax-stockflow` |
-| Branch | `main` (track `origin/main`) |
-| Env file | `/etc/stockflow/app.env` — Django reads this; do not type passwords in the shell |
-| Process | `python manage.py runserver 0.0.0.0:8000 --insecure` (nohup, not systemd) |
-| Log | `/tmp/stockflow.log` |
+
+| Item       | Value                                                                                              |
+| ---------- | -------------------------------------------------------------------------------------------------- |
+| SSH        | `ssh -i /Users/admin/Stockflow.pem ubuntu@13.233.158.116`                                          |
+| App dir    | `~/orflax-stockflow`                                                                               |
+| Branch     | `main` (track `origin/main`)                                                                       |
+| Env file   | `/etc/stockflow/app.env` — Django reads this; do not type passwords in the shell                   |
+| Process    | `python manage.py runserver 0.0.0.0:8000 --insecure` (nohup, not systemd)                          |
+| Log        | `/tmp/stockflow.log`                                                                               |
 | Front door | nginx → `:8000`. Hosts: `13.233.158.116`, `app.voltxresources.com`, `stockflow.voltxresources.com` |
-| Live DB | local Postgres `stockflow` on `127.0.0.1` |
+| Live DB    | local Postgres `stockflow` on `127.0.0.1`                                                          |
+
+
+
 
 ### A. On the laptop (before SSH)
 
@@ -177,13 +191,17 @@ Expect `HTTP/1.1 200`. Open `/login/` in the browser and sign in. If a new migra
 
 ### If something fails
 
-| Symptom | What to do |
-| --- | --- |
-| `DisallowedHost` | `STOCKFLOW_ALLOWED_HOSTS` in `/etc/stockflow/app.env` must include the hostname you typed (IP and/or `app.voltxresources.com`) |
-| Login 500 after pull | `tail -50 /tmp/stockflow.log`. Usually a missing `pip install` or migrate not run |
-| `pull` conflict / not ff | `git status`; do not force. Fix or discard box-only files, then pull again |
-| Port 8000 already in use | `pkill -f "manage.py runserver"` then start again |
-| Empty users / missing bills after deploy | You wiped the DB. Restore `/home/ubuntu/stockflow-pre-wipe-*.dump` — this path is **not** a normal redeploy |
+
+| Symptom                                  | What to do                                                                                                                     |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `DisallowedHost`                         | `STOCKFLOW_ALLOWED_HOSTS` in `/etc/stockflow/app.env` must include the hostname you typed (IP and/or `app.voltxresources.com`) |
+| Login 500 after pull                     | `tail -50 /tmp/stockflow.log`. Usually a missing `pip install` or migrate not run                                              |
+| `pull` conflict / not ff                 | `git status`; do not force. Fix or discard box-only files, then pull again                                                     |
+| Port 8000 already in use                 | `pkill -f "manage.py runserver"` then start again                                                                              |
+| Empty users / missing bills after deploy | You wiped the DB. Restore `/home/ubuntu/stockflow-pre-wipe-*.dump` — this path is **not** a normal redeploy                    |
+
+
+
 
 ### First boot of an empty DB only
 
@@ -197,9 +215,11 @@ Owner 2FA is required on `main` unless `STOCKFLOW_REQUIRE_OWNER_2FA=0` in `app.e
 
 ---
 
+
+
 ## Deploy on the instance (first time / notes)
 
-Same SSH and `app.env` as above. Local Postgres must already exist (`CREATE USER` / `CREATE DATABASE` from [README.md](README.md)). **`migrate` writes schema only on this host.** Aurora is updated by `backup.sh`, not by GitHub.
+Same SSH and `app.env` as above. Local Postgres must already exist (`CREATE USER` / `CREATE DATABASE` from [README.md](README.md)). `migrate` **writes schema only on this host.** Aurora is updated by `backup.sh`, not by GitHub.
 
 Optional extra check (creates a throwaway `test_*` database on the **same** local Postgres — safe, not the live `stockflow` data):
 
@@ -210,6 +230,8 @@ python manage.py test core --verbosity 1
 `runserver --insecure` is the current stay-up process. systemd/gunicorn is not wired yet; if you add it, keep `/etc/stockflow/app.env` as the env source.
 
 ---
+
+
 
 ## Backup job on the instance
 
@@ -222,6 +244,8 @@ First dump: `STOCKFLOW_BACKUP_FORCE=1 ./scripts/backup.sh` after env is correct.
 
 ---
 
+
+
 ## Rebuild if the instance dies
 
 1. New EC2 in **same VPC**, SG `ec2-rds-1` (or equivalent) so Aurora inbound 5432 works.
@@ -232,6 +256,8 @@ First dump: `STOCKFLOW_BACKUP_FORCE=1 ./scripts/backup.sh` after env is correct.
 6. Re-enable hourly backup to Aurora.
 
 ---
+
+
 
 ## Checklist (release)
 
