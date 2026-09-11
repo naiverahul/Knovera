@@ -217,11 +217,17 @@ def draft_category(variables: list[dict], formulas: list[dict]):
         scope = r.get("scope")
         if scope not in RateVariable.Scope.values:
             scope = RateVariable.Scope.PRODUCT
+        pack_id = r.get("packaging_type") or None
+        try:
+            pack_id = int(pack_id) if pack_id not in (None, "") else None
+        except (TypeError, ValueError):
+            pack_id = None
         vrows.append(_Row(
             pk=None, code=(r.get("code") or "").strip(), name=r.get("name") or "",
             scope=scope, unit=r.get("unit") or "",
             default_value=_as_float(r.get("default_value")),
             show_on_bill=False, sort_order=i,
+            packaging_type_id=pack_id, packaging_type=None,
         ))
     frows = []
     for i, r in enumerate(formulas):
@@ -276,6 +282,13 @@ def resolve_inputs(category, product=None, overrides: dict | None = None):
             "value": value,
             "editable": var.scope != RateVariable.Scope.CONSTANT,
             "kind": "input",
+            "is_packing": bool(getattr(var, "packaging_type_id", None)),
+            "packing_type_id": getattr(var, "packaging_type_id", None) or "",
+            "packing_name": (
+                var.packaging_type.name
+                if getattr(var, "packaging_type_id", None) and getattr(var, "packaging_type", None)
+                else ""
+            ),
         })
     return values, meta
 
@@ -400,7 +413,7 @@ def snapshot_bill_line(line, write_back: bool = True) -> None:
     calc.pop("error", None)
     category_id = calc.get("category")
     category = (
-        ProductCategory.objects.prefetch_related("variables", "formulas")
+        ProductCategory.objects.prefetch_related("variables__packaging_type", "formulas")
         .filter(pk=category_id)
         .first()
     )

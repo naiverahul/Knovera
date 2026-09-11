@@ -1,0 +1,31 @@
+{% extends "core/base.html" %}
+{% block title %}Packing material — {{ app_name }}{% endblock %}
+{% block topbar_title %}Masters → Packing material{% endblock %}
+{% block content %}
+<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+  <h1 style="margin:0">Returnable packing material</h1>
+  <a class="btn" href="{% url 'packaging-type-new' %}">New packing item</a>
+</div>
+<p style="color:var(--muted);max-width:720px">
+  Optional packing stock (not copper kg). Copper (raw) uses none. Copper Finished uses White + Black.
+  Charak Finished uses Charak. Counts live at the plant and with customers.
+  On the bill, type packing qty next to the product line. That qty posts to the customer packing account.
+</p>
+<table class="grid">
+  <thead><tr><th>Code</th><th>Name</th><th>Print</th><th class="num">Tare kg</th><th>Rate qty code</th><th class="num">At plant</th><th></th></tr></thead>
+  <tbody>
+  {% for row in rows %}
+  <tr>
+    <td>{{ row.type.code }}</td>
+    <td>{{ row.type.name }}</td>
+    <td>{{ row.type.short_label }}</td>
+    <td class="num">{{ row.type.tare_kg|floatformat:3 }}</td>
+    <td>{{ row.type.rate_qty_code|default:"—" }}</td>
+    <td class="num">{{ row.qty|floatformat:0 }}</td>
+    <td><a class="btn small secondary" href="{% url 'packaging-type-edit' row.type.pk %}">Edit</a></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p style="color:var(--muted);font-size:12.5px">Plant qty is NOS of packing still here. Customer outstanding is on Reports → Packing with customers.</p>
+{% endblock %}

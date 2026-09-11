@@ -1,0 +1,39 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Packing summary — {{ party.name }}{% endblock %}
+{% block head %}
+<style>
+.doc{background:#fff;border:1px solid var(--border);max-width:720px;margin:0 auto;padding:26px 30px;font-size:13px}
+.doc h2{margin:0;text-align:center;font-size:17px}
+.doc .doctype{text-align:center;font-weight:700;letter-spacing:.08em;margin:8px 0 14px;border-top:2px solid #000;border-bottom:2px solid #000;padding:3px 0}
+.doc table{width:100%;border-collapse:collapse;margin:10px 0}
+.doc th,.doc td{border:1px solid #444;padding:4px 7px}
+.doc th{background:#eee;text-align:left}
+.doc td.num,.doc th.num{text-align:right}
+@media print{.doc{border:none}}
+</style>
+{% endblock %}
+{% block content %}
+<div class="actions no-print">
+  <button class="btn" onclick="print()">Print</button>
+  <a class="btn secondary" href="{% url 'report-reels' %}">Back</a>
+  {% if "dispatch" in access_keys %}<a class="btn secondary" href="{% url 'empty-return-new' %}">Record return</a>{% endif %}
+</div>
+<div class="doc">
+  <h2>{{ company.name }}</h2>
+  <div class="doctype">PACKING MATERIAL (EMPTIES ACCOUNT)</div>
+  <p><b>Customer:</b> {{ party.name }} &nbsp; {{ party.code }}<br>
+     {{ party.address|linebreaksbr }}</p>
+  <p><b>As of:</b> {{ as_of|date:"d/m/Y" }}</p>
+  <p>Packing of ours still with you (issued on bill / dispatch, not yet returned empty).</p>
+  <table>
+    <thead><tr><th>Packing type</th><th class="num">Outstanding qty</th></tr></thead>
+    <tbody>
+    {% for row in rows %}
+    <tr><td>{{ row.type.name }} ({{ row.type.short_label }})</td><td class="num">{{ row.qty|floatformat:0 }}</td></tr>
+    {% empty %}
+    <tr><td colspan="2">No packing outstanding.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

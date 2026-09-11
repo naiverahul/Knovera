@@ -11,6 +11,9 @@
 .stock-hint.neg{color:var(--danger);font-weight:600}
 #dispatchLines .lk-field{min-width:240px;max-width:480px;padding:4px 6px}
 .frow .lk-field{max-width:520px}
+.dline-pack input{width:4.4em}
+.dline-row.no-pack .dline-pack input{background:var(--cr-bg);pointer-events:none}
+
 </style>
 <link rel="stylesheet" href="{% static 'core/entry.css' %}">
 {% endblock %}
@@ -33,7 +36,8 @@
   <h2>Lines</h2>
   {{ formset.management_form }}
   <table class="grid" id="dispatchLines">
-    <thead><tr><th>Product</th><th>Qty (stock unit)</th><th>Weight kg (opt)</th><th></th></tr></thead>
+    <thead><tr><th>Product</th><th>Qty (stock unit)</th><th>Weight kg (opt)</th>
+      <th>W</th><th>B</th><th>Charak</th><th></th></tr></thead>
     <tbody id="dispatchBody">
     {% for f in formset %}
       <tr class="dline-row{% if f.instance.pk %} has-id{% endif %}">
@@ -48,6 +52,9 @@
           <span class="unit-chip dline-unit">—</span>
         </td>
         <td>{{ f.weight_kg }}</td>
+        <td class="dline-pack" data-code="white">{{ f.pack_white }}{{ f.pack_white.errors }}</td>
+        <td class="dline-pack" data-code="black">{{ f.pack_black }}{{ f.pack_black.errors }}</td>
+        <td class="dline-pack" data-code="charak">{{ f.pack_charak }}{{ f.pack_charak.errors }}</td>
         <td><button type="button" class="btn secondary small dline-remove">Remove</button></td>
       </tr>
     {% endfor %}
@@ -58,6 +65,8 @@
   </div>
   <p style="color:var(--muted);font-size:12px;margin:10px 0 0">
     Product opens a search pane — type name or code, ↑↓ Enter to pick.
+    Packing columns show only when the product’s category tracks packing
+    material (Finished = W/B, Charak = Charak). Raw copper has none.
   </p>
 
   <div style="margin-top:14px">
@@ -148,6 +157,23 @@
     });
   }
 
+  function syncPacking(row) {
+    const sel = row.querySelector("select[name$='-product']");
+    const meta = sel ? META[sel.value] : null;
+    const allowed = new Set((meta && meta.packing || []).map(p => p.code));
+    row.classList.toggle("no-pack", allowed.size === 0);
+    row.querySelectorAll(".dline-pack").forEach(td => {
+      const code = td.getAttribute("data-code");
+      const on = allowed.has(code);
+      td.style.opacity = on ? "1" : "0.35";
+      const inp = td.querySelector("input");
+      if (inp) {
+        inp.disabled = !on;
+        if (!on) inp.value = "";
+      }
+    });
+  }
+
   function syncProduct(row) {
     const sel = row.querySelector("select[name$='-product']");
     const chip = row.querySelector(".dline-unit");
@@ -157,6 +183,7 @@
     if (!meta) {
       chip.textContent = "—";
       if (hint) { hint.textContent = ""; hint.classList.remove("neg"); }
+      syncPacking(row);
       return;
     }
     chip.textContent = meta.unit;
@@ -165,6 +192,7 @@
       hint.textContent = "On hand: " + stockLabel(meta);
       hint.classList.toggle("neg", Number(meta.on_hand) < 0);
     }
+    syncPacking(row);
   }
 
   function wireRow(row) {

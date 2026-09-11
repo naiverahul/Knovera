@@ -1024,6 +1024,7 @@ class RateEngineViewTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, 'data-drag="1"')
         self.assertContains(r, "same sequence on the bill")
+        self.assertContains(r, "Packing material")
         self.assertContains(r, "wireSort")
         self.assertContains(r, ">Qty<")
         self.assertNotContains(r, 'data-k="show_on_bill"')
@@ -2160,6 +2161,8 @@ class SecurityHeaderTests(TestCase):
         self.assertIn("Content-Security-Policy", r.headers)
         self.assertIn("default-src 'self'", r.headers["Content-Security-Policy"])
         self.assertIn("frame-ancestors 'none'", r.headers["Content-Security-Policy"])
+        self.assertIn("wasm-unsafe-eval", r.headers["Content-Security-Policy"])
+        self.assertIn("worker-src 'self'", r.headers["Content-Security-Policy"])
 
     def test_login_page_has_show_password_toggle(self):
         r = self.client.get("/login/")
@@ -4008,6 +4011,7 @@ class CustomerARReportsTests(TestCase):
             "Invoice Wise Outstanding",
             "Customer's Grading",
             "All Customer Outstanding (Days)",
+            "Detailed Report",
         ):
             self.assertIn(label, flyout)
 
@@ -4022,6 +4026,7 @@ class CustomerARReportsTests(TestCase):
             "/reports/invoice-outstanding/",
             "/reports/customer-grading/",
             "/reports/customer-outstanding-days/",
+            "/reports/customer-detailed/",
         ]
         for url in urls:
             with self.subTest(url=url):
@@ -4176,6 +4181,7 @@ class SupplierAPReportsTests(TestCase):
             "Age Analysis",
             "Invoice Wise Outstanding",
             "All Supplier Outstanding (Days)",
+            "Detailed Report",
         ):
             self.assertIn(label, flyout)
 
@@ -4189,6 +4195,7 @@ class SupplierAPReportsTests(TestCase):
             f"/reports/supplier-age-analysis/?party={self.a.pk}",
             "/reports/supplier-invoice-outstanding/",
             "/reports/supplier-outstanding-days/",
+            "/reports/supplier-detailed/",
         ]
         for url in urls:
             with self.subTest(url=url):

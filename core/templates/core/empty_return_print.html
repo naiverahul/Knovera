@@ -1,0 +1,35 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Print empty return{% endblock %}
+{% block head %}
+<style>
+.doc{background:#fff;border:1px solid var(--border);max-width:720px;margin:0 auto;padding:26px 30px;font-size:13px}
+.doc h2{margin:0;text-align:center;font-size:17px}
+.doc .doctype{text-align:center;font-weight:700;letter-spacing:.12em;margin:8px 0 14px;border-top:2px solid #000;border-bottom:2px solid #000;padding:3px 0}
+.doc table{width:100%;border-collapse:collapse;margin:10px 0}
+.doc th,.doc td{border:1px solid #444;padding:4px 7px}
+.doc th{background:#eee;text-align:left}
+.doc td.num,.doc th.num{text-align:right}
+@media print{.doc{border:none}}
+</style>
+{% endblock %}
+{% block content %}
+<div class="actions no-print">
+  <button class="btn" onclick="print()">Print</button>
+  <a class="btn secondary" href="{% url 'empty-return-list' %}">Back</a>
+</div>
+<div class="doc">
+  <h2>{{ company.name }}</h2>
+  <div class="doctype">EMPTY PACKING RETURN</div>
+  <p><b>Slip:</b> {{ obj.slip_no }} &nbsp; <b>Date:</b> {{ obj.return_date|date:"d/m/Y" }}</p>
+  <p><b>From (customer):</b> {{ obj.party.name }}<br>{{ obj.party.address|linebreaksbr }}</p>
+  <table>
+    <thead><tr><th>Packing type</th><th class="num">Qty returned</th></tr></thead>
+    <tbody>
+    {% for ln in obj.lines.all %}
+    <tr><td>{{ ln.packaging_type.name }}</td><td class="num">{{ ln.qty|floatformat:0 }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if obj.notes %}<p><b>Notes:</b> {{ obj.notes }}</p>{% endif %}
+</div>
+{% endblock %}

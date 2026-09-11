@@ -21,6 +21,7 @@ from rest_framework.response import Response
 
 from . import access, costing, expense, stock_reports
 from .access import granted_keys, has_access, has_any, notification_kinds
+from .gate_cache import public_key_b64
 from .inr import inr_compact as _inr
 from .models import (
     AppNotification,
@@ -431,6 +432,7 @@ def mobile_bootstrap(request):
         "unread": unread,
         "nav": _nav_for(user),
         "keys": sorted(granted_keys(user)),
+        "gate_cache_pubkey": public_key_b64(),
     })
 
 
@@ -737,9 +739,9 @@ def mobile_dispatch_qr(request, pk: int):
     dispatch = Dispatch.objects.filter(pk=pk).only("pk", "slip_no", "qr_token").first()
     if dispatch is None or not dispatch.qr_token:
         return Response({"ok": False, "error": "Unknown slip."}, status=404)
-    from .views import _qr_png_bytes
+    from .qr import png_bytes
 
-    png = _qr_png_bytes(dispatch.qr_token, box_size=10)
+    png = png_bytes(dispatch.qr_token)
     name = "".join(ch for ch in (dispatch.slip_no or "dispatch") if ch.isalnum() or ch in "-_") or "dispatch"
     resp = HttpResponse(png, content_type="image/png")
     resp["Content-Disposition"] = f'inline; filename="{name}-gate-qr.png"'

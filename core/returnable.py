@@ -1,0 +1,427 @@
+"""Returnable packing material — optional stock, separate from copper kg.
+
+Plant balance: Sum(delta) where party is null.
+Customer packing account: Sum(delta) where party is that customer.
+Issue at gate / bill writes both sides; empty return reverses them.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from decimal import Decimal, InvalidOperation
+
+from django.db import transaction
+from django.db.models import Sum
+
+from .models import Bill, BillPackingLine, PackagingType, ReturnableLedger
+
+ZERO = Decimal("0")
+
+SHORT_LABEL = {
+    PackagingType.CODE_WHITE: "W",
+    PackagingType.CODE_BLACK: "B",
+    PackagingType.CODE_CHARAK: "Charak",
+}
+
+
+def _qty(value) -> Decimal:
+    if value in (None, "", False):
+        return ZERO
+    try:
+        q = Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError):
+        return ZERO
+    return q if q > 0 else ZERO
+
+
+def normalize_packing_qty(raw) -> dict[str, str]:
+    """Keep only positive counts, stringify for JSON stability."""
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for code, value in raw.items():
+        key = str(code or "").strip().lower()
+        qty = _qty(value)
+        if key and qty > 0:
+            out[key] = format(qty.normalize(), "f")
+    return out
+
+
+def format_packing(raw) -> str:
+    """Paper-style '38(W) 12(B)'."""
+    parts = []
+    types = {t.code: t for t in PackagingType.objects.all()} if raw else {}
+    for code, value in (raw or {}).items():
+        qty = _qty(value)
+        if qty <= 0:
+            continue
+        t = types.get(str(code).lower())
+        label = (t.short_label if t else "") or SHORT_LABEL.get(str(code).lower(), str(code))
+        shown = str(int(qty)) if qty == qty.to_integral_value() else format(qty, "f")
+        parts.append(f"{shown}({label})")
+    return " ".join(parts)
+
+
+def allowed_type_codes(category) -> set[str]:
+    if not category:
+        return set()
+    codes = set()
+    if category.tracks_returnable_packaging:
+        codes.update(category.packaging_types.values_list("code", flat=True))
+    codes.update(
+        category.variables.exclude(packaging_type=None)
+        .values_list("packaging_type__code", flat=True)
+    )
+    return {c for c in codes if c}
+
+
+def allowed_packing_types(category):
+    codes = allowed_type_codes(category)
+    if not codes:
+        return []
+    return list(PackagingType.objects.filter(code__in=codes, is_active=True).order_by("sort_order", "name"))
+
+
+def variable_code_to_type(category) -> dict:
+    """Rate-sheet input code → PackagingType. Flagged variables win over rate_qty_code."""
+    if not category:
+        return {}
+    mapped = {}
+    for var in category.variables.exclude(packaging_type=None).select_related("packaging_type"):
+        ptype = var.packaging_type
+        if ptype and ptype.is_active:
+            mapped[var.code] = ptype
+    if mapped:
+        return mapped
+    allowed = allowed_type_codes(category)
+    if not allowed:
+        return {}
+    for t in PackagingType.objects.filter(is_active=True, code__in=allowed):
+        if t.rate_qty_code:
+            mapped[t.rate_qty_code] = t
+    return mapped
+
+
+def type_code_to_variable_code(category) -> dict[str, str]:
+    """Packing type code → rate-sheet input code."""
+    return {t.code: code for code, t in variable_code_to_type(category).items()}
+
+
+def packing_qty_from_rate_calc(product, rate_calc) -> dict[str, str]:
+    """Map flagged rate-sheet inputs to packing codes. Used only to seed formulas."""
+    cat = getattr(product, "category", None) if product else None
+    inputs = (rate_calc or {}).get("inputs") or {}
+    return packing_qty_from_inputs(cat, inputs)
+
+
+def packing_qty_from_bill_line(line) -> dict[str, str]:
+    """Ledger source: explicit bill packing rows, not rate_calc."""
+    if line is None or not getattr(line, "pk", None):
+        return {}
+    rows = getattr(line, "_prefetched_objects_cache", {}).get("packing_items")
+    if rows is None:
+        rows = line.packing_items.select_related("packaging_type").all()
+    out = {}
+    for row in rows:
+        qty = _qty(row.qty)
+        if qty <= 0:
+            continue
+        code = getattr(row.packaging_type, "code", None) or ""
+        if code:
+            out[code] = format(qty.normalize(), "f")
+    return out
+
+
+def set_line_packing_from_qty(line, packing_qty) -> None:
+    """Replace a bill line's packing rows from a code→qty map (dispatch → bill)."""
+    if line is None or not getattr(line, "pk", None):
+        return
+    types = {t.code: t for t in PackagingType.objects.filter(is_active=True)}
+    BillPackingLine.objects.filter(bill_line=line).delete()
+    to_create = []
+    for code, raw in normalize_packing_qty(packing_qty).items():
+        ptype = types.get(code)
+        qty = _qty(raw)
+        if ptype is None or qty <= 0:
+            continue
+        to_create.append(BillPackingLine(
+            bill_id=line.bill_id, bill_line=line, packaging_type=ptype, qty=qty,
+        ))
+    if to_create:
+        BillPackingLine.objects.bulk_create(to_create)
+
+
+def save_bill_packing_from_payload(bill, formset, raw) -> None:
+    """Persist packing_json posted with the sales voucher (index-aligned to formset)."""
+    try:
+        payload = json.loads(raw or "[]")
+    except (TypeError, ValueError):
+        payload = []
+    if not isinstance(payload, list):
+        payload = []
+    valid = set(PackagingType.objects.filter(is_active=True).values_list("pk", flat=True))
+    BillPackingLine.objects.filter(bill=bill).delete()
+    to_create = []
+    for i, form in enumerate(formset.forms):
+        cd = getattr(form, "cleaned_data", None) or {}
+        if not cd or cd.get("DELETE"):
+            continue
+        line = form.instance
+        if not line.pk or not line.product_id:
+            continue
+        rows = payload[i] if i < len(payload) else []
+        if not isinstance(rows, list):
+            continue
+        seen = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            try:
+                tid = int(row.get("type_id"))
+            except (TypeError, ValueError):
+                continue
+            if tid not in valid or tid in seen:
+                continue
+            qty = _qty(row.get("qty"))
+            if qty <= 0:
+                continue
+            seen.add(tid)
+            to_create.append(BillPackingLine(
+                bill=bill, bill_line=line, packaging_type_id=tid, qty=qty,
+            ))
+    if to_create:
+        BillPackingLine.objects.bulk_create(to_create)
+
+
+def packing_qty_from_inputs(category, inputs: dict) -> dict[str, str]:
+    out = {}
+    for code, ptype in variable_code_to_type(category).items():
+        qty = _qty((inputs or {}).get(code))
+        if qty > 0:
+            out[ptype.code] = format(qty.normalize(), "f")
+    return out
+
+
+def merge_packing_into_inputs(category, inputs: dict, packing_qty) -> dict:
+    """Dispatch packing counts win over last-billed defaults for mapped rate codes."""
+    merged = dict(inputs or {})
+    type_to_var = type_code_to_variable_code(category)
+    for code, qty in normalize_packing_qty(packing_qty).items():
+        var_code = type_to_var.get(code)
+        if var_code:
+            merged[var_code] = float(_qty(qty))
+    return merged
+
+
+def sync_category_packing_from_variables(category) -> None:
+    """Turn on packing tracking for types flagged on rate-sheet inputs."""
+    if not category:
+        return
+    type_ids = list(
+        category.variables.exclude(packaging_type=None)
+        .values_list("packaging_type_id", flat=True)
+        .distinct()
+    )
+    if not type_ids:
+        return
+    if not category.tracks_returnable_packaging:
+        category.tracks_returnable_packaging = True
+        category.save(update_fields=["tracks_returnable_packaging"])
+    category.packaging_types.add(*type_ids)
+
+
+def plant_qty(packaging_type) -> Decimal:
+    agg = ReturnableLedger.objects.filter(
+        packaging_type=packaging_type, party__isnull=True,
+    ).aggregate(s=Sum("delta_qty"))
+    return agg["s"] or ZERO
+
+
+def customer_qty(party, packaging_type) -> Decimal:
+    if party is None:
+        return ZERO
+    agg = ReturnableLedger.objects.filter(
+        packaging_type=packaging_type, party=party,
+    ).aggregate(s=Sum("delta_qty"))
+    return agg["s"] or ZERO
+
+
+def plant_balances() -> list[dict]:
+    rows = []
+    for t in PackagingType.objects.filter(is_active=True):
+        rows.append({"type": t, "qty": plant_qty(t)})
+    return rows
+
+
+def customer_balances(party=None) -> list[dict]:
+    """Outstanding empties by customer × type (qty != 0)."""
+    qs = ReturnableLedger.objects.filter(party__isnull=False)
+    if party is not None:
+        qs = qs.filter(party=party)
+    grouped = (
+        qs.values("party_id", "party__name", "party__code", "packaging_type_id")
+        .annotate(qty=Sum("delta_qty"))
+        .order_by("party__name", "packaging_type_id")
+    )
+    types = {t.pk: t for t in PackagingType.objects.all()}
+    out = []
+    for row in grouped:
+        qty = row["qty"] or ZERO
+        if qty == 0:
+            continue
+        t = types.get(row["packaging_type_id"])
+        if t is None:
+            continue
+        out.append({
+            "party_id": row["party_id"],
+            "party_name": row["party__name"],
+            "party_code": row["party__code"],
+            "type": t,
+            "qty": qty,
+        })
+    return out
+
+
+def _dispatch_is_billed(dispatch) -> bool:
+    return Bill.objects.filter(dispatch_id=dispatch.pk).exists()
+
+
+def _totals_from_dispatch(dispatch) -> dict:
+    """packaging_type → qty issued on this slip."""
+    types = {t.code: t for t in PackagingType.objects.filter(is_active=True)}
+    totals = defaultdict(lambda: ZERO)
+    billed = _dispatch_is_billed(dispatch)
+    lines = dispatch.lines.select_related("product__category").prefetch_related(
+        "product__category__packaging_types",
+        "product__category__variables__packaging_type",
+    )
+    for line in lines:
+        cat = line.product.category if line.product_id else None
+        allowed = allowed_type_codes(cat)
+        qty_map = normalize_packing_qty(line.packing_qty)
+        if not billed and not allowed:
+            continue
+        for code, raw in qty_map.items():
+            if not billed and code not in allowed:
+                continue
+            ptype = types.get(code)
+            if ptype is None:
+                continue
+            totals[ptype] += _qty(raw)
+    return {t: q for t, q in totals.items() if q > 0}
+
+
+@transaction.atomic
+def post_dispatch_issue(dispatch, user=None) -> bool:
+    if ReturnableLedger.objects.filter(
+        dispatch=dispatch, reason=ReturnableLedger.Reason.ISSUE,
+    ).exists():
+        return False
+    totals = _totals_from_dispatch(dispatch)
+    for ptype, qty in totals.items():
+        ReturnableLedger.objects.create(
+            packaging_type=ptype, party=None, delta_qty=-qty,
+            reason=ReturnableLedger.Reason.ISSUE, dispatch=dispatch,
+            created_by=user, note=f"Issue {dispatch.slip_no}",
+        )
+        ReturnableLedger.objects.create(
+            packaging_type=ptype, party=dispatch.party, delta_qty=qty,
+            reason=ReturnableLedger.Reason.ISSUE, dispatch=dispatch,
+            created_by=user, note=f"Issue {dispatch.slip_no}",
+        )
+    return bool(totals)
+
+
+@transaction.atomic
+def reverse_dispatch_issue(dispatch, user=None) -> bool:
+    note = f"Cancel slip {dispatch.slip_no} packing"
+    if ReturnableLedger.objects.filter(
+        dispatch=dispatch, reason=ReturnableLedger.Reason.ADJUSTMENT, note=note,
+    ).exists():
+        return False
+    rows = list(ReturnableLedger.objects.filter(
+        dispatch=dispatch, reason=ReturnableLedger.Reason.ISSUE,
+    ))
+    if not rows:
+        return False
+    for row in rows:
+        ReturnableLedger.objects.create(
+            packaging_type=row.packaging_type, party=row.party,
+            delta_qty=-row.delta_qty,
+            reason=ReturnableLedger.Reason.ADJUSTMENT,
+            dispatch=dispatch, created_by=user, note=note,
+        )
+    return True
+
+
+def align_dispatch_ledger(dispatch, when):
+    ReturnableLedger.objects.filter(dispatch=dispatch).update(created_at=when)
+
+
+@transaction.atomic
+def sync_dispatch_issue(dispatch, user=None) -> bool:
+    """Bring this slip's packing ledger in line with current line counts."""
+    desired = _totals_from_dispatch(dispatch)
+    posted = defaultdict(lambda: ZERO)
+    for row in ReturnableLedger.objects.filter(
+        dispatch=dispatch, party_id=dispatch.party_id,
+    ):
+        posted[row.packaging_type_id] += row.delta_qty
+    types = {t.pk: t for t in PackagingType.objects.all()}
+    desired_by_id = {t.pk: q for t, q in desired.items()}
+    changed = False
+    for pid in set(desired_by_id) | set(posted):
+        ptype = types.get(pid)
+        if ptype is None:
+            continue
+        want = desired_by_id.get(pid, ZERO)
+        have = posted.get(pid, ZERO)
+        delta = want - have
+        if delta == 0:
+            continue
+        reason = (
+            ReturnableLedger.Reason.ISSUE
+            if have == ZERO and want > 0
+            else ReturnableLedger.Reason.ADJUSTMENT
+        )
+        note = (
+            f"Issue {dispatch.slip_no}"
+            if reason == ReturnableLedger.Reason.ISSUE
+            else f"Adjust {dispatch.slip_no} packing"
+        )
+        ReturnableLedger.objects.create(
+            packaging_type=ptype, party=None, delta_qty=-delta,
+            reason=reason, dispatch=dispatch, created_by=user, note=note,
+        )
+        ReturnableLedger.objects.create(
+            packaging_type=ptype, party=dispatch.party, delta_qty=delta,
+            reason=reason, dispatch=dispatch, created_by=user, note=note,
+        )
+        changed = True
+    return changed
+
+
+@transaction.atomic
+def post_empty_return(empty_return, user=None) -> bool:
+    if ReturnableLedger.objects.filter(empty_return=empty_return).exists():
+        return False
+    posted = False
+    for line in empty_return.lines.select_related("packaging_type"):
+        qty = _qty(line.qty)
+        if qty <= 0:
+            continue
+        ReturnableLedger.objects.create(
+            packaging_type=line.packaging_type, party=empty_return.party,
+            delta_qty=-qty, reason=ReturnableLedger.Reason.EMPTY_RETURN,
+            empty_return=empty_return, created_by=user,
+            note=f"Return {empty_return.slip_no}",
+        )
+        ReturnableLedger.objects.create(
+            packaging_type=line.packaging_type, party=None,
+            delta_qty=qty, reason=ReturnableLedger.Reason.EMPTY_RETURN,
+            empty_return=empty_return, created_by=user,
+            note=f"Return {empty_return.slip_no}",
+        )
+        posted = True
+    return posted

@@ -1,0 +1,315 @@
+"""Optional returnable packing material: raw copper none, finished W/B, charak Charak."""
+
+import json
+from decimal import Decimal
+
+from django.test import TestCase, override_settings
+from django.urls import reverse
+from django.contrib.auth.models import User
+
+from .models import (
+    Bill, BillLine, BillPackingLine, CompanyProfile, Dispatch, DispatchLine, EmptyReturn, EmptyReturnLine,
+    PackagingType, Party, Product, ProductCategory, RateVariable, ReturnableLedger, Unit,
+)
+from . import returnable
+from .forms import DispatchLineForm
+
+
+def _party():
+    return Party.objects.create(
+        name="Packing Customer", party_type=Party.Type.CUSTOMER, state_code="27",
+    )
+
+
+def _slip(party, product, units="10", packing=None):
+    slip = Dispatch(
+        party=party, transport_name="Self", vehicle_number="MH12AB1234",
+    )
+    slip.save()
+    DispatchLine.objects.create(
+        dispatch=slip, product=product, units=Decimal(units),
+        packing_qty=packing or {},
+    )
+    return slip
+
+
+@override_settings(REQUIRE_OWNER_2FA=False)
+class ReturnablePackingTests(TestCase):
+    def setUp(self):
+        Unit.ensure_standards()
+        PackagingType.ensure_defaults()
+        self.kg = Unit.objects.get(code="KG")
+        CompanyProfile.objects.create(name="ORFLAX", gstin="27AAAAA0000A1Z5", state_code="27")
+        self.user = User.objects.create_user("office", password="x", is_superuser=True)
+        self.party = _party()
+
+        self.raw_cat = ProductCategory.objects.create(
+            name="Copper", code="copper-test-raw", goods_type="raw_material",
+            tracks_returnable_packaging=False,
+        )
+        self.fin_cat = ProductCategory.objects.create(
+            name="Copper Finished", code="copper-test-fin", goods_type="finished_goods",
+            tracks_returnable_packaging=True,
+        )
+        self.chk_cat = ProductCategory.objects.create(
+            name="Copper Charak Finished", code="copper-test-chk", goods_type="finished_goods",
+            tracks_returnable_packaging=True,
+        )
+        types = {t.code: t for t in PackagingType.objects.all()}
+        self.white, self.black, self.charak = types["white"], types["black"], types["charak"]
+        self.fin_cat.packaging_types.set([self.white, self.black])
+        self.chk_cat.packaging_types.set([self.charak])
+        RateVariable.objects.create(
+            category=self.fin_cat, code="no_of_reels", name="no of white packing",
+            scope="line", default_value=Decimal("0"), packaging_type=self.white,
+        )
+        RateVariable.objects.create(
+            category=self.fin_cat, code="no_of_black_reels", name="no of black packing",
+            scope="line", default_value=Decimal("0"), packaging_type=self.black,
+        )
+
+        self.raw = Product.objects.create(name="Copper 16 No.", unit=self.kg, category=self.raw_cat)
+        self.fin = Product.objects.create(name="Copper 223/8.8", unit=self.kg, category=self.fin_cat)
+        self.chk = Product.objects.create(name="Copper 232 Charak", unit=self.kg, category=self.chk_cat)
+
+    def test_raw_copper_rejects_packing_qty(self):
+        form = DispatchLineForm(data={
+            "product": self.raw.pk, "units": "50",
+            "pack_white": "10", "pack_black": "", "pack_charak": "",
+        })
+        self.assertFalse(form.is_valid())
+        self.assertTrue(form.non_field_errors())
+
+    def test_finished_issues_white_black_at_gate(self):
+        slip = _slip(self.party, self.fin, "166.100", {"white": "0", "black": "30"})
+        self.assertTrue(slip.gate_scan(user=self.user))
+        self.assertEqual(returnable.plant_qty(self.black), Decimal("-30"))
+        self.assertEqual(returnable.customer_qty(self.party, self.black), Decimal("30"))
+        self.assertEqual(returnable.plant_qty(self.white), Decimal("0"))
+        self.assertEqual(self.fin.on_hand, Decimal("-166.100"))
+
+    def test_finished_rejects_charak_count(self):
+        form = DispatchLineForm(data={
+            "product": self.fin.pk, "units": "10",
+            "pack_white": "2", "pack_black": "", "pack_charak": "1",
+        })
+        self.assertFalse(form.is_valid())
+
+    def test_charak_issues_charak_only(self):
+        slip = _slip(self.party, self.chk, "250", {"charak": "2"})
+        slip.gate_scan(user=self.user)
+        self.assertEqual(returnable.customer_qty(self.party, self.charak), Decimal("2"))
+        self.assertEqual(returnable.customer_qty(self.party, self.white), Decimal("0"))
+
+    def test_category_flag_off_skips_ledger(self):
+        other = ProductCategory.objects.create(name="PVC", code="pvc-test")
+        sku = Product.objects.create(name="PVC mix", unit=self.kg, category=other)
+        slip = _slip(self.party, sku, "5", {"white": "99"})
+        slip.gate_scan(user=self.user)
+        self.assertFalse(ReturnableLedger.objects.filter(dispatch=slip).exists())
+
+    def test_empty_return_moves_customer_to_plant(self):
+        slip = _slip(self.party, self.fin, "10", {"white": "8"})
+        slip.gate_scan(user=self.user)
+        er = EmptyReturn.objects.create(party=self.party)
+        EmptyReturnLine.objects.create(empty_return=er, packaging_type=self.white, qty=Decimal("5"))
+        self.assertTrue(er.post(user=self.user))
+        self.assertEqual(returnable.customer_qty(self.party, self.white), Decimal("3"))
+        self.assertEqual(returnable.plant_qty(self.white), Decimal("-3"))
+
+    def test_cancel_dispatch_reverses_packing(self):
+        slip = _slip(self.party, self.fin, "10", {"white": "4", "black": "1"})
+        slip.gate_scan(user=self.user)
+        slip.cancel(user=self.user)
+        self.assertEqual(returnable.customer_qty(self.party, self.white), Decimal("0"))
+        self.assertEqual(returnable.plant_qty(self.white), Decimal("0"))
+
+    def test_from_dispatch_seeds_rate_qty_codes(self):
+        slip = _slip(self.party, self.fin, "17.98", {"white": "4"})
+        bill = Bill.from_dispatch(slip)
+        line = bill.lines.get()
+        self.assertEqual(line.rate_calc["inputs"]["no_of_reels"], 4.0)
+        pack = line.packing_items.get()
+        self.assertEqual(pack.packaging_type_id, self.white.pk)
+        self.assertEqual(pack.qty, Decimal("4"))
+
+    def test_bill_packing_qty_posts_without_formula(self):
+        cat = ProductCategory.objects.create(
+            name="Bare finished", code="bare-fin-pack", goods_type="finished_goods",
+        )
+        sku = Product.objects.create(name="Bare wire", unit=self.kg, category=cat)
+        bill = Bill.objects.create(party=self.party)
+        line = BillLine.objects.create(
+            bill=bill, product=sku, description=sku.name,
+            units=Decimal("10"), rate=Decimal("1400"),
+        )
+        BillPackingLine.objects.create(
+            bill=bill, bill_line=line, packaging_type=self.white, qty=Decimal("7"),
+        )
+        bill.ensure_dispatch_slip(user=self.user)
+        self.assertEqual(returnable.customer_qty(self.party, self.white), Decimal("7"))
+        self.assertEqual(bill.dispatch.lines.get().packing_qty.get("white"), "7")
+
+    def test_bill_packing_edit_updates_ledger(self):
+        bill = Bill.objects.create(party=self.party)
+        line = BillLine.objects.create(
+            bill=bill, product=self.fin, description=self.fin.name,
+            units=Decimal("10"), rate=Decimal("1400"),
+        )
+        BillPackingLine.objects.create(
+            bill=bill, bill_line=line, packaging_type=self.white, qty=Decimal("7"),
+        )
+        bill.ensure_dispatch_slip(user=self.user)
+        self.assertEqual(returnable.customer_qty(self.party, self.white), Decimal("7"))
+        row = line.packing_items.get()
+        row.qty = Decimal("3")
+        row.save(update_fields=["qty"])
+        bill.sync_returnable_packing(user=self.user)
+        self.assertEqual(returnable.customer_qty(self.party, self.white), Decimal("3"))
+        self.assertEqual(bill.dispatch.lines.get().packing_qty.get("white"), "3")
+
+    def test_formula_only_bill_does_not_post_packing(self):
+        bill = Bill.objects.create(party=self.party)
+        BillLine.objects.create(
+            bill=bill, product=self.fin, description=self.fin.name,
+            units=Decimal("167.05"), rate=Decimal("1400"),
+            rate_calc={
+                "category": self.fin_cat.pk,
+                "inputs": {"no_of_reels": 100, "no_of_black_reels": 0, "gross_weight": 180.05},
+            },
+        )
+        dispatch = bill.ensure_dispatch_slip(user=self.user)
+        dline = dispatch.lines.get()
+        self.assertFalse(dline.packing_qty)
+        self.assertEqual(returnable.customer_qty(self.party, self.white), Decimal("0"))
+        self.assertFalse(ReturnableLedger.objects.filter(dispatch=dispatch).exists())
+
+    def test_gate_is_idempotent_for_packing(self):
+        slip = _slip(self.party, self.fin, "10", {"white": "3"})
+        slip.gate_scan(user=self.user)
+        slip.gate_scan(user=self.user)
+        self.assertEqual(ReturnableLedger.objects.filter(dispatch=slip).count(), 2)
+
+    def test_known_live_codes_map(self):
+        self.raw_cat.code = "copper"
+        self.raw_cat.save(update_fields=["code"])
+        self.fin_cat.code = "copper-finished"
+        self.fin_cat.save(update_fields=["code"])
+        self.chk_cat.code = "copper-charak-finished"
+        self.chk_cat.save(update_fields=["code"])
+        self.raw_cat.tracks_returnable_packaging = True
+        self.raw_cat.save(update_fields=["tracks_returnable_packaging"])
+        self.raw_cat.packaging_types.set([self.white])
+        ProductCategory.apply_known_packing_defaults()
+        raw = ProductCategory.objects.get(code="copper")
+        fin = ProductCategory.objects.get(code="copper-finished")
+        chk = ProductCategory.objects.get(code="copper-charak-finished")
+        self.assertFalse(raw.tracks_returnable_packaging)
+        self.assertEqual(raw.packaging_types.count(), 0)
+        self.assertTrue(fin.tracks_returnable_packaging)
+        self.assertEqual(set(fin.packaging_types.values_list("code", flat=True)), {"white", "black"})
+        self.assertTrue(chk.tracks_returnable_packaging)
+        self.assertEqual(set(chk.packaging_types.values_list("code", flat=True)), {"charak"})
+
+    def test_packing_report_and_empty_return_pages(self):
+        self.client.force_login(self.user)
+        self.assertEqual(self.client.get(reverse("report-reels")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("packaging-type-list")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("empty-return-new")).status_code, 200)
+        slip = _slip(self.party, self.fin, "10", {"white": "2"})
+        slip.gate_scan(user=self.user)
+        r = self.client.get(reverse("report-reel-statement", args=[self.party.pk]))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "White")
+        self.assertContains(r, self.party.name)
+        self.assertNotContains(r, "Reel")
+
+    def test_flagged_variable_does_not_post_packing_on_bill(self):
+        cat = ProductCategory.objects.create(
+            name="Copper Flagged", code="copper-flagged", goods_type="finished_goods",
+        )
+        RateVariable.objects.create(
+            category=cat, code="white_count", name="White packing",
+            scope="line", packaging_type=self.white,
+        )
+        sku = Product.objects.create(name="Flagged wire", unit=self.kg, category=cat)
+        bill = Bill.objects.create(party=self.party)
+        BillLine.objects.create(
+            bill=bill, product=sku, description=sku.name,
+            units=Decimal("10"), rate=Decimal("1400"),
+            rate_calc={"category": cat.pk, "inputs": {"white_count": 7}},
+        )
+        bill.ensure_dispatch_slip(user=self.user)
+        self.assertEqual(returnable.customer_qty(self.party, self.white), Decimal("0"))
+
+    def test_rate_sheet_saves_packing_flag(self):
+        self.client.force_login(self.user)
+        r = self.client.get(f"/categories/{self.fin_cat.pk}/sheet/")
+        self.assertContains(r, "Packing material")
+        self.assertContains(r, "no seed")
+        r = self.client.post(f"/categories/{self.fin_cat.pk}/sheet/save/", json.dumps({
+            "variables": [
+                {"code": "gross_weight", "name": "Gross", "scope": "line", "default_value": 0},
+                {
+                    "code": "white_qty", "name": "White packing", "scope": "line",
+                    "default_value": 0, "packaging_type": self.white.pk,
+                },
+            ],
+            "formulas": [
+                {"code": "rate", "name": "Rate", "expression": "1", "is_rate": True},
+            ],
+        }), content_type="application/json")
+        self.assertEqual(r.status_code, 200, r.content)
+        var = self.fin_cat.variables.get(code="white_qty")
+        self.assertEqual(var.packaging_type_id, self.white.pk)
+        self.assertTrue(self.fin_cat.packaging_types.filter(pk=self.white.pk).exists())
+
+    def test_product_form_has_no_packing_column(self):
+        self.client.force_login(self.user)
+        r = self.client.get(reverse("product-new"))
+        self.assertNotContains(r, "packing_types")
+        self.assertContains(r, "On bill")
+
+    def test_packaging_type_create(self):
+        self.client.force_login(self.user)
+        r = self.client.get(reverse("packaging-type-new"))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "New packing item")
+        r = self.client.post(reverse("packaging-type-new"), {
+            "code": "drum", "name": "Drum", "short_label": "Dr",
+            "tare_kg": "1.500", "rate_qty_code": "", "is_active": "on",
+        })
+        self.assertEqual(r.status_code, 302)
+        drum = PackagingType.objects.get(code="drum")
+        self.assertEqual(drum.name, "Drum")
+        self.assertEqual(drum.tare_kg, Decimal("1.500"))
+
+    def test_bill_form_has_packing_qty(self):
+        self.client.force_login(self.user)
+        r = self.client.get(reverse("bill-new") + "?source=blank")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "packStrip")
+        self.assertContains(r, "empties leaving")
+        self.assertContains(r, "Independent of the rate formula")
+
+    def test_save_bill_packing_from_payload(self):
+        bill = Bill.objects.create(party=self.party)
+        line = BillLine.objects.create(
+            bill=bill, product=self.fin, description=self.fin.name,
+            units=Decimal("10"), rate=Decimal("1400"),
+        )
+
+        class _Form:
+            cleaned_data = {"DELETE": False}
+            instance = line
+
+        class _Formset:
+            forms = [_Form()]
+
+        returnable.save_bill_packing_from_payload(bill, _Formset(), json.dumps([
+            [{"type_id": self.white.pk, "qty": "8"}, {"type_id": self.black.pk, "qty": "0"}],
+        ]))
+        rows = {r.packaging_type.code: r.qty for r in line.packing_items.all()}
+        self.assertEqual(rows, {"white": Decimal("8")})
+        returnable.save_bill_packing_from_payload(bill, _Formset(), "[]")
+        self.assertFalse(line.packing_items.exists())

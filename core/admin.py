@@ -7,6 +7,7 @@ from .models import (
     Bill,
     BillFormat,
     BillLine,
+    BillPackingLine,
     Booking,
     BookingLine,
     BomLine,
@@ -178,11 +179,16 @@ class BillLineInline(admin.TabularInline):
     extra = 1
 
 
+class BillPackingLineInline(admin.TabularInline):
+    model = BillPackingLine
+    extra = 0
+
+
 @admin.register(Bill)
 class BillAdmin(admin.ModelAdmin):
     list_display = ("bill_no", "party", "bill_date", "sub_total", "tax_amount", "grand_total")
     search_fields = ("bill_no", "party__name")
-    inlines = [BillLineInline]
+    inlines = [BillLineInline, BillPackingLineInline]
     readonly_fields = ("bill_no", "sub_total", "tax_amount", "grand_total")
 
 

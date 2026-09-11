@@ -35,6 +35,9 @@ from .forms import (
     CompanyProfileForm,
     DispatchForm,
     DispatchLineFormSet,
+    EmptyReturnForm,
+    EmptyReturnLineFormSet,
+    PackagingTypeForm,
     PartyForm,
     PartyVoucherBillAdjustFormSet,
     PartyVoucherLineFormSet,
@@ -61,6 +64,7 @@ from .models import (
     Booking,
     CompanyProfile,
     Dispatch,
+    EmptyReturn,
     EntryMode,
     Party,
     PartyVoucher,
@@ -70,6 +74,7 @@ from .models import (
     ProductCategory,
     ProductionEntry,
     ProductRateValue,
+    PackagingType,
     Purchase,
     PurchaseAccount,
     PurchaseChargeAccount,
@@ -83,8 +88,8 @@ from .models import (
     Unit,
 )
 from . import (
-    ar_reports, booking_position, costing, factory_stock, purchase_reports, rate_engine,
-    sales_reports, stock_reports, supplier_reports,
+    ar_reports, booking_position, costing, detail_reports, factory_stock, purchase_reports,
+    rate_engine, returnable, sales_reports, stock_reports, supplier_reports,
 )
 from .party_balance import ar_ap_totals
 
@@ -456,7 +461,7 @@ def product_form(request, pk=None):
         for p in raw_products
     }
 
-    # Rate-engine: per-category product-scope variables for the Rates tab.
+    # Rate-engine: category inputs for the Rates tab.
     categories_json = [
         {
             "id": c.pk,
@@ -465,9 +470,9 @@ def product_form(request, pk=None):
                 {
                     "code": v.code, "name": v.name, "unit": v.unit,
                     "default": float(v.default_value),
+                    "scope": v.scope,
                 }
                 for v in c.variables.all()
-                if v.scope == RateVariable.Scope.PRODUCT
             ],
         }
         for c in ProductCategory.objects.filter(is_active=True).prefetch_related("variables")
@@ -581,6 +586,15 @@ def _save_product_rate_values(product: Product, raw: str | None) -> None:
         ProductRateValue.objects.update_or_create(
             product=product, variable=var, defaults={"value": value},
         )
+
+
+def _packaging_type_pk(raw):
+    if raw in (None, "", False, 0, "0"):
+        return None
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
 
 
 @office
@@ -1506,15 +1520,21 @@ def dispatch_form(request, pk=None):
     from .stock import StockQty
 
     product_meta = {}
+    PackagingType.ensure_defaults()
     for p in (
         Product.objects.filter(is_active=True)
-        .select_related("unit")
+        .select_related("unit", "category")
+        .prefetch_related("category__packaging_types", "category__variables__packaging_type")
         .annotate(
             su=Coalesce(Sum("ledger_rows__delta_units"), DEC0),
             sk=Coalesce(Sum("ledger_rows__delta_kg"), DEC0),
         )
     ):
         unit_code = p.unit.code if p.unit_id else "NOS"
+        packing = [
+            {"code": t.code, "name": t.name, "label": t.short_label or t.name}
+            for t in returnable.allowed_packing_types(p.category)
+        ]
         product_meta[str(p.pk)] = {
             "name": p.name,
             "code": p.code or "",
@@ -1523,6 +1543,7 @@ def dispatch_form(request, pk=None):
             "unit_name": p.unit.name if p.unit_id else "Numbers",
             "is_weight": StockQty.is_weight(p),
             "on_hand": float(StockQty.from_deltas(p, p.su, p.sk)),
+            "packing": packing,
         }
 
     parties = list(
@@ -1558,9 +1579,21 @@ def dispatch_print(request, pk, doc=None):
         pk=pk,
     )
     company = CompanyProfile.get()
-    qr = _qr_data_uri(dispatch.qr_token)
+    from . import qr as gate_qr
+
+    try:
+        qr = gate_qr.svg_data_uri(dispatch.qr_token)
+    except gate_qr.QrIntegrityError:
+        return HttpResponse(
+            "QR failed verification. Print cancelled.",
+            status=500,
+            content_type="text/plain; charset=utf-8",
+        )
     return render(request, "core/print_docs.html", {
-        "dispatch": dispatch, "company": company, "qr": qr,
+        "dispatch": dispatch,
+        "company": company,
+        "qr": qr,
+        "qr_mm": gate_qr.print_size_mm(request.GET.get("qr")),
     })
 
 
@@ -1629,7 +1662,10 @@ def bill_form(request, pk=None):
     and debit notes skip that choice — they do not create a dispatch slip.
     """
     PurchaseChargeAccount.ensure_defaults()
-    bill = get_object_or_404(Bill.objects.select_related("party", "dispatch"), pk=pk) if pk else None
+    bill = get_object_or_404(
+        Bill.objects.select_related("party", "dispatch").prefetch_related("lines__packing_items"),
+        pk=pk,
+    ) if pk else None
     kind = _sales_kind(request, bill)
 
     if bill is None and request.method == "GET":
@@ -1699,6 +1735,9 @@ def bill_form(request, pk=None):
                         charge_formset.instance = obj
                         formset.save()
                         charge_formset.save()
+                        returnable.save_bill_packing_from_payload(
+                            obj, formset, request.POST.get("packing_json"),
+                        )
                         if (
                             obj.is_amount_only
                             and not obj.lines.exists()
@@ -1727,6 +1766,7 @@ def bill_form(request, pk=None):
                                 )
                             elif obj.dispatch.gated_at:
                                 obj.dispatch.ensure_implied_bom(user=request.user)
+                            obj.sync_returnable_packing(user=request.user)
                         elif obj.affects_stock_in:
                             obj.sync_return_stock(user=request.user)
                 except ValidationError as exc:
@@ -1787,6 +1827,25 @@ def bill_form(request, pk=None):
         new_qs = "?kind=export"
     else:
         new_qs = f"?kind={kind}&source=blank"
+    PackagingType.ensure_defaults()
+    packing_by_line = {}
+    if bill:
+        for ln in bill.lines.all():
+            packing_by_line[str(ln.pk)] = [
+                {
+                    "type_id": row.packaging_type_id,
+                    "qty": format(row.qty.normalize(), "f"),
+                }
+                for row in ln.packing_items.all()
+            ]
+    packing_types_json = [
+        {
+            "id": t.pk, "code": t.code, "name": t.name,
+            "label": t.short_label or t.name,
+            "tare_kg": str(t.tare_kg),
+        }
+        for t in PackagingType.objects.filter(is_active=True)
+    ]
     return render(request, "core/bill_form.html", {
         "form": form,
         "formset": formset,
@@ -1800,6 +1859,8 @@ def bill_form(request, pk=None):
         "charges_json": json.dumps(charge_accounts, default=str),
         "customers_json": json.dumps(customers, default=str),
         "banks_json": json.dumps(banks, default=str),
+        "packing_types_json": json.dumps(packing_types_json),
+        "packing_by_line_json": json.dumps(packing_by_line),
         "from_blank": bill is None and kind in ("invoice", "export"),
         "standing_url": reverse("booking-standing"),
         "blockers": bill.delete_blockers() if bill else [],
@@ -1943,6 +2004,122 @@ def dispatch_cancel(request, pk):
     return render(request, "core/dispatch_cancel_confirm.html", {
         "dispatch": dispatch,
         "bill": dispatch.bill if dispatch.is_billed else None,
+    })
+
+
+# ---------------------------------------------------------------- returnable packaging (optional reels)
+
+@office
+def packaging_type_list(request):
+    PackagingType.ensure_defaults()
+    return render(request, "core/packaging_type_list.html", {
+        "rows": returnable.plant_balances(),
+    })
+
+
+@office
+def packaging_type_new(request):
+    form = PackagingTypeForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        obj = form.save()
+        messages.success(request, f"Added packing item {obj.name}.")
+        return redirect("packaging-type-list")
+    return render(request, "core/packaging_type_form.html", {"form": form, "ptype": None})
+
+
+@office
+def packaging_type_edit(request, pk):
+    ptype = get_object_or_404(PackagingType, pk=pk)
+    form = PackagingTypeForm(request.POST or None, instance=ptype)
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        messages.success(request, f"Saved {ptype.name}.")
+        return redirect("packaging-type-list")
+    return render(request, "core/packaging_type_form.html", {"form": form, "ptype": ptype})
+
+
+@office
+def empty_return_list(request):
+    rows = EmptyReturn.objects.select_related("party").prefetch_related("lines__packaging_type")[:200]
+    return render(request, "core/empty_return_list.html", {"rows": rows})
+
+
+@office
+def empty_return_form(request, pk=None):
+    obj = get_object_or_404(EmptyReturn, pk=pk) if pk else None
+    posted = bool(obj and obj.is_posted)
+    form = EmptyReturnForm(request.POST or None, instance=obj)
+    formset = EmptyReturnLineFormSet(request.POST or None, instance=obj)
+    if posted:
+        messages.info(request, f"{obj.slip_no} already posted — view only.")
+        return render(request, "core/empty_return_form.html", {
+            "form": form, "formset": formset, "obj": obj, "posted": True,
+        })
+    if request.method == "POST" and form.is_valid() and formset.is_valid():
+        if not any(f.cleaned_data and not f.cleaned_data.get("DELETE") for f in formset.forms):
+            messages.error(request, "Add at least one packing line.")
+        else:
+            header = form.save(commit=False)
+            if obj is None:
+                header.created_by = request.user
+            header.save()
+            formset.instance = header
+            formset.save()
+            header.post(user=request.user)
+            messages.success(request, f"Empty return {header.slip_no} posted.")
+            return redirect("empty-return-list")
+    parties = list(
+        Party.objects.filter(
+            party_type__in=[Party.Type.CUSTOMER, Party.Type.BOTH], is_active=True,
+        ).order_by("name").values("id", "name", "code", "city", "gstin")
+    )
+    return render(request, "core/empty_return_form.html", {
+        "form": form, "formset": formset, "obj": obj, "posted": False,
+        "parties_json": json.dumps(parties, default=str),
+    })
+
+
+@office
+def empty_return_print(request, pk):
+    obj = get_object_or_404(
+        EmptyReturn.objects.select_related("party").prefetch_related("lines__packaging_type"),
+        pk=pk,
+    )
+    return render(request, "core/empty_return_print.html", {
+        "obj": obj, "company": CompanyProfile.get(),
+    })
+
+
+@office
+def report_reels(request):
+    party_id = request.GET.get("party") or ""
+    party = None
+    if party_id.isdigit():
+        party = Party.objects.filter(pk=int(party_id)).first()
+    plant = returnable.plant_balances()
+    customers = returnable.customer_balances(party=party)
+    parties = Party.objects.filter(
+        party_type__in=[Party.Type.CUSTOMER, Party.Type.BOTH], is_active=True,
+    ).order_by("name")
+    return render(request, "core/report_reels.html", {
+        "plant": plant,
+        "customers": customers,
+        "party": party,
+        "parties": parties,
+    })
+
+
+@office
+def report_reel_statement(request, pk):
+    party = get_object_or_404(Party, pk=pk)
+    rows = returnable.customer_balances(party=party)
+    plant = returnable.plant_balances()
+    return render(request, "core/report_reel_statement.html", {
+        "party": party,
+        "rows": rows,
+        "company": CompanyProfile.get(),
+        "as_of": timezone.localdate(),
+        "plant": plant,
     })
 
 
@@ -2502,6 +2679,42 @@ def report_customer_outstanding_days(request):
     })
 
 
+def _detailed_csv(filename, rows):
+    return _ar_csv(
+        filename,
+        ["no", "bill_and_product", "qty_pcs", "gw_kg", "nw_kg", "rb_rate", "to_value", "doc_no", "date", "party"],
+        [[
+            r["no"], r["size"],
+            detail_reports.fmt_num(r["pcs"]) if r["pcs"] is not None else "",
+            detail_reports.fmt_num(r["gw"]) if r["gw"] is not None else "",
+            detail_reports.fmt_num(r["nw"]) if r["nw"] is not None else "",
+            " | ".join(x for x in r["rb_lines"] if x),
+            r["value"], r["doc_no"], r["date"], r["party"].name,
+        ] for r in rows],
+    )
+
+
+@office
+def report_customer_detailed(request):
+    date_from, date_to = stock_reports.parse_period(request, fy=True)
+    if _flag(request, "all"):
+        date_from = date(2000, 1, 1)
+    party = _get_customer(request)
+    customers, prev_url, next_url = _ar_nav(request, party)
+    rows = detail_reports.customer_rows(date_from, date_to, party=party)
+    if request.GET.get("csv") == "1":
+        return _detailed_csv("customer-detailed.csv", rows)
+    return render(request, "core/report_detailed.html", {
+        "title": "Customer Detailed Report",
+        "party": party, "parties": customers, "customers": customers,
+        "date_from": date_from, "date_to": date_to,
+        "prev_url": prev_url, "next_url": next_url,
+        "rows": rows, "groups": detail_reports.group_rows(rows),
+        "totals": detail_reports.totals_of(rows),
+        "alter_type": "customer",
+    })
+
+
 def _get_supplier(request):
     raw = (request.GET.get("party") or "").strip()
     if not raw.isdigit():
@@ -2767,6 +2980,28 @@ def report_supplier_outstanding_days(request):
         **_ap_meta(),
         "rows": rows, "totals": totals, "as_of": as_of, "min_days": min_days,
         "print_summary": print_summary,
+    })
+
+
+@office
+def report_supplier_detailed(request):
+    date_from, date_to = stock_reports.parse_period(request, fy=True)
+    if _flag(request, "all"):
+        date_from = date(2000, 1, 1)
+    party = _get_supplier(request)
+    suppliers, prev_url, next_url = _ap_nav(request, party)
+    rows = detail_reports.supplier_rows(date_from, date_to, party=party)
+    if request.GET.get("csv") == "1":
+        return _detailed_csv("supplier-detailed.csv", rows)
+    return render(request, "core/report_detailed.html", {
+        **_ap_meta(),
+        "title": "Supplier Detailed Report",
+        "party": party, "parties": suppliers, "customers": suppliers,
+        "date_from": date_from, "date_to": date_to,
+        "prev_url": prev_url, "next_url": next_url,
+        "rows": rows, "groups": detail_reports.group_rows(rows),
+        "totals": detail_reports.totals_of(rows),
+        "alter_type": "supplier",
     })
 
 
@@ -4122,6 +4357,24 @@ def category_set_goods_type(request, pk):
 
 
 @owner
+def category_set_packing(request, pk):
+    cat = get_object_or_404(ProductCategory, pk=pk)
+    PackagingType.ensure_defaults()
+    if request.method != "POST":
+        return redirect("rate-sheet-design", pk=pk)
+    tracks = request.POST.get("tracks_returnable_packaging") == "1"
+    ids = [i for i in request.POST.getlist("packaging_type") if i.isdigit()]
+    cat.tracks_returnable_packaging = tracks
+    cat.save(update_fields=["tracks_returnable_packaging"])
+    if tracks:
+        cat.packaging_types.set(PackagingType.objects.filter(pk__in=ids))
+    else:
+        cat.packaging_types.clear()
+    messages.success(request, "Returnable packing material saved.")
+    return redirect("rate-sheet-design", pk=pk)
+
+
+@owner
 def category_delete(request, pk):
     cat = get_object_or_404(ProductCategory, pk=pk)
     if request.method != "POST":
@@ -4149,6 +4402,7 @@ def _category_definition(cat: ProductCategory) -> dict:
             {
                 "code": v.code, "name": v.name, "scope": v.scope, "unit": v.unit,
                 "default_value": float(v.default_value),
+                "packaging_type": v.packaging_type_id or "",
             }
             for v in cat.variables.all()
         ],
@@ -4165,10 +4419,17 @@ def _category_definition(cat: ProductCategory) -> dict:
 @owner
 def rate_sheet_designer(request, pk):
     cat = get_object_or_404(ProductCategory, pk=pk)
+    PackagingType.ensure_defaults()
     return render(request, "core/rate_sheet_designer.html", {
         "category": cat,
         "definition_json": json.dumps(_category_definition(cat)),
         "goods_type_choices": ProductCategory.GoodsType.choices,
+        "packaging_types": PackagingType.objects.filter(is_active=True),
+        "packaging_types_json": json.dumps([
+            {"id": t.pk, "code": t.code, "name": t.name}
+            for t in PackagingType.objects.filter(is_active=True)
+        ]),
+        "category_type_ids": set(cat.packaging_types.values_list("pk", flat=True)),
     })
 
 
@@ -4188,8 +4449,27 @@ def rate_sheet_save(request, pk):
     if errors:
         return JsonResponse({"ok": False, "errors": errors}, status=400)
 
+    valid_pack = set(PackagingType.objects.filter(is_active=True).values_list("pk", flat=True))
+    seen_pack = {}
+    pack_by_code = {}
+    for row in variables:
+        pk = _packaging_type_pk(row.get("packaging_type"))
+        if pk is not None and pk not in valid_pack:
+            pk = None
+        if pk is not None:
+            other = seen_pack.get(pk)
+            if other:
+                name = (row.get("name") or row.get("code") or "").strip()
+                return JsonResponse({
+                    "ok": False,
+                    "errors": [f"Packing material '{name}' is already used by another input."],
+                }, status=400)
+            seen_pack[pk] = row.get("code")
+        pack_by_code[(row.get("code") or "").strip()] = pk
+
     with transaction.atomic():
         existing_vars = {v.code: v for v in cat.variables.all()}
+        cat.variables.update(packaging_type=None)
         keep = []
         for i, row in enumerate(variables):
             code = row["code"].strip()
@@ -4199,6 +4479,7 @@ def rate_sheet_save(request, pk):
             obj.unit = (row.get("unit") or "").strip()[:16]
             obj.default_value = Decimal(str(row.get("default_value") or "0"))
             obj.show_on_bill = False
+            obj.packaging_type_id = pack_by_code.get(code)
             obj.sort_order = i
             obj.save()
             keep.append(code)
@@ -4211,6 +4492,7 @@ def rate_sheet_save(request, pk):
                     entry.name, entry.unit = obj.name, obj.unit
                     entry.save(update_fields=["name", "unit", "updated_at"])
         cat.variables.exclude(code__in=keep).delete()
+        returnable.sync_category_packing_from_variables(cat)
 
         existing_formulas = {f.code: f for f in cat.formulas.all()}
         keep = []
@@ -4285,12 +4567,12 @@ def rate_eval(request):
         category = rate_engine.draft_category(variables, formulas)
     elif payload.get("category"):
         category = (
-            ProductCategory.objects.prefetch_related("variables", "formulas")
+            ProductCategory.objects.prefetch_related("variables__packaging_type", "formulas")
             .filter(pk=payload["category"]).first()
         )
     if category is None and product is not None and product.category_id:
         category = (
-            ProductCategory.objects.prefetch_related("variables", "formulas")
+            ProductCategory.objects.prefetch_related("variables__packaging_type", "formulas")
             .get(pk=product.category_id)
         )
     if category is None:

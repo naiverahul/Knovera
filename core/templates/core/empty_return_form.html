@@ -1,0 +1,69 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block title %}{% if obj %}{{ obj.slip_no }}{% else %}Empty packing return{% endif %} — {{ app_name }}{% endblock %}
+{% block topbar_title %}Transactions → Empty packing return{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'core/lookup.css' %}">
+<link rel="stylesheet" href="{% static 'core/entry.css' %}">
+{% endblock %}
+{% block content %}
+<h1>{% if obj %}Empty return {{ obj.slip_no }}{% else %}New empty packing return{% endif %}</h1>
+{% if posted %}<p style="color:var(--muted)">Posted to the empties account. Counts cannot be edited.</p>{% endif %}
+<form method="post" class="panel" id="emptyReturnForm">{% csrf_token %}
+  {{ form.non_field_errors }}
+  {% for field in form %}
+  <div class="frow"><label>{{ field.label }}</label><div>{{ field }}{{ field.errors }}</div></div>
+  {% endfor %}
+  <h2>Packing returned</h2>
+  {{ formset.management_form }}
+  <table class="grid">
+    <thead><tr><th>Packing type</th><th class="num">Qty</th><th></th></tr></thead>
+    <tbody>
+    {% for f in formset %}
+    <tr>
+      <td>{% for hidden in f.hidden_fields %}{{ hidden }}{% endfor %}{{ f.packaging_type }}{{ f.packaging_type.errors }}
+        <span style="display:none">{{ f.DELETE }}</span></td>
+      <td>{{ f.qty }}{{ f.qty.errors }}</td>
+      <td>{% if not posted %}<label>{{ f.DELETE }} remove</label>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if not posted %}
+  <div style="margin-top:14px">
+    <button class="btn" type="submit">Post empty return</button>
+    <a class="btn secondary" href="{% url 'empty-return-list' %}">Cancel</a>
+  </div>
+  {% else %}
+  <a class="btn secondary" href="{% url 'empty-return-list' %}">Back</a>
+  <a class="btn" href="{% url 'empty-return-print' obj.pk %}">Print</a>
+  {% endif %}
+</form>
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'core/lookup.js' %}"></script>
+<script>
+(function () {
+  const PARTIES = {{ parties_json|default:"[]"|safe }};
+  const party = document.getElementById("id_party");
+  if (!window.Lookup || !party) return;
+  const pmap = {};
+  PARTIES.forEach(p => { pmap[String(p.id)] = p; });
+  Lookup.attach(party, {
+    title: "Customer",
+    placeholder: "— select customer —",
+    searchHint: "name / code / city / GSTIN",
+    columns: [
+      {key: "code", label: "Code", width: "130px"},
+      {key: "name", label: "Name"},
+      {key: "city", label: "City", width: "130px", cls: "muted"},
+      {key: "gstin", label: "GSTIN", width: "165px", cls: "muted"},
+    ],
+    rows: () => Array.from(party.options).filter(o => o.value).map(o => {
+      const p = pmap[o.value] || {};
+      return {value: o.value, code: p.code || "", name: p.name || o.textContent.trim(), city: p.city || "", gstin: p.gstin || ""};
+    }),
+  });
+})();
+</script>
+{% endblock %}

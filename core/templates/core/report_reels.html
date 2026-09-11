@@ -1,0 +1,74 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block title %}Packing with customers — {{ app_name }}{% endblock %}
+{% block topbar_title %}Reports → Packing with customers{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'core/lookup.css' %}">
+{% endblock %}
+{% block content %}
+<h1>Returnable packing material</h1>
+<p style="color:var(--muted)">Packing account. Plant = packing here. Customer = packing they still hold (issued − returned).</p>
+
+<form method="get" class="actions" style="gap:10px;align-items:end">
+  <div>
+    <label for="id_party" style="display:block;font-size:12px;color:var(--muted)">Customer</label>
+    <select id="id_party" name="party">
+      <option value="">All customers</option>
+      {% for p in parties %}
+      <option value="{{ p.pk }}" {% if party and party.pk == p.pk %}selected{% endif %}>{{ p.name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <button class="btn" type="submit">Filter</button>
+  {% if "dispatch" in access_keys %}<a class="btn secondary" href="{% url 'empty-return-new' %}">Empty return</a>{% endif %}
+</form>
+
+<h2>At plant</h2>
+<table class="grid">
+  <thead><tr><th>Packing type</th><th class="num">Qty</th></tr></thead>
+  <tbody>
+  {% for row in plant %}
+  <tr><td>{{ row.type.name }}</td><td class="num">{{ row.qty|floatformat:0 }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h2>With customers</h2>
+<table class="grid">
+  <thead><tr><th>Customer</th><th>Code</th><th>Packing type</th><th class="num">Outstanding</th><th></th></tr></thead>
+  <tbody>
+  {% for row in customers %}
+  <tr>
+    <td>{{ row.party_name }}</td>
+    <td>{{ row.party_code }}</td>
+    <td>{{ row.type.name }}</td>
+    <td class="num">{{ row.qty|floatformat:0 }}</td>
+    <td><a href="{% url 'report-reel-statement' row.party_id %}">Statement</a></td>
+  </tr>
+  {% empty %}
+  <tr><td colspan="5" style="color:var(--muted)">No packing outstanding with customers.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'core/lookup.js' %}"></script>
+<script>
+(function () {
+  const sel = document.getElementById("id_party");
+  if (!window.Lookup || !sel) return;
+  Lookup.attach(sel, {
+    title: "Customer",
+    placeholder: "All customers",
+    searchHint: "name / code",
+    columns: [
+      {key: "code", label: "Code", width: "130px"},
+      {key: "name", label: "Name"},
+    ],
+    rows: () => Array.from(sel.options).filter(o => o.value).map(o => ({
+      value: o.value, code: "", name: o.textContent.trim(),
+    })),
+  });
+})();
+</script>
+{% endblock %}

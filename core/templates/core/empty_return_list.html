@@ -1,0 +1,26 @@
+{% extends "core/base.html" %}
+{% block title %}Empty packing returns — {{ app_name }}{% endblock %}
+{% block topbar_title %}Transactions → Empty packing returns{% endblock %}
+{% block content %}
+<h1>Empty packing returns</h1>
+<div class="actions">
+  <a class="btn" href="{% url 'empty-return-new' %}">+ Empty return</a>
+  {% if "report.stock" in access_keys %}<a class="btn secondary" href="{% url 'report-reels' %}">Packing with customers</a>{% endif %}
+</div>
+<table class="grid">
+  <thead><tr><th>Slip</th><th>Date</th><th>Customer</th><th>Lines</th><th></th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+  <tr>
+    <td><a href="{% url 'empty-return-edit' r.pk %}">{{ r.slip_no }}</a></td>
+    <td>{{ r.return_date|date:"d/m/Y" }}</td>
+    <td>{{ r.party.name }}</td>
+    <td>{% for ln in r.lines.all %}{{ ln.qty|floatformat:0 }} {{ ln.packaging_type.short_label }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td>
+    <td><a class="btn small secondary" href="{% url 'empty-return-print' r.pk %}">Print</a></td>
+  </tr>
+  {% empty %}
+  <tr><td colspan="5" style="color:var(--muted)">No empty returns yet. Customer sends empties back — this is not a copper purchase.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

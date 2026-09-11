@@ -81,6 +81,9 @@ class MobilePwaTests(TestCase):
         self.assertContains(r, "/app/app.js")
         self.assertContains(r, "core/inr.js")
         self.assertContains(r, "tabbar")
+        csp = r.headers["Content-Security-Policy"]
+        self.assertIn("wasm-unsafe-eval", csp)
+        self.assertIn("worker-src 'self'", csp)
 
     def test_desktop_root_stays_dashboard(self):
         self.client.force_login(self.owner)
@@ -123,7 +126,10 @@ class MobilePwaTests(TestCase):
         self.assertEqual(js.status_code, 200)
         self.assertIn(b"brandbar", js.content)
         self.assertIn(b"/api/mobile/", js.content)
-        self.assertIn(b"/api/gate/scan/", js.content)
+        self.assertIn(b"/api/gate/lookup/", js.content)
+        from pathlib import Path
+        gate_js = (Path(__file__).resolve().parent / "static" / "core" / "mobile" / "gate_offline.js").read_bytes()
+        self.assertIn(b"/api/gate/scan/", gate_js)
         self.assertNotIn(b"Sharma Electricals", js.content)
         self.assertNotIn(b"INV26090618", js.content)
 
@@ -139,6 +145,30 @@ class MobilePwaTests(TestCase):
         self.assertIn(b"root.scrollTop = 0", js)
         self.assertIn(b"scrollIntoView", js)
         self.assertIn(b"visualViewport", js)
+
+    def test_global_search_icon_home_only(self):
+        js = self.client.get("/app/app.js").content.decode()
+        chrome = js[js.find("function chromeIcons"):js.find("function esc(")]
+        self.assertIn("opts.search === true", chrome)
+        self.assertNotIn("opts.search !== false", chrome)
+        home = js[js.find("async function renderHome"):js.find("function stopCamera")]
+        self.assertIn("chromeIcons({ search: true })", home)
+        stock = js[js.find("async function renderStock"):js.find("async function renderDispatches")]
+        self.assertNotIn("chromeIcons({ search: true })", stock)
+        self.assertNotIn("iconSearch", stock)
+
+    def test_stock_search_refreshes_cards_not_page(self):
+        js = self.client.get("/app/app.js").content.decode()
+        stock = js[js.find("async function renderStock"):js.find("async function renderDispatches")]
+        self.assertIn('id="stockList"', stock)
+        self.assertIn("skipRender: true", stock)
+        self.assertNotIn('setTimeout(() => go(withQuery("/stock"', stock)
+        self.assertIn("list.innerHTML = listSkel", stock)
+        self.assertIn("list.innerHTML = listHtml(d)", stock)
+        disp = js[js.find("async function renderDispatches"):js.find("async function renderDispatch(id)")]
+        self.assertIn('id="dispList"', disp)
+        self.assertIn("skipRender: true", disp)
+        self.assertNotIn('setTimeout(() => go(withQuery("/dispatches"', disp)
 
     def test_mobile_search_menu_chrome(self):
         css = self.client.get("/app/app.css").content.decode()
@@ -159,6 +189,7 @@ class MobilePwaTests(TestCase):
         self.assertNotIn(b'can("dispatches") || can("dispatch")', js)
         self.assertIn(b"function hasNav", js)
         self.assertIn(b'n.devices && ["/settings/devices"', js)
+        self.assertIn(b'n.users && ["/scan/debug"', js)
 
     def test_production_entry_shows_unit_stock_and_add_on_top(self):
         js = self.client.get("/app/app.js").content.decode()
@@ -446,8 +477,18 @@ class MobilePwaTests(TestCase):
         self.assertEqual(today["filter"], "today")
         self.assertEqual(today["dispatches"][0]["party"], "ABC Cables")
 
+    def test_lookup_accepts_uuid_without_dashes(self):
+        self.client.force_login(self.gate)
+        compact = self.slip.qr_token.replace("-", "")
+        self.assertNotIn("-", compact)
+        r = self.client.post("/api/gate/lookup/", {"qr_token": compact})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["id"], self.slip.pk)
+        self.slip.refresh_from_db()
+        self.assertIsNone(self.slip.gated_at)
+
     def test_dispatch_qr_png_matches_token(self):
-        from core.views import _qr_png_bytes
+        from core.qr import png_bytes
 
         denied = self.client.get(f"/api/mobile/dispatch/{self.slip.pk}/qr/")
         self.assertIn(denied.status_code, (401, 403))
@@ -456,7 +497,7 @@ class MobilePwaTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertTrue(r["Content-Type"].startswith("image/png"))
         self.assertTrue(r.content.startswith(b"\x89PNG"))
-        self.assertEqual(r.content, _qr_png_bytes(self.slip.qr_token, box_size=10))
+        self.assertEqual(r.content, png_bytes(self.slip.qr_token))
         self.assertIn(self.slip.slip_no, r["Content-Disposition"])
         self.client.force_login(self.office)
         blocked = self.client.get(f"/api/mobile/dispatch/{self.slip.pk}/qr/")
@@ -545,8 +586,118 @@ class MobilePwaTests(TestCase):
         self.assertIn(b'"theme_color": "#000000"', r.content)
         r = self.client.get("/app/sw.js")
         self.assertEqual(r.status_code, 200)
-        self.assertIn(b"knovera-app-v5", r.content)
+        self.assertIn(b"knovera-app-v10", r.content)
         self.assertIn("no-store", r["Cache-Control"])
+        self.assertNotIn(b"jsQR.js", r.content)
+        self.assertIn(b"gate_offline.js", r.content)
+
+    def test_scan_engine_lazy_and_shared(self):
+        from pathlib import Path
+
+        scan_dir = Path(__file__).resolve().parent / "static" / "core" / "mobile" / "scanner"
+        self.assertTrue((scan_dir / "zxing_reader.wasm").read_bytes().startswith(b"\x00asm"))
+        host = (scan_dir / "host.js").read_text(encoding="utf-8")
+        self.assertIn("KnoveraScanner", host)
+        self.assertIn("decodeVideo", host)
+        self.assertIn("createLoop", host)
+        self.assertIn("FPS_MS = 80", host)
+        self.assertIn("NO_HIT_MS = 5000", host)
+        self.assertIn("COOLDOWN_MS = 1500", host)
+        self.assertIn("advanced: [{ torch:", host)
+        worker = (scan_dir / "worker.js").read_text(encoding="utf-8")
+        self.assertIn("zxing-wasm-reader.js", worker)
+        self.assertIn("jsQR", worker)
+        self.assertIn("grayContrast", worker)
+        self.assertIn("sharpen", worker)
+        self.assertIn("adaptiveThreshold", worker)
+        self.assertIn("lowLight", worker)
+        self.client.force_login(self.gate)
+        shell = self.client.get("/app/")
+        self.assertEqual(shell.status_code, 200)
+        self.assertNotContains(shell, "jsQR.js")
+        self.assertNotContains(shell, "zxing-wasm-reader.js")
+        js = self.client.get("/app/app.js").content.decode()
+        self.assertIn("/static/core/mobile/scanner/host.js", js)
+        self.assertIn("function loadScanner", js)
+        self.assertIn("KnoveraScanner.createLoop", js)
+        self.assertIn("QR not detected", js)
+        self.assertIn("try the torch", js)
+        self.assertIn("id=\"torchBtn\"", js)
+        self.assertIn("canTorch", js)
+        self.assertNotIn("window.jsQR", js)
+        self.assertIn('replace(/-/g, "")', js)
+        start = js.find("async function startCamera")
+        cam = js[start:js.find("async function renderScan", start)]
+        self.assertNotIn("setTorch(video, true)", cam)
+        self.client.force_login(self.owner)
+        gate = self.client.get("/gate/")
+        self.assertEqual(gate.status_code, 200)
+        self.assertContains(gate, "scanner/host.js")
+        self.assertContains(gate, "KnoveraScanner.createLoop")
+        self.assertContains(gate, "QR not detected")
+        self.assertContains(gate, "torchBtn")
+        self.assertNotContains(gate, "BarcodeDetector")
+
+    def test_offline_queue_and_signed_cache_wired(self):
+        from pathlib import Path
+
+        self.client.force_login(self.gate)
+        shell = self.client.get("/app/")
+        self.assertContains(shell, "gate_offline.js")
+        off = (
+            Path(__file__).resolve().parent / "static" / "core" / "mobile" / "gate_offline.js"
+        ).read_text(encoding="utf-8")
+        self.assertIn("idempotencyKey", off)
+        self.assertIn("localEventId", off)
+        self.assertIn("onlineAtScan", off)
+        self.assertIn("Ed25519", off)
+        self.assertIn("QR read. Cannot confirm — no slip data on this phone.", off)
+        self.assertIn("waiting for sync", off)
+        self.assertIn("CACHE_MS", off)
+        self.assertIn("Idempotency-Key", off)
+        self.assertIn("BACKOFF_MS", off)
+        self.assertIn("/api/gate/health/", off)
+        self.assertIn("5000, 30000, 120000, 600000", off)
+        js = self.client.get("/app/app.js").content.decode()
+        self.assertIn("KnoveraGateOffline", js)
+        self.assertIn("startRefresh", js)
+        self.assertIn("startNetwork", js)
+        self.assertIn("lookupOffline", js)
+        self.assertIn("queueOfflineConfirm", js)
+        self.assertIn("waiting for sync", js)
+        self.assertIn("mode === \"queued\"", js)
+        scan = js[js.find("function paintScan"):js.find("async function startCamera")]
+        self.assertIn("STOCK UPDATED", scan)
+        queued = scan[scan.find("queued"):]
+        self.assertIn("waiting for sync", queued)
+        self.assertIn("RECORDED", queued)
+        self.assertNotIn("STOCK UPDATED", queued)
+        self.assertIn("ALREADY PROCESSED", scan)
+        self.assertIn("This slip was already dispatched (recorded on another device). No action needed.", scan)
+        self.assertNotIn("ALREADY PROCESSED", scan[scan.find("other_device"):])
+        self.assertIn("scans waiting — sign in to sync.", js)
+        self.assertIn("Camera permission denied", js)
+        self.assertIn("navigator.vibrate", js)
+        css = self.client.get("/app/app.css").content.decode()
+        self.assertIn(".net.session", css)
+        self.assertIn("min-height: min(72vh, 560px)", css)
+        gate = self.client.get("/gate/")
+        self.assertContains(gate, "Camera permission denied")
+
+    def test_scan_debug_gated_like_users(self):
+        js = self.client.get("/app/app.js").content.decode()
+        self.assertIn('head === "scan" && p[1] === "debug"', js)
+        self.assertIn("async function renderScanDebug", js)
+        self.assertIn('if (!can("users"))', js)
+        self.assertIn("Scan diagnostics", js)
+        self.assertIn('empty("No access")', js)
+        start = js.find("async function renderScanDebug")
+        chunk = js[start:js.find("async function renderScan()", start)]
+        self.assertIn("pendingEvents", chunk)
+        self.assertIn("FPS_MS", chunk)
+        self.assertIn("Decoder", chunk)
+        self.assertNotIn("CONFIRM DISPATCH", chunk)
+
 
     def test_reports_cards_respect_grants(self):
         self.client.force_login(self.office)

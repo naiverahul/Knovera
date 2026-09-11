@@ -7,7 +7,7 @@
   const state = {
     boot: null,
     net: navigator.onLine ? "synced" : "offline",
-    scan: { stream: null, raf: 0, pending: null, mode: "idle", error: "", busy: false },
+    scan: { stream: null, raf: 0, loop: null, torch: false, pending: null, mode: "idle", error: "", busy: false, decoder: "" },
     chart: null,
     flash: "",
     draft: null,
@@ -32,7 +32,7 @@
     opts = opts || {};
     let html = "";
     if (opts.bell !== false && hasNav("notifications")) html += iconBell();
-    if (opts.search !== false && hasNav("search")) html += iconSearch(opts.searchHref);
+    if (opts.search === true && hasNav("search")) html += iconSearch(opts.searchHref);
     return html;
   }
   function esc(s) {
@@ -45,10 +45,17 @@
     toastEl.classList.add("show");
     setTimeout(() => toastEl.classList.remove("show"), 2200);
   }
-  function setNet(s) {
+  function setNet(s, n) {
     state.net = s;
     const el = document.getElementById("net");
     if (!el) return;
+    if (s === "session") {
+      const count = n || 0;
+      el.className = "net session";
+      el.hidden = false;
+      el.textContent = count + " scans waiting — sign in to sync.";
+      return;
+    }
     el.className = "net " + s;
     el.hidden = s === "synced";
     el.textContent = ({
@@ -84,7 +91,15 @@
       throw err;
     }
     if (opts.method && opts.method !== "GET") setNet("syncing");
-    const r = await fetch(url, Object.assign({ credentials: "same-origin" }, opts, { headers }));
+    let r;
+    try {
+      r = await fetch(url, Object.assign({ credentials: "same-origin" }, opts, { headers }));
+    } catch (e) {
+      setNet(opts.method && opts.method !== "GET" ? "failed" : "waiting");
+      const err = new Error("No internet connection. Your data could not be loaded.");
+      err.offline = true;
+      throw err;
+    }
     let data = {};
     try { data = await r.json(); } catch (e) { data = { ok: false, error: "Bad response" }; }
     if (r.status === 403 && data.code === "2fa_setup") {
@@ -819,7 +834,7 @@
   /* ───── HOME ───── */
   async function renderHome() {
     navOn("home");
-    root.innerHTML = top("Knovera", { back: false, sub: (state.boot && state.boot.company) || "", right: chromeIcons() }) + skel();
+    root.innerHTML = top("Knovera", { back: false, sub: (state.boot && state.boot.company) || "", right: chromeIcons({ search: true }) }) + skel();
     let data;
     try { data = await api("/api/mobile/home/"); }
     catch (e) { root.innerHTML = top("Knovera", { back: false }) + `<main class="page">${failBox(e)}</main>`; bindRetry(renderHome); return; }
@@ -841,7 +856,7 @@
     const lows = (data.low_stock || []).map((p) => `<a class="card" href="#/stock/${p.id}" style="display:block">
       <div class="h3">${esc(p.name)}</div><div class="muted">${esc(p.qty)} ${esc(p.unit)}</div></a>`).join("");
     const recent = (data.recent || []).map((r) => `<a class="list-item" href="#${esc(r.route)}"><div class="grow"><div class="t">${esc(r.title)}</div><div class="s">${esc(r.sub)} · ${esc(r.at)}</div></div></a>`).join("");
-    root.innerHTML = `${top("Knovera", { back: false, sub: b.company || "", right: chromeIcons() })}
+    root.innerHTML = `${top("Knovera", { back: false, sub: b.company || "", right: chromeIcons({ search: true }) })}
     <section class="home-head">
       <p class="hi">${esc(b.greeting || "Hello")}, ${esc((b.user && b.user.name) || "")}</p>
       <p class="co">${esc(b.date || "")} · ${esc(b.company || "")}</p>
@@ -864,13 +879,15 @@
   /* ───── SCAN ───── */
   function stopCamera() {
     const s = state.scan;
+    if (s.loop) { s.loop.stop(); s.loop = null; }
     if (s.raf) cancelAnimationFrame(s.raf);
     s.raf = 0;
+    s.torch = false;
     if (s.stream) s.stream.getTracks().forEach((t) => t.stop());
     s.stream = null;
   }
   function looksUuid(s) {
-    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+    return /^[0-9a-f]{32}$/i.test(String(s || "").replace(/-/g, ""));
   }
   function scanBody(raw) {
     const value = (raw || "").trim();
@@ -948,48 +965,175 @@
         <div style="flex:1;text-align:center"><div class="muted">After</div><b>${esc(r.after)}</b></div>
       </div>`).join("");
   }
-  async function lookupSlip(raw) {
+  function applyLookup(d, body, decoder) {
+    const pending = { body: body, slip: d, decoder: decoder || "", offline: !!d._offline };
+    if (!d.ok) {
+      state.scan.mode = "error"; state.scan.error = d.error || "Unknown slip"; state.scan.pending = null;
+    } else if (d.gated || !d.can_dispatch) {
+      state.scan.mode = "already"; state.scan.pending = pending;
+    } else {
+      state.scan.mode = "preview"; state.scan.pending = pending;
+    }
+    paintScan();
+  }
+  async function lookupOffline(raw, body, decoder) {
+    const off = window.KnoveraGateOffline;
+    if (!off || !off.findSlip) {
+      state.scan.mode = "error";
+      state.scan.error = "QR read. Cannot confirm — no slip data on this phone.";
+      state.scan.pending = null;
+      paintScan();
+      return;
+    }
+    const found = await off.findSlip(raw);
+    if (found.reason === "session") {
+      state.scan.mode = "error"; state.scan.error = off.SESSION; state.scan.pending = null;
+    } else if (found.reason === "stale") {
+      state.scan.mode = "error"; state.scan.error = off.STALE; state.scan.pending = null;
+    } else if (found.reason !== "ok") {
+      state.scan.mode = "error"; state.scan.error = off.MISS; state.scan.pending = null;
+    } else {
+      applyLookup(Object.assign({ ok: true, _offline: true }, found.slip), body, decoder);
+    }
+    paintScan();
+  }
+  async function lookupSlip(raw, decoder) {
     const body = scanBody(raw);
     if (!body || state.scan.busy) return;
     state.scan.busy = true;
+    state.scan.decoder = decoder || "";
     try {
       const d = await api("/api/gate/lookup/", { method: "POST", body: body });
-      if (!d.ok) {
-        state.scan.mode = "error"; state.scan.error = d.error || "Unknown slip"; state.scan.pending = null;
-      } else if (d.gated || !d.can_dispatch) {
-        state.scan.mode = "already"; state.scan.pending = { body, slip: d };
-      } else {
-        state.scan.mode = "preview"; state.scan.pending = { body, slip: d };
-      }
-      paintScan();
+      applyLookup(d, body, decoder);
     } catch (e) {
-      state.scan.mode = "error";
-      state.scan.error = e.message || "Network error — retry";
-      paintScan();
+      if (e.status === 404) {
+        state.scan.mode = "error";
+        state.scan.error = (e.data && e.data.error) || "Unknown slip";
+        state.scan.pending = null;
+        paintScan();
+      } else {
+        await lookupOffline(raw, body, decoder);
+      }
     }
     state.scan.busy = false;
+  }
+  async function queueOfflineConfirm(p) {
+    const off = window.KnoveraGateOffline;
+    const slip = p.slip || {};
+    if (!off || !off.enqueue) {
+      state.scan.mode = "error";
+      state.scan.error = "QR read. Cannot confirm — no slip data on this phone.";
+      paintScan();
+      return;
+    }
+    if (!off.sessionAlive()) {
+      state.scan.mode = "error"; state.scan.error = off.SESSION; paintScan(); return;
+    }
+    const token = slip.qr_token || (p.body && p.body.qr_token) || "";
+    if (!slip.can_dispatch || !slip.id || !token) {
+      state.scan.mode = "error"; state.scan.error = off.MISS; paintScan(); return;
+    }
+    await off.enqueue({
+      qrToken: token,
+      dispatchId: slip.id,
+      decoder: p.decoder || state.scan.decoder || "",
+    });
+    p.recorded = true;
+    state.scan.mode = "queued";
+    state.scan.pending = p;
+    paintScan();
+    scanAck("ok");
+    if (off.flush) off.flush();
+  }
+  function paintConfirmResult(p, d) {
+    if (!d.ok) { state.scan.mode = "error"; state.scan.error = d.error || "Rejected"; paintScan(); scanAck("err"); return; }
+    if (d.already_gated && !d.stock_reduced) {
+      state.scan.mode = (p.recorded || p.offline) ? "other_device" : "already";
+      state.scan.pending = { body: p.body, slip: d, recorded: p.recorded, offline: p.offline };
+      scanAck(state.scan.mode === "other_device" ? "ok" : "err");
+    } else if (d.stock_reduced) {
+      state.scan.mode = "success"; state.scan.pending = { body: p.body, slip: d };
+      scanAck("ok");
+    } else {
+      state.scan.mode = (p.recorded || p.offline) ? "other_device" : "already";
+      state.scan.pending = { body: p.body, slip: d, recorded: p.recorded, offline: p.offline };
+      scanAck("err");
+    }
+    paintScan();
   }
   async function confirmSlip() {
     const p = state.scan.pending;
     if (!p || !p.body) return;
     const btn = document.getElementById("confirmBtn");
     if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
-    try {
-      const d = await api("/api/gate/scan/", { method: "POST", body: p.body });
-      if (!d.ok) { state.scan.mode = "error"; state.scan.error = d.error || "Rejected"; paintScan(); return; }
-      if (d.already_gated && !d.stock_reduced) {
-        state.scan.mode = "already"; state.scan.pending = { body: p.body, slip: d };
-      } else if (d.stock_reduced) {
-        state.scan.mode = "success"; state.scan.pending = { body: p.body, slip: d };
-      } else {
-        state.scan.mode = "already"; state.scan.pending = { body: p.body, slip: d };
-      }
-      paintScan();
-    } catch (e) {
-      setNet("failed");
+    const off = window.KnoveraGateOffline;
+    if (p.offline || !off || !off.postScan) {
+      await queueOfflineConfirm(p);
+      return;
+    }
+    const slip = p.slip || {};
+    const token = slip.qr_token || (p.body && p.body.qr_token) || "";
+    if (!slip.can_dispatch || !slip.id || !token) {
+      await queueOfflineConfirm(p);
+      return;
+    }
+    const ev = await off.enqueue({
+      qrToken: token,
+      dispatchId: slip.id,
+      decoder: p.decoder || state.scan.decoder || "",
+    });
+    const extra = {};
+    if (p.body.slip_no) extra.slip_no = p.body.slip_no;
+    const out = await off.postScan(ev, extra);
+    if (off.applySyncResult) await off.applySyncResult(ev, out);
+    if (out.http === 200 && out.data && out.data.ok) {
+      paintConfirmResult(p, out.data);
+      return;
+    }
+    if (out.http === 401) {
       state.scan.mode = "error";
-      state.scan.error = "Not confirmed — stock unchanged. Retry.";
+      state.scan.error = off.SESSION;
       paintScan();
+      return;
+    }
+    p.recorded = true;
+    state.scan.mode = "queued";
+    state.scan.pending = p;
+    paintScan();
+    scanAck("ok");
+    if (off.flush) off.flush();
+  }
+
+  function scanAck(kind) {
+    try {
+      if (navigator.vibrate) navigator.vibrate(kind === "ok" ? 50 : [40, 40, 40]);
+    } catch (e) {}
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      const ctx = scanAck.ac || (scanAck.ac = new AC());
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.frequency.value = kind === "ok" ? 880 : 240;
+      gain.gain.value = 0.04;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      setTimeout(function () { try { osc.stop(); } catch (e) {} }, 90);
+    } catch (e) {}
+  }
+  function onGateEvent(ev) {
+    const p = state.scan.pending;
+    if (state.scan.mode !== "queued" || !p || !p.slip) return;
+    if (String(p.slip.id) !== String(ev.dispatchId)) return;
+    if (ev.stockReduced) {
+      state.scan.mode = "success";
+      paintScan();
+      scanAck("ok");
+    } else if (ev.alreadyGated) {
+      state.scan.mode = "other_device";
+      paintScan();
+      scanAck("ok");
     }
   }
   function resetScan() {
@@ -1005,7 +1149,8 @@
       body = empty("You don't have permission to scan dispatches.");
     } else if (mode === "idle") {
       body = `<div class="video-wrap"><video id="scanVideo" playsinline autoplay muted></video><div class="scan-frame"></div></div>
-        <p class="muted" style="text-align:center;margin:10px 0">Point camera at the dispatch slip QR</p>
+        <p class="muted" id="scanHint" style="text-align:center;margin:10px 0">Point camera at the dispatch slip QR</p>
+        <button type="button" class="btn secondary" id="torchBtn" hidden>Torch</button>
         ${searchBarHtml({ id: "slipIn", placeholder: "Or type slip no (DS…)" })}
         <button class="btn secondary" id="fetchBtn">Fetch slip</button>`;
     } else if (mode === "preview" && p) {
@@ -1025,6 +1170,14 @@
       body = `<div class="ok-banner"><div class="giant-ok">OK</div>STOCK UPDATED</div>
         <div class="card">${slipCard(p.slip)}${impactHtml(p.slip)}</div>
         <button class="btn" id="nextBtn">SCAN NEXT</button>`;
+    } else if (mode === "queued" && p) {
+      body = `<div class="ok-banner"><div class="giant-ok">RECORDED</div>waiting for sync</div>
+        <div class="card">${slipCard(p.slip)}</div>
+        <button class="btn" id="nextBtn">SCAN NEXT</button>`;
+    } else if (mode === "other_device" && p) {
+      body = `<div class="ok-banner">This slip was already dispatched (recorded on another device). No action needed.</div>
+        <div class="card">${slipCard(p.slip)}</div>
+        <button class="btn" id="nextBtn">SCAN NEXT</button>`;
     } else {
       body = `<div class="err-banner">${esc(state.scan.error || "Invalid QR")}</div>
         <button class="btn" id="nextBtn">Try again</button>`;
@@ -1043,39 +1196,101 @@
     const nextBtn = document.getElementById("nextBtn");
     if (nextBtn) nextBtn.onclick = resetScan;
   }
+  let scannerLoad = null;
+  function loadScanner() {
+    if (window.KnoveraScanner) return Promise.resolve(window.KnoveraScanner);
+    if (!scannerLoad) {
+      scannerLoad = new Promise(function (resolve, reject) {
+        const s = document.createElement("script");
+        s.src = "/static/core/mobile/scanner/host.js";
+        s.onload = function () { resolve(window.KnoveraScanner); };
+        s.onerror = reject;
+        document.head.appendChild(s);
+      });
+    }
+    return scannerLoad;
+  }
+  function setScanHint(msg) {
+    const el = document.getElementById("scanHint");
+    if (el) el.textContent = msg;
+  }
   async function startCamera() {
     const video = document.getElementById("scanVideo");
     if (!video) return;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+      await loadScanner();
+    } catch (e) {}
+    try {
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { exact: "environment" } }, audio: false });
+      } catch (e) {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+      }
       state.scan.stream = stream;
       video.srcObject = stream;
       await video.play();
-    } catch (e) { return; }
-    let detector = null;
-    if ("BarcodeDetector" in window) {
-      try { detector = new BarcodeDetector({ formats: ["qr_code"] }); } catch (e) { detector = null; }
+    } catch (e) {
+      const denied = e && (e.name === "NotAllowedError" || e.name === "PermissionDeniedError");
+      setScanHint(denied
+        ? "Camera permission denied. Allow camera, or type the slip no."
+        : "Camera unavailable. Type the slip no.");
+      return;
     }
-    const canvas = document.createElement("canvas");
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    const tickCam = async () => {
-      if (state.scan.mode !== "idle" || !document.getElementById("scanVideo")) return;
-      try {
-        if (detector) {
-          const codes = await detector.detect(video);
-          if (codes.length) { lookupSlip(codes[0].rawValue); return; }
-        } else if (window.jsQR && video.videoWidth) {
-          canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-          const code = window.jsQR(img.data, img.width, img.height);
-          if (code && code.data) { lookupSlip(code.data); return; }
-        }
-      } catch (e) {}
-      state.scan.raf = requestAnimationFrame(tickCam);
-    };
-    state.scan.raf = requestAnimationFrame(tickCam);
+    const torchBtn = document.getElementById("torchBtn");
+    if (torchBtn && window.KnoveraScanner && window.KnoveraScanner.canTorch(video)) {
+      torchBtn.hidden = false;
+      torchBtn.textContent = "Torch";
+      torchBtn.onclick = async () => {
+        const next = !state.scan.torch;
+        const ok = await window.KnoveraScanner.setTorch(video, next);
+        if (!ok) return;
+        state.scan.torch = next;
+        torchBtn.textContent = next ? "Torch off" : "Torch";
+      };
+    }
+    if (!window.KnoveraScanner || !window.KnoveraScanner.createLoop) return;
+    state.scan.loop = window.KnoveraScanner.createLoop(video, {
+      onHit: function (r) { if (r && r.text) lookupSlip(r.text, r.engine || ""); },
+      onMiss: function () { setScanHint("QR not detected"); },
+      onHint: function (k) {
+        if (k === "low-light") setScanHint("Low light — try the torch");
+      },
+    });
   }
+  async function renderScanDebug() {
+    stopCamera();
+    navOn("more");
+    if (!can("users")) {
+      root.innerHTML = top("Scan diagnostics", { fallback: "/more" }) + `<main class="page">${empty("No access")}</main>`;
+      return;
+    }
+    const off = window.KnoveraGateOffline;
+    const sc = window.KnoveraScanner || {};
+    let pending = [];
+    try { pending = off && off.pendingEvents ? await off.pendingEvents() : []; } catch (e) { pending = []; }
+    const rows = [
+      ["Decoder", state.scan.decoder || "—"],
+      ["Network", state.net || "—"],
+      ["Health", off && off.isReachable && off.isReachable() ? "reachable" : "down"],
+      ["Session", off && off.sessionAlive && off.sessionAlive() ? "ok" : "dead"],
+      ["Device", off && off.deviceId ? off.deviceId() : "—"],
+      ["Queue", String(pending.length)],
+      ["FPS_MS", sc.FPS_MS != null ? String(sc.FPS_MS) : "—"],
+      ["CACHE_MS", off && off.CACHE_MS != null ? String(off.CACHE_MS) : "—"],
+      ["BACKOFF", off && off.BACKOFF_MS ? off.BACKOFF_MS.join("/") : "—"],
+    ];
+    const events = pending.map((ev) =>
+      `<div class="kv"><span class="k">${esc(ev.status)} · ${esc(String(ev.qrToken || "").slice(0, 8))}</span><span class="v">${esc(String(ev.syncAttempts || 0))} tries</span></div>`
+    ).join("");
+    root.innerHTML = `${top("Scan diagnostics", { fallback: "/more" })}
+    <main class="page">
+      <div class="card">${rows.map((r) => `<div class="kv"><span class="k">${esc(r[0])}</span><span class="v">${esc(r[1])}</span></div>`).join("")}</div>
+      <div class="sec">Queue</div>
+      <div class="card">${events || empty("No pending scans")}</div>
+    </main>`;
+  }
+
   async function renderScan() {
     stopCamera();
     state.scan.mode = "idle";
@@ -1121,15 +1336,6 @@
     }
     const f = qs().filter || "all";
     const q = qs().q || "";
-    root.innerHTML = top("Stock", { back: false, right: chromeIcons({ bell: false }) }) + skel();
-    let d;
-    try {
-      const params = [];
-      if (f === "low") params.push("filter=low");
-      if (q) params.push("q=" + encodeURIComponent(q));
-      d = await api("/api/mobile/stock/" + (params.length ? "?" + params.join("&") : ""));
-    }
-    catch (e) { root.innerHTML = top("Stock", { back: false }) + `<main class="page">${failBox(e)}</main>`; bindRetry(renderStock); return; }
     function cards(rows) {
       return (rows || []).map((r) => `<a class="card" href="#/stock/${r.id}" style="display:block">
         <div style="display:flex;justify-content:space-between;gap:8px"><div class="h3">${esc(r.name)}</div>${chipStatus(r.status)}</div>
@@ -1139,17 +1345,55 @@
         <div class="kv"><span class="k">Value</span><span class="v">${esc(r.value)}</span></div>
       </a>`).join("") || empty("No records found");
     }
+    function listHtml(d) {
+      return `<div class="sec">Raw material</div>${cards(d.raw)}
+      <div class="sec">Finished goods</div>${cards(d.finished)}`;
+    }
+    const listSkel = `<div class="sk h"></div><div class="sk"></div><div class="sk"></div><div class="sk h"></div>`;
     root.innerHTML = `${top("Stock", { back: false, right: chromeIcons({ bell: false }) })}
     <main class="page">
       ${searchBarHtml({ id: "stockQ", placeholder: "Search stock", value: q })}
       ${filters([["all","All"],["low","Low stock"]], f)}
-      <div class="sec">Raw material</div>${cards(d.raw)}
-      <div class="sec">Finished goods</div>${cards(d.finished)}
+      <div id="stockList">${listSkel}</div>
     </main>`;
-    bindPills((v) => go(withQuery("/stock", { filter: v, q: (document.getElementById("stockQ") || {}).value || q })));
-    let t = 0;
-    const sq = document.getElementById("stockQ");
-    bindSearchBar(sq, (el) => { clearTimeout(t); t = setTimeout(() => go(withQuery("/stock", { filter: f, q: el.value })), 220); });
+    const list = document.getElementById("stockList");
+    let t = 0, seq = 0;
+    function filterVal() {
+      const on = root.querySelector("[data-filter].on");
+      return (on && on.getAttribute("data-filter")) || "all";
+    }
+    function qVal() { return (document.getElementById("stockQ") || {}).value || ""; }
+    function syncHash() {
+      go(withQuery("/stock", { filter: filterVal(), q: qVal() }), { skipRender: true });
+    }
+    async function loadList() {
+      const n = ++seq;
+      const fv = filterVal();
+      const qv = qVal();
+      list.innerHTML = listSkel;
+      try {
+        const params = [];
+        if (fv === "low") params.push("filter=low");
+        if (qv) params.push("q=" + encodeURIComponent(qv));
+        const d = await api("/api/mobile/stock/" + (params.length ? "?" + params.join("&") : ""));
+        if (n !== seq) return;
+        list.innerHTML = listHtml(d);
+      } catch (e) {
+        if (n !== seq) return;
+        list.innerHTML = failBox(e);
+        bindRetry(loadList);
+      }
+    }
+    bindPills((v) => {
+      root.querySelectorAll("[data-filter]").forEach((b) => b.classList.toggle("on", b.getAttribute("data-filter") === v));
+      syncHash();
+      loadList();
+    });
+    bindSearchBar(document.getElementById("stockQ"), () => {
+      clearTimeout(t);
+      t = setTimeout(() => { syncHash(); loadList(); }, 220);
+    });
+    await loadList();
   }
 
   /* ───── DISPATCH ───── */
@@ -1157,25 +1401,57 @@
     navOn("dispatch");
     const f = qs().filter || "all";
     const q = qs().q || "";
-    root.innerHTML = top("Dispatches", { back: false, right: can("dispatch") ? iconPlus("/dispatch/new") : "" }) + skel();
-    let d;
-    try { d = await api("/api/mobile/dispatches/?filter=" + encodeURIComponent(f) + (q ? "&q=" + encodeURIComponent(q) : "")); }
-    catch (e) { root.innerHTML = top("Dispatches", { back: false }) + `<main class="page">${failBox(e)}</main>`; bindRetry(renderDispatches); return; }
-    root.innerHTML = `${top("Dispatches", { back: false, right: can("dispatch") ? iconPlus("/dispatch/new") : "" })}
+    const right = can("dispatch") ? iconPlus("/dispatch/new") : "";
+    const listSkel = `<div class="sk h"></div><div class="sk"></div><div class="sk"></div><div class="sk h"></div>`;
+    function cards(rows) {
+      return (rows || []).map((x) => `<a class="card" href="#/dispatch/${x.id}" style="display:block">
+        <div style="display:flex;justify-content:space-between"><div class="num">${esc(x.slip_no)}</div>${chipStatus(x.status)}</div>
+        <div class="h3" style="margin-top:6px">${esc(x.party)}</div>
+        <div class="kv"><span class="k">${esc(x.vehicle)} · ${esc(x.time)}</span><span class="v">${esc(x.quantity)}</span></div>
+      </a>`).join("") || empty("No slips");
+    }
+    root.innerHTML = `${top("Dispatches", { back: false, right })}
     <main class="page">
       ${can("scan") ? `<a class="btn" href="#/scan">SCAN DISPATCH</a>` : ""}
       ${searchBarHtml({ id: "dispQ", placeholder: "Search slips", value: q })}
       ${filters([["all","All"],["today","Today"],["pending","Pending gate"],["unbilled","Unbilled"]], f)}
-      ${(d.dispatches || []).map((x) => `<a class="card" href="#/dispatch/${x.id}" style="display:block">
-        <div style="display:flex;justify-content:space-between"><div class="num">${esc(x.slip_no)}</div>${chipStatus(x.status)}</div>
-        <div class="h3" style="margin-top:6px">${esc(x.party)}</div>
-        <div class="kv"><span class="k">${esc(x.vehicle)} · ${esc(x.time)}</span><span class="v">${esc(x.quantity)}</span></div>
-      </a>`).join("") || empty("No slips")}
+      <div id="dispList">${listSkel}</div>
     </main>`;
-    bindPills((v) => go(withQuery("/dispatches", { filter: v, q: (document.getElementById("dispQ") || {}).value || q })));
-    let t = 0;
-    const dq = document.getElementById("dispQ");
-    bindSearchBar(dq, (el) => { clearTimeout(t); t = setTimeout(() => go(withQuery("/dispatches", { filter: f, q: el.value })), 220); });
+    const list = document.getElementById("dispList");
+    let t = 0, seq = 0;
+    function filterVal() {
+      const on = root.querySelector("[data-filter].on");
+      return (on && on.getAttribute("data-filter")) || "all";
+    }
+    function qVal() { return (document.getElementById("dispQ") || {}).value || ""; }
+    function syncHash() {
+      go(withQuery("/dispatches", { filter: filterVal(), q: qVal() }), { skipRender: true });
+    }
+    async function loadList() {
+      const n = ++seq;
+      const fv = filterVal();
+      const qv = qVal();
+      list.innerHTML = listSkel;
+      try {
+        const d = await api("/api/mobile/dispatches/?filter=" + encodeURIComponent(fv) + (qv ? "&q=" + encodeURIComponent(qv) : ""));
+        if (n !== seq) return;
+        list.innerHTML = cards(d.dispatches);
+      } catch (e) {
+        if (n !== seq) return;
+        list.innerHTML = failBox(e);
+        bindRetry(loadList);
+      }
+    }
+    bindPills((v) => {
+      root.querySelectorAll("[data-filter]").forEach((b) => b.classList.toggle("on", b.getAttribute("data-filter") === v));
+      syncHash();
+      loadList();
+    });
+    bindSearchBar(document.getElementById("dispQ"), () => {
+      clearTimeout(t);
+      t = setTimeout(() => { syncHash(); loadList(); }, 220);
+    });
+    await loadList();
   }
   async function renderDispatch(id) {
     navOn("dispatch");
@@ -1311,6 +1587,7 @@
         ["/security", "My security"],
         n.company && ["/settings/company", "Company"],
         n.users && ["/settings/users", "Users"],
+        n.users && ["/scan/debug", "Scan diagnostics"],
         n.devices && ["/settings/devices", "Devices"],
         n.einvoice && ["/utility/einvoice", "Bulk e-invoice JSON"],
       ].filter(Boolean)],
@@ -2396,10 +2673,11 @@
     closeConfirmSheet();
     const p = parts();
     const head = p[0] || "";
-    if (head !== "scan") stopCamera();
+    if (head !== "scan" || p[1] === "debug") stopCamera();
     navOn(tabFor(route()));
     try {
       if (!head) await renderHome();
+      else if (head === "scan" && p[1] === "debug") await renderScanDebug();
       else if (head === "scan") await renderScan();
       else if (head === "stock") await renderStock(p[1]);
       else if (head === "dispatches") await renderDispatches();
@@ -2490,8 +2768,17 @@
     syncFromBrowser();
     tick();
   });
-  window.addEventListener("online", () => { setNet("synced"); tick(); });
-  window.addEventListener("offline", () => setNet("offline"));
+  window.addEventListener("online", () => {
+    if (window.KnoveraGateOffline && window.KnoveraGateOffline.pingHealth) {
+      window.KnoveraGateOffline.pingHealth();
+    } else {
+      setNet("synced");
+    }
+    tick();
+  });
+  window.addEventListener("offline", () => {
+    if (!(window.KnoveraGateOffline && window.KnoveraGateOffline.pingHealth)) setNet("offline");
+  });
   root.addEventListener("focusin", (e) => {
     const el = e.target;
     if (!el || !el.matches || !el.matches("input, textarea, select")) return;
@@ -2514,6 +2801,11 @@
       root.innerHTML = `<main class="page"><div class="err-banner">Sign in required</div>
         <a class="btn" href="${cfg.login}">Login</a></main>`;
       return;
+    }
+    if (window.KnoveraGateOffline && hasNav("scan")) {
+      window.KnoveraGateOffline.markSession(true);
+      window.KnoveraGateOffline.startRefresh(state.boot.gate_cache_pubkey || "");
+      window.KnoveraGateOffline.startNetwork(setNet, { onEvent: onGateEvent });
     }
     paintTabbar();
     const start = (!location.hash || location.hash === "#") ? "/" : route();
