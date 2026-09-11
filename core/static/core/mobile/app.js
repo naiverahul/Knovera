@@ -1258,6 +1258,39 @@
       },
     });
   }
+  async function renderScanDebug() {
+    stopCamera();
+    navOn("more");
+    if (!can("users")) {
+      root.innerHTML = top("Scan diagnostics", { fallback: "/more" }) + `<main class="page">${empty("No access")}</main>`;
+      return;
+    }
+    const off = window.KnoveraGateOffline;
+    const sc = window.KnoveraScanner || {};
+    let pending = [];
+    try { pending = off && off.pendingEvents ? await off.pendingEvents() : []; } catch (e) { pending = []; }
+    const rows = [
+      ["Decoder", state.scan.decoder || "—"],
+      ["Network", state.net || "—"],
+      ["Health", off && off.isReachable && off.isReachable() ? "reachable" : "down"],
+      ["Session", off && off.sessionAlive && off.sessionAlive() ? "ok" : "dead"],
+      ["Device", off && off.deviceId ? off.deviceId() : "—"],
+      ["Queue", String(pending.length)],
+      ["FPS_MS", sc.FPS_MS != null ? String(sc.FPS_MS) : "—"],
+      ["CACHE_MS", off && off.CACHE_MS != null ? String(off.CACHE_MS) : "—"],
+      ["BACKOFF", off && off.BACKOFF_MS ? off.BACKOFF_MS.join("/") : "—"],
+    ];
+    const events = pending.map((ev) =>
+      `<div class="kv"><span class="k">${esc(ev.status)} · ${esc(String(ev.qrToken || "").slice(0, 8))}</span><span class="v">${esc(String(ev.syncAttempts || 0))} tries</span></div>`
+    ).join("");
+    root.innerHTML = `${top("Scan diagnostics", { fallback: "/more" })}
+    <main class="page">
+      <div class="card">${rows.map((r) => `<div class="kv"><span class="k">${esc(r[0])}</span><span class="v">${esc(r[1])}</span></div>`).join("")}</div>
+      <div class="sec">Queue</div>
+      <div class="card">${events || empty("No pending scans")}</div>
+    </main>`;
+  }
+
   async function renderScan() {
     stopCamera();
     state.scan.mode = "idle";
@@ -1493,6 +1526,7 @@
         ["/security", "My security"],
         n.company && ["/settings/company", "Company"],
         n.users && ["/settings/users", "Users"],
+        n.users && ["/scan/debug", "Scan diagnostics"],
         n.devices && ["/settings/devices", "Devices"],
         n.einvoice && ["/utility/einvoice", "Bulk e-invoice JSON"],
       ].filter(Boolean)],
@@ -2578,10 +2612,11 @@
     closeConfirmSheet();
     const p = parts();
     const head = p[0] || "";
-    if (head !== "scan") stopCamera();
+    if (head !== "scan" || p[1] === "debug") stopCamera();
     navOn(tabFor(route()));
     try {
       if (!head) await renderHome();
+      else if (head === "scan" && p[1] === "debug") await renderScanDebug();
       else if (head === "scan") await renderScan();
       else if (head === "stock") await renderStock(p[1]);
       else if (head === "dispatches") await renderDispatches();

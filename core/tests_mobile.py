@@ -162,6 +162,7 @@ class MobilePwaTests(TestCase):
         self.assertNotIn(b'can("dispatches") || can("dispatch")', js)
         self.assertIn(b"function hasNav", js)
         self.assertIn(b'n.devices && ["/settings/devices"', js)
+        self.assertIn(b'n.users && ["/scan/debug"', js)
 
     def test_production_entry_shows_unit_stock_and_add_on_top(self):
         js = self.client.get("/app/app.js").content.decode()
@@ -558,7 +559,7 @@ class MobilePwaTests(TestCase):
         self.assertIn(b'"theme_color": "#000000"', r.content)
         r = self.client.get("/app/sw.js")
         self.assertEqual(r.status_code, 200)
-        self.assertIn(b"knovera-app-v9", r.content)
+        self.assertIn(b"knovera-app-v10", r.content)
         self.assertIn("no-store", r["Cache-Control"])
         self.assertNotIn(b"jsQR.js", r.content)
         self.assertIn(b"gate_offline.js", r.content)
@@ -655,6 +656,21 @@ class MobilePwaTests(TestCase):
         self.assertIn("min-height: min(72vh, 560px)", css)
         gate = self.client.get("/gate/")
         self.assertContains(gate, "Camera permission denied")
+
+
+    def test_scan_debug_gated_like_users(self):
+        js = self.client.get("/app/app.js").content.decode()
+        self.assertIn('head === "scan" && p[1] === "debug"', js)
+        self.assertIn("async function renderScanDebug", js)
+        self.assertIn('if (!can("users"))', js)
+        self.assertIn("Scan diagnostics", js)
+        self.assertIn('empty("No access")', js)
+        start = js.find("async function renderScanDebug")
+        chunk = js[start:js.find("async function renderScan()", start)]
+        self.assertIn("pendingEvents", chunk)
+        self.assertIn("FPS_MS", chunk)
+        self.assertIn("Decoder", chunk)
+        self.assertNotIn("CONFIRM DISPATCH", chunk)
 
 
     def test_reports_cards_respect_grants(self):
