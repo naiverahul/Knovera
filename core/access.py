@@ -232,6 +232,7 @@ URL_FEATURES = {
     "gate-lookup": "gate",
     "gate-scan": "gate",
     "gate-pending-cache": "gate",
+    "gate-health": "gate",
     "dispatch-to-bill": "bills",
     "backup-report": "report.backups",
     "raw-material-price-history": "products",

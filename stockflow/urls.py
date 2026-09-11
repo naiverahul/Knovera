@@ -265,6 +265,7 @@ urlpatterns = [
     path("api/gate/lookup/", api.gate_lookup, name="gate-lookup"),
     path("api/gate/scan/", api.gate_scan, name="gate-scan"),
     path("api/gate/pending-cache/", api.gate_pending_cache, name="gate-pending-cache"),
+    path("api/gate/health/", api.gate_health, name="gate-health"),
     path("api/dispatch/<int:dispatch_id>/bill/", api.dispatch_to_bill, name="dispatch-to-bill"),
     path("api/backup/report/", api.backup_report, name="backup-report"),
     path(

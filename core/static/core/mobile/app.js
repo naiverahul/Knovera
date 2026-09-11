@@ -1022,10 +1022,21 @@
       qrToken: token,
       dispatchId: slip.id,
       decoder: p.decoder || state.scan.decoder || "",
-      onlineAtScan: navigator.onLine,
     });
     state.scan.mode = "queued";
     state.scan.pending = p;
+    paintScan();
+    if (off.flush) off.flush();
+  }
+  function paintConfirmResult(p, d) {
+    if (!d.ok) { state.scan.mode = "error"; state.scan.error = d.error || "Rejected"; paintScan(); return; }
+    if (d.already_gated && !d.stock_reduced) {
+      state.scan.mode = "already"; state.scan.pending = { body: p.body, slip: d };
+    } else if (d.stock_reduced) {
+      state.scan.mode = "success"; state.scan.pending = { body: p.body, slip: d };
+    } else {
+      state.scan.mode = "already"; state.scan.pending = { body: p.body, slip: d };
+    }
     paintScan();
   }
   async function confirmSlip() {
@@ -1033,26 +1044,42 @@
     if (!p || !p.body) return;
     const btn = document.getElementById("confirmBtn");
     if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
-    if (p.offline) {
+    const off = window.KnoveraGateOffline;
+    if (p.offline || !off || !off.postScan) {
       await queueOfflineConfirm(p);
       return;
     }
-    try {
-      const d = await api("/api/gate/scan/", { method: "POST", body: p.body });
-      if (!d.ok) { state.scan.mode = "error"; state.scan.error = d.error || "Rejected"; paintScan(); return; }
-      if (d.already_gated && !d.stock_reduced) {
-        state.scan.mode = "already"; state.scan.pending = { body: p.body, slip: d };
-      } else if (d.stock_reduced) {
-        state.scan.mode = "success"; state.scan.pending = { body: p.body, slip: d };
-      } else {
-        state.scan.mode = "already"; state.scan.pending = { body: p.body, slip: d };
-      }
-      paintScan();
-    } catch (e) {
-      setNet("failed");
+    const slip = p.slip || {};
+    const token = slip.qr_token || (p.body && p.body.qr_token) || "";
+    if (!slip.can_dispatch || !slip.id || !token) {
       await queueOfflineConfirm(p);
+      return;
     }
+    const ev = await off.enqueue({
+      qrToken: token,
+      dispatchId: slip.id,
+      decoder: p.decoder || state.scan.decoder || "",
+    });
+    const extra = {};
+    if (p.body.slip_no) extra.slip_no = p.body.slip_no;
+    const out = await off.postScan(ev, extra);
+    if (off.applySyncResult) await off.applySyncResult(ev, out);
+    if (out.http === 200 && out.data && out.data.ok) {
+      paintConfirmResult(p, out.data);
+      return;
+    }
+    if (out.http === 401) {
+      state.scan.mode = "error";
+      state.scan.error = off.SESSION;
+      paintScan();
+      return;
+    }
+    state.scan.mode = "queued";
+    state.scan.pending = p;
+    paintScan();
+    if (off.flush) off.flush();
   }
+
   function resetScan() {
     state.scan.mode = "idle"; state.scan.pending = null; state.scan.error = "";
     paintScan(); startCamera();
@@ -2574,8 +2601,17 @@
     syncFromBrowser();
     tick();
   });
-  window.addEventListener("online", () => { setNet("synced"); tick(); });
-  window.addEventListener("offline", () => setNet("offline"));
+  window.addEventListener("online", () => {
+    if (window.KnoveraGateOffline && window.KnoveraGateOffline.pingHealth) {
+      window.KnoveraGateOffline.pingHealth();
+    } else {
+      setNet("synced");
+    }
+    tick();
+  });
+  window.addEventListener("offline", () => {
+    if (!(window.KnoveraGateOffline && window.KnoveraGateOffline.pingHealth)) setNet("offline");
+  });
   root.addEventListener("focusin", (e) => {
     const el = e.target;
     if (!el || !el.matches || !el.matches("input, textarea, select")) return;
@@ -2602,6 +2638,7 @@
     if (window.KnoveraGateOffline && hasNav("scan")) {
       window.KnoveraGateOffline.markSession(true);
       window.KnoveraGateOffline.startRefresh(state.boot.gate_cache_pubkey || "");
+      window.KnoveraGateOffline.startNetwork(setNet);
     }
     paintTabbar();
     const start = (!location.hash || location.hash === "#") ? "/" : route();

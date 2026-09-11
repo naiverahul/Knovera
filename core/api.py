@@ -9,7 +9,10 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from .models import BackupRun, Bill, Booking, Dispatch, EntryBatch, EntryMode, Party, Product, WeighLine
+from django.db import IntegrityError, transaction
+from django.utils.dateparse import parse_datetime
+
+from .models import BackupRun, Bill, Booking, Dispatch, EntryBatch, EntryMode, GateScanEvent, Party, Product, WeighLine
 from . import costing
 from .gate_cache import build_snapshot
 from .qr import normalize_qr_token
@@ -172,6 +175,31 @@ def gate_lookup(request):
     return Response(_dispatch_payload(dispatch, confirm_method=method))
 
 
+def _idempotency_key(request) -> str:
+    return (request.headers.get("Idempotency-Key") or "").strip()[:128]
+
+
+def _parse_scanned_at(raw):
+    if not raw:
+        return timezone.now()
+    parsed = parse_datetime(str(raw).strip())
+    if parsed is None:
+        return timezone.now()
+    if timezone.is_naive(parsed):
+        return timezone.make_aware(parsed, timezone.get_current_timezone())
+    return parsed
+
+
+def _event_payload(event: GateScanEvent) -> dict:
+    dispatch = event.dispatch
+    payload = _dispatch_payload(dispatch, confirm_method=dispatch.gate_confirm_method)
+    reduced = event.result == GateScanEvent.Result.STOCK_REDUCED
+    payload["already_gated"] = not reduced
+    payload["stock_reduced"] = reduced
+    payload["replayed"] = True
+    return payload
+
+
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def gate_scan(request):
@@ -179,7 +207,19 @@ def gate_scan(request):
 
     Body: {"qr_token": "<uuid>"} preferred; {"slip_no": "DS…"} as fallback.
     Call gate_lookup first to preview, then this to confirm.
+    Optional Idempotency-Key header: replay is a no-op stock write.
     """
+    key = _idempotency_key(request)
+    if key:
+        existing = (
+            GateScanEvent.objects.select_related("dispatch", "dispatch__party", "dispatch__gated_by")
+            .prefetch_related("dispatch__lines__product__unit")
+            .filter(idempotency_key=key)
+            .first()
+        )
+        if existing:
+            return Response(_event_payload(existing))
+
     dispatch, confirm_method = _resolve_dispatch(request)
     if dispatch is None:
         return Response(
@@ -193,10 +233,40 @@ def gate_scan(request):
         return Response({"ok": False, "error": exc.messages}, status=status.HTTP_409_CONFLICT)
 
     dispatch.refresh_from_db()
+    if key:
+        result = (
+            GateScanEvent.Result.STOCK_REDUCED if reduced else GateScanEvent.Result.ALREADY_GATED
+        )
+        try:
+            with transaction.atomic():
+                GateScanEvent.objects.create(
+                    idempotency_key=key,
+                    dispatch=dispatch,
+                    user=request.user,
+                    device_label=(request.data.get("device_label") or "")[:80],
+                    scanned_at=_parse_scanned_at(request.data.get("scanned_at")),
+                    result=result,
+                    decoder=(request.data.get("decoder") or "")[:40],
+                )
+        except IntegrityError:
+            existing = (
+                GateScanEvent.objects.select_related("dispatch", "dispatch__party", "dispatch__gated_by")
+                .prefetch_related("dispatch__lines__product__unit")
+                .get(idempotency_key=key)
+            )
+            return Response(_event_payload(existing))
+
     payload = _dispatch_payload(dispatch, confirm_method=dispatch.gate_confirm_method)
     payload["already_gated"] = not reduced
     payload["stock_reduced"] = reduced
+    payload["replayed"] = False
     return Response(payload)
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def gate_health(request):
+    return Response({"ok": True})
 
 
 @api_view(["GET"])

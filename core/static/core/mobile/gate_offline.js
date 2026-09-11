@@ -175,8 +175,169 @@
       syncAttempts: 0,
       lastError: "",
       decoder: opts.decoder || "",
-      onlineAtScan: !!opts.onlineAtScan,
+      onlineAtScan: healthOk,
+      nextRetryAt: 0,
     });
+  }
+
+  const BACKOFF_MS = [5000, 30000, 120000, 600000];
+  const HEALTH_MS = 15000;
+  const SCAN_MS = 15000;
+
+  let onNet = null;
+  let healthOk = false;
+  let healthTimer = 0;
+  let syncTimer = 0;
+  let flushing = false;
+
+  function backoffMs(attempts) {
+    const i = Math.max(0, Math.min(attempts, BACKOFF_MS.length - 1));
+    return BACKOFF_MS[i];
+  }
+
+  async function allEvents() {
+    const db = await openDb();
+    return new Promise(function (resolve, reject) {
+      const tx = db.transaction("events", "readonly");
+      const req = tx.objectStore("events").getAll();
+      req.onsuccess = function () { resolve(req.result || []); };
+      req.onerror = function () { reject(req.error); };
+    });
+  }
+
+  async function pendingEvents() {
+    const rows = await allEvents();
+    return rows.filter(function (r) { return r.status === "QUEUED" || r.status === "SYNCING"; });
+  }
+
+  async function emitNet() {
+    if (!onNet) return;
+    const n = (await pendingEvents()).length;
+    if (!healthOk) onNet("offline");
+    else if (n || flushing) onNet("syncing");
+    else onNet("synced");
+  }
+
+  async function postScan(ev, extra) {
+    extra = extra || {};
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(function () { ctrl.abort(); }, SCAN_MS) : 0;
+    try {
+      const r = await fetch("/api/gate/scan/", {
+        method: "POST",
+        credentials: "same-origin",
+        signal: ctrl ? ctrl.signal : undefined,
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRFToken": csrf(),
+          "Idempotency-Key": ev.idempotencyKey,
+        },
+        body: JSON.stringify({
+          qr_token: ev.qrToken,
+          slip_no: extra.slip_no || "",
+          decoder: ev.decoder || "",
+          device_label: deviceId(),
+          scanned_at: ev.scannedAt,
+        }),
+      });
+      let data = {};
+      try { data = await r.json(); } catch (e) { data = {}; }
+      return { http: r.status, data: data, timeout: false };
+    } catch (e) {
+      const timeout = !!(e && (e.name === "AbortError" || e.name === "TimeoutError"));
+      return { http: 0, data: {}, timeout: timeout };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async function applySyncResult(ev, out) {
+    if (out.timeout || out.http === 0 || out.http >= 500) {
+      ev.status = "QUEUED";
+      ev.syncAttempts = (ev.syncAttempts || 0) + 1;
+      ev.lastError = "";
+      ev.nextRetryAt = Date.now() + backoffMs(ev.syncAttempts - 1);
+      await putEvent(ev);
+      return ev;
+    }
+    if (out.http === 401) {
+      sessionOk = false;
+      healthOk = false;
+      ev.status = "QUEUED";
+      await putEvent(ev);
+      return ev;
+    }
+    if (out.http === 409 || out.http === 404) {
+      ev.status = "ERROR";
+      ev.lastError = (out.data && (out.data.error || out.data.detail)) || "Rejected";
+      await putEvent(ev);
+      return ev;
+    }
+    if (out.http === 200 && out.data && out.data.ok) {
+      ev.status = "SYNCED";
+      ev.lastError = "";
+      ev.alreadyGated = !!out.data.already_gated && !out.data.stock_reduced;
+      ev.stockReduced = !!out.data.stock_reduced;
+      await putEvent(ev);
+      return ev;
+    }
+    ev.status = "QUEUED";
+    ev.syncAttempts = (ev.syncAttempts || 0) + 1;
+    ev.nextRetryAt = Date.now() + backoffMs(ev.syncAttempts - 1);
+    await putEvent(ev);
+    return ev;
+  }
+
+  async function flush() {
+    if (flushing || !sessionOk) return;
+    flushing = true;
+    await emitNet();
+    try {
+      const rows = await pendingEvents();
+      const now = Date.now();
+      for (let i = 0; i < rows.length; i++) {
+        const ev = rows[i];
+        if (ev.nextRetryAt && ev.nextRetryAt > now) continue;
+        ev.status = "SYNCING";
+        await putEvent(ev);
+        const out = await postScan(ev);
+        await applySyncResult(ev, out);
+        if (!sessionOk) break;
+      }
+    } finally {
+      flushing = false;
+      await emitNet();
+    }
+  }
+
+  async function pingHealth() {
+    try {
+      const r = await fetch("/api/gate/health/", {
+        credentials: "same-origin",
+        headers: { "X-CSRFToken": csrf() },
+      });
+      if (r.status === 401) {
+        sessionOk = false;
+        healthOk = false;
+        await emitNet();
+        return false;
+      }
+      healthOk = r.ok;
+    } catch (e) {
+      healthOk = false;
+    }
+    await emitNet();
+    if (healthOk) flush();
+    return healthOk;
+  }
+
+  function startNetwork(cb) {
+    onNet = cb || null;
+    pingHealth();
+    if (healthTimer) clearInterval(healthTimer);
+    healthTimer = setInterval(pingHealth, HEALTH_MS);
+    if (syncTimer) clearInterval(syncTimer);
+    syncTimer = setInterval(flush, 5000);
   }
 
   function csrf() {
@@ -227,14 +388,24 @@
     SESSION: SESSION,
     WAITING: WAITING,
     CACHE_MS: CACHE_MS,
+    BACKOFF_MS: BACKOFF_MS,
+    HEALTH_MS: HEALTH_MS,
+    SCAN_MS: SCAN_MS,
     deviceId: deviceId,
     verifySnapshot: verifySnapshot,
     startRefresh: startRefresh,
+    startNetwork: startNetwork,
+    pingHealth: pingHealth,
+    flush: flush,
+    postScan: postScan,
+    applySyncResult: applySyncResult,
     refresh: refresh,
     findSlip: findSlip,
     enqueue: enqueue,
     queuedFor: queuedFor,
+    pendingEvents: pendingEvents,
     sessionAlive: function () { return sessionOk; },
     markSession: function (ok) { sessionOk = !!ok; },
+    isReachable: function () { return healthOk; },
   };
 })(typeof self !== "undefined" ? self : window);

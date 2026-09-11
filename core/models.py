@@ -1489,6 +1489,32 @@ class DispatchLine(models.Model):
         return f"{self.product.code} × {self.units}"
 
 
+class GateScanEvent(models.Model):
+    """Idempotent gate confirm. One key cannot write stock twice."""
+
+    class Result(models.TextChoices):
+        STOCK_REDUCED = "stock_reduced", "Stock reduced"
+        ALREADY_GATED = "already_gated", "Already gated"
+
+    idempotency_key = models.CharField(max_length=128, unique=True)
+    dispatch = models.ForeignKey(Dispatch, on_delete=models.CASCADE, related_name="gate_scan_events")
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="gate_scan_events",
+    )
+    device_label = models.CharField(max_length=80, blank=True, default="")
+    scanned_at = models.DateTimeField()
+    result = models.CharField(max_length=20, choices=Result.choices)
+    decoder = models.CharField(max_length=40, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.idempotency_key} {self.result}"
+
+
 class InsufficientStock(ValidationError):
     """Booking reserve failed — payload lists per-SKU shortfall."""
 
