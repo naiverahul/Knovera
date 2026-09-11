@@ -52,13 +52,14 @@
     </div>
   </div>
   <table>
-    <thead><tr><th>#</th><th>Product</th><th>Unit</th><th class="num">Qty</th><th class="num">Weight kg</th></tr></thead>
+    <thead><tr><th>#</th><th>Product</th><th>Unit</th><th class="num">Qty</th><th class="num">Weight kg</th><th>Packing</th></tr></thead>
     <tbody>
     {% for l in dispatch.lines.all %}
     <tr><td>{{ forloop.counter }}</td><td>{{ l.product.name }}</td>
         <td>{% if l.product.unit %}{{ l.product.unit.code }}{% else %}NOS{% endif %}</td>
         <td class="num">{{ l.units|floatformat:2 }}</td>
-        <td class="num">{% if l.weight_kg %}{{ l.weight_kg|floatformat:1 }}{% endif %}</td></tr>
+        <td class="num">{% if l.weight_kg %}{{ l.weight_kg|floatformat:1 }}{% endif %}</td>
+        <td>{{ l.packing_display }}</td></tr>
     {% endfor %}
     </tbody>
   </table>

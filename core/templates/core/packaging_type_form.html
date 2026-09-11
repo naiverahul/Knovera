@@ -1,0 +1,14 @@
+{% extends "core/base.html" %}
+{% block title %}{% if ptype %}{{ ptype.name }}{% else %}New packing item{% endif %} — Packing material{% endblock %}
+{% block topbar_title %}Masters → Packing material → {% if ptype %}{{ ptype.name }}{% else %}New{% endif %}{% endblock %}
+{% block content %}
+<h1>{% if ptype %}{{ ptype.name }}{% else %}New packing item{% endif %}{% if ptype %} <span style="color:var(--muted);font-size:14px">{{ ptype.code }}</span>{% endif %}</h1>
+<form method="post" class="panel">{% csrf_token %}
+  {% for field in form %}
+  <div class="frow"><label>{{ field.label }}</label><div>{{ field }}{{ field.errors }}</div></div>
+  {% endfor %}
+  <button class="btn" type="submit">Save</button>
+  <a class="btn secondary" href="{% url 'packaging-type-list' %}">Back</a>
+</form>
+<p style="color:var(--muted);font-size:12.5px">Tare here is typical empty weight. Invoice net weight still uses the rate sheet. On the bill, packing qty is typed next to the product line and posts to the customer packing account.</p>
+{% endblock %}

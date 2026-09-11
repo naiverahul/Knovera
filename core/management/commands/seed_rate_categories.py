@@ -10,7 +10,7 @@ from decimal import Decimal
 
 from django.core.management.base import BaseCommand
 
-from core.models import ProductCategory, RateCardEntry, RateFormula, RateVariable
+from core.models import PackagingType, ProductCategory, RateCardEntry, RateFormula, RateVariable
 
 V, F = "variables", "formulas"
 
@@ -92,18 +92,18 @@ CATEGORIES = [
     {
         "name": "Copper Charak (Job)",
         "code": "copper-charak",
-        "description": "Rod drawing job — net weight after reels, rate = rod + drawing",
+        "description": "Rod drawing job — net weight after packing, rate = rod + drawing",
         V: [
             ("gross_weight", "Gross Weight", None, "line", "kg", 0, False),
-            ("reels_sr", "Reels SR", None, "line", "nos", 0, False),
-            ("reels_br", "Reels BR", None, "line", "nos", 0, False),
-            ("reel_sr_wt", "SR Reel Weight", None, "constant", "kg", 0.150, False),
-            ("reel_br_wt", "BR Reel Weight", None, "constant", "kg", 0.190, False),
+            ("reels_sr", "White packing", None, "line", "nos", 0, False),
+            ("reels_br", "Black packing", None, "line", "nos", 0, False),
+            ("reel_sr_wt", "White packing weight", None, "constant", "kg", 0.150, False),
+            ("reel_br_wt", "Black packing weight", None, "constant", "kg", 0.190, False),
             ("rod_rate", "Rod Rate", None, "global", "₹/kg", 1382, True),
             ("drawing", "Drawing Cost", None, "product", "₹/kg", 28, True),
         ],
         F: [
-            ("reels_weight", "Reels Weight", "reels_sr*reel_sr_wt + reels_br*reel_br_wt", "kg", False, False),
+            ("reels_weight", "Packing weight", "reels_sr*reel_sr_wt + reels_br*reel_br_wt", "kg", False, False),
             ("net_weight", "Net Weight", "gross_weight - reels_weight", "kg", False, True),
             ("rate", "Rate / kg", "rod_rate + drawing", "₹/kg", True, False),
         ],
@@ -123,11 +123,20 @@ class Command(BaseCommand):
             cat = ProductCategory.objects.create(
                 name=spec["name"], code=spec["code"], description=spec["description"],
             )
+            PackagingType.ensure_defaults()
+            pack_by_code = {
+                t.rate_qty_code: t for t in PackagingType.objects.filter(is_active=True) if t.rate_qty_code
+            }
+            pack_by_code.update({
+                "reels_sr": PackagingType.objects.filter(code="white").first(),
+                "reels_br": PackagingType.objects.filter(code="black").first(),
+            })
             for i, row in enumerate(spec[V]):
                 code, name, _legacy, scope, unit, default, show = row
                 RateVariable.objects.create(
                     category=cat, code=code, name=name, scope=scope, unit=unit,
                     default_value=Decimal(str(default)), show_on_bill=False, sort_order=i,
+                    packaging_type=pack_by_code.get(code),
                 )
                 if scope == "global":
                     RateCardEntry.objects.get_or_create(
@@ -141,5 +150,7 @@ class Command(BaseCommand):
                     is_rate=is_rate, is_qty=is_qty, show_on_bill=False, sort_order=i,
                 )
             created += 1
+            from core.returnable import sync_category_packing_from_variables
+            sync_category_packing_from_variables(cat)
             self.stdout.write(self.style.SUCCESS(f"+ {spec['name']}"))
         self.stdout.write(f"Done. {created} categories created.")

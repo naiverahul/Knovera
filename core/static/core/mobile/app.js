@@ -32,7 +32,7 @@
     opts = opts || {};
     let html = "";
     if (opts.bell !== false && hasNav("notifications")) html += iconBell();
-    if (opts.search !== false && hasNav("search")) html += iconSearch(opts.searchHref);
+    if (opts.search === true && hasNav("search")) html += iconSearch(opts.searchHref);
     return html;
   }
   function esc(s) {
@@ -834,7 +834,7 @@
   /* ───── HOME ───── */
   async function renderHome() {
     navOn("home");
-    root.innerHTML = top("Knovera", { back: false, sub: (state.boot && state.boot.company) || "", right: chromeIcons() }) + skel();
+    root.innerHTML = top("Knovera", { back: false, sub: (state.boot && state.boot.company) || "", right: chromeIcons({ search: true }) }) + skel();
     let data;
     try { data = await api("/api/mobile/home/"); }
     catch (e) { root.innerHTML = top("Knovera", { back: false }) + `<main class="page">${failBox(e)}</main>`; bindRetry(renderHome); return; }
@@ -856,7 +856,7 @@
     const lows = (data.low_stock || []).map((p) => `<a class="card" href="#/stock/${p.id}" style="display:block">
       <div class="h3">${esc(p.name)}</div><div class="muted">${esc(p.qty)} ${esc(p.unit)}</div></a>`).join("");
     const recent = (data.recent || []).map((r) => `<a class="list-item" href="#${esc(r.route)}"><div class="grow"><div class="t">${esc(r.title)}</div><div class="s">${esc(r.sub)} · ${esc(r.at)}</div></div></a>`).join("");
-    root.innerHTML = `${top("Knovera", { back: false, sub: b.company || "", right: chromeIcons() })}
+    root.innerHTML = `${top("Knovera", { back: false, sub: b.company || "", right: chromeIcons({ search: true }) })}
     <section class="home-head">
       <p class="hi">${esc(b.greeting || "Hello")}, ${esc((b.user && b.user.name) || "")}</p>
       <p class="co">${esc(b.date || "")} · ${esc(b.company || "")}</p>
@@ -1336,15 +1336,6 @@
     }
     const f = qs().filter || "all";
     const q = qs().q || "";
-    root.innerHTML = top("Stock", { back: false, right: chromeIcons({ bell: false }) }) + skel();
-    let d;
-    try {
-      const params = [];
-      if (f === "low") params.push("filter=low");
-      if (q) params.push("q=" + encodeURIComponent(q));
-      d = await api("/api/mobile/stock/" + (params.length ? "?" + params.join("&") : ""));
-    }
-    catch (e) { root.innerHTML = top("Stock", { back: false }) + `<main class="page">${failBox(e)}</main>`; bindRetry(renderStock); return; }
     function cards(rows) {
       return (rows || []).map((r) => `<a class="card" href="#/stock/${r.id}" style="display:block">
         <div style="display:flex;justify-content:space-between;gap:8px"><div class="h3">${esc(r.name)}</div>${chipStatus(r.status)}</div>
@@ -1354,17 +1345,55 @@
         <div class="kv"><span class="k">Value</span><span class="v">${esc(r.value)}</span></div>
       </a>`).join("") || empty("No records found");
     }
+    function listHtml(d) {
+      return `<div class="sec">Raw material</div>${cards(d.raw)}
+      <div class="sec">Finished goods</div>${cards(d.finished)}`;
+    }
+    const listSkel = `<div class="sk h"></div><div class="sk"></div><div class="sk"></div><div class="sk h"></div>`;
     root.innerHTML = `${top("Stock", { back: false, right: chromeIcons({ bell: false }) })}
     <main class="page">
       ${searchBarHtml({ id: "stockQ", placeholder: "Search stock", value: q })}
       ${filters([["all","All"],["low","Low stock"]], f)}
-      <div class="sec">Raw material</div>${cards(d.raw)}
-      <div class="sec">Finished goods</div>${cards(d.finished)}
+      <div id="stockList">${listSkel}</div>
     </main>`;
-    bindPills((v) => go(withQuery("/stock", { filter: v, q: (document.getElementById("stockQ") || {}).value || q })));
-    let t = 0;
-    const sq = document.getElementById("stockQ");
-    bindSearchBar(sq, (el) => { clearTimeout(t); t = setTimeout(() => go(withQuery("/stock", { filter: f, q: el.value })), 220); });
+    const list = document.getElementById("stockList");
+    let t = 0, seq = 0;
+    function filterVal() {
+      const on = root.querySelector("[data-filter].on");
+      return (on && on.getAttribute("data-filter")) || "all";
+    }
+    function qVal() { return (document.getElementById("stockQ") || {}).value || ""; }
+    function syncHash() {
+      go(withQuery("/stock", { filter: filterVal(), q: qVal() }), { skipRender: true });
+    }
+    async function loadList() {
+      const n = ++seq;
+      const fv = filterVal();
+      const qv = qVal();
+      list.innerHTML = listSkel;
+      try {
+        const params = [];
+        if (fv === "low") params.push("filter=low");
+        if (qv) params.push("q=" + encodeURIComponent(qv));
+        const d = await api("/api/mobile/stock/" + (params.length ? "?" + params.join("&") : ""));
+        if (n !== seq) return;
+        list.innerHTML = listHtml(d);
+      } catch (e) {
+        if (n !== seq) return;
+        list.innerHTML = failBox(e);
+        bindRetry(loadList);
+      }
+    }
+    bindPills((v) => {
+      root.querySelectorAll("[data-filter]").forEach((b) => b.classList.toggle("on", b.getAttribute("data-filter") === v));
+      syncHash();
+      loadList();
+    });
+    bindSearchBar(document.getElementById("stockQ"), () => {
+      clearTimeout(t);
+      t = setTimeout(() => { syncHash(); loadList(); }, 220);
+    });
+    await loadList();
   }
 
   /* ───── DISPATCH ───── */
@@ -1372,25 +1401,57 @@
     navOn("dispatch");
     const f = qs().filter || "all";
     const q = qs().q || "";
-    root.innerHTML = top("Dispatches", { back: false, right: can("dispatch") ? iconPlus("/dispatch/new") : "" }) + skel();
-    let d;
-    try { d = await api("/api/mobile/dispatches/?filter=" + encodeURIComponent(f) + (q ? "&q=" + encodeURIComponent(q) : "")); }
-    catch (e) { root.innerHTML = top("Dispatches", { back: false }) + `<main class="page">${failBox(e)}</main>`; bindRetry(renderDispatches); return; }
-    root.innerHTML = `${top("Dispatches", { back: false, right: can("dispatch") ? iconPlus("/dispatch/new") : "" })}
+    const right = can("dispatch") ? iconPlus("/dispatch/new") : "";
+    const listSkel = `<div class="sk h"></div><div class="sk"></div><div class="sk"></div><div class="sk h"></div>`;
+    function cards(rows) {
+      return (rows || []).map((x) => `<a class="card" href="#/dispatch/${x.id}" style="display:block">
+        <div style="display:flex;justify-content:space-between"><div class="num">${esc(x.slip_no)}</div>${chipStatus(x.status)}</div>
+        <div class="h3" style="margin-top:6px">${esc(x.party)}</div>
+        <div class="kv"><span class="k">${esc(x.vehicle)} · ${esc(x.time)}</span><span class="v">${esc(x.quantity)}</span></div>
+      </a>`).join("") || empty("No slips");
+    }
+    root.innerHTML = `${top("Dispatches", { back: false, right })}
     <main class="page">
       ${can("scan") ? `<a class="btn" href="#/scan">SCAN DISPATCH</a>` : ""}
       ${searchBarHtml({ id: "dispQ", placeholder: "Search slips", value: q })}
       ${filters([["all","All"],["today","Today"],["pending","Pending gate"],["unbilled","Unbilled"]], f)}
-      ${(d.dispatches || []).map((x) => `<a class="card" href="#/dispatch/${x.id}" style="display:block">
-        <div style="display:flex;justify-content:space-between"><div class="num">${esc(x.slip_no)}</div>${chipStatus(x.status)}</div>
-        <div class="h3" style="margin-top:6px">${esc(x.party)}</div>
-        <div class="kv"><span class="k">${esc(x.vehicle)} · ${esc(x.time)}</span><span class="v">${esc(x.quantity)}</span></div>
-      </a>`).join("") || empty("No slips")}
+      <div id="dispList">${listSkel}</div>
     </main>`;
-    bindPills((v) => go(withQuery("/dispatches", { filter: v, q: (document.getElementById("dispQ") || {}).value || q })));
-    let t = 0;
-    const dq = document.getElementById("dispQ");
-    bindSearchBar(dq, (el) => { clearTimeout(t); t = setTimeout(() => go(withQuery("/dispatches", { filter: f, q: el.value })), 220); });
+    const list = document.getElementById("dispList");
+    let t = 0, seq = 0;
+    function filterVal() {
+      const on = root.querySelector("[data-filter].on");
+      return (on && on.getAttribute("data-filter")) || "all";
+    }
+    function qVal() { return (document.getElementById("dispQ") || {}).value || ""; }
+    function syncHash() {
+      go(withQuery("/dispatches", { filter: filterVal(), q: qVal() }), { skipRender: true });
+    }
+    async function loadList() {
+      const n = ++seq;
+      const fv = filterVal();
+      const qv = qVal();
+      list.innerHTML = listSkel;
+      try {
+        const d = await api("/api/mobile/dispatches/?filter=" + encodeURIComponent(fv) + (qv ? "&q=" + encodeURIComponent(qv) : ""));
+        if (n !== seq) return;
+        list.innerHTML = cards(d.dispatches);
+      } catch (e) {
+        if (n !== seq) return;
+        list.innerHTML = failBox(e);
+        bindRetry(loadList);
+      }
+    }
+    bindPills((v) => {
+      root.querySelectorAll("[data-filter]").forEach((b) => b.classList.toggle("on", b.getAttribute("data-filter") === v));
+      syncHash();
+      loadList();
+    });
+    bindSearchBar(document.getElementById("dispQ"), () => {
+      clearTimeout(t);
+      t = setTimeout(() => { syncHash(); loadList(); }, 220);
+    });
+    await loadList();
   }
   async function renderDispatch(id) {
     navOn("dispatch");

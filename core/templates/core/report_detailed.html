@@ -1,0 +1,100 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}{% firstof title "Detailed Report" %}{% endblock %}
+{% block head %}
+<style>
+.det-table{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px}
+.det-table th,.det-table td{white-space:nowrap}
+.det-table .rb{white-space:pre;font-variant-numeric:tabular-nums}
+.det-table tr.bill-head td{background:var(--surface);font-weight:600;border-top:1px solid var(--border)}
+.det-table .size{white-space:normal;min-width:7em}
+@media print{
+  .det-table{font-size:11px}
+}
+</style>
+{% endblock %}
+{% block content %}
+<h1>{% firstof title "Detailed Report" %} {{ date_from|date:"d/m/Y" }} To {{ date_to|date:"d/m/Y" }}</h1>
+{% if party %}
+<p><b>{{ party.name }}</b>
+ {% if party.city %}· {{ party.city }}{% endif %}
+ {% if party.gstin %}· GSTIN {{ party.gstin }}{% endif %}
+</p>
+{% endif %}
+
+<form class="filters no-print" method="get">
+  <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
+  <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
+  <div><label>Account</label>
+    <select name="party" onchange="this.form.submit()">
+      <option value="">— All —</option>
+      {% for p in customers %}
+      <option value="{{ p.id }}" {% if party and party.id == p.id %}selected{% endif %}>{{ p.name }} ({{ p.code }})</option>
+      {% endfor %}
+    </select>
+  </div>
+  <button class="btn small" type="submit">Show</button>
+  <a class="btn small secondary" href="?all=1{% if party %}&amp;party={{ party.pk }}{% endif %}">All</a>
+  {% if prev_url %}<a class="btn small secondary" href="{{ prev_url }}">Previous</a>{% else %}<button class="btn small secondary" type="button" disabled>Previous</button>{% endif %}
+  {% if next_url %}<a class="btn small secondary" href="{{ next_url }}">Next</a>{% else %}<button class="btn small secondary" type="button" disabled>Next</button>{% endif %}
+  <button class="btn small secondary" type="button" onclick="print()">Print</button>
+  <a class="btn small secondary" href="?from={{ date_from|date:'Y-m-d' }}&amp;to={{ date_to|date:'Y-m-d' }}{% if party %}&amp;party={{ party.pk }}{% endif %}&amp;csv=1">CSV</a>
+  {% if party %}
+  <a class="btn small secondary" href="{% url 'party-edit' party.pk %}?type={% firstof alter_type 'customer' %}&amp;mode=view">Alter Ledger</a>
+  {% endif %}
+</form>
+
+<table class="grid det-table">
+<thead>
+<tr>
+  <th>No.</th>
+  <th>Bill and Product</th>
+  <th class="num">Qty/PCS</th>
+  <th class="num">GW (kg)</th>
+  <th class="num">NW (kg)</th>
+  <th>R.B / Rate</th>
+  <th class="num">To Value</th>
+</tr>
+</thead>
+<tbody>
+{% for g in groups %}
+<tr class="bill-head">
+  <td colspan="7">{{ g.date|date:"d/m/Y" }}
+    · {% if g.voucher_kind == "purchase" %}<a href="{% url 'purchase-edit' g.voucher.pk %}">{{ g.doc_no }}</a>
+      {% else %}<a href="{% url 'bill-edit' g.voucher.pk %}">{{ g.doc_no }}</a>{% endif %}
+    {% if not party %} · {{ g.party.name }}{% endif %}
+  </td>
+</tr>
+{% for r in g.rows %}
+<tr>
+  <td>{{ r.no }}</td>
+  <td class="size">{{ r.size }}</td>
+  <td class="num">{% if r.pcs is not None %}{{ r.pcs|floatformat:"-3" }}{% endif %}</td>
+  <td class="num">{% if r.gw is not None %}{{ r.gw|floatformat:3 }}{% endif %}</td>
+  <td class="num">{% if r.nw is not None %}{{ r.nw|floatformat:3 }}{% endif %}</td>
+  <td class="rb">{{ r.rb_lines.0 }}</td>
+  <td class="num">{% if r.rb_lines|length < 2 %}{{ r.value|floatformat:2 }}{% endif %}</td>
+</tr>
+{% for extra in r.rb_lines|slice:"1:" %}
+<tr>
+  <td></td><td></td><td></td><td></td><td></td>
+  <td class="rb">{{ extra }}</td>
+  <td class="num">{% if forloop.last %}{{ r.value|floatformat:2 }}{% endif %}</td>
+</tr>
+{% endfor %}
+{% endfor %}
+{% empty %}
+<tr><td colspan="7">No invoice lines in this period.</td></tr>
+{% endfor %}
+{% if groups %}
+<tr class="total">
+  <td colspan="2">Total :</td>
+  <td class="num">{% if totals.pcs %}{{ totals.pcs|floatformat:"-3" }}{% endif %}</td>
+  <td class="num">{% if totals.gw %}{{ totals.gw|floatformat:3 }}{% endif %}</td>
+  <td class="num">{% if totals.nw %}{{ totals.nw|floatformat:3 }}{% endif %}</td>
+  <td></td>
+  <td class="num">{{ totals.value|floatformat:2 }}</td>
+</tr>
+{% endif %}
+</tbody>
+</table>
+{% endblock %}

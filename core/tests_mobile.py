@@ -146,6 +146,30 @@ class MobilePwaTests(TestCase):
         self.assertIn(b"scrollIntoView", js)
         self.assertIn(b"visualViewport", js)
 
+    def test_global_search_icon_home_only(self):
+        js = self.client.get("/app/app.js").content.decode()
+        chrome = js[js.find("function chromeIcons"):js.find("function esc(")]
+        self.assertIn("opts.search === true", chrome)
+        self.assertNotIn("opts.search !== false", chrome)
+        home = js[js.find("async function renderHome"):js.find("function stopCamera")]
+        self.assertIn("chromeIcons({ search: true })", home)
+        stock = js[js.find("async function renderStock"):js.find("async function renderDispatches")]
+        self.assertNotIn("chromeIcons({ search: true })", stock)
+        self.assertNotIn("iconSearch", stock)
+
+    def test_stock_search_refreshes_cards_not_page(self):
+        js = self.client.get("/app/app.js").content.decode()
+        stock = js[js.find("async function renderStock"):js.find("async function renderDispatches")]
+        self.assertIn('id="stockList"', stock)
+        self.assertIn("skipRender: true", stock)
+        self.assertNotIn('setTimeout(() => go(withQuery("/stock"', stock)
+        self.assertIn("list.innerHTML = listSkel", stock)
+        self.assertIn("list.innerHTML = listHtml(d)", stock)
+        disp = js[js.find("async function renderDispatches"):js.find("async function renderDispatch(id)")]
+        self.assertIn('id="dispList"', disp)
+        self.assertIn("skipRender: true", disp)
+        self.assertNotIn('setTimeout(() => go(withQuery("/dispatches"', disp)
+
     def test_mobile_search_menu_chrome(self):
         css = self.client.get("/app/app.css").content.decode()
         self.assertIn(".search-bar:focus-within", css)
@@ -659,7 +683,6 @@ class MobilePwaTests(TestCase):
         self.assertIn("min-height: min(72vh, 560px)", css)
         gate = self.client.get("/gate/")
         self.assertContains(gate, "Camera permission denied")
-
 
     def test_scan_debug_gated_like_users(self):
         js = self.client.get("/app/app.js").content.decode()

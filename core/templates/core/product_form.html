@@ -149,8 +149,8 @@ button.ibar{font-family:inherit}
     <div class="ptab-panel" id="tab-rates">
       <p class="hint">
         Values of this product for its category's rate sheet (strand, gauge, drawing cost…).
-        The preview below runs the category's formulas with today's Rate Card.
-        Add or change formulas on the category <b>Rate Sheet</b>.
+        Line-scope counts are typed on the bill. Packing qty is typed on the bill next to the
+        product line — not here. Add or change formulas on the category <b>Rate Sheet</b>.
       </p>
       <input type="hidden" name="rate_values" id="rateValuesInput" value="">
       <div id="rateNoCat" class="hint" style="display:none">Pick a <b>Category</b> on the Description tab first.</div>
@@ -424,6 +424,15 @@ button.ibar{font-family:inherit}
     return CATS.find(c => c.id === id) || null;
   }
   function esc(s){ const d = document.createElement("div"); d.textContent = s == null ? "" : String(s); return d.innerHTML; }
+  function valueCell(v){
+    if (v.scope === "product") {
+      const val = typed[v.code] !== undefined ? typed[v.code] : v.default;
+      return `<input type="number" step="any" class="rvv" data-code="${esc(v.code)}"
+             value="${esc(val)}" style="text-align:right"${RO ? " disabled" : ""}>`;
+    }
+    const label = v.scope === "line" ? "On bill" : v.scope === "global" ? "Rate card" : "Constant";
+    return `<span style="color:var(--muted)">${label}</span>`;
+  }
 
   function renderRateVars() {
     const cat = currentCat();
@@ -432,12 +441,10 @@ button.ibar{font-family:inherit}
     varsTable.style.display = "";
     varsBody.innerHTML = "";
     cat.vars.forEach(v => {
-      const val = typed[v.code] !== undefined ? typed[v.code] : v.default;
       const tr = document.createElement("tr");
       tr.innerHTML = `
         <td>${esc(v.name)}</td><td style="font-family:ui-monospace,monospace;font-size:12px">${esc(v.code)}</td>
-        <td class="num" style="width:130px"><input type="number" step="any" class="rvv" data-code="${esc(v.code)}"
-             value="${esc(val)}" style="text-align:right"${RO ? " disabled" : ""}></td>
+        <td class="num" style="width:130px">${valueCell(v)}</td>
         <td>${esc(v.unit || "—")}</td>`;
       varsBody.appendChild(tr);
     });
@@ -491,7 +498,7 @@ button.ibar{font-family:inherit}
     });
   }
 
-  if (catSel) catSel.addEventListener("change", renderRateVars);
+  if (catSel) catSel.addEventListener("change", () => { renderRateVars(); });
   document.addEventListener("input", e => {
     if (e.target.classList && e.target.classList.contains("rvv")) { collectTyped(); schedulePreview(); }
   });
@@ -499,7 +506,9 @@ button.ibar{font-family:inherit}
     collectTyped();
     const cat = currentCat();
     const out = {};
-    if (cat) cat.vars.forEach(v => { if (typed[v.code] !== undefined) out[v.code] = typed[v.code]; });
+    if (cat) cat.vars.forEach(v => {
+      if (v.scope === "product" && typed[v.code] !== undefined) out[v.code] = typed[v.code];
+    });
     hiddenInp.value = JSON.stringify(out);
   });
   renderRateVars();

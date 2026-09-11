@@ -25,6 +25,12 @@ button.ibar{font-family:inherit}
 .entry-meta{display:grid;grid-template-columns:1fr 110px 90px;gap:8px;margin:0 0 8px;padding:0 2px}
 .entry-meta label{font-size:11px;color:var(--muted)}
 .entry-meta input{width:100%;padding:4px 6px;font-size:13px}
+.pack-strip{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:end;background:var(--bg);border:1px dashed var(--border);border-radius:var(--radius-sm);padding:8px;margin:0 0 8px}
+.pack-strip h4{margin:0;font-size:11.5px;color:var(--fg);font-weight:600;width:100%}
+.pack-strip .hint{font-size:11px;color:var(--muted);font-weight:500}
+.pack-strip #packCells{display:contents}
+.pack-cell label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}
+.pack-cell input{width:72px;padding:4px 6px;font-size:13px}
 .comp-box{background:var(--bg);border:1px dashed var(--border);border-radius:var(--radius-sm);padding:7px 8px;margin-bottom:8px}
 .comp-box h4{margin:0 0 5px;font-size:11.5px;color:var(--fg);font-weight:600}
 .comp-entry{display:grid;grid-template-columns:90px 14px 90px 14px 100px auto 1fr;gap:5px;align-items:center;font-size:12px}
@@ -172,6 +178,10 @@ button.ibar{font-family:inherit}
         <div><label>Particulars (printed)</label><input type="text" id="eDesc"></div>
         <div><label>HSN</label><input type="text" id="eHsn"></div>
         <div><label>GST %</label><input type="number" id="eGst" step="0.01" value="0"></div>
+      </div>
+      <div class="pack-strip" id="packStrip">
+        <h4>Packing <span class="hint">— empties leaving with this line (customer packing account). Independent of the rate formula.</span></h4>
+        <div id="packCells"></div>
       </div>
       <div id="lastRateHint" style="font-size:12px;color:var(--fg);font-weight:600;margin:3px 0 0"></div>
       <div id="costMarginHint" style="font-size:12px;margin:2px 0 6px"></div>
@@ -352,6 +362,8 @@ const PRODUCTS = {{ products_json|safe }};
 const CHARGES = {{ charges_json|safe }};
 const CUSTOMERS = {{ customers_json|safe }};
 const BANKS = {{ banks_json|safe }};
+const PACK_TYPES = {{ packing_types_json|default:'[]'|safe }};
+const PACKING_BY_LINE = {{ packing_by_line_json|default:'{}'|safe }};
 const COMPANY_STATE = "{{ company.state_code }}";
 const READONLY = {{ readonly|yesno:"true,false" }};
 const BILL_ID = "{{ bill.pk|default_if_none:'' }}";
@@ -505,6 +517,7 @@ function applyStanding(d){
     components: [],
     rate_calc: null,
     booking_line: d.id,
+    packing: [],
     DELETE: false,
   });
   renderLines(); recompute(); renderStanding();
@@ -681,6 +694,93 @@ function rateCalcSubRows(ln){
     .join("");
 }
 
+function packingSub(ln){
+  const rows = ln.packing || [];
+  if(!rows.length) return "";
+  const byId = Object.fromEntries(PACK_TYPES.map(t => [String(t.id), t]));
+  const parts = rows.map(r => {
+    const t = byId[String(r.type_id)];
+    const q = Number(r.qty);
+    if(!(q > 0)) return "";
+    const label = (t && (t.label || t.name)) || r.type_id;
+    const shown = Number.isInteger(q) ? String(q) : String(q);
+    return `${shown}(${label})`;
+  }).filter(Boolean);
+  return parts.length ? `<div class="sub">Packing: ${parts.join(" ")}</div>` : "";
+}
+
+function readDraftPacking(){
+  return PACK_TYPES.map(t => {
+    const el = document.getElementById("ePack-" + t.id);
+    const qty = el ? el.value : "";
+    return Number(qty) > 0 ? {type_id: t.id, qty: qty} : null;
+  }).filter(Boolean);
+}
+
+function fillDraftPacking(rows){
+  const map = {};
+  (rows || []).forEach(r => { map[String(r.type_id)] = r.qty; });
+  PACK_TYPES.forEach(t => {
+    const el = document.getElementById("ePack-" + t.id);
+    if(el) el.value = map[String(t.id)] || "";
+  });
+}
+
+function clearDraftPacking(){
+  PACK_TYPES.forEach(t => {
+    const el = document.getElementById("ePack-" + t.id);
+    if(el) el.value = "";
+  });
+}
+
+function renderPackCells(){
+  const wrap = document.getElementById("packCells");
+  const strip = document.getElementById("packStrip");
+  if(!wrap) return;
+  if(!PACK_TYPES.length){
+    if(strip) strip.style.display = "none";
+    wrap.innerHTML = "";
+    return;
+  }
+  if(strip) strip.style.display = "";
+  wrap.innerHTML = PACK_TYPES.map(t =>
+    `<div class="pack-cell">
+      <label>${esc(t.name)}</label>
+      <input type="number" id="ePack-${t.id}" min="0" step="1" placeholder="0">
+    </div>`
+  ).join("");
+  wrap.querySelectorAll("input").forEach(inp => {
+    inp.addEventListener("input", onPackingQtyChanged);
+  });
+}
+
+let packSeedTimer = null;
+function onPackingQtyChanged(){
+  if(!rp) return;
+  clearTimeout(packSeedTimer);
+  packSeedTimer = setTimeout(() => seedRateFromPacking(true), 200);
+}
+
+function seedRateFromPacking(reeval){
+  if(!rp) return false;
+  const byType = {};
+  readDraftPacking().forEach(r => { byType[String(r.type_id)] = Number(r.qty); });
+  let changed = false;
+  (rp.rows || []).forEach(r => {
+    if(r.kind !== "input" || !r.packing_type_id) return;
+    if(byType[String(r.packing_type_id)] === undefined) return;
+    const v = byType[String(r.packing_type_id)];
+    if(String(rp.values[r.code]) !== String(v)){
+      rp.values[r.code] = v;
+      changed = true;
+    }
+  });
+  if(changed && reeval){
+    rpEval(rp.productId, rp.values).then(data => { if(rp) rpApply(data); }).catch(() => {});
+  }
+  return changed;
+}
+
 function renderLines(){
   const body = document.getElementById("linesBody");
   body.innerHTML = "";
@@ -692,6 +792,7 @@ function renderLines(){
     tqty += Number(ln.units)||0;
     const comps = (ln.components || []).map(c =>
       `<div class="sub">${c.factor} * ${c.rate} = ${money(c.amount)}</div>`).join("") + rateCalcSubRows(ln)
+      + packingSub(ln)
       + (ln.booking_line ? `<div class="sub">Booking remaining applied</div>` : "");
     const tr = document.createElement("tr");
     if(i === editIdx) tr.style.background = "color-mix(in srgb, var(--accent) 10%, var(--bg))";
@@ -748,6 +849,8 @@ function editLine(i){
   draftComps.length = 0;
   (ln.components || []).forEach(c => draftComps.push({factor: c.factor, rate: c.rate, amount: c.amount}));
   renderDraftComps();
+
+  fillDraftPacking(ln.packing || []);
 
   const rc = ln.rate_calc;
   if(rc && rc.results && rc.results.length){
@@ -996,6 +1099,7 @@ async function loadRatePanel(productId){
         rows: [], rate: null, qty: null, errors: {}, seq: 0};
   try {
     rpApply(await rpEval(p.id, seedValues), true);
+    seedRateFromPacking(true);
   } catch(e) {
     hideRatePanel();
   }
@@ -1057,6 +1161,7 @@ function loadFromHidden(){
       components: comps,
       rate_calc: rateCalc,
       booking_line: div.querySelector("[name$='-booking_line']")?.value || "",
+      packing: (id && PACKING_BY_LINE[id]) ? PACKING_BY_LINE[id] : [],
       DELETE: false,
     });
   });
@@ -1100,6 +1205,7 @@ function writeHidden(){
     html += `<input type="hidden" name="lines-${i}-booking_line" value="${esc(ln.booking_line||"")}">`;
     if(ln.DELETE) html += `<input type="hidden" name="lines-${i}-DELETE" value="on">`;
   });
+  html += `<input type="hidden" name="packing_json" value="${esc(JSON.stringify(lines.map(ln => ln.packing || [])))}">`;
   html += `<input type="hidden" name="charges-TOTAL_FORMS" value="${chgs.length}">`;
   html += `<input type="hidden" name="charges-INITIAL_FORMS" value="${chgs.filter(c=>c.id).length}">`;
   html += `<input type="hidden" name="charges-MIN_NUM_FORMS" value="0">`;
@@ -1119,6 +1225,7 @@ function writeHidden(){
 document.addEventListener("DOMContentLoaded", () => {
   fillProductSelect();
   fillChargeSelect();
+  renderPackCells();
   attachLookups();
   syncProductGate();      // products locked until a customer is picked
   loadPartyRates();       // pre-load last-billed rates when editing an old bill
@@ -1209,6 +1316,7 @@ document.addEventListener("DOMContentLoaded", () => {
       } : null,
       booking_line: (editIdx !== null && String(lines[editIdx].product) === String(product))
         ? (lines[editIdx].booking_line || "") : "",
+      packing: readDraftPacking(),
       DELETE: false,
     };
     if(editIdx !== null){ lines[editIdx] = ln; editIdx = null; updateAddBtn(); }
@@ -1216,6 +1324,7 @@ document.addEventListener("DOMContentLoaded", () => {
     draftComps.length = 0;
     renderDraftComps();
     hideRatePanel();
+    clearDraftPacking();
     ["eQty","eRate","eAmt","eDesc"].forEach(id => document.getElementById(id).value = "");
     document.getElementById("eDisc").value = "0";
     renderLines(); recompute(); renderStanding();

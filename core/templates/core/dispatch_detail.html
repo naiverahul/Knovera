@@ -35,7 +35,7 @@
 
   <h2>Lines</h2>
   <table class="grid">
-    <thead><tr><th>#</th><th>Product</th><th>Code</th><th>Unit</th><th class="num">Qty</th><th class="num">Weight kg</th></tr></thead>
+    <thead><tr><th>#</th><th>Product</th><th>Code</th><th>Unit</th><th class="num">Qty</th><th class="num">Weight kg</th><th>Packing</th></tr></thead>
     <tbody>
     {% for l in dispatch.lines.all %}
     <tr>
@@ -45,9 +45,10 @@
       <td>{% if l.product.unit %}{{ l.product.unit.code }}{% else %}NOS{% endif %}</td>
       <td class="num">{{ l.units|floatformat:2 }}</td>
       <td class="num">{% if l.weight_kg %}{{ l.weight_kg|floatformat:3 }}{% endif %}</td>
+      <td>{{ l.packing_display|default:"—" }}</td>
     </tr>
     {% empty %}
-    <tr><td colspan="6">No lines.</td></tr>
+    <tr><td colspan="7">No lines.</td></tr>
     {% endfor %}
     </tbody>
   </table>

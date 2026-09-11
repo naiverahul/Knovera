@@ -5,6 +5,7 @@ Qty identity is Product.unit — see core.stock.StockQty. Writers fill one ledge
 column; readers expose a single qty + unit. Rows are never rewritten.
 Entry: weigh lines add finished stock and auto-consume raw materials per BOM.
 Dispatch: gate QR scan (or auto from bill) removes stock in the product's unit.
+Returnable packing material is optional per category — see PackagingType.
 """
 
 from datetime import datetime, time, timedelta
@@ -1317,6 +1318,9 @@ class Dispatch(models.Model):
         if self.gated_at is not None:
             self.gated_at = when
             StockLedger.objects.filter(dispatch=self).update(created_at=when)
+            from .returnable import align_dispatch_ledger
+
+            align_dispatch_ledger(self, when)
 
     def clean(self):
         super().clean()
@@ -1392,6 +1396,9 @@ class Dispatch(models.Model):
                 created_by=user,
             )
             self._post_bom_consumption(line.product, implied, user=user)
+        from .returnable import post_dispatch_issue
+
+        post_dispatch_issue(self, user=user)
         self.gated_at = timezone.now()
         self.gated_by = user
         if confirm_method and confirm_method in self.GateConfirm.values:
@@ -1471,6 +1478,9 @@ class Dispatch(models.Model):
                     created_by=user,
                     note=f"Cancel slip {self.slip_no}",
                 )
+            from .returnable import reverse_dispatch_issue
+
+            reverse_dispatch_issue(self, user=user)
         self.status = self.Status.CANCELLED
         self.save(update_fields=["status"])
         Booking.unlink_cancelled_dispatch(self)
@@ -1484,9 +1494,18 @@ class DispatchLine(models.Model):
     weight_kg = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
     # Optional; not entered on the dispatch form — used only if converting slip → bill.
     rate = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    packing_qty = models.JSONField(
+        default=dict, blank=True,
+        help_text='Returnable packing counts by type code, e.g. {"white": "38", "black": "12"}.',
+    )
 
     def __str__(self):
         return f"{self.product.code} × {self.units}"
+
+    def packing_display(self) -> str:
+        from .returnable import format_packing
+
+        return format_packing(self.packing_qty)
 
 
 class GateScanEvent(models.Model):
@@ -1513,6 +1532,164 @@ class GateScanEvent(models.Model):
 
     def __str__(self):
         return f"{self.idempotency_key} {self.result}"
+
+
+class PackagingType(models.Model):
+    """Returnable packing material: White, Black, Charak, later drums.
+
+    Counted in NOS. Not a sale SKU. Optional — only categories that opt in use these.
+    """
+
+    CODE_WHITE = "white"
+    CODE_BLACK = "black"
+    CODE_CHARAK = "charak"
+
+    DEFAULTS = (
+        {
+            "code": CODE_WHITE, "name": "White", "short_label": "W",
+            "tare_kg": Decimal("0.130"), "rate_qty_code": "no_of_reels", "sort_order": 10,
+        },
+        {
+            "code": CODE_BLACK, "name": "Black", "short_label": "B",
+            "tare_kg": Decimal("0.190"), "rate_qty_code": "no_of_black_reels", "sort_order": 20,
+        },
+        {
+            "code": CODE_CHARAK, "name": "Charak", "short_label": "Charak",
+            "tare_kg": Decimal("0"), "rate_qty_code": "no_of_charak", "sort_order": 30,
+        },
+    )
+
+    code = models.SlugField(max_length=40, unique=True)
+    name = models.CharField(max_length=80)
+    short_label = models.CharField(
+        max_length=16, blank=True,
+        help_text="Print shorthand, e.g. W / B / Charak.",
+    )
+    tare_kg = models.DecimalField(
+        max_digits=10, decimal_places=3, default=Decimal("0"),
+        help_text="Typical empty weight. Billing tare still lives on the rate sheet.",
+    )
+    rate_qty_code = models.SlugField(
+        max_length=40, blank=True,
+        help_text="Optional. Fallback rate-sheet input to seed from bill packing qty.",
+    )
+    sort_order = models.PositiveSmallIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["sort_order", "name"]
+
+    def __str__(self):
+        return self.name
+
+    def save(self, *args, **kwargs):
+        self.code = (self.code or "").strip().lower()
+        if not self.short_label:
+            self.short_label = self.name[:8]
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def ensure_defaults(cls):
+        for spec in cls.DEFAULTS:
+            cls.objects.get_or_create(code=spec["code"], defaults=spec)
+
+
+class ReturnableLedger(models.Model):
+    """Append-only packing-material movements. party=null is plant; party set is at-customer stock."""
+
+    class Reason(models.TextChoices):
+        OPENING = "opening", "Opening"
+        PURCHASE = "purchase", "Packaging received"
+        ISSUE = "issue", "Issued with dispatch"
+        EMPTY_RETURN = "empty_return", "Empty return"
+        ADJUSTMENT = "adjustment", "Adjustment"
+        SCRAP = "scrap", "Scrap / lost"
+
+    packaging_type = models.ForeignKey(
+        PackagingType, on_delete=models.PROTECT, related_name="ledger_rows",
+    )
+    party = models.ForeignKey(
+        Party, null=True, blank=True, on_delete=models.PROTECT, related_name="reel_ledger",
+        help_text="Blank = plant. Set = packing account at this customer.",
+    )
+    delta_qty = models.DecimalField(max_digits=12, decimal_places=3)
+    reason = models.CharField(max_length=20, choices=Reason.choices)
+    dispatch = models.ForeignKey(
+        Dispatch, null=True, blank=True, on_delete=models.SET_NULL, related_name="reel_rows",
+    )
+    empty_return = models.ForeignKey(
+        "EmptyReturn", null=True, blank=True, on_delete=models.SET_NULL, related_name="ledger_rows",
+    )
+    note = models.CharField(max_length=200, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["packaging_type", "party"]),
+            models.Index(fields=["dispatch"]),
+        ]
+
+    def __str__(self):
+        loc = self.party.code if self.party_id else "PLANT"
+        return f"{self.packaging_type.code} {self.delta_qty:+} @ {loc} ({self.reason})"
+
+
+class EmptyReturn(models.Model):
+    """Customer sends empty packing material back. Not a copper purchase."""
+
+    slip_no = models.CharField(max_length=20, unique=True, blank=True)
+    party = models.ForeignKey(Party, on_delete=models.PROTECT, related_name="empty_returns")
+    return_date = models.DateField(default=timezone.localdate)
+    notes = models.CharField(max_length=200, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-return_date", "-id"]
+
+    def __str__(self):
+        return f"{self.slip_no} ← {self.party.name}"
+
+    def save(self, *args, **kwargs):
+        if not self.slip_no:
+            today = timezone.localdate()
+            prefix = f"ER{today:%y%m}"
+            last = (
+                type(self).objects.filter(slip_no__startswith=prefix)
+                .order_by("-slip_no")
+                .values_list("slip_no", flat=True)
+                .first()
+            )
+            seq = int(last[len(prefix):]) + 1 if last else 1
+            self.slip_no = f"{prefix}{seq:04d}"
+        super().save(*args, **kwargs)
+
+    @property
+    def is_posted(self) -> bool:
+        return self.pk is not None and self.ledger_rows.exists()
+
+    @transaction.atomic
+    def post(self, user=None) -> bool:
+        from .returnable import post_empty_return
+
+        return post_empty_return(self, user=user)
+
+
+class EmptyReturnLine(models.Model):
+    empty_return = models.ForeignKey(EmptyReturn, on_delete=models.CASCADE, related_name="lines")
+    packaging_type = models.ForeignKey(PackagingType, on_delete=models.PROTECT)
+    qty = models.DecimalField(
+        max_digits=12, decimal_places=3, validators=[MinValueValidator(Decimal("0.001"))],
+    )
+
+    def __str__(self):
+        return f"{self.packaging_type.code} × {self.qty}"
 
 
 class InsufficientStock(ValidationError):
@@ -3560,6 +3737,12 @@ class Bill(models.Model):
                 and row.get("scope") in ("line", "product")
                 and row.get("value") is not None
             }
+            from .returnable import merge_packing_into_inputs, set_line_packing_from_qty
+
+            if product.category_id:
+                seed_inputs = merge_packing_into_inputs(
+                    product.category, seed_inputs, line.packing_qty,
+                )
             rate_calc = None
             if product.category_id:
                 rate_calc = {
@@ -3572,7 +3755,7 @@ class Bill(models.Model):
                 rate = last["rate"]
             else:
                 rate = product.sale_rate or Decimal("0")
-            BillLine.objects.create(
+            bline = BillLine.objects.create(
                 bill=bill,
                 product=product,
                 description=product.name,
@@ -3583,6 +3766,7 @@ class Bill(models.Model):
                 hsn_code=product.hsn_code or "",
                 rate_calc=rate_calc,
             )
+            set_line_packing_from_qty(bline, line.packing_qty)
         bill.recompute_totals()
         dispatch.mark_billed()  # billed ⇒ always published
         return bill
@@ -3597,7 +3781,9 @@ class Bill(models.Model):
         if not self.pk:
             raise ValidationError("Save the bill before ensuring a dispatch slip.")
         product_lines = list(
-            self.lines.filter(product__isnull=False).select_related("product", "product__unit")
+            self.lines.filter(product__isnull=False).select_related(
+                "product", "product__unit", "product__category",
+            ).prefetch_related("packing_items__packaging_type")
         )
         if not product_lines:
             raise ValidationError("Add bill lines before creating a dispatch slip.")
@@ -3629,6 +3815,8 @@ class Bill(models.Model):
         from .stock import StockQty
 
         dispatch.lines.all().delete()
+        from .returnable import packing_qty_from_bill_line
+
         for line in product_lines:
             weight_kg = line.units if StockQty.is_weight(line.product) else None
             DispatchLine.objects.create(
@@ -3637,6 +3825,7 @@ class Bill(models.Model):
                 units=line.units,
                 weight_kg=weight_kg,
                 rate=line.rate,
+                packing_qty=packing_qty_from_bill_line(line),
             )
         was_ungated = dispatch.gated_at is None
         if was_ungated:
@@ -3647,6 +3836,7 @@ class Bill(models.Model):
             dispatch.align_to_date(self.bill_date)
         else:
             dispatch.ensure_implied_bom(user=user or self.created_by)
+            self.sync_returnable_packing(user=user)
         header = {}
         if not self.challan_no:
             self.challan_no = dispatch.slip_no
@@ -3657,6 +3847,46 @@ class Bill(models.Model):
         if header:
             type(self).objects.filter(pk=self.pk).update(**header)
         return dispatch
+
+    @transaction.atomic
+    def sync_returnable_packing(self, user=None) -> bool:
+        """Copy bill packing rows onto the slip, then align the packing ledger."""
+        if not self.dispatch_id or not self.needs_dispatch:
+            return False
+        dispatch = self.dispatch
+        from .returnable import packing_qty_from_bill_line, sync_dispatch_issue
+
+        dlines = list(dispatch.lines.select_related("product").order_by("id"))
+        blines = list(
+            self.lines.filter(product__isnull=False)
+            .select_related("product", "product__category")
+            .prefetch_related("packing_items__packaging_type")
+            .order_by("sort_order", "id")
+        )
+        if len(dlines) == len(blines):
+            pairs = list(zip(dlines, blines))
+        else:
+            unused = set(range(len(dlines)))
+            pairs = []
+            for bline in blines:
+                idx = next(
+                    (i for i in unused if dlines[i].product_id == bline.product_id),
+                    None,
+                )
+                if idx is None:
+                    continue
+                unused.discard(idx)
+                pairs.append((dlines[idx], bline))
+        for dline, bline in pairs:
+            if dline.product_id != bline.product_id:
+                continue
+            qty = packing_qty_from_bill_line(bline)
+            if dline.packing_qty != qty:
+                dline.packing_qty = qty
+                dline.save(update_fields=["packing_qty"])
+        if dispatch.gated_at:
+            return sync_dispatch_issue(dispatch, user=user or self.created_by)
+        return False
 
     def _return_stock_net(self) -> dict:
         """product_id → qty already posted for this bill (returns + reverses)."""
@@ -3893,6 +4123,30 @@ class BillLine(models.Model):
 
     def __str__(self):
         return f"{self.description} × {self.units}"
+
+
+class BillPackingLine(models.Model):
+    """Packing items leaving with a billed product line. Ledger source of truth."""
+
+    bill = models.ForeignKey(Bill, on_delete=models.CASCADE, related_name="packing_lines")
+    bill_line = models.ForeignKey(BillLine, on_delete=models.CASCADE, related_name="packing_items")
+    packaging_type = models.ForeignKey(
+        PackagingType, on_delete=models.PROTECT, related_name="bill_packing_rows",
+    )
+    qty = models.DecimalField(
+        max_digits=12, decimal_places=3, validators=[MinValueValidator(Decimal("0.001"))],
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["bill_line", "packaging_type"],
+                name="uniq_packing_type_per_bill_line",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.packaging_type.code} × {self.qty}"
 
 
 class BillChargeLine(models.Model):
@@ -4150,6 +4404,16 @@ class ProductCategory(models.Model):
         db_index=True,
         help_text="Raw Material or Finished Goods. Unused by the rate engine.",
     )
+    tracks_returnable_packaging = models.BooleanField(
+        default=False,
+        help_text="Optional. When set, dispatch/gate tracks packing-material counts for this family.",
+    )
+    packaging_types = models.ManyToManyField(
+        "PackagingType",
+        blank=True,
+        related_name="categories",
+        help_text="Allowed packing types when tracks_returnable_packaging is on.",
+    )
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -4177,6 +4441,25 @@ class ProductCategory(models.Model):
         if key in {"COPER", "COPPER"}:
             return ProductCategory.GoodsType.RAW_MATERIAL
         return ""
+
+    # Live copper families → packing. Unknown categories stay off (optional).
+    PACKING_BY_CODE = {
+        "copper": (False, ()),
+        "copper-finished": (True, ("white", "black")),
+        "copper-charak-finished": (True, ("charak",)),
+    }
+
+    @classmethod
+    def apply_known_packing_defaults(cls):
+        PackagingType.ensure_defaults()
+        types = {t.code: t for t in PackagingType.objects.all()}
+        for code, (tracks, type_codes) in cls.PACKING_BY_CODE.items():
+            cat = cls.objects.filter(code=code).first()
+            if cat is None:
+                continue
+            cat.tracks_returnable_packaging = tracks
+            cat.save(update_fields=["tracks_returnable_packaging"])
+            cat.packaging_types.set([types[c] for c in type_codes if c in types])
 
     def delete_blockers(self) -> list[str]:
         count = self.products.count()
@@ -4232,12 +4515,25 @@ class RateVariable(models.Model):
     show_on_bill = models.BooleanField(
         default=False, help_text="Unused. Kept so old snapshots still load.",
     )
+    packaging_type = models.ForeignKey(
+        "PackagingType",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="rate_variables",
+        help_text="Optional. Seed this input from bill packing qty for tare. Ledger counts come from bill packing rows.",
+    )
     sort_order = models.PositiveSmallIntegerField(default=0)
 
     class Meta:
         ordering = ["sort_order", "id"]
         constraints = [
             models.UniqueConstraint(fields=["category", "code"], name="uniq_variable_code_per_category"),
+            models.UniqueConstraint(
+                fields=["category", "packaging_type"],
+                condition=models.Q(packaging_type__isnull=False),
+                name="uniq_packaging_type_per_category_variable",
+            ),
         ]
 
     def __str__(self):

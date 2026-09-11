@@ -14,10 +14,13 @@ from .models import (
     CompanyProfile,
     Dispatch,
     DispatchLine,
+    EmptyReturn,
+    EmptyReturnLine,
     Party,
     PartyVoucher,
     PartyVoucherBillAdjust,
     PartyVoucherLine,
+    PackagingType,
     Product,
     ProductCategory,
     ProductionEntry,
@@ -447,6 +450,25 @@ class DispatchForm(forms.ModelForm):
 
 
 class DispatchLineForm(forms.ModelForm):
+    pack_white = forms.DecimalField(
+        required=False, min_value=0, decimal_places=3, max_digits=12,
+        widget=forms.NumberInput(attrs={"step": "1", "min": "0", "placeholder": "W"}),
+    )
+    pack_black = forms.DecimalField(
+        required=False, min_value=0, decimal_places=3, max_digits=12,
+        widget=forms.NumberInput(attrs={"step": "1", "min": "0", "placeholder": "B"}),
+    )
+    pack_charak = forms.DecimalField(
+        required=False, min_value=0, decimal_places=3, max_digits=12,
+        widget=forms.NumberInput(attrs={"step": "1", "min": "0", "placeholder": "Charak"}),
+    )
+
+    PACK_FIELDS = (
+        (PackagingType.CODE_WHITE, "pack_white"),
+        (PackagingType.CODE_BLACK, "pack_black"),
+        (PackagingType.CODE_CHARAK, "pack_charak"),
+    )
+
     class Meta:
         model = DispatchLine
         fields = ["product", "units", "weight_kg"]
@@ -460,6 +482,49 @@ class DispatchLineForm(forms.ModelForm):
         self.fields["product"].queryset = Product.objects.filter(is_active=True).order_by("name")
         self.fields["product"].empty_label = "— Select product —"
         self.fields["weight_kg"].required = False
+        raw = getattr(self.instance, "packing_qty", None) or {}
+        for code, field in self.PACK_FIELDS:
+            if raw.get(code) not in (None, ""):
+                self.fields[field].initial = raw.get(code)
+
+    def _qty_map(self, cleaned):
+        from .returnable import _qty
+
+        return {code: _qty(cleaned.get(field)) for code, field in self.PACK_FIELDS}
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get("DELETE"):
+            cleaned["_packing_qty"] = {}
+            return cleaned
+        qty_map = self._qty_map(cleaned)
+        product = cleaned.get("product")
+        if not product:
+            if any(q > 0 for q in qty_map.values()):
+                raise forms.ValidationError("Pick a product before entering packing qty.")
+            cleaned["_packing_qty"] = {}
+            return cleaned
+        cat = product.category
+        from .returnable import allowed_type_codes, normalize_packing_qty
+
+        allowed = allowed_type_codes(cat)
+        extra = [code for code, q in qty_map.items() if q > 0 and code not in allowed]
+        if extra:
+            if not allowed:
+                raise forms.ValidationError(
+                    "This product has no returnable packing (raw copper / packing off)."
+                )
+            labels = ", ".join(extra)
+            raise forms.ValidationError(f"Packing type not used for this product: {labels}.")
+        cleaned["_packing_qty"] = normalize_packing_qty(qty_map)
+        return cleaned
+
+    def save(self, commit=True):
+        instance = super().save(commit=False)
+        instance.packing_qty = self.cleaned_data.get("_packing_qty") or {}
+        if commit:
+            instance.save()
+        return instance
 
 
 DispatchLineFormSet = inlineformset_factory(
@@ -726,3 +791,65 @@ class UserManageForm(forms.Form):
         if hasattr(user, "_access_keys"):
             del user._access_keys
         return user
+
+
+class PackagingTypeForm(forms.ModelForm):
+    class Meta:
+        model = PackagingType
+        fields = ["code", "name", "short_label", "tare_kg", "rate_qty_code", "is_active"]
+        widgets = {
+            "tare_kg": forms.NumberInput(attrs={"step": "0.001", "min": "0"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.pk:
+            self.fields["code"].widget.attrs["readonly"] = True
+            self.fields["code"].help_text = "Code cannot change after create."
+
+    def clean_code(self):
+        if self.instance.pk:
+            return self.instance.code
+        code = (self.cleaned_data.get("code") or "").strip().lower()
+        if not code:
+            raise forms.ValidationError("Code is required.")
+        return code
+
+
+class EmptyReturnForm(forms.ModelForm):
+    class Meta:
+        model = EmptyReturn
+        fields = ["party", "return_date", "notes"]
+        widgets = {
+            "return_date": forms.DateInput(attrs={"type": "date"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["party"].queryset = Party.objects.filter(
+            party_type__in=[Party.Type.CUSTOMER, Party.Type.BOTH], is_active=True,
+        ).order_by("name")
+        self.fields["party"].empty_label = "— select customer —"
+
+
+class EmptyReturnLineForm(forms.ModelForm):
+    class Meta:
+        model = EmptyReturnLine
+        fields = ["packaging_type", "qty"]
+        widgets = {
+            "qty": forms.NumberInput(attrs={"step": "1", "min": "0.001"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        PackagingType.ensure_defaults()
+        self.fields["packaging_type"].queryset = PackagingType.objects.filter(is_active=True)
+        self.fields["packaging_type"].empty_label = "— packing type —"
+
+
+EmptyReturnLineFormSet = inlineformset_factory(
+    EmptyReturn, EmptyReturnLine,
+    form=EmptyReturnLineForm,
+    extra=3,
+    can_delete=True,
+)

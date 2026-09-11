@@ -1,0 +1,149 @@
+"""Customer / Supplier Detailed Report packing columns."""
+
+from decimal import Decimal
+
+from django.contrib.auth.models import User
+from django.test import TestCase, override_settings
+from django.utils import timezone
+
+from . import detail_reports
+from .models import (
+    Bill, BillLine, CompanyProfile, Party, Product, ProductCategory,
+    Purchase, PurchaseLine, RateCardEntry, RateFormula, RateVariable, Unit,
+)
+
+
+def _charak():
+    cat = ProductCategory.objects.create(name="Copper Charak", code="copper-charak-det")
+    vs = [
+        ("gross_weight", "Gross Weight", "line", "kg", "0"),
+        ("reels_sr", "Reels SR", "line", "nos", "0"),
+        ("reel_sr_wt", "SR Reel Wt", "constant", "kg", "0.150"),
+        ("rod_rate", "Rod Rate", "global", "₹/kg", "1444"),
+        ("drawing", "Drawing", "product", "₹/kg", "33"),
+    ]
+    for i, (code, name, scope, unit, dv) in enumerate(vs):
+        RateVariable.objects.create(
+            category=cat, code=code, name=name, scope=scope, unit=unit,
+            default_value=Decimal(dv), sort_order=i,
+        )
+    RateCardEntry.objects.update_or_create(
+        code="rod_rate", defaults={"name": "Rod Rate", "value": Decimal("1444")},
+    )
+    RateFormula.objects.create(
+        category=cat, code="reels_weight", name="Reels Weight",
+        expression="reels_sr * reel_sr_wt", unit="kg", sort_order=0,
+    )
+    RateFormula.objects.create(
+        category=cat, code="net_weight", name="Net Weight",
+        expression="gross_weight - reels_weight", unit="kg", is_qty=True, sort_order=1,
+    )
+    RateFormula.objects.create(
+        category=cat, code="rate", name="Rate / kg",
+        expression="rod_rate + drawing", unit="₹/kg", is_rate=True, sort_order=2,
+    )
+    return cat
+
+
+@override_settings(REQUIRE_OWNER_2FA=False)
+class DetailedReportTests(TestCase):
+    def setUp(self):
+        Unit.ensure_standards()
+        CompanyProfile.objects.create(name="ORFLAX", gstin="27AAAAA0000A1Z5", state_code="27")
+        self.today = timezone.localdate()
+        self.cat = _charak()
+        self.cust = Party.objects.create(name="AMIT CABLE", party_type="customer", state_code="27")
+        self.supp = Party.objects.create(name="AMT 16 NO.", party_type="supplier", state_code="27")
+        self.prod = Product.objects.create(name="203", category=self.cat)
+        self.user = User.objects.create_user("det-owner", password="x", is_superuser=True)
+        self.client.force_login(self.user)
+
+    def test_bill_gw_nw_from_rate_calc_not_header_weight(self):
+        bill = Bill.objects.create(
+            party=self.cust, bill_date=self.today, bill_no="26-27/000007",
+            weight="9999",
+        )
+        BillLine.objects.create(
+            bill=bill, product=self.prod, description="203",
+            units=Decimal("0"), rate=Decimal("0"),
+            rate_calc={
+                "category": self.cat.pk,
+                "inputs": {
+                    "gross_weight": "364.500", "reels_sr": "76",
+                    "rod_rate": "1444", "drawing": "33",
+                },
+            },
+        )
+        rows = detail_reports.customer_rows(self.today, self.today, party=self.cust)
+        self.assertEqual(len(rows), 1)
+        r = rows[0]
+        self.assertEqual(r["no"], "(07)")
+        self.assertEqual(r["size"], "203")
+        self.assertEqual(r["pcs"], Decimal("76"))
+        self.assertEqual(r["gw"], Decimal("364.500"))
+        self.assertEqual(r["nw"], Decimal("353.100"))  # 364.5 - 76*0.15
+        self.assertEqual(r["rb_lines"], ["1444 + 33"])
+        self.assertNotEqual(str(r["gw"]), bill.weight)
+
+    def test_split_rod_rate_uses_components(self):
+        bill = Bill.objects.create(party=self.cust, bill_date=self.today, bill_no="26-27/000011")
+        BillLine.objects.create(
+            bill=bill, product=self.prod, description="203-36",
+            units=Decimal("176.870"), rate=Decimal("0"),
+            components=[
+                {"factor": "13.0", "rate": "1444"},
+                {"factor": "46.870", "rate": "1441"},
+            ],
+            rate_calc={
+                "category": self.cat.pk,
+                "inputs": {
+                    "gross_weight": "181.550", "reels_sr": "0",
+                    "rod_rate": "1444", "drawing": "33",
+                },
+            },
+        )
+        r = detail_reports.customer_rows(self.today, self.today, party=self.cust)[0]
+        self.assertEqual(r["rb_lines"], ["1444 x 13kg + 33", "1441 x 46.87kg + 33"])
+        self.assertEqual(r["gw"], Decimal("181.550"))
+
+    def test_purchase_uses_purchase_rate_calc(self):
+        purchase = Purchase.objects.create(
+            party=self.supp, purchase_date=self.today, supplier_bill_no="08",
+        )
+        line = PurchaseLine(
+            purchase=purchase, product=self.prod, qty=Decimal("273.910"),
+            rate=Decimal("0"),
+            rate_calc={
+                "category": self.cat.pk,
+                "inputs": {
+                    "gross_weight": "280.700", "reels_sr": "52",
+                    "rod_rate": "1444", "drawing": "29",
+                },
+            },
+        )
+        line.save(post_stock=False)
+        r = detail_reports.supplier_rows(self.today, self.today, party=self.supp)[0]
+        self.assertEqual(r["no"], "(08)")
+        self.assertEqual(r["gw"], Decimal("280.700"))
+        self.assertEqual(r["pcs"], Decimal("52"))
+        self.assertEqual(r["rb_lines"], ["1444 + 29"])
+
+    def test_pages_and_csv(self):
+        bill = Bill.objects.create(party=self.cust, bill_date=self.today)
+        BillLine.objects.create(
+            bill=bill, product=self.prod,
+            description="203", units=Decimal("1"), rate=Decimal("10"),
+        )
+        cust = self.client.get(f"/reports/customer-detailed/?party={self.cust.pk}")
+        self.assertEqual(cust.status_code, 200)
+        self.assertContains(cust, "Customer Detailed Report")
+        self.assertContains(cust, "GW (kg)")
+        self.assertContains(cust, "R.B / Rate")
+        csv_r = self.client.get("/reports/customer-detailed/", {"csv": "1", "party": self.cust.pk})
+        self.assertIn("text/csv", csv_r["Content-Type"])
+        self.assertIn(b"AMIT CABLE", csv_r.content)
+
+        Purchase.objects.create(party=self.supp, purchase_date=self.today)
+        supp = self.client.get(f"/reports/supplier-detailed/?party={self.supp.pk}")
+        self.assertEqual(supp.status_code, 200)
+        self.assertContains(supp, "Supplier Detailed Report")
