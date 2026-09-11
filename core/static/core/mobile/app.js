@@ -7,7 +7,7 @@
   const state = {
     boot: null,
     net: navigator.onLine ? "synced" : "offline",
-    scan: { stream: null, raf: 0, pending: null, mode: "idle", error: "", busy: false },
+    scan: { stream: null, raf: 0, loop: null, torch: false, pending: null, mode: "idle", error: "", busy: false },
     chart: null,
     flash: "",
     draft: null,
@@ -864,8 +864,10 @@
   /* ───── SCAN ───── */
   function stopCamera() {
     const s = state.scan;
+    if (s.loop) { s.loop.stop(); s.loop = null; }
     if (s.raf) cancelAnimationFrame(s.raf);
     s.raf = 0;
+    s.torch = false;
     if (s.stream) s.stream.getTracks().forEach((t) => t.stop());
     s.stream = null;
   }
@@ -1005,7 +1007,8 @@
       body = empty("You don't have permission to scan dispatches.");
     } else if (mode === "idle") {
       body = `<div class="video-wrap"><video id="scanVideo" playsinline autoplay muted></video><div class="scan-frame"></div></div>
-        <p class="muted" style="text-align:center;margin:10px 0">Point camera at the dispatch slip QR</p>
+        <p class="muted" id="scanHint" style="text-align:center;margin:10px 0">Point camera at the dispatch slip QR</p>
+        <button type="button" class="btn secondary" id="torchBtn" hidden>Torch</button>
         ${searchBarHtml({ id: "slipIn", placeholder: "Or type slip no (DS…)" })}
         <button class="btn secondary" id="fetchBtn">Fetch slip</button>`;
     } else if (mode === "preview" && p) {
@@ -1057,6 +1060,10 @@
     }
     return scannerLoad;
   }
+  function setScanHint(msg) {
+    const el = document.getElementById("scanHint");
+    if (el) el.textContent = msg;
+  }
   async function startCamera() {
     const video = document.getElementById("scanVideo");
     if (!video) return;
@@ -1069,20 +1076,26 @@
       video.srcObject = stream;
       await video.play();
     } catch (e) { return; }
-    let decoding = false;
-    const tickCam = async () => {
-      if (state.scan.mode !== "idle" || !document.getElementById("scanVideo")) return;
-      if (!decoding && video.videoWidth && window.KnoveraScanner) {
-        decoding = true;
-        try {
-          const r = await window.KnoveraScanner.decodeVideo(video);
-          if (r && r.text) { lookupSlip(r.text); decoding = false; return; }
-        } catch (e) {}
-        decoding = false;
-      }
-      state.scan.raf = requestAnimationFrame(tickCam);
-    };
-    state.scan.raf = requestAnimationFrame(tickCam);
+    const torchBtn = document.getElementById("torchBtn");
+    if (torchBtn && window.KnoveraScanner && window.KnoveraScanner.canTorch(video)) {
+      torchBtn.hidden = false;
+      torchBtn.textContent = "Torch";
+      torchBtn.onclick = async () => {
+        const next = !state.scan.torch;
+        const ok = await window.KnoveraScanner.setTorch(video, next);
+        if (!ok) return;
+        state.scan.torch = next;
+        torchBtn.textContent = next ? "Torch off" : "Torch";
+      };
+    }
+    if (!window.KnoveraScanner || !window.KnoveraScanner.createLoop) return;
+    state.scan.loop = window.KnoveraScanner.createLoop(video, {
+      onHit: function (r) { if (r && r.text) lookupSlip(r.text); },
+      onMiss: function () { setScanHint("QR not detected"); },
+      onHint: function (k) {
+        if (k === "low-light") setScanHint("Low light — try the torch");
+      },
+    });
   }
   async function renderScan() {
     stopCamera();

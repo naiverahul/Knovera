@@ -30,8 +30,9 @@
   <div style="margin-top:10px">
     <button class="btn dark" id="startCam" type="button">Start camera</button>
     <button class="btn secondary" id="lookupBtn" type="button">Fetch slip</button>
+    <button class="btn secondary" id="torchBtn" type="button" hidden>Torch</button>
   </div>
-  <p class="hint">Camera reads QR only. Typed slip no works if QR unreadable.</p>
+  <p class="hint" id="scanHint">Camera reads QR only. Typed slip no works if QR unreadable.</p>
   <div id="result"></div>
   <button class="btn" id="confirmBtn" type="button">Mark material dispatched</button>
   <button class="btn secondary" id="clearBtn" type="button">Scan next</button>
@@ -163,23 +164,27 @@ tokenEl.addEventListener("keydown", e => {
 
 document.getElementById("startCam").onclick = async () => {
   const video = document.getElementById("video");
+  const hint = document.getElementById("scanHint");
+  const torchBtn = document.getElementById("torchBtn");
   const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
   video.srcObject = stream; video.hidden = false; await video.play();
-  let busy = false;
-  const tick = async () => {
-    if (busy || pending || !window.KnoveraScanner) {
-      requestAnimationFrame(tick);
-      return;
-    }
-    busy = true;
-    try {
-      const r = await window.KnoveraScanner.decodeVideo(video);
-      if (r && r.text) await fetchSlip(r.text);
-    } catch (e) {}
-    busy = false;
-    requestAnimationFrame(tick);
-  };
-  requestAnimationFrame(tick);
+  let torchOn = false;
+  if (torchBtn && window.KnoveraScanner && window.KnoveraScanner.canTorch(video)) {
+    torchBtn.hidden = false;
+    torchBtn.onclick = async () => {
+      const next = !torchOn;
+      const ok = await window.KnoveraScanner.setTorch(video, next);
+      if (!ok) return;
+      torchOn = next;
+      torchBtn.textContent = next ? "Torch off" : "Torch";
+    };
+  }
+  if (!window.KnoveraScanner || !window.KnoveraScanner.createLoop) return;
+  window.KnoveraScanner.createLoop(video, {
+    onHit: async (r) => { if (r && r.text && !pending) await fetchSlip(r.text); },
+    onMiss: () => { if (hint) hint.textContent = "QR not detected"; },
+    onHint: (k) => { if (hint && k === "low-light") hint.textContent = "Low light — try the torch"; },
+  });
 };
 </script>
 <script src="{% static 'core/mobile/scanner/host.js' %}"></script>

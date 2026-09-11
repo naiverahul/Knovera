@@ -1,5 +1,8 @@
 (function (g) {
   const MAX_EDGE = 720;
+  const FPS_MS = 80;
+  const NO_HIT_MS = 5000;
+  const COOLDOWN_MS = 1500;
   const WORKER_URL = "/static/core/mobile/scanner/worker.js";
   let worker = null;
   let inflight = null;
@@ -62,16 +65,100 @@
 
   async function decodeVideo(video) {
     const img = frameImageData(video);
+    let result = { text: "", engine: "", lowLight: false };
     if (img) {
       try {
         const r = await decodeWorker(img);
-        if (r && r.text) return r;
+        if (r) result = r;
+        if (result.text) return result;
       } catch (e) {}
     }
     const text = await decodeDetector(video);
-    if (text) return { text: text, engine: "barcodeDetector" };
-    return { text: "", engine: "" };
+    if (text) return { text: text, engine: "barcodeDetector", lowLight: !!result.lowLight };
+    return result;
   }
 
-  g.KnoveraScanner = { decodeVideo: decodeVideo };
+  function videoTrack(video) {
+    const stream = video && video.srcObject;
+    if (!stream || !stream.getVideoTracks) return null;
+    return stream.getVideoTracks()[0] || null;
+  }
+
+  function canTorch(video) {
+    const t = videoTrack(video);
+    try {
+      const caps = t && t.getCapabilities && t.getCapabilities();
+      return !!(caps && caps.torch);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  async function setTorch(video, on) {
+    const t = videoTrack(video);
+    if (!t || !canTorch(video)) return false;
+    try {
+      await t.applyConstraints({ advanced: [{ torch: !!on }] });
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function createLoop(video, opts) {
+    opts = opts || {};
+    let timer = 0;
+    let stopped = false;
+    let lastHit = 0;
+    let armed = 0;
+    let missSent = false;
+
+    function later() {
+      if (!stopped) timer = setTimeout(tick, FPS_MS);
+    }
+
+    async function tick() {
+      if (stopped) return;
+      const now = Date.now();
+      if (!armed) armed = now;
+      if (now - lastHit < COOLDOWN_MS) {
+        later();
+        return;
+      }
+      try {
+        const r = await decodeVideo(video);
+        if (stopped) return;
+        if (r && r.text) {
+          lastHit = Date.now();
+          missSent = false;
+          armed = Date.now();
+          if (opts.onHit) opts.onHit(r);
+        } else if (!missSent && now - armed >= NO_HIT_MS) {
+          missSent = true;
+          if (opts.onMiss) opts.onMiss();
+        } else if (!missSent && r && r.lowLight && opts.onHint) {
+          opts.onHint("low-light");
+        }
+      } catch (e) {}
+      later();
+    }
+
+    later();
+    return {
+      stop: function () {
+        stopped = true;
+        clearTimeout(timer);
+      },
+    };
+  }
+
+  g.KnoveraScanner = {
+    decodeVideo: decodeVideo,
+    createLoop: createLoop,
+    canTorch: canTorch,
+    setTorch: setTorch,
+    FPS_MS: FPS_MS,
+    NO_HIT_MS: NO_HIT_MS,
+    COOLDOWN_MS: COOLDOWN_MS,
+  };
 })(typeof window !== "undefined" ? window : self);
