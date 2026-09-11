@@ -2,21 +2,24 @@
 
 import io
 import threading
+import uuid
 from decimal import Decimal
 from unittest.mock import patch
 
 import qrcode
 from django.contrib.auth.models import User
 from django.db import close_old_connections
-from django.test import TestCase, TransactionTestCase, override_settings
+from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
 from .models import CompanyProfile, Dispatch, DispatchLine, Party, Product, StockLedger, Unit, UserAccess
 from .qr import (
     BORDER,
     DEFAULT_PRINT_MM,
+    QrIntegrityError,
     png_bytes,
     print_size_mm,
+    render_pair,
     svg_data_uri,
     tokens_match,
 )
@@ -52,6 +55,11 @@ class DispatchQrTests(TestCase):
         self.assertEqual(code.border, BORDER)
         self.assertEqual(code.border, 4)
         self.assertEqual(code.error_correction, qrcode.constants.ERROR_CORRECT_H)
+
+    def test_empty_payload_rejected(self):
+        for bad in ("", "   "):
+            with self.assertRaises(QrIntegrityError):
+                render_pair(bad)
 
     def test_png_and_svg_round_trip(self):
         from . import qr as gate_qr
@@ -123,15 +131,20 @@ class DispatchQrTests(TestCase):
         self.assertIsNone(self.slip.gated_at)
 
 
+@override_settings(TWO_FACTOR_ENABLED=False, REQUIRE_OWNER_2FA=False)
 class ConcurrentGateScanTests(TransactionTestCase):
-    def test_two_threads_one_stock_write(self):
+    def _slip(self):
         Unit.ensure_standards()
         nos = Unit.objects.get(code="NOS")
         party = Party.objects.create(name="Lock Buyer", party_type="customer", state_code="27")
         product = Product.objects.create(name="Lock Sheet", unit=nos, sale_rate=Decimal("100"))
-        user = User.objects.create_user("gate-lock", password="x", is_superuser=True)
+        user = User.objects.create_user(f"gate-lock-{uuid.uuid4().hex[:8]}", password="x", is_superuser=True)
         slip = Dispatch.objects.create(party=party, vehicle_number="MH12AB1234")
         DispatchLine.objects.create(dispatch=slip, product=product, units=Decimal("8"))
+        return slip, product, user
+
+    def test_two_threads_one_stock_write(self):
+        slip, product, user = self._slip()
         pk = slip.pk
         barrier = threading.Barrier(2)
         out = [None, None]
@@ -163,3 +176,44 @@ class ConcurrentGateScanTests(TransactionTestCase):
         )
         self.assertEqual(product.on_hand, Decimal("-8"))
         self.assertLessEqual((timezone.now() - slip.gated_at).total_seconds(), 30)
+
+    def test_two_http_posts_one_ledger(self):
+        slip, product, user = self._slip()
+        token = slip.qr_token
+        pk = slip.pk
+        barrier = threading.Barrier(2)
+        codes = [None, None]
+
+        def worker(idx):
+            close_old_connections()
+            try:
+                client = Client()
+                client.force_login(user)
+                barrier.wait(timeout=5)
+                r = client.post(
+                    "/api/gate/scan/",
+                    {"qr_token": token},
+                    HTTP_IDEMPOTENCY_KEY=f"http-{idx}",
+                )
+                codes[idx] = (r.status_code, r.json().get("stock_reduced"), r.json().get("already_gated"))
+            finally:
+                close_old_connections()
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in (0, 1)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=15)
+            self.assertFalse(t.is_alive())
+
+        self.assertEqual({c[0] for c in codes}, {200})
+        self.assertEqual(sorted(c[1] for c in codes), [False, True])
+        slip.refresh_from_db()
+        self.assertIsNotNone(slip.gated_at)
+        self.assertEqual(
+            StockLedger.objects.filter(
+                dispatch_id=pk, reason=StockLedger.Reason.DISPATCH,
+            ).count(),
+            1,
+        )
+        self.assertEqual(product.on_hand, Decimal("-8"))

@@ -41,12 +41,15 @@ def _code(text: str):
     import qrcode
     from qrcode.constants import ERROR_CORRECT_H
 
+    payload = (text or "").strip()
+    if not payload:
+        raise QrIntegrityError("Empty QR payload")
     qr = qrcode.QRCode(
         error_correction=ERROR_CORRECT_H,
         box_size=BOX_SIZE,
         border=BORDER,
     )
-    qr.add_data(text)
+    qr.add_data(payload)
     qr.make(fit=True)
     return qr
 

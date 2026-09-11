@@ -81,6 +81,9 @@ class MobilePwaTests(TestCase):
         self.assertContains(r, "/app/app.js")
         self.assertContains(r, "core/inr.js")
         self.assertContains(r, "tabbar")
+        csp = r.headers["Content-Security-Policy"]
+        self.assertIn("wasm-unsafe-eval", csp)
+        self.assertIn("worker-src 'self'", csp)
 
     def test_desktop_root_stays_dashboard(self):
         self.client.force_login(self.owner)

@@ -67,6 +67,26 @@ class GateScanEventTests(TestCase):
             1,
         )
 
+    def test_draft_and_cancelled_return_409(self):
+        draft = Dispatch.objects.create(
+            party=self.party, status=Dispatch.Status.DRAFT, vehicle_number="MH12AB0001",
+        )
+        DispatchLine.objects.create(dispatch=draft, product=self.product, units=Decimal("1"))
+        r = self.client.post("/api/gate/scan/", {"qr_token": draft.qr_token})
+        self.assertEqual(r.status_code, 409)
+        self.assertFalse(r.json()["ok"])
+        cancelled = Dispatch.objects.create(
+            party=self.party, status=Dispatch.Status.CANCELLED, vehicle_number="MH12AB0002",
+        )
+        DispatchLine.objects.create(dispatch=cancelled, product=self.product, units=Decimal("1"))
+        r = self.client.post("/api/gate/scan/", {"qr_token": cancelled.qr_token})
+        self.assertEqual(r.status_code, 409)
+        self.assertFalse(r.json()["ok"])
+        self.assertEqual(
+            StockLedger.objects.filter(reason=StockLedger.Reason.DISPATCH).count(),
+            0,
+        )
+
     def test_unknown_key_already_gated_records_synced_event(self):
         self.assertTrue(self.slip.gate_scan(user=self.gate))
         key = "phone-2:evt-9"
