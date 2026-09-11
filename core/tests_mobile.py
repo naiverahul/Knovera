@@ -558,7 +558,7 @@ class MobilePwaTests(TestCase):
         self.assertIn(b'"theme_color": "#000000"', r.content)
         r = self.client.get("/app/sw.js")
         self.assertEqual(r.status_code, 200)
-        self.assertIn(b"knovera-app-v8", r.content)
+        self.assertIn(b"knovera-app-v9", r.content)
         self.assertIn("no-store", r["Cache-Control"])
         self.assertNotIn(b"jsQR.js", r.content)
         self.assertIn(b"gate_offline.js", r.content)
@@ -642,7 +642,20 @@ class MobilePwaTests(TestCase):
         self.assertIn("STOCK UPDATED", scan)
         queued = scan[scan.find("queued"):]
         self.assertIn("waiting for sync", queued)
+        self.assertIn("RECORDED", queued)
         self.assertNotIn("STOCK UPDATED", queued)
+        self.assertIn("ALREADY PROCESSED", scan)
+        self.assertIn("This slip was already dispatched (recorded on another device). No action needed.", scan)
+        self.assertNotIn("ALREADY PROCESSED", scan[scan.find("other_device"):])
+        self.assertIn("scans waiting — sign in to sync.", js)
+        self.assertIn("Camera permission denied", js)
+        self.assertIn("navigator.vibrate", js)
+        css = self.client.get("/app/app.css").content.decode()
+        self.assertIn(".net.session", css)
+        self.assertIn("min-height: min(72vh, 560px)", css)
+        gate = self.client.get("/gate/")
+        self.assertContains(gate, "Camera permission denied")
+
 
     def test_reports_cards_respect_grants(self):
         self.client.force_login(self.office)

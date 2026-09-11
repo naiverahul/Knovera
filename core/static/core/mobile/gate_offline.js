@@ -185,6 +185,7 @@
   const SCAN_MS = 15000;
 
   let onNet = null;
+  let onEvent = null;
   let healthOk = false;
   let healthTimer = 0;
   let syncTimer = 0;
@@ -213,7 +214,8 @@
   async function emitNet() {
     if (!onNet) return;
     const n = (await pendingEvents()).length;
-    if (!healthOk) onNet("offline");
+    if (!sessionOk && n) onNet("session", n);
+    else if (!healthOk) onNet("offline");
     else if (n || flushing) onNet("syncing");
     else onNet("synced");
   }
@@ -279,6 +281,7 @@
       ev.alreadyGated = !!out.data.already_gated && !out.data.stock_reduced;
       ev.stockReduced = !!out.data.stock_reduced;
       await putEvent(ev);
+      if (onEvent) onEvent(ev);
       return ev;
     }
     ev.status = "QUEUED";
@@ -331,8 +334,9 @@
     return healthOk;
   }
 
-  function startNetwork(cb) {
+  function startNetwork(cb, extra) {
     onNet = cb || null;
+    onEvent = (extra && extra.onEvent) || null;
     pingHealth();
     if (healthTimer) clearInterval(healthTimer);
     healthTimer = setInterval(pingHealth, HEALTH_MS);
@@ -354,6 +358,7 @@
       });
       if (r.status === 401) {
         sessionOk = false;
+        emitNet();
         return false;
       }
       if (!r.ok) return false;

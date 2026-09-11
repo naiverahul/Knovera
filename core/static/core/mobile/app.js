@@ -45,10 +45,17 @@
     toastEl.classList.add("show");
     setTimeout(() => toastEl.classList.remove("show"), 2200);
   }
-  function setNet(s) {
+  function setNet(s, n) {
     state.net = s;
     const el = document.getElementById("net");
     if (!el) return;
+    if (s === "session") {
+      const count = n || 0;
+      el.className = "net session";
+      el.hidden = false;
+      el.textContent = count + " scans waiting — sign in to sync.";
+      return;
+    }
     el.className = "net " + s;
     el.hidden = s === "synced";
     el.textContent = ({
@@ -84,7 +91,15 @@
       throw err;
     }
     if (opts.method && opts.method !== "GET") setNet("syncing");
-    const r = await fetch(url, Object.assign({ credentials: "same-origin" }, opts, { headers }));
+    let r;
+    try {
+      r = await fetch(url, Object.assign({ credentials: "same-origin" }, opts, { headers }));
+    } catch (e) {
+      setNet(opts.method && opts.method !== "GET" ? "failed" : "waiting");
+      const err = new Error("No internet connection. Your data could not be loaded.");
+      err.offline = true;
+      throw err;
+    }
     let data = {};
     try { data = await r.json(); } catch (e) { data = { ok: false, error: "Bad response" }; }
     if (r.status === 403 && data.code === "2fa_setup") {
@@ -1023,19 +1038,26 @@
       dispatchId: slip.id,
       decoder: p.decoder || state.scan.decoder || "",
     });
+    p.recorded = true;
     state.scan.mode = "queued";
     state.scan.pending = p;
     paintScan();
+    scanAck("ok");
     if (off.flush) off.flush();
   }
   function paintConfirmResult(p, d) {
-    if (!d.ok) { state.scan.mode = "error"; state.scan.error = d.error || "Rejected"; paintScan(); return; }
+    if (!d.ok) { state.scan.mode = "error"; state.scan.error = d.error || "Rejected"; paintScan(); scanAck("err"); return; }
     if (d.already_gated && !d.stock_reduced) {
-      state.scan.mode = "already"; state.scan.pending = { body: p.body, slip: d };
+      state.scan.mode = (p.recorded || p.offline) ? "other_device" : "already";
+      state.scan.pending = { body: p.body, slip: d, recorded: p.recorded, offline: p.offline };
+      scanAck(state.scan.mode === "other_device" ? "ok" : "err");
     } else if (d.stock_reduced) {
       state.scan.mode = "success"; state.scan.pending = { body: p.body, slip: d };
+      scanAck("ok");
     } else {
-      state.scan.mode = "already"; state.scan.pending = { body: p.body, slip: d };
+      state.scan.mode = (p.recorded || p.offline) ? "other_device" : "already";
+      state.scan.pending = { body: p.body, slip: d, recorded: p.recorded, offline: p.offline };
+      scanAck("err");
     }
     paintScan();
   }
@@ -1074,12 +1096,46 @@
       paintScan();
       return;
     }
+    p.recorded = true;
     state.scan.mode = "queued";
     state.scan.pending = p;
     paintScan();
+    scanAck("ok");
     if (off.flush) off.flush();
   }
 
+  function scanAck(kind) {
+    try {
+      if (navigator.vibrate) navigator.vibrate(kind === "ok" ? 50 : [40, 40, 40]);
+    } catch (e) {}
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      const ctx = scanAck.ac || (scanAck.ac = new AC());
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.frequency.value = kind === "ok" ? 880 : 240;
+      gain.gain.value = 0.04;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      setTimeout(function () { try { osc.stop(); } catch (e) {} }, 90);
+    } catch (e) {}
+  }
+  function onGateEvent(ev) {
+    const p = state.scan.pending;
+    if (state.scan.mode !== "queued" || !p || !p.slip) return;
+    if (String(p.slip.id) !== String(ev.dispatchId)) return;
+    if (ev.stockReduced) {
+      state.scan.mode = "success";
+      paintScan();
+      scanAck("ok");
+    } else if (ev.alreadyGated) {
+      state.scan.mode = "other_device";
+      paintScan();
+      scanAck("ok");
+    }
+  }
   function resetScan() {
     state.scan.mode = "idle"; state.scan.pending = null; state.scan.error = "";
     paintScan(); startCamera();
@@ -1115,7 +1171,11 @@
         <div class="card">${slipCard(p.slip)}${impactHtml(p.slip)}</div>
         <button class="btn" id="nextBtn">SCAN NEXT</button>`;
     } else if (mode === "queued" && p) {
-      body = `<div class="ok-banner">waiting for sync</div>
+      body = `<div class="ok-banner"><div class="giant-ok">RECORDED</div>waiting for sync</div>
+        <div class="card">${slipCard(p.slip)}</div>
+        <button class="btn" id="nextBtn">SCAN NEXT</button>`;
+    } else if (mode === "other_device" && p) {
+      body = `<div class="ok-banner">This slip was already dispatched (recorded on another device). No action needed.</div>
         <div class="card">${slipCard(p.slip)}</div>
         <button class="btn" id="nextBtn">SCAN NEXT</button>`;
     } else {
@@ -1161,11 +1221,22 @@
       await loadScanner();
     } catch (e) {}
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { exact: "environment" } }, audio: false });
+      } catch (e) {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+      }
       state.scan.stream = stream;
       video.srcObject = stream;
       await video.play();
-    } catch (e) { return; }
+    } catch (e) {
+      const denied = e && (e.name === "NotAllowedError" || e.name === "PermissionDeniedError");
+      setScanHint(denied
+        ? "Camera permission denied. Allow camera, or type the slip no."
+        : "Camera unavailable. Type the slip no.");
+      return;
+    }
     const torchBtn = document.getElementById("torchBtn");
     if (torchBtn && window.KnoveraScanner && window.KnoveraScanner.canTorch(video)) {
       torchBtn.hidden = false;
@@ -2638,7 +2709,7 @@
     if (window.KnoveraGateOffline && hasNav("scan")) {
       window.KnoveraGateOffline.markSession(true);
       window.KnoveraGateOffline.startRefresh(state.boot.gate_cache_pubkey || "");
-      window.KnoveraGateOffline.startNetwork(setNet);
+      window.KnoveraGateOffline.startNetwork(setNet, { onEvent: onGateEvent });
     }
     paintTabbar();
     const start = (!location.hash || location.hash === "#") ? "/" : route();

@@ -166,7 +166,20 @@ document.getElementById("startCam").onclick = async () => {
   const video = document.getElementById("video");
   const hint = document.getElementById("scanHint");
   const torchBtn = document.getElementById("torchBtn");
-  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+  let stream;
+  try {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { exact: "environment" } }, audio: false });
+    } catch (e) {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+    }
+  } catch (e) {
+    const denied = e && (e.name === "NotAllowedError" || e.name === "PermissionDeniedError");
+    if (hint) hint.textContent = denied
+      ? "Camera permission denied. Allow camera, or type the slip no."
+      : "Camera unavailable. Type the slip no.";
+    return;
+  }
   video.srcObject = stream; video.hidden = false; await video.play();
   let torchOn = false;
   if (torchBtn && window.KnoveraScanner && window.KnoveraScanner.canTorch(video)) {
