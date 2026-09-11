@@ -2160,6 +2160,8 @@ class SecurityHeaderTests(TestCase):
         self.assertIn("Content-Security-Policy", r.headers)
         self.assertIn("default-src 'self'", r.headers["Content-Security-Policy"])
         self.assertIn("frame-ancestors 'none'", r.headers["Content-Security-Policy"])
+        self.assertIn("wasm-unsafe-eval", r.headers["Content-Security-Policy"])
+        self.assertIn("worker-src 'self'", r.headers["Content-Security-Policy"])
 
     def test_login_page_has_show_password_toggle(self):
         r = self.client.get("/login/")

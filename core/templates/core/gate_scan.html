@@ -1,4 +1,5 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block topbar_title %}Gate scan{% endblock %}
 {% block head %}
 <style>
@@ -45,7 +46,7 @@ const clearBtn = document.getElementById("clearBtn");
 let pending = null; // { body, slip }
 
 function looksLikeUuid(s) {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+  return /^[0-9a-f]{32}$/i.test(String(s || "").replace(/-/g, ""));
 }
 
 function scanBody(raw) {
@@ -162,23 +163,24 @@ tokenEl.addEventListener("keydown", e => {
 
 document.getElementById("startCam").onclick = async () => {
   const video = document.getElementById("video");
-  if (!("BarcodeDetector" in window)) {
-    alert("Camera QR not supported in this browser — type slip no or use another phone.");
-    return;
-  }
-  const detector = new BarcodeDetector({ formats: ["qr_code"] });
-  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
   video.srcObject = stream; video.hidden = false; await video.play();
   let busy = false;
-  setInterval(async () => {
-    if (busy || pending) return;
+  const tick = async () => {
+    if (busy || pending || !window.KnoveraScanner) {
+      requestAnimationFrame(tick);
+      return;
+    }
     busy = true;
     try {
-      const codes = await detector.detect(video);
-      if (codes.length) await fetchSlip(codes[0].rawValue);
+      const r = await window.KnoveraScanner.decodeVideo(video);
+      if (r && r.text) await fetchSlip(r.text);
     } catch (e) {}
     busy = false;
-  }, 700);
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
 };
 </script>
+<script src="{% static 'core/mobile/scanner/host.js' %}"></script>
 {% endblock %}

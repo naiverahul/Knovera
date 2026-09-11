@@ -555,8 +555,38 @@ class MobilePwaTests(TestCase):
         self.assertIn(b'"theme_color": "#000000"', r.content)
         r = self.client.get("/app/sw.js")
         self.assertEqual(r.status_code, 200)
-        self.assertIn(b"knovera-app-v5", r.content)
+        self.assertIn(b"knovera-app-v6", r.content)
         self.assertIn("no-store", r["Cache-Control"])
+        self.assertNotIn(b"jsQR.js", r.content)
+
+    def test_scan_engine_lazy_and_shared(self):
+        from pathlib import Path
+
+        scan_dir = Path(__file__).resolve().parent / "static" / "core" / "mobile" / "scanner"
+        self.assertTrue((scan_dir / "zxing_reader.wasm").read_bytes().startswith(b"\x00asm"))
+        host = (scan_dir / "host.js").read_text(encoding="utf-8")
+        self.assertIn("KnoveraScanner", host)
+        self.assertIn("decodeVideo", host)
+        worker = (scan_dir / "worker.js").read_text(encoding="utf-8")
+        self.assertIn("zxing-wasm-reader.js", worker)
+        self.assertIn("jsQR", worker)
+        self.client.force_login(self.gate)
+        shell = self.client.get("/app/")
+        self.assertEqual(shell.status_code, 200)
+        self.assertNotContains(shell, "jsQR.js")
+        self.assertNotContains(shell, "zxing-wasm-reader.js")
+        js = self.client.get("/app/app.js").content.decode()
+        self.assertIn("/static/core/mobile/scanner/host.js", js)
+        self.assertIn("function loadScanner", js)
+        self.assertIn("KnoveraScanner.decodeVideo", js)
+        self.assertNotIn("window.jsQR", js)
+        self.assertIn('replace(/-/g, "")', js)
+        self.client.force_login(self.owner)
+        gate = self.client.get("/gate/")
+        self.assertEqual(gate.status_code, 200)
+        self.assertContains(gate, "scanner/host.js")
+        self.assertContains(gate, "KnoveraScanner.decodeVideo")
+        self.assertNotContains(gate, "BarcodeDetector")
 
     def test_reports_cards_respect_grants(self):
         self.client.force_login(self.office)

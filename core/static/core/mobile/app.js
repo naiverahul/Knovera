@@ -870,7 +870,7 @@
     s.stream = null;
   }
   function looksUuid(s) {
-    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+    return /^[0-9a-f]{32}$/i.test(String(s || "").replace(/-/g, ""));
   }
   function scanBody(raw) {
     const value = (raw || "").trim();
@@ -1043,35 +1043,43 @@
     const nextBtn = document.getElementById("nextBtn");
     if (nextBtn) nextBtn.onclick = resetScan;
   }
+  let scannerLoad = null;
+  function loadScanner() {
+    if (window.KnoveraScanner) return Promise.resolve(window.KnoveraScanner);
+    if (!scannerLoad) {
+      scannerLoad = new Promise(function (resolve, reject) {
+        const s = document.createElement("script");
+        s.src = "/static/core/mobile/scanner/host.js";
+        s.onload = function () { resolve(window.KnoveraScanner); };
+        s.onerror = reject;
+        document.head.appendChild(s);
+      });
+    }
+    return scannerLoad;
+  }
   async function startCamera() {
     const video = document.getElementById("scanVideo");
     if (!video) return;
+    try {
+      await loadScanner();
+    } catch (e) {}
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
       state.scan.stream = stream;
       video.srcObject = stream;
       await video.play();
     } catch (e) { return; }
-    let detector = null;
-    if ("BarcodeDetector" in window) {
-      try { detector = new BarcodeDetector({ formats: ["qr_code"] }); } catch (e) { detector = null; }
-    }
-    const canvas = document.createElement("canvas");
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    let decoding = false;
     const tickCam = async () => {
       if (state.scan.mode !== "idle" || !document.getElementById("scanVideo")) return;
-      try {
-        if (detector) {
-          const codes = await detector.detect(video);
-          if (codes.length) { lookupSlip(codes[0].rawValue); return; }
-        } else if (window.jsQR && video.videoWidth) {
-          canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-          const code = window.jsQR(img.data, img.width, img.height);
-          if (code && code.data) { lookupSlip(code.data); return; }
-        }
-      } catch (e) {}
+      if (!decoding && video.videoWidth && window.KnoveraScanner) {
+        decoding = true;
+        try {
+          const r = await window.KnoveraScanner.decodeVideo(video);
+          if (r && r.text) { lookupSlip(r.text); decoding = false; return; }
+        } catch (e) {}
+        decoding = false;
+      }
       state.scan.raf = requestAnimationFrame(tickCam);
     };
     state.scan.raf = requestAnimationFrame(tickCam);
