@@ -127,7 +127,7 @@ po = Booking.create_reserved(
     lines=[{"product_id": sheet.pk, "qty": "4", "rate": "12"}],
 )
 assert po.booking_no.startswith("PO"), po.booking_no
-assert po.document_title == "Order Summary"
+assert po.document_title == "Purchase Order"
 po.cancel_booking()
 print("BOOKING CONFIRM/OVERCOMMIT/CANCEL OK:", bk.booking_no, po.booking_no)
 

@@ -1,24 +1,33 @@
 {% extends "core/base.html" %}
 {% load static %}
-{% block topbar_title %}{% if is_supplier %}Book raw material{% elif is_customer_full %}Book with raw material + processing{% else %}Book finished good{% endif %}{% endblock %}
+{% block topbar_title %}{% if booking %}{{ booking.document_title }} {{ booking.booking_no }}{% elif is_supplier %}Purchase order{% else %}Booking{% endif %}{% endblock %}
 {% block head %}
 <link rel="stylesheet" href="{% static 'core/lookup.css' %}">
 <style>
-.bline-del{display:none}
+.content{max-width:1180px}
+.intac-win{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-lg);overflow:hidden}
+.intac-win-title{background:var(--graphite);color:var(--accent-on);padding:10px 16px;font:600 var(--text-sm)/1.2 var(--font-display);letter-spacing:var(--tracking-display);display:flex;justify-content:space-between;gap:10px}
+.intac-win-title small{font-weight:500;opacity:.85}
+.intac-bar{display:flex;align-items:center;gap:4px;padding:8px 10px;background:var(--surface-warm);border-bottom:1px solid var(--border);flex-wrap:wrap}
+.ibar:disabled,.ibar.disabled{opacity:.45;pointer-events:none}
+button.ibar{font-family:inherit}
+.bk-body{padding:10px 12px 14px;background:var(--bg)}
+.bk-head{display:grid;grid-template-columns:1.4fr 1fr;gap:10px 16px;align-items:start;margin-bottom:10px}
+.bk-row{display:flex;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap}
+.bk-row label{display:inline-block;min-width:88px;font-size:12.5px;color:var(--muted)}
+.bk-row input,.bk-row select{flex:1;min-width:0;padding:4px 6px;font-size:13px}
+.bk-row .lk-field{flex:1;min-width:0;max-width:560px}
+.kind-row{display:flex;gap:14px;align-items:center;font-size:13px}
+.kind-row label{min-width:0;display:inline-flex;align-items:center;gap:6px;color:var(--fg)}
+.no-hint{font-size:11px;color:var(--muted);margin:-2px 0 6px 94px}
 #msgBox{display:none;padding:10px 12px;border-radius:var(--radius-sm);margin:0 0 12px;font-size:13px}
 #msgBox.err{background:var(--danger-bg);border:1px solid var(--danger-bg);color:var(--danger)}
 .pos-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
-@media (max-width:800px){.pos-grid{grid-template-columns:1fr}}
+@media (max-width:800px){.pos-grid,.bk-head{grid-template-columns:1fr}}
 .pos-panel h2{margin:0 0 8px;font-size:14px}
 .pos-panel p{margin:4px 0;font-size:13px}
-.p-inputs{margin-top:6px}
-.p-inputs label{display:flex;justify-content:space-between;gap:8px;align-items:center;margin:3px 0}
-.p-inputs input{width:110px}
 .status-warn{color:var(--danger);font-weight:600}
-.frow .lk-field{max-width:560px}
-#lineGrid .lk-field,#rmGrid .lk-field{min-width:240px;max-width:420px;padding:4px 6px}
-.no-hint{font-size:11px;color:var(--muted);margin:4px 0 0}
-#bookingNoPreview{font-variant-numeric:tabular-nums;font-weight:600;letter-spacing:.04em}
+#lineGrid .lk-field{min-width:240px;max-width:420px;padding:4px 6px}
 .opt-head{display:flex;align-items:center;gap:10px;margin:22px 0 8px}
 .opt-head h2{margin:0;font-size:15px}
 .toggle{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
@@ -26,112 +35,128 @@
 .sum-grid .k{color:var(--muted)}
 .sum-grid .v{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
 .sum-grid .total{border-top:1px solid var(--border);padding-top:6px;margin-top:4px}
-.hint-lede{color:var(--muted);margin:-6px 0 14px}
+.hint-bar{font-size:12px;color:var(--muted);padding:8px 12px 10px;border-top:1px solid var(--border);background:var(--surface-warm)}
+.hidden-forms{display:none}
+#lineGrid .num-in{width:110px}
 </style>
 <link rel="stylesheet" href="{% static 'core/entry.css' %}">
 {% endblock %}
 {% block content %}
-<h1>{% if is_supplier %}Book raw material{% elif is_customer_full %}Book with raw material + processing{% else %}Book finished good{% endif %}</h1>
-<p class="hint-lede">
-  {% if is_supplier %}Supplier order for raw material. Add a processing cost only if it applies.
-  {% elif is_customer_full %}Customer order with optional raw-material requirement and processing cost. Margin is shown for your reference and stays off the customer copy.
-  {% else %}Quick customer order for a finished good. Confirm to commit; draft holds nothing.{% endif %}
-  Finished stock is used first; shortage is advisory and never blocks save.
-</p>
-<p style="margin:-8px 0 14px"><a class="btn secondary small" href="{% url 'booking-new' %}">&larr; Change booking type</a></p>
-<div id="msgBox"></div>
-<form class="panel" id="bookingForm">
-  {% csrf_token %}
-  <div class="frow"><label id="idLabel">{% if is_supplier %}Order ID{% else %}Booking ID{% endif %}</label>
-    <div>
-      <input type="text" id="bookingNoPreview" value="{% if is_supplier %}{{ next_purchase_no }}{% else %}{{ next_sale_no }}{% endif %}" readonly>
-      <div class="no-hint">Assigned on save. Customer <b>BK</b> / supplier <b>PO</b>, month serial.</div>
+<div class="intac-win">
+  <div class="intac-win-title">
+    <span>{% if is_supplier %}Purchase Order{% else %}Booking Order{% endif %}{% if booking %} — {{ booking.booking_no }}{% endif %}</span>
+    {% if booking %}<small>{{ booking.get_status_display }}</small>{% endif %}
+  </div>
+
+  <form id="bookingForm" {% if readonly %}onsubmit="return false"{% endif %}>
+    {% csrf_token %}
+    <div class="intac-bar no-print">
+      <a class="ibar new" href="{% url 'booking-new' %}" title="F2 New"><span class="ii">NW</span>New</a>
+      {% if booking %}
+      <a class="ibar edit" href="{% url 'booking-edit' booking.pk %}" title="F3 Modify"><span class="ii">ED</span>Modify</a>
+      {% if blockers %}
+      <span class="ibar del disabled" title="{{ blockers|join:' ' }}"><span class="ii">✕</span>Delete</span>
+      {% else %}
+      <button class="ibar del" type="submit" form="bookingDeleteForm" title="F4 Delete"
+              onclick="return confirm('Delete {{ booking.booking_no|escapejs }}?');"><span class="ii">✕</span>Delete</button>
+      {% endif %}
+      {% else %}
+      <a class="ibar edit" href="{% url 'booking-list' %}" title="F3 Modify — pick from history"><span class="ii">ED</span>Modify</a>
+      <span class="ibar del disabled"><span class="ii">✕</span>Delete</span>
+      {% endif %}
+      <button class="ibar save" type="button" id="btnSave" title="F5 Save"{% if readonly %} disabled{% endif %}><span class="ii">SV</span>Save</button>
+      {% if booking %}
+      <a class="ibar print" href="{% url 'booking-print' booking.pk %}" title="F6 Print"><span class="ii">PR</span>Print</a>
+      {% else %}
+      <button class="ibar print" type="button" id="btnSavePrint" title="F6 Save &amp; print"{% if readonly %} disabled{% endif %}><span class="ii">PR</span>Save+Print</button>
+      {% endif %}
+      <a class="ibar exit" href="{% url 'booking-list' %}" title="Esc Exit"><span class="ii">EX</span>Exit</a>
     </div>
-  </div>
-  <div class="frow"><label id="partyLabel">{% if is_supplier %}Supplier{% else %}Customer{% endif %}</label>
-    <select id="party" required><option value="">— select —</option></select></div>
-  <div class="frow"><label>{% if is_supplier %}Required{% else %}Delivery{% endif %}</label>
-    <input type="date" id="required_date"></div>
-  <div class="frow"><label>Notes</label><input type="text" id="notes" maxlength="200"></div>
 
-  <h2>{% if is_supplier %}Raw material{% else %}Finished product{% endif %}</h2>
-  <table class="grid" id="lineGrid">
-    <thead>
-      <tr>
-        <th>Product</th><th class="num">Physical</th><th class="num">Available</th>
-        <th class="num">Rate ₹</th><th class="num">Qty</th><th></th>
-      </tr>
-    </thead>
-    <tbody id="lineBody"></tbody>
-  </table>
-  <div style="margin-top:8px">
-    <button type="button" class="btn secondary" id="btnAdd">+ Add line</button>
-  </div>
+    <div class="bk-body">
+      <div id="msgBox"></div>
+      <div class="bk-head">
+        <div>
+          {% if not booking %}
+          <div class="bk-row kind-row">
+            <label>Kind</label>
+            <label><input type="radio" name="kindPick" value="sale" {% if not is_supplier %}checked{% endif %}> Customer</label>
+            <label><input type="radio" name="kindPick" value="purchase" {% if is_supplier %}checked{% endif %}> Supplier</label>
+          </div>
+          {% endif %}
+          <div class="bk-row"><label id="partyLabel">{% if is_supplier %}Supplier{% else %}Customer{% endif %}</label>
+            <select id="party" required><option value="">— select —</option></select></div>
+          <div class="bk-row"><label>Notes</label><input type="text" id="notes" maxlength="200"></div>
+        </div>
+        <div>
+          <div class="bk-row"><label id="idLabel">{% if is_supplier %}Order ID{% else %}Booking ID{% endif %}</label>
+            <input type="text" id="bookingNoPreview" value="{% if booking %}{{ booking.booking_no }}{% elif is_supplier %}{{ next_purchase_no }}{% else %}{{ next_sale_no }}{% endif %}" readonly></div>
+          <div class="no-hint">{% if booking %}Fixed id.{% else %}Assigned on save. Customer <b>BK</b> / supplier <b>PO</b>, month serial.{% endif %}</div>
+          <div class="bk-row"><label>Date</label>
+            <input type="date" id="booking_date" value="{% if booking %}{{ booking.booking_date|date:'Y-m-d' }}{% else %}{{ today }}{% endif %}"></div>
+          <div class="bk-row"><label id="dueLabel">{% if is_supplier %}Required{% else %}Delivery{% endif %}</label>
+            <input type="date" id="required_date"></div>
+        </div>
+      </div>
 
-  <div class="pos-grid">
-    <div class="panel pos-panel" id="fgPanel">
-      <h2>Stock position</h2>
-      <p style="color:var(--muted)">Pick a product and qty.</p>
+      <h2 style="margin:8px 0 6px;font-size:15px">{% if is_supplier %}Raw material{% else %}Finished product{% endif %}</h2>
+      <table class="grid" id="lineGrid">
+        <thead>
+          <tr>
+            <th>Product</th><th class="num">Qty</th><th class="num">Rate ₹</th><th class="num">Amount ₹</th><th></th>
+          </tr>
+        </thead>
+        <tbody id="lineBody"></tbody>
+      </table>
+      <div style="margin-top:8px">
+        <button type="button" class="btn secondary" id="btnAdd"{% if readonly %} disabled{% endif %}>+ Add line</button>
+      </div>
+
+      <div class="pos-grid">
+        <div class="panel pos-panel" id="fgPanel">
+          <h2>Stock position</h2>
+          <p style="color:var(--muted)">Pick a product and qty.</p>
+        </div>
+        <div class="panel pos-panel" id="rmPanel">
+          <h2>Material availability</h2>
+          <p style="color:var(--muted)">Recipe loads from the product BOM.</p>
+        </div>
+      </div>
+      <p id="statusLine" style="margin:12px 0 0;font-size:14px"></p>
+      <p id="insightLine" style="color:var(--muted);font-size:12px;margin:6px 0 0"></p>
+
+      <div class="opt-head">
+        <h2>Processing</h2>
+        <label class="toggle"><input type="checkbox" id="addProcessing"> Add processing cost</label>
+      </div>
+      <p style="color:var(--muted);font-size:12px;margin:-4px 0 8px">Drawing and other costs. Per-unit rate × qty is added to the order total and prints as Processing.</p>
+      <div id="procBox" style="display:none">
+        <div class="bk-row"><label>Description</label><input type="text" id="proc_desc" maxlength="160" placeholder="Drawing / other costs"></div>
+        <div class="bk-row"><label>Quantity</label><input type="number" id="proc_qty" step="0.001" min="0"></div>
+        <div class="bk-row"><label>Rate ₹ / unit</label><input type="number" id="proc_rate" step="0.01" min="0"></div>
+        <div class="bk-row"><label>Cost ₹</label><input type="number" id="proc_cost" step="0.01" min="0">
+          <span style="color:var(--muted);font-size:12px">auto = qty × rate</span></div>
+      </div>
+
+      <div class="opt-head"><h2>Total</h2></div>
+      <div class="sum-grid" id="sumGrid">
+        <span class="k">Line amount</span><span class="v" id="sumLines">₹0.00</span>
+        <span class="k">Processing</span><span class="v" id="sumProc">₹0.00</span>
+        <span class="k total">Total</span><span class="v total" id="sumTotal">₹0.00</span>
+      </div>
     </div>
-    <div class="panel pos-panel" id="rmPanel">
-      <h2>Material availability</h2>
-      <p style="color:var(--muted)">Recipe loads from the product BOM.</p>
+
+    <div class="hint-bar">
+      F2 New · F3 Modify · F4 Delete · F5 Save · F6 Print · Esc Exit
+      · Party / Product open a search pane — type to filter, ↑↓ Enter to pick
+      · Rate is typed here. Drawing and other costs go under Processing and print on the order.
+      {% if blockers and booking %}<br><span style="color:var(--danger)">Cannot delete yet: {{ blockers|join:" " }}</span>{% endif %}
     </div>
-  </div>
-  <p id="statusLine" style="margin:12px 0 0;font-size:14px"></p>
-  <p id="insightLine" style="color:var(--muted);font-size:12px;margin:6px 0 0"></p>
-
-  {% if is_customer_full %}
-  {# Optional raw-material capture — saved as BookingMaterial, only if rows are filled. #}
-  <div class="opt-head"><h2>Raw material required</h2>
-    <span style="color:var(--muted);font-size:12px">optional — leave empty to omit from the slip</span></div>
-  <table class="grid" id="rmGrid">
-    <thead>
-      <tr><th>Raw material</th><th class="num">Qty</th><th class="num">Rate ₹</th><th class="num">Amount ₹</th><th></th></tr>
-    </thead>
-    <tbody id="rmBody"></tbody>
-  </table>
-  <div style="margin-top:8px">
-    <button type="button" class="btn secondary" id="btnAddRm">+ Add raw material</button>
-  </div>
+  </form>
+  {% if booking and not blockers %}
+  <form method="post" action="{% url 'booking-delete' booking.pk %}" id="bookingDeleteForm" class="hidden-forms">{% csrf_token %}</form>
   {% endif %}
-
-  {% if is_customer_full or is_supplier %}
-  {# Explicit "Add Processing Cost" — nothing saved/printed when off. #}
-  <div class="opt-head">
-    <h2>Processing</h2>
-    <label class="toggle"><input type="checkbox" id="addProcessing"> Add processing cost</label>
-  </div>
-  <div id="procBox" style="display:none">
-    <div class="frow"><label>Description</label><input type="text" id="proc_desc" maxlength="160" placeholder="e.g. Lamination"></div>
-    <div class="frow"><label>Quantity</label><input type="number" id="proc_qty" step="0.001" min="0"></div>
-    <div class="frow"><label>Rate ₹</label><input type="number" id="proc_rate" step="0.01" min="0"></div>
-    <div class="frow"><label>Cost ₹</label><input type="number" id="proc_cost" step="0.01" min="0">
-      <span style="color:var(--muted);font-size:12px">auto = qty × rate; override if needed</span></div>
-  </div>
-  {% endif %}
-
-  {% if is_customer_full %}
-  <div class="opt-head"><h2>Summary</h2></div>
-  <div class="sum-grid" id="sumGrid">
-    <span class="k">Selling value</span><span class="v" id="sumSell">₹0.00</span>
-    <span class="k">Raw material cost</span><span class="v" id="sumRm">₹0.00</span>
-    <span class="k">Processing cost</span><span class="v" id="sumProc">₹0.00</span>
-    <span class="k total">Total cost</span><span class="v total" id="sumCost">₹0.00</span>
-    <span class="k">Expected margin</span><span class="v" id="sumMargin">₹0.00</span>
-  </div>
-  <p style="color:var(--muted);font-size:12px;margin:8px 0 0">Margin is internal — it appears on the internal sheet, not the customer slip.</p>
-  {% endif %}
-
-  <p style="color:var(--muted);font-size:12px;margin:12px 0 0">
-    Party / Product open a search pane — type to filter, ↑↓ Enter to pick.
-  </p>
-  <div style="margin-top:14px">
-    <button class="btn" type="button" id="btnSave">{% if is_supplier %}Confirm purchase order{% else %}Confirm booking{% endif %}</button>
-    <button class="btn secondary" type="button" id="btnDraft">Save draft</button>
-    <a class="btn secondary" href="{% url 'booking-list' %}">Cancel</a>
-  </div>
-</form>
+</div>
 {% endblock %}
 {% block scripts %}
 <script src="{% static 'core/lookup.js' %}"></script>
@@ -141,12 +166,17 @@ const PRODUCTS = {{ products_json|safe }};
 const PRESELECT = "{{ preselect|escapejs }}";
 const RATE_URL = "{{ default_rate_url }}";
 const CREATE_URL = "{{ create_url }}";
-const EVAL_URL = "{{ rate_eval_url }}";
-const MODE = "{{ mode|escapejs }}";
-const KIND = "{{ kind|escapejs }}";
+const UPDATE_URL = "{{ update_url|escapejs }}";
+const SEED = {{ seed_json|safe }};
 const CSRF = document.querySelector("[name=csrfmiddlewaretoken]").value;
+const READONLY = {{ readonly|yesno:"true,false" }};
+const NEXT_SALE = "{{ next_sale_no|escapejs }}";
+const NEXT_PO = "{{ next_purchase_no|escapejs }}";
 const PARTY_MAP = Object.fromEntries(PARTIES.map(c => [String(c.id), c]));
 const PROD_MAP = Object.fromEntries(PRODUCTS.map(p => [String(p.id), p]));
+let KIND = "{{ kind|escapejs }}";
+const MODE_SALE = "cust_fg";
+const MODE_PO = "supplier";
 
 function partyMatches(p){
   if(KIND === "purchase") return p.party_type === "supplier" || p.party_type === "both";
@@ -166,6 +196,14 @@ function fillParties(){
   if(keep && Array.from(partySel.options).some(o => o.value === keep)) partySel.value = keep;
   else partySel.value = "";
   if(window.Lookup) Lookup.sync(partySel);
+}
+function syncKindLabels(){
+  const sale = KIND !== "purchase";
+  document.getElementById("partyLabel").textContent = sale ? "Customer" : "Supplier";
+  document.getElementById("idLabel").textContent = sale ? "Booking ID" : "Order ID";
+  document.getElementById("dueLabel").textContent = sale ? "Delivery" : "Required";
+  const preview = document.getElementById("bookingNoPreview");
+  if(!SEED) preview.value = sale ? NEXT_SALE : NEXT_PO;
 }
 fillParties();
 if (window.Lookup) {
@@ -191,6 +229,13 @@ if (window.Lookup) {
     }),
   });
 }
+document.querySelectorAll("input[name=kindPick]").forEach(el => {
+  el.addEventListener("change", () => {
+    KIND = el.value;
+    fillParties();
+    syncKindLabels();
+  });
+});
 
 const body = document.getElementById("lineBody");
 const quotes = {};
@@ -226,75 +271,42 @@ function attachProductLookup(sel){
   });
 }
 
-function addRow(productId){
+function lineAmount(tr){
+  const q = Number(tr.querySelector(".p-qty").value || 0);
+  const r = Number(tr.querySelector(".p-rate").value || 0);
+  return q * r;
+}
+
+function addRow(productId, qty, rate){
   const tr = document.createElement("tr");
   tr.innerHTML = `<td>
       <select class="p-prod"><option value="">— product —</option>${productOptionHtml(productId||"")}</select>
-      <div class="p-inputs"></div>
       <div class="p-hint" style="font-size:11px;color:var(--muted);margin-top:2px"></div>
     </td>
-    <td class="num p-onhand">—</td>
-    <td class="num p-avail">—</td>
-    <td><input type="number" class="p-rate" step="0.01" min="0"></td>
-    <td><input type="number" class="p-qty" step="0.001" min="0.001"></td>
+    <td><input type="number" class="p-qty num-in" step="0.001" min="0.001" value="${qty||""}"></td>
+    <td><input type="number" class="p-rate num-in" step="0.01" min="0" value="${rate||""}"></td>
+    <td class="num p-amt">0.00</td>
     <td><button type="button" class="btn secondary small p-del">Remove</button></td>`;
   body.appendChild(tr);
   const prodSel = tr.querySelector(".p-prod");
+  const paintAmt = () => {
+    tr.querySelector(".p-amt").textContent = lineAmount(tr).toFixed(2);
+    renderSummary();
+  };
   tr.querySelector(".p-del").addEventListener("click", () => { tr.remove(); renderPos(); renderSummary(); });
   prodSel.addEventListener("change", () => loadQuote(tr));
-  tr.querySelector(".p-qty").addEventListener("input", () => { loadQuote(tr, true); renderSummary(); });
-  tr.querySelector(".p-rate").addEventListener("input", renderSummary);
+  tr.querySelector(".p-qty").addEventListener("input", () => { loadQuote(tr, true); paintAmt(); maybeFillProcQty(); });
+  tr.querySelector(".p-rate").addEventListener("input", paintAmt);
   tr.querySelector(".p-rate").addEventListener("focus", () => { tr._focus = true; renderPos(tr); });
   attachProductLookup(prodSel);
-  if (productId) loadQuote(tr);
-}
-
-function sheetInputs(d){
-  const sheet = d.rate_sheet || {};
-  return (sheet.inputs || []).filter(inp => inp.scope !== "constant");
-}
-
-function renderInputs(tr, d){
-  const box = tr.querySelector(".p-inputs");
-  const inputs = sheetInputs(d);
-  if (!inputs.length){ box.innerHTML = ""; return; }
-  box.innerHTML = inputs.map(inp =>
-    `<label>${inp.name || inp.code} ${inp.unit ? "("+inp.unit+")" : ""}
-      <input type="number" step="any" class="p-in" data-code="${inp.code}" value="${inp.value}" ${inp.editable === false ? "readonly" : ""}>
-    </label>`
-  ).join("");
-  box.querySelectorAll(".p-in").forEach(el => {
-    el.addEventListener("change", () => evalSheet(tr));
-  });
-}
-
-function overridesFrom(tr){
-  const o = {};
-  tr.querySelectorAll(".p-in").forEach(el => { o[el.dataset.code] = el.value; });
-  return o;
-}
-
-async function evalSheet(tr){
-  const pid = tr.querySelector(".p-prod").value;
-  const q = quotes[pid];
-  if (!q || !q.category_id) return;
-  try {
-    const r = await fetch(EVAL_URL, {
-      method: "POST", credentials: "same-origin",
-      headers: {"Content-Type": "application/json", "X-CSRFToken": CSRF},
-      body: JSON.stringify({product: Number(pid), category: q.category_id, overrides: overridesFrom(tr)}),
-    });
-    const d = await r.json();
-    if (d.rate != null) { tr.querySelector(".p-rate").value = d.rate; renderSummary(); }
-  } catch (e) { /* keep typed rate */ }
+  paintAmt();
+  if (productId) loadQuote(tr, Boolean(rate));
 }
 
 async function loadQuote(tr, keepRate){
   const pid = tr.querySelector(".p-prod").value;
   const hint = tr.querySelector(".p-hint");
   if (!pid){
-    tr.querySelector(".p-onhand").textContent = "—";
-    tr.querySelector(".p-avail").textContent = "—";
     hint.textContent = "";
     renderPos();
     return;
@@ -310,17 +322,14 @@ async function loadQuote(tr, keepRate){
     const d = await r.json();
     if (!d.ok){ hint.textContent = d.error || "No quote"; return; }
     quotes[pid] = d;
-    tr.querySelector(".p-onhand").textContent = d.on_hand;
-    tr.querySelector(".p-avail").textContent = d.available;
     const rateEl = tr.querySelector(".p-rate");
     if (!keepRate && !rateEl.value) rateEl.value = d.default_rate;
     const bits = [];
     if (d.category) bits.push(d.category);
-    if (d.rate_engine) bits.push(`sheet ₹${d.rate_engine}`);
     if (d.unit_cost && Number(d.unit_cost) > 0) bits.push(`cost ₹${d.unit_cost}`);
     bits.push(d.unit);
     hint.textContent = bits.join(" · ");
-    if (!keepRate) renderInputs(tr, d);
+    tr.querySelector(".p-amt").textContent = lineAmount(tr).toFixed(2);
     renderPos(tr);
     renderSummary();
   } catch (e) {
@@ -383,61 +392,51 @@ document.getElementById("required_date").addEventListener("change", () => {
   body.querySelectorAll("tr").forEach(tr => { if (tr.querySelector(".p-prod").value) loadQuote(tr, true); });
 });
 document.getElementById("btnAdd").addEventListener("click", () => addRow(""));
-addRow(PRESELECT || "");
 
-// ---- Raw-material capture (customer full only) ----
-const rmBody = document.getElementById("rmBody");
-function addRmRow(){
-  if (!rmBody) return;
-  const tr = document.createElement("tr");
-  tr.innerHTML = `<td>
-      <select class="rm-prod"><option value="">— raw material —</option>${productOptionHtml("")}</select>
-    </td>
-    <td><input type="number" class="rm-qty" step="0.001" min="0"></td>
-    <td><input type="number" class="rm-rate" step="0.01" min="0"></td>
-    <td class="num rm-amt">0.00</td>
-    <td><button type="button" class="btn secondary small rm-del">Remove</button></td>`;
-  rmBody.appendChild(tr);
-  attachProductLookup(tr.querySelector(".rm-prod"));
-  const recompute = () => {
-    const q = Number(tr.querySelector(".rm-qty").value || 0);
-    const r = Number(tr.querySelector(".rm-rate").value || 0);
-    tr.querySelector(".rm-amt").textContent = (q * r).toFixed(2);
-    renderSummary();
-  };
-  tr.querySelector(".rm-qty").addEventListener("input", recompute);
-  tr.querySelector(".rm-rate").addEventListener("input", recompute);
-  tr.querySelector(".rm-del").addEventListener("click", () => { tr.remove(); renderSummary(); });
-}
-const btnAddRm = document.getElementById("btnAddRm");
-if (btnAddRm) btnAddRm.addEventListener("click", addRmRow);
-
-// ---- Processing toggle ----
 const addProc = document.getElementById("addProcessing");
 const procBox = document.getElementById("procBox");
-if (addProc) {
-  addProc.addEventListener("change", () => {
-    procBox.style.display = addProc.checked ? "" : "none";
+addProc.addEventListener("change", () => {
+  procBox.style.display = addProc.checked ? "" : "none";
+  if (addProc.checked) maybeFillProcQty();
+  renderSummary();
+});
+["proc_qty", "proc_rate", "proc_cost"].forEach(id => {
+  const el = document.getElementById(id);
+  el.addEventListener("input", () => {
+    if (id !== "proc_cost") {
+      const q = Number(document.getElementById("proc_qty").value || 0);
+      const r = Number(document.getElementById("proc_rate").value || 0);
+      const costEl = document.getElementById("proc_cost");
+      if (!costEl.dataset.touched) costEl.value = (q * r) ? (q * r).toFixed(2) : "";
+    }
     renderSummary();
   });
-  ["proc_qty", "proc_rate", "proc_cost"].forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.addEventListener("input", () => {
-      if (id !== "proc_cost") {
-        const q = Number(document.getElementById("proc_qty").value || 0);
-        const r = Number(document.getElementById("proc_rate").value || 0);
-        const costEl = document.getElementById("proc_cost");
-        if (!costEl.dataset.touched) costEl.value = (q * r) ? (q * r).toFixed(2) : "";
-      }
-      renderSummary();
-    });
-  });
-  const costEl = document.getElementById("proc_cost");
-  if (costEl) costEl.addEventListener("input", () => { costEl.dataset.touched = "1"; });
+});
+document.getElementById("proc_cost").addEventListener("input", () => {
+  document.getElementById("proc_cost").dataset.touched = "1";
+});
+
+function lineQtySum(){
+  let q = 0;
+  body.querySelectorAll("tr").forEach(tr => { q += Number(tr.querySelector(".p-qty").value || 0); });
+  return q;
 }
+function maybeFillProcQty(){
+  const qtyEl = document.getElementById("proc_qty");
+  if (!addProc.checked) return;
+  if (qtyEl.dataset.touched) return;
+  const q = lineQtySum();
+  if (q > 0) qtyEl.value = q;
+  const r = Number(document.getElementById("proc_rate").value || 0);
+  const costEl = document.getElementById("proc_cost");
+  if (!costEl.dataset.touched) costEl.value = (q * r) ? (q * r).toFixed(2) : "";
+}
+document.getElementById("proc_qty").addEventListener("input", () => {
+  document.getElementById("proc_qty").dataset.touched = "1";
+});
 
 function processingCost(){
-  if (!addProc || !addProc.checked) return 0;
+  if (!addProc.checked) return 0;
   const cost = Number(document.getElementById("proc_cost").value || 0);
   if (cost > 0) return cost;
   const q = Number(document.getElementById("proc_qty").value || 0);
@@ -446,48 +445,17 @@ function processingCost(){
 }
 
 function renderSummary(){
-  const grid = document.getElementById("sumGrid");
-  if (!grid) return;
-  let sell = 0;
-  body.querySelectorAll("tr").forEach(tr => {
-    const q = Number(tr.querySelector(".p-qty").value || 0);
-    const r = Number(tr.querySelector(".p-rate").value || 0);
-    sell += q * r;
-  });
-  let rmCost = 0;
-  if (rmBody) rmBody.querySelectorAll("tr").forEach(tr => {
-    const q = Number(tr.querySelector(".rm-qty").value || 0);
-    const r = Number(tr.querySelector(".rm-rate").value || 0);
-    rmCost += q * r;
-  });
+  let lines = 0;
+  body.querySelectorAll("tr").forEach(tr => { lines += lineAmount(tr); });
   const proc = processingCost();
-  const totalCost = rmCost + proc;
-  const margin = sell - totalCost;
   const f = n => "₹" + n.toFixed(2);
-  document.getElementById("sumSell").textContent = f(sell);
-  document.getElementById("sumRm").textContent = f(rmCost);
+  document.getElementById("sumLines").textContent = f(lines);
   document.getElementById("sumProc").textContent = f(proc);
-  document.getElementById("sumCost").textContent = f(totalCost);
-  const m = document.getElementById("sumMargin");
-  m.textContent = f(margin);
-  m.style.color = margin < 0 ? "var(--danger)" : "";
-}
-renderSummary();
-
-function collectMaterials(){
-  const out = [];
-  if (!rmBody) return out;
-  rmBody.querySelectorAll("tr").forEach(tr => {
-    const product_id = tr.querySelector(".rm-prod").value;
-    const qty = tr.querySelector(".rm-qty").value;
-    const rate = tr.querySelector(".rm-rate").value;
-    if (product_id && Number(qty) > 0) out.push({product_id, qty, rate: rate || "0"});
-  });
-  return out;
+  document.getElementById("sumTotal").textContent = f(lines + proc);
 }
 
 function collectProcessing(){
-  if (!addProc || !addProc.checked) return null;
+  if (!addProc.checked) return null;
   const cost = processingCost();
   const desc = document.getElementById("proc_desc").value.trim();
   if (!desc && !cost) return null;
@@ -499,58 +467,126 @@ function collectProcessing(){
   };
 }
 
-async function submit(status){
-  const box = document.getElementById("msgBox");
-  box.style.display = "none";
-  const party_id = partySel.value;
-  if (!party_id){ alert("Choose a party."); return; }
+function collectLines(){
   const lines = [];
   body.querySelectorAll("tr").forEach(tr => {
     const product_id = tr.querySelector(".p-prod").value;
     const qty = tr.querySelector(".p-qty").value;
     const rate = tr.querySelector(".p-rate").value;
-    if (product_id && qty) {
-      const inputs = overridesFrom(tr);
-      const q = quotes[product_id] || {};
-      const rate_calc = q.category_id ? {category: q.category_id, inputs} : null;
-      lines.push({product_id, qty, rate: rate || "0", rate_calc});
-    }
+    if (product_id && qty) lines.push({product_id, qty, rate: rate || "0"});
   });
+  return lines;
+}
+
+async function submit(goPrint){
+  const box = document.getElementById("msgBox");
+  box.style.display = "none";
+  const party_id = partySel.value;
+  if (!party_id){ alert("Choose a party."); return; }
+  const lines = collectLines();
   if (!lines.length){ alert("Add at least one line."); return; }
   const btnSave = document.getElementById("btnSave");
-  const btnDraft = document.getElementById("btnDraft");
-  btnSave.disabled = btnDraft.disabled = true;
+  const btnPrint = document.getElementById("btnSavePrint");
+  btnSave.disabled = true;
+  if (btnPrint) btnPrint.disabled = true;
+  const payload = {
+    party_id, kind: KIND, mode: KIND === "purchase" ? MODE_PO : MODE_SALE,
+    status: "confirmed",
+    notes: document.getElementById("notes").value,
+    booking_date: document.getElementById("booking_date").value || null,
+    required_date: document.getElementById("required_date").value || null,
+    lines,
+    processing: collectProcessing(),
+  };
   try {
-    const r = await fetch(CREATE_URL, {
-      method: "POST",
+    const url = UPDATE_URL || CREATE_URL;
+    const r = await fetch(url, {
+      method: UPDATE_URL ? "PUT" : "POST",
       credentials: "same-origin",
       headers: {"Content-Type": "application/json", "X-CSRFToken": CSRF},
-      body: JSON.stringify({
-        party_id, kind: KIND, mode: MODE, status,
-        notes: document.getElementById("notes").value,
-        required_date: document.getElementById("required_date").value || null,
-        lines,
-        materials: collectMaterials(),
-        processing: collectProcessing(),
-      }),
+      body: JSON.stringify(payload),
     });
     const d = await r.json();
     if (!d.ok){
       box.style.display = "block";
       box.className = "err";
       box.textContent = d.error || "Save failed.";
-      btnSave.disabled = btnDraft.disabled = false;
+      btnSave.disabled = false;
+      if (btnPrint) btnPrint.disabled = false;
       return;
     }
-    location.href = `/booking/${d.id}/`;
+    if (goPrint) location.href = `/booking/${d.id}/print/`;
+    else location.href = `/booking/${d.id}/edit/`;
   } catch (err) {
     box.style.display = "block";
     box.className = "err";
     box.textContent = "Network error — booking not saved.";
-    btnSave.disabled = btnDraft.disabled = false;
+    btnSave.disabled = false;
+    if (btnPrint) btnPrint.disabled = false;
   }
 }
-document.getElementById("btnSave").addEventListener("click", () => submit("confirmed"));
-document.getElementById("btnDraft").addEventListener("click", () => submit("draft"));
+document.getElementById("btnSave").addEventListener("click", () => submit(false));
+const btnSavePrint = document.getElementById("btnSavePrint");
+if (btnSavePrint) btnSavePrint.addEventListener("click", () => submit(true));
+
+if (SEED) {
+  KIND = SEED.kind || KIND;
+  syncKindLabels();
+  fillParties();
+  partySel.value = String(SEED.party_id || "");
+  if (window.Lookup) Lookup.sync(partySel);
+  document.getElementById("notes").value = SEED.notes || "";
+  document.getElementById("required_date").value = SEED.required_date || "";
+  (SEED.lines || []).forEach(ln => addRow(ln.product_id, ln.qty, ln.rate));
+  if (SEED.processing) {
+    addProc.checked = true;
+    procBox.style.display = "";
+    document.getElementById("proc_desc").value = SEED.processing.description || "";
+    document.getElementById("proc_qty").value = SEED.processing.qty || "";
+    document.getElementById("proc_rate").value = SEED.processing.rate || "";
+    document.getElementById("proc_cost").value = SEED.processing.cost || "";
+    document.getElementById("proc_qty").dataset.touched = "1";
+    document.getElementById("proc_cost").dataset.touched = "1";
+  }
+  if (!(SEED.lines || []).length) addRow(PRESELECT || "");
+} else {
+  addRow(PRESELECT || "");
+}
+renderSummary();
+
+document.addEventListener("keydown", e => {
+  if (["INPUT","TEXTAREA"].includes(document.activeElement.tagName) && !["F2","F3","F4","F5","F6","Escape"].includes(e.key)) return;
+  if (e.key === "Escape") {
+    if (document.querySelector(".lk-overlay.open")) return;
+    e.preventDefault();
+    location.href = "{% url 'booking-list' %}";
+    return;
+  }
+  if (e.key === "F2") { e.preventDefault(); location.href = "{% url 'booking-new' %}"; }
+  if (e.key === "F3") {
+    e.preventDefault();
+    location.href = "{% if booking %}{% url 'booking-edit' booking.pk %}{% else %}{% url 'booking-list' %}{% endif %}";
+  }
+  {% if booking and not blockers %}
+  if (e.key === "F4") {
+    e.preventDefault();
+    const f = document.getElementById("bookingDeleteForm");
+    if (f && confirm("Delete {{ booking.booking_no|escapejs }}?")) f.requestSubmit();
+  }
+  if (e.key === "F6") { e.preventDefault(); location.href = "{% url 'booking-print' booking.pk %}"; }
+  {% elif not booking %}
+  if (e.key === "F6") { e.preventDefault(); submit(true); }
+  {% endif %}
+  if (e.key === "F5" && !READONLY) { e.preventDefault(); submit(false); }
+});
+
+{% if readonly %}
+document.querySelectorAll("#bookingForm input, #bookingForm select, #bookingForm textarea, #bookingForm button").forEach(el => {
+  if (el.closest(".intac-bar")) return;
+  if (el.type === "hidden") return;
+  el.disabled = true;
+});
+document.querySelectorAll(".lk-field").forEach(el => el.disabled = true);
+{% endif %}
 </script>
 {% endblock %}

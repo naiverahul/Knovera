@@ -818,9 +818,8 @@ class RateEngineViewTests(TestCase):
             "/purchases/new/",
             "/production/new/",
             "/dispatch/new/",
-            "/booking/new/?mode=cust_fg",
-            "/booking/new/?mode=cust_full",
-            "/booking/new/?mode=supplier",
+            "/booking/new/",
+            "/booking/new/?kind=purchase",
             "/vouchers/receipt/new/",
             "/vouchers/payment/new/",
             "/expenses/salary/new/",
@@ -1413,22 +1412,26 @@ class BookingReserveTests(TestCase):
         from .models import Booking
 
         self.client.force_login(self.user)
-        # Entry chooser at the bare URL; forms live behind ?mode=.
-        self.assertEqual(self.client.get(reverse("booking-new")).status_code, 200)
-        self.assertContains(self.client.get(reverse("booking-new")), "Who is being booked?")
-        full = self.client.get(reverse("booking-new"), {"mode": "cust_full"})
-        self.assertEqual(full.status_code, 200)
-        self.assertContains(full, "Confirm booking")
-        self.assertContains(full, "Stock position")
-        self.assertContains(full, "Raw material required")
-        self.assertContains(full, "Add processing cost")
-        # Finished-good-only mode hides the optional raw-material/processing sections.
-        fg_only = self.client.get(reverse("booking-new"), {"mode": "cust_fg"})
-        self.assertNotContains(fg_only, "Raw material required")
-        self.assertNotContains(fg_only, "Add processing cost")
-        self.assertEqual(self.client.get(reverse("booking-list")).status_code, 200)
-        self.assertContains(self.client.get(reverse("booking-list")), "Material shortage")
-        self.assertContains(self.client.get(reverse("booking-list")), "Ledger")
+        form = self.client.get(reverse("booking-new"))
+        self.assertEqual(form.status_code, 200)
+        self.assertContains(form, "Booking Order")
+        self.assertContains(form, "Add processing cost")
+        self.assertContains(form, "Stock position")
+        self.assertContains(form, 'id="booking_date"')
+        self.assertContains(form, 'class="ibar save"')
+        self.assertNotContains(form, "Who is being booked?")
+        self.assertNotContains(form, "Book with raw material")
+        self.assertNotContains(form, "Raw material required")
+        self.assertNotContains(form, 'class="p-in"')
+        po_form = self.client.get(reverse("booking-new"), {"kind": "purchase"})
+        self.assertContains(po_form, "Purchase Order")
+        self.assertContains(po_form, "Add processing cost")
+        listing = self.client.get(reverse("booking-list"))
+        self.assertEqual(listing.status_code, 200)
+        self.assertContains(listing, "Material shortage")
+        self.assertContains(listing, "Ledger")
+        self.assertContains(listing, "core/lookup.js")
+        self.assertContains(listing, 'id="id_party"')
         dash = self.client.get(reverse("material-dashboard"))
         self.assertEqual(dash.status_code, 200)
         self.assertContains(dash, "Pick any product")
@@ -1582,7 +1585,7 @@ class BookingReserveTests(TestCase):
             lines=[{"product_id": self.sheet.pk, "qty": "2", "rate": "35"}],
         )
         self.assertRegex(sale.booking_no, r"^BK\d{8}$")
-        self.assertEqual(sale.document_title, "Booking Summary")
+        self.assertEqual(sale.document_title, "Booking Order")
         self.assertEqual(sale.id_label, "Booking ID")
         sale2 = Booking.create_reserved(
             party=self.customer,
@@ -1598,33 +1601,28 @@ class BookingReserveTests(TestCase):
             lines=[{"product_id": self.sheet.pk, "qty": "9", "rate": "12"}],
         )
         self.assertRegex(po.booking_no, r"^PO\d{8}$")
-        self.assertEqual(po.document_title, "Order Summary")
+        self.assertEqual(po.document_title, "Purchase Order")
         self.assertEqual(po.id_label, "Order ID")
         self.assertEqual(po.lines.get().amount, Decimal("108.00"))
         self.assertNotEqual(sale.booking_no[:2], po.booking_no[:2])
 
         self.client.force_login(self.user)
-        # /booking/new/ without a mode shows the "Who is being booked?" chooser.
         start = self.client.get(reverse("booking-new"))
-        self.assertContains(start, "Who is being booked?")
-        self.assertContains(start, "mode=cust_fg")
-        self.assertContains(start, "mode=supplier")
-        # Each mode opens its own form with the right id label + serial preview.
-        cust_form = self.client.get(reverse("booking-new"), {"mode": "cust_fg"})
-        self.assertContains(cust_form, "Booking ID")
-        self.assertContains(cust_form, Booking.next_booking_no(Booking.Kind.SALE))
-        sup_form = self.client.get(reverse("booking-new"), {"mode": "supplier"})
+        self.assertContains(start, "Booking ID")
+        self.assertContains(start, Booking.next_booking_no(Booking.Kind.SALE))
+        self.assertNotContains(start, "Who is being booked?")
+        sup_form = self.client.get(reverse("booking-new"), {"kind": "purchase"})
         self.assertContains(sup_form, "Order ID")
         self.assertContains(sup_form, Booking.next_booking_no(Booking.Kind.PURCHASE))
 
         sale_print = self.client.get(reverse("booking-print", args=[sale.pk]))
         self.assertEqual(sale_print.status_code, 200)
-        self.assertContains(sale_print, "BOOKING SUMMARY")
+        self.assertContains(sale_print, "BOOKING ORDER")
         self.assertContains(sale_print, sale.booking_no)
         self.assertContains(sale_print, "Customer")
 
         po_print = self.client.get(reverse("booking-print", args=[po.pk]))
-        self.assertContains(po_print, "ORDER SUMMARY")
+        self.assertContains(po_print, "PURCHASE ORDER")
         self.assertContains(po_print, po.booking_no)
 
         ledger = self.client.get(reverse("report-booking-ledger"))
@@ -1680,7 +1678,9 @@ class CustomBookingWorkflowTests(TestCase):
         self.assertEqual(b.mode, Booking.Mode.CUST_FG)
         self.assertFalse(b.materials.exists())
         self.assertFalse(b.show_raw_material)
-        self.assertFalse(b.show_processing)
+        self.assertTrue(b.show_processing)
+        self.assertEqual(b.processing_cost, Decimal("50.00"))
+        self.assertEqual(b.print_total, Decimal("650.00"))
 
     def test_customer_full_captures_material_and_processing(self):
         from .models import Booking
@@ -1778,6 +1778,58 @@ class CustomBookingWorkflowTests(TestCase):
         self.assertContains(sheet, "Expected margin")
         self.assertContains(sheet, "Availability")
         self.assertContains(sheet, "Made Using Knovera AI")
+
+    def test_sale_processing_prints_on_order_and_edit_delete(self):
+        from datetime import date
+        from django.urls import reverse
+        from .models import Booking
+
+        self.client.force_login(self.user)
+        b = Booking.create_reserved(
+            party=self.customer,
+            lines=[{"product_id": self.fg.pk, "qty": "10", "rate": "100"}],
+            processing={"description": "Drawing", "qty": "10", "rate": "12", "cost": "0"},
+            booking_date=date(2026, 1, 15),
+        )
+        self.assertEqual(b.booking_date, date(2026, 1, 15))
+        self.assertEqual(b.processing_cost, Decimal("120.00"))
+        self.assertEqual(b.print_total, Decimal("1120.00"))
+
+        slip = self.client.get(reverse("booking-print", args=[b.pk]))
+        self.assertContains(slip, "BOOKING ORDER")
+        self.assertContains(slip, "Processing — Drawing")
+        self.assertContains(slip, "120")
+
+        edit = self.client.get(reverse("booking-edit", args=[b.pk]))
+        self.assertEqual(edit.status_code, 200)
+        self.assertContains(edit, 'class="ibar save"')
+        self.assertContains(edit, 'id="booking_date"')
+
+        listing = self.client.get(reverse("booking-list"))
+        self.assertContains(listing, b.booking_no)
+        self.assertContains(listing, reverse("booking-edit", args=[b.pk]))
+        self.assertContains(listing, reverse("booking-print", args=[b.pk]))
+
+        updated = self.client.put(
+            reverse("booking-api-detail", args=[b.pk]),
+            data=json.dumps({
+                "party_id": self.customer.pk,
+                "lines": [{"product_id": self.fg.pk, "qty": "8", "rate": "110"}],
+                "booking_date": "2026-02-01",
+                "processing": {"description": "Drawing", "qty": "8", "rate": "10", "cost": "80"},
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(updated.status_code, 200, updated.content)
+        b.refresh_from_db()
+        self.assertEqual(b.booking_date, date(2026, 2, 1))
+        self.assertEqual(b.lines.get().qty, Decimal("8"))
+        self.assertEqual(b.processing_cost, Decimal("80.00"))
+        self.assertEqual(b.print_total, Decimal("960.00"))
+
+        deleted = self.client.post(reverse("booking-delete", args=[b.pk]))
+        self.assertEqual(deleted.status_code, 302)
+        self.assertFalse(Booking.objects.filter(pk=b.pk).exists())
 
 
 @override_settings(REQUIRE_OWNER_2FA=False)
@@ -3164,10 +3216,6 @@ class ProductionAndLookupTests(TestCase):
         from .models import ProductionEntry, ProductionEntryLine
 
         r = self.client.post("/production/new/", {
-            "packing-TOTAL_FORMS": "0",
-            "packing-INITIAL_FORMS": "0",
-            "packing-MIN_NUM_FORMS": "0",
-            "packing-MAX_NUM_FORMS": "1000",
             "doc_no": "260",
             "entry_date": timezone.localdate().isoformat(),
             "remarks": "desk",
@@ -3206,10 +3254,6 @@ class ProductionAndLookupTests(TestCase):
 
         other = Product.objects.create(name="Copper 208", unit=self.nos)
         r = self.client.post("/production/new/", {
-            "packing-TOTAL_FORMS": "0",
-            "packing-INITIAL_FORMS": "0",
-            "packing-MIN_NUM_FORMS": "0",
-            "packing-MAX_NUM_FORMS": "1000",
             "doc_no": "261",
             "entry_date": timezone.localdate().isoformat(),
             "remarks": "morning shift",
@@ -3282,10 +3326,6 @@ class ProductionAndLookupTests(TestCase):
         from .models import ProductionEntry
 
         r = self.client.post("/production/new/", {
-            "packing-TOTAL_FORMS": "0",
-            "packing-INITIAL_FORMS": "0",
-            "packing-MIN_NUM_FORMS": "0",
-            "packing-MAX_NUM_FORMS": "1000",
             "doc_no": "1",
             "entry_date": timezone.localdate().isoformat(),
             "lines-TOTAL_FORMS": "0",

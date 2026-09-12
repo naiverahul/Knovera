@@ -45,7 +45,6 @@ from .forms import (
     ProductForm,
     ProductionEntryForm,
     ProductionEntryLineFormSet,
-    ProductionPackingFormSet,
     PurchaseAccountForm,
     PurchaseChargeAccountForm,
     PurchaseChargeFormSet,
@@ -1241,11 +1240,19 @@ def purchase_charge_list(request):
 def _production_product_meta():
     from .stock import StockQty
 
+    ptypes = {
+        t.code: {"code": t.code, "label": t.short_label or t.name, "name": t.name}
+        for t in PackagingType.objects.filter(is_active=True).order_by("sort_order", "name")
+    }
     products = []
     for p in (
         Product.objects.filter(is_active=True)
-        .select_related("unit")
-        .prefetch_related("bom_lines__raw_material__unit")
+        .select_related("unit", "category")
+        .prefetch_related(
+            "bom_lines__raw_material__unit",
+            "category__packaging_types",
+            "category__variables__packaging_type",
+        )
         .annotate(
             su=Coalesce(Sum("ledger_rows__delta_units"), DEC0),
             sk=Coalesce(Sum("ledger_rows__delta_kg"), DEC0),
@@ -1253,6 +1260,14 @@ def _production_product_meta():
         .order_by("name")
     ):
         unit_code = StockQty.unit_code(p)
+        cat = p.category
+        allowed = set()
+        if cat is not None:
+            if cat.tracks_returnable_packaging:
+                allowed.update(t.code for t in cat.packaging_types.all())
+            allowed.update(
+                v.packaging_type.code for v in cat.variables.all() if v.packaging_type_id
+            )
         products.append({
             "id": p.pk,
             "name": p.name,
@@ -1260,6 +1275,7 @@ def _production_product_meta():
             "hsn": p.hsn_code or "",
             "unit": unit_code,
             "on_hand": float(StockQty.from_deltas(p, p.su, p.sk)),
+            "packing": [ptypes[c] for c in ptypes if c in allowed],
             "bom": [
                 {
                     "raw_id": b.raw_material_id,
@@ -1286,7 +1302,10 @@ def _copy_docs_payload(exclude_pk=None):
             "date": e.entry_date.strftime("%d/%m/%Y"),
             "remarks": e.remarks,
             "lines": [
-                {"product": ln.product_id, "qty": str(ln.qty), "remarks": ln.remarks or ""}
+                {
+                    "product": ln.product_id, "qty": str(ln.qty),
+                    "remarks": ln.remarks or "", "packing": ln.packing_qty or {},
+                }
                 for ln in e.lines.all()
             ],
         })
@@ -1335,10 +1354,9 @@ def production_form(request, pk=None):
 
     form = ProductionEntryForm(request.POST or None, instance=entry)
     formset = ProductionEntryLineFormSet(request.POST or None, instance=entry, prefix="lines")
-    packing_formset = ProductionPackingFormSet(request.POST or None, instance=entry, prefix="packing")
 
     if request.method == "POST" and not readonly:
-        if form.is_valid() and formset.is_valid() and packing_formset.is_valid():
+        if form.is_valid() and formset.is_valid():
             alive = [f for f in formset.forms if f.cleaned_data and not f.cleaned_data.get("DELETE")]
             if not alive:
                 form.add_error(None, "Add at least one product line.")
@@ -1350,8 +1368,6 @@ def production_form(request, pk=None):
                 obj.save()
                 formset.instance = obj
                 formset.save()
-                packing_formset.instance = obj
-                packing_formset.save()
                 returnable.sync_production_packing(obj, user=request.user)
                 if is_new:
                     n = obj.lines.count()
@@ -1369,8 +1385,10 @@ def production_form(request, pk=None):
     return render(request, "core/production_form.html", {
         "form": form,
         "formset": formset,
-        "packing_formset": packing_formset,
-        "packing_plant": returnable.plant_balances(),
+        "packing_empty_json": json.dumps({
+            row["type"].code: format(row["empty"].normalize(), "f")
+            for row in returnable.plant_balances()
+        }),
         "entry": entry,
         "mode": mode,
         "readonly": readonly,
@@ -2262,7 +2280,7 @@ def _booking_line_rows(bookings):
 
 @office
 def booking_list(request):
-    date_from, date_to = _date_range(request, default_days=30)
+    date_from, date_to = _date_range(request, default_days=365)
     status_filter = (request.GET.get("status") or "").strip()
     kind_filter = (request.GET.get("kind") or "").strip()
     party_id = (request.GET.get("party") or "").strip()
@@ -2274,7 +2292,10 @@ def booking_list(request):
     qs = (
         Booking.objects.filter(booking_date__range=(date_from, date_to))
         .select_related("party", "dispatch")
-        .prefetch_related("lines__product__unit", "lines__bill_draws", "lines__purchase_draws")
+        .prefetch_related(
+            "lines__product__unit", "lines__bill_draws", "lines__purchase_draws",
+            "processings",
+        )
     )
     if status_filter in Booking.Status.values:
         qs = qs.filter(status=status_filter)
@@ -2296,13 +2317,18 @@ def booking_list(request):
         qs = qs.filter(required_date__gte=due_from)
     if due_to:
         qs = qs.filter(required_date__lte=due_to)
-    rows = _booking_line_rows(qs[:500])
+    bookings = list(qs[:500])
     if shortage_only:
-        rows = [r for r in rows if r["needs_material"] or (r["shortage"] or 0) > 0]
-    parties = Party.objects.filter(is_active=True).order_by("name").values("id", "name", "code")[:400]
+        line_rows = _booking_line_rows(bookings)
+        short_ids = {
+            r["booking"].pk for r in line_rows
+            if r.get("needs_material") or (r.get("shortage") or 0) > 0
+        }
+        bookings = [b for b in bookings if b.pk in short_ids]
+    parties = Party.objects.filter(is_active=True).order_by("name")[:400]
     categories = ProductCategory.objects.filter(is_active=True).order_by("name")
     return render(request, "core/booking_list.html", {
-        "rows": rows,
+        "bookings": bookings,
         "date_from": date_from,
         "date_to": date_to,
         "status_filter": status_filter,
@@ -2316,26 +2342,65 @@ def booking_list(request):
         "statuses": Booking.Status.choices,
         "kinds": Booking.Kind.choices,
         "parties": parties,
+        "parties_json": json.dumps(_party_lookup_payload(parties), default=str),
         "categories": categories,
         "goods_type_choices": ProductCategory.GoodsType.choices,
     })
 
 
+def _booking_form_seed(booking):
+    proc = booking.processing
+    return {
+        "id": booking.pk,
+        "booking_no": booking.booking_no,
+        "kind": booking.kind,
+        "mode": booking.mode,
+        "status": booking.status,
+        "party_id": booking.party_id,
+        "booking_date": booking.booking_date.isoformat() if booking.booking_date else "",
+        "required_date": booking.required_date.isoformat() if booking.required_date else "",
+        "notes": booking.notes,
+        "lines": [
+            {
+                "product_id": ln.product_id,
+                "qty": str(ln.qty),
+                "rate": str(ln.booked_rate),
+            }
+            for ln in booking.lines.all()
+        ],
+        "processing": None if proc is None else {
+            "description": proc.description,
+            "qty": str(proc.qty),
+            "rate": str(proc.rate),
+            "cost": str(proc.cost),
+        },
+    }
+
+
 @office
 def booking_form(request, pk=None):
-    """New booking only. Existing rows open as detail.
-
-    Without ``?mode=`` this shows the "Who is being booked?" entry screen; with
-    a mode it renders the workflow-specific form (customer FG-only, customer
-    full, or supplier).
-    """
+    """New or edit booking. Same INTAC bar as billing. Exit opens the history list."""
+    booking = None
     if pk:
-        return redirect("booking-detail", pk=pk)
-    mode = (request.GET.get("mode") or "").strip().lower()
-    if mode not in Booking.Mode.values:
-        return render(request, "core/booking_start.html", {
-            "modes": Booking.Mode,
-        })
+        booking = get_object_or_404(
+            Booking.objects.select_related("party", "dispatch")
+            .prefetch_related(
+                "lines__product", "lines__bill_draws", "lines__purchase_draws",
+                "processings",
+            ),
+            pk=pk,
+        )
+        kind = booking.kind
+        mode = booking.mode
+    else:
+        raw_kind = (request.GET.get("kind") or "").strip().lower()
+        raw_mode = (request.GET.get("mode") or "").strip().lower()
+        if raw_mode == Booking.Mode.SUPPLIER or raw_kind == Booking.Kind.PURCHASE:
+            kind = Booking.Kind.PURCHASE
+            mode = Booking.Mode.SUPPLIER
+        else:
+            kind = Booking.Kind.SALE
+            mode = Booking.Mode.CUST_FG
     preselect = request.GET.get("product") or ""
     parties = list(
         Party.objects.filter(is_active=True).values(
@@ -2348,22 +2413,43 @@ def booking_form(request, pk=None):
             "category_id", "category__name", "category__goods_type",
         )
     )
-    kind = Booking.kind_for_mode(mode)
+    readonly = bool(booking) and not booking.can_edit()
+    blockers = booking.delete_blockers() if booking else ["Save the booking first."]
     return render(request, "core/booking_form.html", {
+        "booking": booking,
+        "seed_json": json.dumps(_booking_form_seed(booking) if booking else None, default=str),
         "parties_json": json.dumps(parties, default=str),
         "products_json": json.dumps(products, default=str),
         "preselect": preselect,
         "mode": mode,
         "kind": kind,
-        "is_supplier": mode == Booking.Mode.SUPPLIER,
-        "is_customer_full": mode == Booking.Mode.CUST_FULL,
-        "is_customer_fg": mode == Booking.Mode.CUST_FG,
+        "is_supplier": kind == Booking.Kind.PURCHASE,
+        "readonly": readonly,
+        "blockers": blockers,
+        "today": timezone.localdate().isoformat(),
         "default_rate_url": reverse("booking-default-rate"),
         "create_url": reverse("booking-create"),
-        "rate_eval_url": reverse("rate-eval"),
+        "update_url": reverse("booking-api-detail", args=[booking.pk]) if booking else "",
         "next_sale_no": Booking.next_booking_no(Booking.Kind.SALE),
         "next_purchase_no": Booking.next_booking_no(Booking.Kind.PURCHASE),
     })
+
+
+@office
+def booking_delete(request, pk):
+    booking = get_object_or_404(
+        Booking.objects.select_related("dispatch")
+        .prefetch_related("lines__bill_draws", "lines__purchase_draws"),
+        pk=pk,
+    )
+    return _safe_delete(
+        request, booking,
+        blockers=booking.delete_blockers(),
+        fail_url=reverse("booking-edit", args=[pk]),
+        ok_url=reverse("booking-list"),
+        ok_message=f"Deleted booking {booking.booking_no}.",
+        label=booking.booking_no,
+    )
 
 
 @office
@@ -2460,6 +2546,7 @@ def _booking_print_context(pk):
         "lines": lines,
         "total_qty": total_qty,
         "total_amount": booking.grand_total,
+        "print_total": booking.print_total,
     }
 
 

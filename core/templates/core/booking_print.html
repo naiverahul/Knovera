@@ -64,11 +64,20 @@
     {% empty %}
     <tr><td colspan="6">No lines.</td></tr>
     {% endfor %}
+    {% if booking.show_processing %}
+    <tr>
+      <td></td>
+      <td colspan="2">Processing{% if booking.processing.description %} — {{ booking.processing.description }}{% endif %}</td>
+      <td class="num">{% if booking.processing.qty %}{{ booking.processing.qty }}{% endif %}</td>
+      <td class="num">{% if booking.processing.rate %}{{ booking.processing.rate }}{% endif %}</td>
+      <td class="num">{{ booking.processing.cost }}</td>
+    </tr>
+    {% endif %}
     <tr class="total">
       <td colspan="3">Total</td>
       <td class="num">{{ total_qty }}</td>
       <td></td>
-      <td class="num">{{ total_amount }}</td>
+      <td class="num">{{ print_total }}</td>
     </tr>
     </tbody>
   </table>
@@ -87,19 +96,6 @@
         <td class="num">{{ m.qty }}</td>
       </tr>
       {% endfor %}
-    </tbody>
-  </table>
-  {% endif %}
-
-  {% if booking.show_processing %}
-  <h3 style="margin:16px 0 4px;font-size:13px">Processing</h3>
-  <table>
-    <thead><tr><th>Description</th><th class="num">Processing cost ₹</th></tr></thead>
-    <tbody>
-      <tr>
-        <td>{{ booking.processing.description|default:"Processing" }}</td>
-        <td class="num">{{ booking.processing.cost }}</td>
-      </tr>
     </tbody>
   </table>
   {% endif %}

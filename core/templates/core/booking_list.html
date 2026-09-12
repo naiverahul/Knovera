@@ -1,17 +1,26 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block topbar_title %}Bookings{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'core/lookup.css' %}">
+<style>
+.filters .lk-field{min-width:220px;max-width:380px;padding:4px 6px;font-size:13px}
+</style>
+{% endblock %}
 {% block content %}
 <h1>Bookings</h1>
 <p style="color:var(--muted);margin:-6px 0 14px">
-  Confirmed orders commit finished goods first; leftover qty is a make / material need. Draft holds nothing.
+  Exit from a booking lands here. Search, filter by date or party, then edit or print.
+  Confirmed orders commit finished goods first; leftover qty is a make / material need.
 </p>
 <div class="actions no-print">
   <a class="btn" href="{% url 'booking-new' %}">+ Book order (F2)</a>
   <a class="btn secondary" href="{% url 'report-booking-ledger' %}">Ledger</a>
   <a class="btn secondary" href="{% url 'material-dashboard' %}">Material</a>
   <a class="btn secondary" href="{% url 'report-booking-pnl' %}">Profit / loss</a>
+  <input class="filterbox" data-filter="#bkGrid" placeholder="Search id / party / product… ( / )">
 </div>
-<form method="get" class="panel" style="margin-bottom:14px;display:flex;flex-wrap:wrap;gap:12px;align-items:end">
+<form method="get" class="panel filters" style="margin-bottom:14px;display:flex;flex-wrap:wrap;gap:12px;align-items:end">
   <div class="frow" style="margin:0"><label>From</label>
     <input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
   <div class="frow" style="margin:0"><label>To</label>
@@ -34,8 +43,8 @@
       <option value="{{ val }}" {% if status_filter == val %}selected{% endif %}>{{ label }}</option>
       {% endfor %}
     </select></div>
-  <div class="frow" style="margin:0"><label>Customer / party</label>
-    <select name="party">
+  <div class="frow" style="margin:0"><label>Party</label>
+    <select name="party" id="id_party">
       <option value="">All</option>
       {% for p in parties %}
       <option value="{{ p.id }}" {% if party_id == p.id|stringformat:'s' %}selected{% endif %}>{{ p.name }} ({{ p.code }})</option>
@@ -60,40 +69,73 @@
   </label></div>
   <button class="btn secondary" type="submit">Show</button>
 </form>
-<table class="grid">
+<table class="grid" id="bkGrid">
 <thead>
 <tr>
   <th>ID</th><th>Kind</th><th>Party</th><th>Product</th>
-  <th class="num">Qty</th><th class="num">Rate ₹</th>
-  <th>Booked</th><th>Delivery</th>
-  <th class="num">Finished</th><th class="num">To make</th>
-  <th>Material</th><th class="num">Shortage</th><th>Status</th>
+  <th class="num">Qty</th><th class="num">Amount ₹</th>
+  <th>Date</th><th>Delivery</th><th>Status</th>
+  <th class="no-print"></th>
 </tr>
 </thead>
 <tbody>
-{% for r in rows %}
+{% for b in bookings %}
 <tr>
-  <td><a href="{% url 'booking-detail' r.booking.pk %}"><b>{{ r.booking.booking_no }}</b></a></td>
-  <td>{% if r.booking.kind == 'purchase' %}Order{% else %}Booking{% endif %}</td>
-  <td>{{ r.booking.party.name }}</td>
-  <td>{% if r.line %}{{ r.line.product.name }}{% else %}—{% endif %}</td>
-  <td class="num">{% if r.line %}{{ r.line.qty }}{% else %}—{% endif %}</td>
-  <td class="num">{% if r.line %}{{ r.line.booked_rate }}{% else %}—{% endif %}</td>
-  <td>{{ r.booking.booking_date|date:"d/m/Y" }}</td>
-  <td>{% if r.booking.required_date %}{{ r.booking.required_date|date:"d/m/Y" }}{% else %}—{% endif %}</td>
-  <td class="num">{% if r.state %}{{ r.state.on_hand }}{% else %}—{% endif %}</td>
-  <td class="num">{% if r.alloc %}{{ r.alloc.to_manufacture }}{% else %}—{% endif %}</td>
-  <td>{% if r.materials %}{% for m in r.materials %}{{ m.name }} {{ m.required }} {{ m.unit }}{% if not forloop.last %}; {% endif %}{% endfor %}{% else %}—{% endif %}</td>
-  <td class="num">{% if r.shortage %}{{ r.shortage }}{% else %}—{% endif %}</td>
-  <td><span class="pill {{ r.booking.status }}">{{ r.booking.get_status_display }}</span>
-    {% if r.needs_material %}<span class="pill">short</span>{% endif %}</td>
+  <td><a href="{% url 'booking-edit' b.pk %}"><b>{{ b.booking_no }}</b></a></td>
+  <td>{% if b.kind == 'purchase' %}Order{% else %}Booking{% endif %}</td>
+  <td>{{ b.party.name }}</td>
+  <td>
+    {% with lines=b.lines.all %}
+      {% if lines %}{{ lines.0.product.name }}{% if lines|length > 1 %} +{{ lines|length|add:"-1" }}{% endif %}
+      {% else %}—{% endif %}
+    {% endwith %}
+  </td>
+  <td class="num">{% for ln in b.lines.all %}{% if forloop.first %}{{ ln.qty }}{% endif %}{% empty %}—{% endfor %}</td>
+  <td class="num">{{ b.print_total }}</td>
+  <td>{{ b.booking_date|date:"d/m/Y" }}</td>
+  <td>{% if b.required_date %}{{ b.required_date|date:"d/m/Y" }}{% else %}—{% endif %}</td>
+  <td><span class="pill {{ b.status }}">{{ b.get_status_display }}</span></td>
+  <td class="no-print">
+    <a href="{% url 'booking-edit' b.pk %}">edit</a>
+    · <a href="{% url 'booking-print' b.pk %}">print</a>
+  </td>
 </tr>
 {% empty %}
-<tr><td colspan="13">No bookings in this range.</td></tr>
+<tr><td colspan="10">No bookings in this range.</td></tr>
 {% endfor %}
 </tbody>
 </table>
 {% endblock %}
-{% block scripts %}<script>
+{% block scripts %}
+<script src="{% static 'core/lookup.js' %}"></script>
+<script>
 document.addEventListener("keydown", e => { if (e.key === "F2") location.href = "{% url 'booking-new' %}"; });
-</script>{% endblock %}
+(function () {
+  const PARTIES = {{ parties_json|safe }};
+  const MAP = Object.fromEntries(PARTIES.map(p => [String(p.id), p]));
+  const el = document.getElementById("id_party");
+  if (!window.Lookup || !el) return;
+  Lookup.attach(el, {
+    title: "Party",
+    placeholder: "All parties",
+    searchHint: "name / code / city / GSTIN",
+    columns: [
+      {key: "code", label: "Code", width: "120px"},
+      {key: "name", label: "Party"},
+      {key: "city", label: "City", width: "110px", cls: "muted"},
+      {key: "gstin", label: "GSTIN", width: "140px", cls: "muted"},
+    ],
+    rows: () => Array.from(el.options).filter(o => o.value).map(o => {
+      const p = MAP[o.value] || {};
+      return {
+        value: o.value,
+        code: p.code || "",
+        name: p.name || o.textContent.trim(),
+        city: p.city || "",
+        gstin: p.gstin || "",
+      };
+    }),
+  });
+})();
+</script>
+{% endblock %}

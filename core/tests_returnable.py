@@ -335,7 +335,7 @@ class PackingFullCycleTests(TestCase):
     """Receive empties → production loads → dispatch issues → empty return."""
 
     def setUp(self):
-        from .models import ProductionEntry, ProductionPackingLine
+        from .models import ProductionEntry, ProductionEntryLine
 
         Unit.ensure_standards()
         PackagingType.ensure_defaults()
@@ -356,9 +356,11 @@ class PackingFullCycleTests(TestCase):
             reason=ReturnableLedger.Reason.PURCHASE,
         )
         self.entry = ProductionEntry.objects.create(created_by=self.user)
-        ProductionPackingLine.objects.create(
-            entry=self.entry, packaging_type=self.white, qty=Decimal("40"),
+        self.line = ProductionEntryLine(
+            entry=self.entry, product=self.fin, qty=Decimal("100"),
+            packing_qty={"white": "40"},
         )
+        self.line.save()
 
     def _bal(self):
         Loc = ReturnableLedger.Location
@@ -386,11 +388,32 @@ class PackingFullCycleTests(TestCase):
         returnable.sync_production_packing(self.entry, user=self.user)  # idempotent
         self.assertEqual(self._bal(), (Decimal("60"), Decimal("40"), Decimal("0")))
 
-        line = self.entry.packing_lines.get()
-        line.qty = Decimal("25")
-        line.save()
+        self.line.packing_qty = {"white": "25"}
+        self.line.save()
         returnable.sync_production_packing(self.entry, user=self.user)
         self.assertEqual(self._bal(), (Decimal("75"), Decimal("25"), Decimal("0")))
 
         self.entry.delete()
         self.assertEqual(self._bal(), (Decimal("100"), Decimal("0"), Decimal("0")))
+
+    def test_production_form_posts_line_packing(self):
+        from .models import ProductionEntry
+
+        self.client.force_login(self.user)
+        r = self.client.post("/production/new/", {
+            "doc_no": "9001",
+            "entry_date": "2026-09-12",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-product": str(self.fin.pk),
+            "lines-0-qty": "100",
+            "lines-0-packing_qty": '{"white": "22"}',
+            "lines-0-sort_order": "0",
+        })
+        self.assertEqual(r.status_code, 302)
+        entry = ProductionEntry.objects.get(doc_no=9001)
+        self.assertEqual(entry.lines.get().packing_qty, {"white": "22"})
+        Loc = ReturnableLedger.Location
+        self.assertEqual(returnable.plant_qty(self.white, Loc.LOADED), Decimal("22"))
