@@ -5,7 +5,7 @@
 <div class="actions no-print">
   <a class="btn" href="{% url 'product-new' %}">+ New product (F2)</a>
   {% if "bookings" in access_keys %}<a class="btn secondary" href="{% url 'booking-new' %}">+ Book order</a>{% endif %}
-  <a class="btn secondary" href="{% url 'product-print' %}{% if type_filter %}?type={{ type_filter }}{% endif %}" target="_blank">Print list</a>
+  <a class="btn secondary" href="{% url 'product-print' %}?format=pdf{% if type_filter %}&amp;type={{ type_filter }}{% endif %}" target="_blank">Print list</a>
   <a class="btn {% if type_filter == '' %}{% else %}secondary{% endif %}" href="{% url 'product-list' %}">All</a>
   <a class="btn {% if type_filter == 'standard' %}{% else %}secondary{% endif %}" href="{% url 'product-list' %}?type=standard">Standard</a>
   <a class="btn {% if type_filter == 'customised' %}{% else %}secondary{% endif %}" href="{% url 'product-list' %}?type=customised">Customised</a>
