@@ -1,11 +1,12 @@
 from django.contrib.auth.signals import user_logged_out
+from django.db.models import F
 from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
 from django.urls import reverse
 
 from .models import (
-    BackupRun, Bill, Dispatch, PartyVoucher, PartyVoucherLine, Purchase,
-    StockLedger, UserSession, WeighLine,
+    BackupRun, Bill, Dispatch, PartyVoucher, PartyVoucherLine, Product,
+    Purchase, StockLedger, UserSession, WeighLine,
 )
 from .notify import on_dispatch_billed, on_dispatch_cancelled, on_dispatch_gated, on_dispatch_published, push
 from .party_balance import (
@@ -208,6 +209,58 @@ def backup_notification(sender, instance: BackupRun, created, **kwargs):
         )
     else:
         push("backup", "BACKUP FAILED", instance.detail[:500] or "See server logs.", "max", link=link)
+
+
+@receiver(pre_save, sender=StockLedger)
+def stock_ledger_remember_old_qty(sender, instance: StockLedger, **kwargs):
+    """Stash prior on-hand contribution so edits can apply a cache diff."""
+    instance._cached_stock_old_qty = None
+    if not instance.pk:
+        return
+    try:
+        old = StockLedger.objects.select_related("product", "product__unit").get(pk=instance.pk)
+    except StockLedger.DoesNotExist:
+        return
+    from .stock import StockQty
+
+    instance._cached_stock_old_qty = StockQty.from_deltas(
+        old.product, old.delta_units, old.delta_kg
+    )
+
+
+@receiver(post_save, sender=StockLedger)
+def stock_ledger_bump_cached_stock(sender, instance: StockLedger, created, **kwargs):
+    """Keep Product.cached_stock aligned with ledger creates and in-place edits.
+
+    Normal path is append-only (creates). Migrate/admin paths may edit deltas;
+    apply new−old so the cache stays equal to stock_qty without a full rebuild.
+    """
+    from .stock import StockQty
+
+    new_qty = StockQty.from_deltas(instance.product, instance.delta_units, instance.delta_kg)
+    if created:
+        delta = new_qty
+    else:
+        old_qty = getattr(instance, "_cached_stock_old_qty", None)
+        if old_qty is None:
+            return
+        delta = new_qty - old_qty
+    if delta:
+        Product.objects.filter(pk=instance.product_id).update(
+            cached_stock=F("cached_stock") + delta
+        )
+
+
+@receiver(post_delete, sender=StockLedger)
+def stock_ledger_unbump_cached_stock(sender, instance: StockLedger, **kwargs):
+    """Reverse a deleted ledger row's contribution to Product.cached_stock."""
+    from .stock import StockQty
+
+    delta = StockQty.from_deltas(instance.product, instance.delta_units, instance.delta_kg)
+    if delta:
+        Product.objects.filter(pk=instance.product_id).update(
+            cached_stock=F("cached_stock") - delta
+        )
 
 
 @receiver(post_save, sender=StockLedger)

@@ -47,16 +47,10 @@ button.ibar{font-family:inherit}
     <a class="ibar new" href="{% url 'product-new' %}" title="New (F2)"><span class="ii">NW</span>New</a>
     {% if product %}
     <a class="ibar edit" href="{% url 'product-edit' product.pk %}?mode=edit" title="Modify"><span class="ii">ED</span>Edit</a>
-    {% if blockers %}
-    <span class="ibar del disabled" title="{{ blockers|join:' ' }}"><span class="ii">✕</span>Delete</span>
-    {% else %}
-    <button class="ibar del" type="submit" form="productDeleteForm" title="Delete"
-            onclick="return confirm('Are you sure to delete {{ product.name|escapejs }}?');"><span class="ii">✕</span>Delete</button>
-    {% endif %}
     {% else %}
     <span class="ibar edit disabled"><span class="ii">ED</span>Edit</span>
-    <span class="ibar del disabled"><span class="ii">✕</span>Delete</span>
     {% endif %}
+    <button class="ibar del" type="button" id="btnProductDelete" title="Delete (F4)"><span class="ii">✕</span>Delete</button>
 
     <button class="ibar save" type="submit" title="Save"{% if readonly %} disabled{% endif %}><span class="ii">SV</span>Save</button>
     <a class="ibar view" href="{% url 'product-list' %}" title="Back to list"><span class="ii">LS</span>View</a>
@@ -172,8 +166,12 @@ button.ibar{font-family:inherit}
 
   </div>
   </form>
-  {% if product and not blockers %}
+  {% if product %}
   <form method="post" action="{% url 'product-delete' product.pk %}" id="productDeleteForm">{% csrf_token %}</form>
+  {% endif %}
+  {{ blockers|json_script:"product-delete-blockers" }}
+  {% if blockers %}
+  <p class="hint" style="color:var(--danger);margin:0;padding:8px 14px 12px">Cannot delete yet: {{ blockers|join:" " }}</p>
   {% endif %}
 </div>
 
@@ -402,8 +400,25 @@ button.ibar{font-family:inherit}
     });
   }
 
+  function tryProductDelete() {
+    const el = document.getElementById("product-delete-blockers");
+    const blockers = el ? JSON.parse(el.textContent) : [];
+    if (blockers.length) {
+      alert("Cannot delete: " + blockers.join(" "));
+      return;
+    }
+    const f = document.getElementById("productDeleteForm");
+    if (!f) {
+      alert("Nothing to delete — save the product first.");
+      return;
+    }
+    if (confirm("Are you sure to delete {{ product.name|default:''|escapejs }}?")) f.requestSubmit();
+  }
+  const delBtn = document.getElementById("btnProductDelete");
+  if (delBtn) delBtn.addEventListener("click", tryProductDelete);
   document.addEventListener("keydown", e => {
     if (e.key === "F2") { e.preventDefault(); location.href = "{% url 'product-new' %}"; }
+    if (e.key === "F4") { e.preventDefault(); tryProductDelete(); }
   });
 
   // ---- Rates tab (rate engine) ----

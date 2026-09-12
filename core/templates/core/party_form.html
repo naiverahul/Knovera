@@ -50,16 +50,10 @@ button.ibar{font-family:inherit}
     <a class="ibar new" href="{% url 'party-new' %}?type={{ kind }}" title="New"><span class="ii">NW</span>New</a>
     {% if party %}
     <a class="ibar edit" href="{% url 'party-edit' party.pk %}?type={{ kind }}&mode=edit" title="Modify"><span class="ii">ED</span>Edit</a>
-    {% if blockers %}
-    <span class="ibar del disabled" title="{{ blockers|join:' ' }}"><span class="ii">✕</span>Delete</span>
-    {% else %}
-    <button class="ibar del" type="submit" form="partyDeleteForm" title="Delete"
-            onclick="return confirm('Are you sure to delete {{ party.name|escapejs }}?');"><span class="ii">✕</span>Delete</button>
-    {% endif %}
     {% else %}
     <span class="ibar edit disabled" title="Save a customer first"><span class="ii">ED</span>Edit</span>
-    <span class="ibar del disabled"><span class="ii">✕</span>Delete</span>
     {% endif %}
+    <button class="ibar del" type="button" id="btnPartyDelete" title="Delete (F4)"><span class="ii">✕</span>Delete</button>
 
     <button class="ibar save" type="submit" title="Save"{% if readonly %} disabled{% endif %}><span class="ii">SV</span>Save</button>
 
@@ -142,9 +136,10 @@ button.ibar{font-family:inherit}
     {% endfor %}
   </div>
   </form>
-  {% if party and not blockers %}
+  {% if party %}
   <form method="post" action="{% url 'party-delete' party.pk %}" id="partyDeleteForm">{% csrf_token %}</form>
   {% endif %}
+  {{ blockers|json_script:"party-delete-blockers" }}
 
   <div class="hint-bar no-print">
     Toolbar: <b>New</b> blank form · <b>Edit</b> modify · <b>Delete</b> only if no linked bills, purchases, slips, or other records ·
@@ -164,8 +159,25 @@ document.querySelectorAll("#partyForm input:not(.code-locked), #partyForm select
 {% endblock %}
 {% block scripts %}
 <script>
+function tryPartyDelete() {
+  const el = document.getElementById("party-delete-blockers");
+  const blockers = el ? JSON.parse(el.textContent) : [];
+  if (blockers.length) {
+    alert("Cannot delete: " + blockers.join(" "));
+    return;
+  }
+  const f = document.getElementById("partyDeleteForm");
+  if (!f) {
+    alert("Nothing to delete — save first.");
+    return;
+  }
+  if (confirm("Are you sure to delete {{ party.name|default:''|escapejs }}?")) f.requestSubmit();
+}
+const partyDel = document.getElementById("btnPartyDelete");
+if (partyDel) partyDel.addEventListener("click", tryPartyDelete);
 document.addEventListener("keydown", e => {
   if (e.key === "F2") { e.preventDefault(); location.href = "{% url 'party-new' %}?type={{ kind }}"; }
+  if (e.key === "F4") { e.preventDefault(); tryPartyDelete(); }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
     e.preventDefault();
     const f = document.getElementById("partyForm");

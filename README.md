@@ -22,6 +22,11 @@ Factory accounting + inventory. Django monolith, Postgres on the factory box, Au
 ```bash
 python3 -m venv .venv
 ./.venv/bin/pip install -r requirements.txt
+./.venv/bin/python -m playwright install chromium   # PDF engine
 ./.venv/bin/python manage.py migrate
 ./.venv/bin/python manage.py runserver
 ```
+
+Printing: any page becomes a PDF with `?format=pdf` (add `&landscape=1` for wide
+reports). Print buttons open that PDF, and every sheet carries the Knovera
+watermark and credit line. See [Readme_files/PRINTING.md](Readme_files/PRINTING.md).

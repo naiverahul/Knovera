@@ -78,3 +78,32 @@ class StockQty:
             default=models.F("delta_units"),
             output_field=models.DecimalField(max_digits=14, decimal_places=3),
         )
+
+    @classmethod
+    def qty_map(cls, product_ids) -> dict:
+        """{product_id: on-hand qty} — one grouped query, equals Product.stock_qty.
+
+        Uses the same per-row expression as ``stock_qty`` so mixed weight/count
+        SKUs aggregate correctly. Products with no ledger rows are absent (qty 0).
+        """
+        from django.db import models
+
+        from .models import StockLedger
+
+        ids = list(product_ids)
+        if not ids:
+            return {}
+        rows = (
+            StockLedger.objects.filter(product_id__in=ids)
+            .values("product_id")
+            .annotate(q=models.Sum(cls.row_qty_expr()))
+        )
+        return {r["product_id"]: (r["q"] or ZERO) for r in rows}
+
+
+def refresh_cached_stock(product_id) -> None:
+    """Rebuild Product.cached_stock from ledger for one SKU (idempotent)."""
+    from .models import Product
+
+    qty = StockQty.qty_map([product_id]).get(product_id, ZERO)
+    Product.objects.filter(pk=product_id).update(cached_stock=qty)

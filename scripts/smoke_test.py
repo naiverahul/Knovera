@@ -3,7 +3,7 @@
 from decimal import Decimal
 
 from core.models import (
-    Bill, Booking, BookingLine, BomLine, CompanyProfile, Dispatch, DispatchLine,
+    AppNotification, Bill, Booking, BookingLine, BomLine, CompanyProfile, Dispatch, DispatchLine,
     EntryBatch, Party, PartyVoucher, Product, Purchase, PurchaseChargeLine,
     PurchaseLine, StockLedger, Unit, WeighLine,
 )
@@ -11,7 +11,7 @@ from core.models import (
 # Clean slate for repeat runs
 for m in (BookingLine, Booking, StockLedger, WeighLine, EntryBatch, Bill,
           DispatchLine, Dispatch, PartyVoucher, PurchaseChargeLine, PurchaseLine,
-          Purchase, BomLine, Product, Party):
+          Purchase, BomLine, Product, Party, AppNotification):
     m.objects.all().delete()
 CompanyProfile.objects.all().delete()
 Unit.ensure_standards()
@@ -110,6 +110,7 @@ bk = Booking.create_reserved(
     lines=[{"product_id": sheet.pk, "qty": "5", "rate": "35"}],
 )
 assert bk.status == Booking.Status.CONFIRMED, bk.status
+assert bk.booking_no.startswith("BK"), bk.booking_no
 assert sheet.on_hand == Decimal("23"), sheet.on_hand
 assert sheet.available_qty() == Decimal("18"), sheet.available_qty()
 over = Booking.create_reserved(
@@ -121,7 +122,14 @@ assert sheet.available_qty() == Decimal("0"), sheet.available_qty()
 over.cancel_booking()
 bk.cancel_booking()
 assert sheet.available_qty() == Decimal("23"), sheet.available_qty()
-print("BOOKING CONFIRM/OVERCOMMIT/CANCEL OK:", bk.booking_no)
+po = Booking.create_reserved(
+    party=supplier, kind=Booking.Kind.PURCHASE,
+    lines=[{"product_id": sheet.pk, "qty": "4", "rate": "12"}],
+)
+assert po.booking_no.startswith("PO"), po.booking_no
+assert po.document_title == "Order Summary"
+po.cancel_booking()
+print("BOOKING CONFIRM/OVERCOMMIT/CANCEL OK:", bk.booking_no, po.booking_no)
 
 # Machine limit: >100 kg machine PRINT must be rejected
 b2 = EntryBatch.objects.create(product=sheet, station="weigh2")
@@ -146,9 +154,22 @@ except Exception as e:
 d = Dispatch(party=party, transport_name="Om Logistics", vehicle_number="mh 12 ab 1234")
 d.save()
 DispatchLine.objects.create(dispatch=d, product=sheet, units=Decimal("20"), weight_kg=Decimal("80"), rate=Decimal("500"))
+assert d.status == "published", d.status
+assert d.gated_at is None
+gate_note = AppNotification.objects.get(kind="dispatch", entity_id=str(d.pk), action="CONFIRM_GATE")
+bill_note = AppNotification.objects.get(kind="dispatch", entity_id=str(d.pk), action="CREATE_BILL")
+assert d.slip_no in gate_note.title and not gate_note.is_read
+assert d.slip_no in bill_note.title and not bill_note.is_read
 before = sheet.stock_units
 assert before == Decimal("53")  # 23 + 30 manual
 d.gate_scan(confirm_method="qr")
+gate_note.refresh_from_db()
+bill_note.refresh_from_db()
+assert gate_note.is_read
+assert not bill_note.is_read
+assert AppNotification.objects.filter(
+    kind="dispatch", entity_id=str(d.pk), title__startswith="Gate confirmed",
+).exists()
 assert sheet.stock_units == before - Decimal("20"), sheet.stock_units
 assert d.gate_scan() is False  # idempotent
 d.refresh_from_db()
@@ -163,6 +184,8 @@ assert bill.grand_total == Decimal("11800.00"), bill.grand_total     # +18% GST
 assert "Eleven Thousand Eight Hundred" in bill.amount_in_words, bill.amount_in_words
 d.refresh_from_db()
 assert d.status == "published" and d.is_billed, (d.status, d.is_billed)
+bill_note.refresh_from_db()
+assert bill_note.is_read
 print("BILL OK:", bill.bill_no, bill.grand_total, "| CGST", bill.cgst, "SGST", bill.sgst)
 print("IN WORDS:", bill.amount_in_words)
 

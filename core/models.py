@@ -225,9 +225,15 @@ class Product(models.Model):
     gst_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0"))
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    cached_stock = models.DecimalField(
+        max_digits=14, decimal_places=3, default=Decimal("0"), editable=False,
+        help_text="Write-time projection of on-hand qty in the product's unit. "
+                  "StockLedger stays the source of truth; maintained transactionally.",
+    )
 
     class Meta:
         ordering = ["product_type", "name"]
+        indexes = [models.Index(fields=["is_active", "cached_stock"])]
 
     def __str__(self):
         return f"{self.name} ({self.code})" if self.code else self.name
@@ -325,6 +331,27 @@ class Product(models.Model):
         """Balance in the product's own unit (KG, NOS, …)."""
         return self.stock_qty
 
+    @property
+    def cached_on_hand(self) -> Decimal:
+        """Denormalized on-hand from ``cached_stock``. One indexed PK read, no ledger scan.
+
+        Always re-fetches the column (like :pyattr:`Party.current_balance`) so a
+        long-lived instance stays correct after stock writes. Kept exactly equal to
+        :pyattr:`stock_qty` by the StockLedger create signal
+        (see ``signals.stock_ledger_bump_cached_stock``).
+        On high-traffic lists read the already-loaded ``cached_stock`` column
+        directly to avoid even this lookup.
+        """
+        if not self.pk:
+            return self.cached_stock if self.cached_stock is not None else Decimal("0")
+        val = (
+            type(self).objects.filter(pk=self.pk)
+            .values_list("cached_stock", flat=True).first()
+        )
+        if val is None:
+            return self.stock_qty
+        return val
+
     def reserved_qty(self) -> Decimal:
         """Qty still held by reserved *sale* bookings (booked − billed). Overlay — not ledger."""
         return Booking.reserved_qty_map([self.pk]).get(self.pk, Decimal("0"))
@@ -335,10 +362,11 @@ class Product(models.Model):
         return avail if avail > 0 else Decimal("0")
 
     def delete_blockers(self) -> list[str]:
-        """Cannot delete if stock/history still points here (PROTECT FKs).
+        """Cannot delete while live stock or operational docs still point here.
 
-        Net-zero stock is not enough — leftover ledger rows, slips, purchases,
-        batches, or BOM use will 500 on product.delete().
+        Net-zero leftover ledger / price-book rows are cleared in delete() so
+        they do not 500. Slips, purchases, bookings, production, and BOM use
+        stay PROTECT — those must be removed first.
         """
         blockers = []
         units = self.stock_units
@@ -361,17 +389,29 @@ class Product(models.Model):
             if n:
                 blockers.append(f"{n} {singular if n == 1 else (plural or singular + 's')}.")
 
-        _n(self.ledger_rows.all(), "stock movement", "stock movements")
         _n(self.entry_batches.all(), "production batch", "production batches")
         _n(self.production_lines.all(), "production entry line")
         _n(self.dispatchline_set.all(), "dispatch line")
         _n(self.booking_lines.all(), "booking line")
+        _n(self.booking_materials.all(), "booking material line")
         _n(self.purchaseline_set.all(), "purchase line")
-        _n(self.price_history.all(), "purchase price history row")
         return blockers
 
     def can_delete(self) -> bool:
         return not self.delete_blockers()
+
+    def delete(self, *args, **kwargs):
+        if self.pk and self.delete_blockers():
+            from django.db.models.deletion import ProtectedError
+
+            raise ProtectedError(
+                "Cannot delete product while related records exist.",
+                {self},
+            )
+        if self.pk:
+            self.price_history.all().delete()
+            self.ledger_rows.all().delete()
+        super().delete(*args, **kwargs)
 
 
 class BomLine(models.Model):
@@ -1096,6 +1136,7 @@ class ProductionEntryLine(models.Model):
         max_digits=12, decimal_places=3,
         validators=[MinValueValidator(Decimal("0.001"))],
     )
+    remarks = models.CharField(max_length=200, blank=True)
     stock_posted = models.BooleanField(default=False)
     sort_order = models.PositiveSmallIntegerField(default=0)
 
@@ -1944,7 +1985,7 @@ class Booking(models.Model):
                 party_id=party_id, kind=kind, status__in=cls.COMMITTED_STATUSES,
             )
             .select_related("party")
-            .prefetch_related("lines__product")
+            .prefetch_related("lines__product", "lines__bill_draws", "lines__purchase_draws")
             .order_by("booking_date", "booking_no")
         )
         rows = []
@@ -2030,11 +2071,19 @@ class Booking(models.Model):
         if not ids:
             return
         now = timezone.now()
-        for booking in cls.objects.filter(pk__in=ids).select_related("dispatch").prefetch_related("lines"):
+        for booking in cls.objects.filter(pk__in=ids).select_related("dispatch").prefetch_related(
+            "lines__bill_draws", "lines__purchase_draws",
+        ):
             if booking.status in (cls.Status.CANCELLED, cls.Status.DRAFT):
                 continue
-            leftover = any(ln.remaining_qty() > 0 for ln in booking.lines.all())
-            drawn = any(ln.remaining_qty() < ln.qty for ln in booking.lines.all())
+            leftover = False
+            drawn = False
+            for ln in booking.lines.all():
+                rem = ln.remaining_qty()
+                if rem > 0:
+                    leftover = True
+                if rem < ln.qty:
+                    drawn = True
             if leftover:
                 gated = booking.dispatch_id and booking.dispatch and booking.dispatch.gated_at
                 want = cls.Status.PARTIAL if drawn else cls.Status.CONFIRMED
@@ -2251,7 +2300,9 @@ class Booking(models.Model):
             created_by=user or self.created_by,
         )
         dispatch.save()
-        for line in self.lines.select_related("product"):
+        for line in self.lines.select_related("product").prefetch_related(
+            "bill_draws", "purchase_draws",
+        ):
             units = line.remaining_qty().quantize(Decimal("0.01"))
             if units < Decimal("0.01"):
                 continue
@@ -2298,14 +2349,24 @@ class BookingLine(models.Model):
         return f"{self.product.code} × {self.qty} @ {self.booked_rate}"
 
     def drawn_qty(self, *, exclude_bill_id=None, exclude_purchase_id=None) -> Decimal:
-        bills = self.bill_draws.all()
-        if exclude_bill_id:
-            bills = bills.exclude(bill_id=exclude_bill_id)
-        purchases = self.purchase_draws.all()
-        if exclude_purchase_id:
-            purchases = purchases.exclude(purchase_id=exclude_purchase_id)
-        sold = bills.aggregate(q=models.Sum("units"))["q"] or Decimal("0")
-        bought = purchases.aggregate(q=models.Sum("qty"))["q"] or Decimal("0")
+        """Qty already drawn from this booking line (sale bills + purchases).
+
+        Sums the prefetched ``bill_draws``/``purchase_draws`` collections in
+        Python. When a queryset prefetches these relations the sum is a cache hit
+        (0 queries); otherwise ``.all()`` issues one query per relation — same cost
+        as the old aggregates, but never defeats the prefetch cache. Draws per line
+        are bounded (a few bills/purchases), so Python summation is safe.
+        """
+        sold = sum(
+            (d.units for d in self.bill_draws.all()
+             if not (exclude_bill_id and d.bill_id == exclude_bill_id)),
+            Decimal("0"),
+        )
+        bought = sum(
+            (d.qty for d in self.purchase_draws.all()
+             if not (exclude_purchase_id and d.purchase_id == exclude_purchase_id)),
+            Decimal("0"),
+        )
         return sold + bought
 
     def remaining_qty(self, **kwargs) -> Decimal:

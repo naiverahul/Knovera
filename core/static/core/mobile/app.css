@@ -255,9 +255,9 @@ button.icon-btn { appearance: none; -webkit-appearance: none; }
 .meta { color: var(--muted); font-size: 13px; }
 .empty { text-align: center; color: var(--muted); padding: 40px 12px; }
 .net {
-  flex-shrink: 0;
+  position: fixed; top: 0; left: 0; right: 0; z-index: 90;
   text-align: center; font-size: 11px; letter-spacing: .08em; text-transform: uppercase;
-  padding: 6px; font-weight: 700;
+  padding: calc(6px + env(safe-area-inset-top, 0px)) 6px 6px; font-weight: 700;
 }
 .net.offline, .net.failed { background: var(--danger-bg); color: var(--danger); }
 .net.syncing, .net.waiting { background: var(--warn-bg); color: var(--fg); }
@@ -471,6 +471,28 @@ hidden, [hidden] { display: none !important; }
   width: 100%; min-height: 48px; border-radius: 12px; border: 1px solid var(--border);
   padding: 0 12px; background: var(--bg);
 }
+.date-wrap {
+  position: relative;
+  min-height: 48px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+}
+.date-wrap:focus-within { box-shadow: var(--focus-ring); }
+.date-wrap input[type="date"] {
+  appearance: none; -webkit-appearance: none;
+  position: relative; z-index: 2; opacity: 0;
+  border: 0; background: transparent; min-height: 48px;
+}
+.date-wrap input[type="date"]::-webkit-calendar-picker-indicator {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  margin: 0; padding: 0; opacity: 0; cursor: pointer;
+}
+.date-face {
+  position: absolute; inset: 0; z-index: 1;
+  display: flex; align-items: center;
+  padding: 0 12px; pointer-events: none; color: var(--fg);
+}
 .field textarea { min-height: 88px; padding: 12px; resize: vertical; }
 .acc { border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 10px; overflow: hidden; }
 .acc > summary {
@@ -630,6 +652,12 @@ hidden, [hidden] { display: none !important; }
     margin: 0 auto;
     min-height: 100dvh;
     background: var(--bg);
+  }
+  body.app .net {
+    left: 50%;
+    right: auto;
+    width: 430px;
+    transform: translateX(-50%);
   }
   body:not(.app) { background: var(--bg); }
 }

@@ -115,9 +115,58 @@ def record_from_purchase_line(line) -> None:
     )
 
 
+def average_raw_cost_map(product_ids, as_of=None, date_from=None) -> dict:
+    """product.pk → weighted average cost, in one grouped query. Equals average_raw_cost."""
+    from .models import RawMaterialPrice
+
+    ids = list(product_ids)
+    if not ids:
+        return {}
+    qs = RawMaterialPrice.objects.filter(product_id__in=ids)
+    if as_of is not None:
+        qs = qs.filter(effective_from__lte=as_of)
+    if date_from is not None:
+        qs = qs.filter(effective_from__gte=date_from)
+    rows = qs.values("product_id").annotate(
+        amount=Sum(F("rate") * F("qty")), qty=Sum("qty"),
+    )
+    out = {}
+    for r in rows:
+        qty = r["qty"] or ZERO
+        out[r["product_id"]] = (r["amount"] / qty).quantize(Q4) if qty > 0 else ZERO
+    return out
+
+
+def bom_unit_cost_map(product_ids, as_of=None) -> dict:
+    """finished product.pk → BOM roll-up cost. Equals bom_unit_cost, bulk."""
+    from collections import defaultdict
+
+    from .models import BomLine
+
+    ids = list(product_ids)
+    if not ids:
+        return {}
+    lines = list(
+        BomLine.objects.filter(finished_product_id__in=ids).values(
+            "finished_product_id", "raw_material_id", "qty_per_unit",
+        )
+    )
+    raw_ids = {ln["raw_material_id"] for ln in lines}
+    avg_raw = average_raw_cost_map(raw_ids, as_of)
+    totals = defaultdict(lambda: ZERO)
+    for ln in lines:
+        totals[ln["finished_product_id"]] += (
+            avg_raw.get(ln["raw_material_id"], ZERO) * ln["qty_per_unit"]
+        )
+    return {pid: total.quantize(Q4) for pid, total in totals.items()}
+
+
 def unit_costs_for(products, as_of=None) -> dict:
-    """product.pk → unit_cost. Caller should prefetch bom_lines + price_history."""
-    return {p.pk: unit_cost(p, as_of) for p in products}
+    """product.pk → unit_cost (BOM roll-up, else own average), in bounded queries."""
+    ids = [p.pk for p in products]
+    bom_map = bom_unit_cost_map(ids, as_of)
+    avg_map = average_raw_cost_map(ids, as_of)
+    return {pid: (bom_map.get(pid) or avg_map.get(pid, ZERO)) for pid in ids}
 
 
 def rate_engine_rate(product):

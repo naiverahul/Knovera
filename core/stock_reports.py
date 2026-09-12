@@ -1,5 +1,6 @@
 """INTAC-style stock report calculations. Views parse GET and render."""
 
+import re
 from collections import defaultdict, deque
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -106,12 +107,83 @@ def _is_cancelled_dispatch_row(row) -> bool:
     return bool(dispatch is not None and dispatch.status == Dispatch.Status.CANCELLED)
 
 
-def _qty_maps(product_ids, *, before=None, date_from=None, date_to=None):
+_PRODUCTION_NOTE = re.compile(r"^Production #(\d+)$")
+_REVERSE_PRODUCTION_NOTE = re.compile(r"^Reverse production #(\d+)$")
+
+
+def _production_cancel_index(product_ids):
+    """PKs of reversed production and the matching original (FG In + BOM consume)."""
+    phantom = set()
+    if not product_ids:
+        return phantom
+    rows = list(
+        StockLedger.objects.filter(product_id__in=product_ids)
+        .filter(
+            Q(note__startswith="Production #")
+            | Q(note__startswith="Reverse production #")
+            | Q(
+                reason=StockLedger.Reason.RAW_CONSUMPTION,
+                production_line_id__isnull=True,
+                weigh_line_id__isnull=True,
+            )
+        )
+        .select_related("product", "product__unit")
+        .order_by("created_at", "id")
+    )
+    by_pid = defaultdict(list)
+    for row in rows:
+        by_pid[row.product_id].append(row)
+    for prow in by_pid.values():
+        dead_prod = defaultdict(deque)
+        dead_bom = deque()
+        for row in prow:
+            note = row.note or ""
+            prod = _PRODUCTION_NOTE.match(note)
+            rev = _REVERSE_PRODUCTION_NOTE.match(note)
+            if prod and not row.production_line_id:
+                dead_prod[prod.group(1)].append(row)
+            elif (
+                row.reason == StockLedger.Reason.RAW_CONSUMPTION
+                and not row.production_line_id
+                and not row.weigh_line_id
+            ):
+                dead_bom.append(row)
+            elif rev:
+                doc = rev.group(1)
+                if dead_prod[doc]:
+                    orig = dead_prod[doc].popleft()
+                    phantom.add(orig.pk)
+                    phantom.add(row.pk)
+                    continue
+                q = _qty(row)
+                idx = next((i for i, bom in enumerate(dead_bom) if _qty(bom) == -q), None)
+                if idx is not None:
+                    orig = dead_bom[idx]
+                    del dead_bom[idx]
+                    phantom.add(orig.pk)
+                    phantom.add(row.pk)
+    return phantom
+
+
+def _is_production_reverse_note(note) -> bool:
+    return bool(_REVERSE_PRODUCTION_NOTE.match(note or ""))
+
+
+def _is_cancelled_stock_row(row, phantom_ids=None) -> bool:
+    if _is_cancelled_dispatch_row(row):
+        return True
+    return bool(phantom_ids) and row.pk in phantom_ids
+
+
+def _qty_maps(product_ids, *, before=None, date_from=None, date_to=None, cancel_index=None):
     totals = defaultdict(lambda: ZERO)
     receipts = defaultdict(lambda: ZERO)
     issued = defaultdict(lambda: ZERO)
     if not product_ids:
         return totals, receipts, issued
+    if cancel_index is None:
+        cancel_index = _production_cancel_index(product_ids)
+    phantom_ids = cancel_index
     qs = StockLedger.objects.filter(product_id__in=product_ids).select_related(
         "product", "product__unit", "dispatch",
     )
@@ -122,7 +194,7 @@ def _qty_maps(product_ids, *, before=None, date_from=None, date_to=None):
     elif date_to is not None:
         qs = qs.filter(created_at__date__lte=date_to)
     for row in qs.iterator(chunk_size=2000):
-        if _is_cancelled_dispatch_row(row):
+        if _is_cancelled_stock_row(row, phantom_ids):
             continue
         q = _qty(row)
         totals[row.product_id] += q
@@ -269,25 +341,19 @@ def product_nav(product):
     return prev_id, next_id
 
 
-def ledger_for_product(product, date_from, date_to):
-    opening_map, _, _ = _qty_maps([product.pk], before=date_from)
-    opening = opening_map[product.pk]
-    qs = (
-        StockLedger.objects.filter(
-            product=product, created_at__date__range=(date_from, date_to),
-        )
-        .select_related(
-            "product", "product__unit",
-            "dispatch", "dispatch__party",
-            "bill", "bill__party",
-            "production_line", "production_line__entry",
-            "weigh_line", "weigh_line__batch",
-        )
-        .order_by("created_at", "id")
-    )
-    rows = list(qs)
-    purchases = _purchase_index(r.note for r in rows)
-    dispatch_rates = _dispatch_rates({r.dispatch_id for r in rows if r.dispatch_id})
+_LEDGER_SELECT = (
+    "product", "product__unit",
+    "dispatch", "dispatch__party",
+    "bill", "bill__party",
+    "production_line", "production_line__entry",
+    "weigh_line", "weigh_line__batch",
+)
+
+
+def _ledger_from_rows(product, opening, rows, purchases, dispatch_rates, cancel_index=None):
+    if cancel_index is None:
+        cancel_index = _production_cancel_index([product.pk])
+    phantom_ids = cancel_index
     balance = opening
     out = []
     total_in = ZERO
@@ -295,7 +361,9 @@ def ledger_for_product(product, date_from, date_to):
     total_returned = ZERO
     for row in rows:
         q = _qty(row)
-        cancelled = _is_cancelled_dispatch_row(row)
+        cancelled = _is_cancelled_stock_row(row, phantom_ids)
+        if cancelled and _is_production_reverse_note(row.note):
+            continue
         is_return = (
             not cancelled
             and row.reason == StockLedger.Reason.PURCHASE_RETURN
@@ -339,6 +407,7 @@ def ledger_for_product(product, date_from, date_to):
             "cancelled": cancelled,
         })
     return {
+        "product": product,
         "opening": opening,
         "rows": out,
         "total_in": total_in,
@@ -348,11 +417,64 @@ def ledger_for_product(product, date_from, date_to):
     }
 
 
+def ledger_for_product(product, date_from, date_to):
+    cancel_index = _production_cancel_index([product.pk])
+    opening_map, _, _ = _qty_maps([product.pk], before=date_from, cancel_index=cancel_index)
+    opening = opening_map[product.pk]
+    rows = list(
+        StockLedger.objects.filter(
+            product=product, created_at__date__range=(date_from, date_to),
+        )
+        .select_related(*_LEDGER_SELECT)
+        .order_by("created_at", "id")
+    )
+    purchases = _purchase_index(r.note for r in rows)
+    dispatch_rates = _dispatch_rates({r.dispatch_id for r in rows if r.dispatch_id})
+    return _ledger_from_rows(
+        product, opening, rows, purchases, dispatch_rates, cancel_index=cancel_index,
+    )
+
+
+def ledgers_for_period(date_from, date_to):
+    """One running ledger per active product that has opening stock or movement."""
+    products = list(
+        Product.objects.filter(is_active=True).select_related("unit").order_by("name")
+    )
+    ids = [p.pk for p in products]
+    cancel_index = _production_cancel_index(ids)
+    opening_map, _, _ = _qty_maps(ids, before=date_from, cancel_index=cancel_index)
+    by_pid = defaultdict(list)
+    period_rows = list(
+        StockLedger.objects.filter(
+            product_id__in=ids, created_at__date__range=(date_from, date_to),
+        )
+        .select_related(*_LEDGER_SELECT)
+        .order_by("created_at", "id")
+    )
+    for row in period_rows:
+        by_pid[row.product_id].append(row)
+    purchases = _purchase_index(r.note for r in period_rows)
+    dispatch_rates = _dispatch_rates({r.dispatch_id for r in period_rows if r.dispatch_id})
+    out = []
+    for product in products:
+        rows = by_pid.get(product.pk, [])
+        opening = opening_map[product.pk]
+        if opening == 0 and not rows:
+            continue
+        out.append(_ledger_from_rows(
+            product, opening, rows, purchases, dispatch_rates, cancel_index=cancel_index,
+        ))
+    return out
+
+
 def stock_summary(date_from, date_to, category_id=None):
     products = _products(category_id)
     ids = [p.pk for p in products]
-    op_map, _, _ = _qty_maps(ids, before=date_from)
-    _, rec_map, iss_map = _qty_maps(ids, date_from=date_from, date_to=date_to)
+    cancel_index = _production_cancel_index(ids)
+    op_map, _, _ = _qty_maps(ids, before=date_from, cancel_index=cancel_index)
+    _, rec_map, iss_map = _qty_maps(
+        ids, date_from=date_from, date_to=date_to, cancel_index=cancel_index,
+    )
     rows = []
     tot_op = tot_in = tot_out = tot_bal = ZERO
     for p in products:
@@ -391,6 +513,7 @@ def day_book(date_from, date_to, category_id=None, party_id=None):
     if category_id:
         qs = qs.filter(product__category_id=category_id)
     rows = list(qs[:3000])
+    phantom_ids = _production_cancel_index({r.product_id for r in rows})
     purchases = _purchase_index(r.note for r in rows)
     dispatch_rates = _dispatch_rates({r.dispatch_id for r in rows if r.dispatch_id})
     party_key = str(party_id) if party_id else ""
@@ -416,7 +539,9 @@ def day_book(date_from, date_to, category_id=None, party_id=None):
             if matched != party_key:
                 continue
         q = _qty(row)
-        cancelled = _is_cancelled_dispatch_row(row)
+        cancelled = _is_cancelled_stock_row(row, phantom_ids)
+        if cancelled and _is_production_reverse_note(row.note):
+            continue
         rec = q if q > 0 else ZERO
         iss = -q if q < 0 else ZERO
         if not cancelled:
@@ -502,6 +627,7 @@ def aging_report(as_of, buckets, category_id=None, value_wise=False):
     if not ids:
         return {"rows": [], "labels": _aging_labels(buckets), "tot": [], "tot_all": ZERO}
     rates = _latest_rates(ids, as_of) if value_wise else {}
+    phantom_ids = _production_cancel_index(ids)
     qs = (
         StockLedger.objects.filter(product_id__in=ids, created_at__date__lte=as_of)
         .select_related("product", "product__unit", "dispatch")
@@ -509,7 +635,7 @@ def aging_report(as_of, buckets, category_id=None, value_wise=False):
     )
     by_product = defaultdict(list)
     for row in qs.iterator(chunk_size=2000):
-        if _is_cancelled_dispatch_row(row):
+        if _is_cancelled_stock_row(row, phantom_ids):
             continue
         when = row.created_at
         day = timezone.localdate(when) if timezone.is_aware(when) else when.date()
