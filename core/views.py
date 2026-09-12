@@ -2346,7 +2346,7 @@ def booking_list(request):
         .select_related("party", "dispatch")
         .prefetch_related(
             "lines__product__unit", "lines__bill_draws", "lines__purchase_draws",
-            "processings",
+            "materials__product", "processings",
         )
     )
     if status_filter in Booking.Status.values:
@@ -2605,20 +2605,24 @@ def _booking_print_context(pk):
     )
     lines = list(booking.lines.all())
     materials = list(booking.materials.all())
+    goods = booking.slip_goods()
     balances = Booking.customer_material_balances(
         booking.party_id, {row.product_id for row in materials},
     )
-    total_qty = sum((ln.qty for ln in lines), Decimal("0"))
+    total_qty = booking.print_qty
+    goods_amount = sum((row["amount"] for row in goods), Decimal("0"))
     return booking, {
         "booking": booking,
         "company": CompanyProfile.get(),
         "lines": lines,
+        "goods": goods,
+        "show_rm_extra": bool(lines) and bool(materials),
         "material_rows": [
             {"line": row, "balance": balances.get(row.product_id, {})}
             for row in materials
         ],
         "total_qty": total_qty,
-        "total_amount": booking.grand_total,
+        "total_amount": goods_amount.quantize(Decimal("0.01")) if goods else booking.grand_total,
         "print_total": booking.print_total,
     }
 
@@ -2693,6 +2697,7 @@ def report_booking_ledger(request):
             "date", "booking_no", "kind", "party", "party_code", "product", "product_code",
             "qty", "drawn", "remaining", "rate", "amount", "status", "delivery",
         ])
+        seen = set()
         for r in ledger["rows"]:
             b, ln = r["booking"], r["line"]
             writer.writerow([
@@ -2701,8 +2706,11 @@ def report_booking_ledger(request):
                 ln.booked_rate, r["amount"], b.status,
                 b.required_date or "",
             ])
+            seen.add((b.booking_no, ln.product_id))
         for r in material_rows:
             b, ln, balance = r["booking"], r["line"], r["balance"]
+            if (b.booking_no, ln.product_id) in seen:
+                continue
             writer.writerow([
                 b.booking_date, b.booking_no, "customer_raw", b.party.name, b.party.code,
                 ln.product.name, ln.product.code, ln.qty, "", balance["remaining"],
@@ -4830,8 +4838,6 @@ def rate_sheet_save(request, pk):
         return JsonResponse({"ok": False, "errors": ["Bad JSON."]}, status=400)
 
     errors = rate_engine.validate_definition(variables, formulas)
-    if sum(bool(row.get("is_processing_cost")) for row in variables) > 1:
-        errors.append("Only one input can be marked as Processing cost.")
     if errors:
         return JsonResponse({"ok": False, "errors": errors}, status=400)
 

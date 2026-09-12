@@ -141,31 +141,39 @@ def rod_rate_lines(values: dict, line, processing_rate=None) -> list[str]:
 
 
 def processing_rate(calc, values):
+    total = ZERO
+    found = False
     for row in (calc or {}).get("results") or []:
-        if row.get("is_processing_cost"):
-            value = to_dec(row.get("value"))
-            if value is not None:
-                return value
+        if not row.get("is_processing_cost"):
+            continue
+        value = to_dec(row.get("value"))
+        if value is None:
+            continue
+        total += value
+        found = True
+    if found:
+        return total
     return _first(values, DRAW_CODES)
 
 
 def packing_material(line, calc) -> str:
+    """Packing type names only. Qty lives in Qty/PCS."""
+    names = []
     if isinstance(line, BillLine):
         items = getattr(line, "_prefetched_objects_cache", {}).get("packing_items")
         if items is None:
             items = line.packing_items.select_related("packaging_type").all()
         items = sorted(items, key=lambda x: (x.packaging_type.sort_order, x.packaging_type.name))
-        shown = ", ".join(
-            f"{item.packaging_type.name}: {fmt_num(item.qty)}" for item in items if item.qty
-        )
-        if shown:
-            return shown
-    parts = []
+        names = [item.packaging_type.name for item in items if item.qty]
+        if names:
+            return ", ".join(names)
     for row in (calc or {}).get("results") or []:
         value = to_dec(row.get("value"))
         if row.get("is_packing") and value:
-            parts.append(f"{row.get('packing_name') or row.get('name')}: {fmt_num(value)}")
-    return ", ".join(parts)
+            name = (row.get("packing_name") or row.get("name") or "").strip()
+            if name:
+                names.append(name)
+    return ", ".join(names)
 
 
 def size_of(line) -> str:

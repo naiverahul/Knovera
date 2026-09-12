@@ -85,7 +85,7 @@
   becomes the bill quantity (net weight) and <b>Rate</b> on the row that becomes the bill
   rate — both can still be typed on the voucher. Drag ⋮⋮ to set row order —
   same sequence on the bill (inputs, then calculated rows).
-  Tick <b>Processing</b> on one input to show it separately in detailed reports.
+  Tick <b>Processing</b> on drawing, bunching, etc. — detailed reports add them.
   Test values recalculate instantly.
 </p>
 
@@ -354,9 +354,8 @@ document.addEventListener("change", e => {
   if (t.dataset.k === "scope") { vars[+t.dataset.i].scope = t.value; dirty = true; scheduleEval(); }
   if (t.dataset.k === "packaging_type") { vars[+t.dataset.i].packaging_type = t.value || ""; dirty = true; }
   if (t.dataset.k === "unit") { vars[+t.dataset.i].unit = t.value; dirty = true; }
-  if (t.dataset.k === "is_processing_cost" && t.checked) {
-    vars.forEach((v, i) => { v.is_processing_cost = i === +t.dataset.i; });
-    rerender(); dirty = true;
+  if (t.dataset.k === "is_processing_cost") {
+    vars[+t.dataset.i].is_processing_cost = t.checked; dirty = true;
   }
   if (t.dataset.fk === "unit") { fs[+t.dataset.i].unit = t.value; dirty = true; }
   if (t.dataset.fk === "is_rate") {

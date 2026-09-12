@@ -54,13 +54,13 @@
         <th class="num">Rate ₹</th><th class="num">Amount ₹</th><th class="num">Unit cost ₹</th></tr>
     </thead>
     <tbody>
-    {% for l in lines %}
+    {% for l in goods %}
     <tr>
       <td>{{ forloop.counter }}</td>
       <td>{{ l.product.name }} <span style="color:#555">{{ l.product.code }}</span></td>
       <td>{% if l.product.unit %}{{ l.product.unit.code }}{% else %}NOS{% endif %}</td>
       <td class="num">{{ l.qty }}</td>
-      <td class="num">{{ l.booked_rate }}</td>
+      <td class="num">{{ l.rate }}</td>
       <td class="num">{{ l.amount }}</td>
       <td class="num">{{ l.unit_cost }}</td>
     </tr>

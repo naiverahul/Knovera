@@ -597,7 +597,10 @@ def booking_reserve(request, pk: int):
     """GET retrieve. POST confirm draft. PUT update. DELETE when unblocked."""
     booking = (
         Booking.objects.filter(pk=pk).select_related("party", "dispatch")
-        .prefetch_related("lines__product", "lines__bill_draws", "lines__purchase_draws", "processings")
+        .prefetch_related(
+            "lines__product", "lines__bill_draws", "lines__purchase_draws",
+            "materials__product", "processings",
+        )
         .first()
     )
     if booking is None:
