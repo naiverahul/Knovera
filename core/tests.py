@@ -967,7 +967,15 @@ class RateEngineViewTests(TestCase):
                 {"code": "gross_weight", "name": "Gross Weight", "scope": "line", "default_value": 0},
                 {
                     "code": "rod_rate", "name": "Rod Rate", "scope": "global",
-                    "default_value": 1382, "is_processing_cost": True,
+                    "default_value": 1382,
+                },
+                {
+                    "code": "drawing", "name": "Drawing", "scope": "product",
+                    "default_value": 28, "is_processing_cost": True,
+                },
+                {
+                    "code": "bunching", "name": "Bunching", "scope": "product",
+                    "default_value": 12, "is_processing_cost": True,
                 },
             ],
             "formulas": [
@@ -976,11 +984,13 @@ class RateEngineViewTests(TestCase):
         }), content_type="application/json")
         self.assertEqual(r.status_code, 200, r.content)
         self.assertTrue(r.json()["ok"])
-        self.assertEqual(self.cat.variables.count(), 2)
+        self.assertEqual(self.cat.variables.count(), 4)
         self.assertEqual(self.cat.formulas.count(), 1)
-        self.assertTrue(self.cat.variables.get(code="rod_rate").is_processing_cost)
+        self.assertTrue(self.cat.variables.get(code="drawing").is_processing_cost)
+        self.assertTrue(self.cat.variables.get(code="bunching").is_processing_cost)
+        self.assertFalse(self.cat.variables.get(code="rod_rate").is_processing_cost)
         # Removed variables are gone; kept codes updated in place.
-        self.assertFalse(self.cat.variables.filter(code="drawing").exists())
+        self.assertFalse(self.cat.variables.filter(code="reels_sr").exists())
 
     def test_rate_sheet_save_persists_row_order(self):
         r = self.client.post(f"/categories/{self.cat.pk}/sheet/save/", json.dumps({
@@ -1420,7 +1430,9 @@ class BookingReserveTests(TestCase):
         self.assertEqual(form.status_code, 200)
         self.assertContains(form, "Booking Order")
         self.assertContains(form, "Add processing cost")
-        self.assertContains(form, "Stock position")
+        self.assertContains(form, "Raw material")
+        self.assertContains(form, "This customer's booked copper")
+        self.assertContains(form, "Last booking")
         self.assertContains(form, 'id="booking_date"')
         self.assertContains(form, 'class="ibar save"')
         self.assertNotContains(form, "Who is being booked?")
@@ -1775,6 +1787,49 @@ class CustomBookingWorkflowTests(TestCase):
             self.customer.pk, [self.raw.pk],
         )[self.raw.pk]
         self.assertEqual(balance["remaining"], Decimal("210.000"))
+
+    def test_raw_only_print_list_ledger_show_qty_cost_and_rates(self):
+        from django.urls import reverse
+        from .models import Booking
+
+        b = Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "500", "rate": "10"}],
+        )
+        self.assertEqual(b.print_qty, Decimal("500.000"))
+        self.assertEqual(b.print_total, Decimal("5000.00"))
+        self.assertEqual(b.product_label, "Kraft Paper")
+        self.assertIn("Five Thousand", b.amount_in_words)
+
+        self.client.force_login(self.user)
+        slip = self.client.get(reverse("booking-print", args=[b.pk]))
+        self.assertEqual(slip.status_code, 200)
+        self.assertContains(slip, "Made Using Knovera AI")
+        self.assertContains(slip, "Kraft Paper")
+        self.assertContains(slip, "500.000")
+        self.assertContains(slip, "10.00")
+        self.assertContains(slip, "5000.00")
+        self.assertNotContains(slip, "No lines.")
+
+        listing = self.client.get(reverse("booking-list"))
+        self.assertContains(listing, "Kraft Paper")
+        self.assertContains(listing, "500")
+        self.assertContains(listing, "5000.00")
+
+        ledger = self.client.get(reverse("report-booking-ledger"))
+        self.assertContains(ledger, b.booking_no)
+        self.assertContains(ledger, "500")
+        self.assertContains(ledger, "10.00")
+        self.assertContains(ledger, "Average rate")
+
+        bal = self.client.get(reverse("booking-material-balances"), {
+            "party_id": self.customer.pk, "product_id": self.raw.pk,
+        })
+        self.assertEqual(bal.status_code, 200)
+        row = next(r for r in bal.json()["materials"] if int(r["product_id"]) == self.raw.pk)
+        self.assertEqual(Decimal(row["last_rate"]), Decimal("10.00"))
+        self.assertEqual(Decimal(row["average_rate"]), Decimal("10.00"))
+        self.assertEqual(Decimal(row["remaining"]), Decimal("500.000"))
 
     def test_supplier_optional_processing(self):
         from .models import Booking

@@ -100,6 +100,22 @@ button.ibar{font-family:inherit}
       </div>
 
       {% if is_full %}
+      <div id="customerBook" class="panel" style="display:none;margin:0 0 12px">
+        <h2 style="margin:0 0 6px;font-size:14px">This customer's booked copper</h2>
+        <p id="customerBookEmpty" style="display:none;margin:0;color:var(--muted);font-size:13px"></p>
+        <table class="grid" id="customerBookTable" style="display:none;margin:0">
+          <thead>
+            <tr>
+              <th>Material</th>
+              <th class="num">Qty left</th>
+              <th class="num">Last booked ₹</th>
+              <th class="num">Average ₹</th>
+              <th class="num">Value ₹</th>
+            </tr>
+          </thead>
+          <tbody id="customerBookBody"></tbody>
+        </table>
+      </div>
       <h2 style="margin:8px 0 6px;font-size:15px">Raw material</h2>
       <table class="grid" id="materialGrid">
         <thead>
@@ -301,12 +317,13 @@ function lineAmount(tr){
 
 async function loadMaterialBalances(){
   materialBalances = {};
-  if(!materialBody || !partySel.value){ paintMaterialHints(); return; }
+  if(!partySel.value){
+    paintMaterialHints();
+    paintCustomerBook();
+    return;
+  }
   const qs = new URLSearchParams({party_id: partySel.value});
   if(SEED && SEED.id) qs.set("exclude_booking", SEED.id);
-  materialBody.querySelectorAll(".m-prod").forEach(sel => {
-    if(sel.value) qs.append("product_id", sel.value);
-  });
   try {
     const r = await fetch(`${MATERIAL_BALANCES_URL}?${qs}`, {credentials:"same-origin"});
     if(r.ok){
@@ -315,6 +332,56 @@ async function loadMaterialBalances(){
     }
   } catch(e) { materialBalances = {}; }
   paintMaterialHints();
+  fillMaterialRates();
+  paintCustomerBook();
+}
+
+function paintCustomerBook(){
+  const box = document.getElementById("customerBook");
+  if(!box) return;
+  if(!partySel.value){
+    box.style.display = "none";
+    return;
+  }
+  const rows = Object.values(materialBalances).filter(d => d && d.product_id);
+  box.style.display = "block";
+  const empty = document.getElementById("customerBookEmpty");
+  const table = document.getElementById("customerBookTable");
+  const bodyEl = document.getElementById("customerBookBody");
+  if(!rows.length){
+    empty.style.display = "";
+    table.style.display = "none";
+    empty.textContent = "No previous raw-material booking for this customer.";
+    return;
+  }
+  empty.style.display = "none";
+  table.style.display = "";
+  bodyEl.innerHTML = rows.map(d => {
+    const rem = Number(d.remaining || 0);
+    const last = Number(d.last_rate || 0);
+    const avg = Number(d.average_rate || 0);
+    return `<tr>
+      <td>${d.name || ""} <span style="color:var(--muted)">${d.code || ""}</span></td>
+      <td class="num">${rem.toFixed(3)} ${d.unit || ""}</td>
+      <td class="num">${last.toFixed(2)}</td>
+      <td class="num">${avg.toFixed(2)}</td>
+      <td class="num">${(rem * avg).toFixed(2)}</td>
+    </tr>`;
+  }).join("");
+}
+
+function fillMaterialRates(){
+  if(!materialBody) return;
+  materialBody.querySelectorAll("tr").forEach(tr => {
+    const rateEl = tr.querySelector(".m-rate");
+    const pid = tr.querySelector(".m-prod").value;
+    const d = materialBalances[String(pid)];
+    if(!d || rateEl.value || !(Number(d.last_rate) > 0)) return;
+    rateEl.value = Number(d.last_rate).toFixed(2);
+    const q = Number(tr.querySelector(".m-qty").value || 0);
+    tr.querySelector(".m-amt").textContent = (q * Number(rateEl.value)).toFixed(2);
+  });
+  renderSummary();
 }
 
 function paintMaterialHints(){
@@ -322,9 +389,16 @@ function paintMaterialHints(){
   materialBody.querySelectorAll("tr").forEach(tr => {
     const pid = tr.querySelector(".m-prod").value;
     const d = materialBalances[String(pid)];
-    tr.querySelector(".m-hint").textContent = d
-      ? `Last booking ₹${Number(d.last_rate || 0).toFixed(2)} · Average ₹${Number(d.average_rate || 0).toFixed(2)} · Quantity left ${Number(d.remaining).toFixed(3)} ${d.unit || ""}`
-      : (pid && partySel.value ? "No previous customer booking" : "");
+    const hint = tr.querySelector(".m-hint");
+    if(d){
+      hint.textContent = `Last booking ₹${Number(d.last_rate || 0).toFixed(2)} · Average ₹${Number(d.average_rate || 0).toFixed(2)} · Quantity left ${Number(d.remaining).toFixed(3)} ${d.unit || ""}`;
+    } else if(pid && !partySel.value){
+      hint.textContent = "Pick customer to load last booked rate and average";
+    } else if(pid){
+      hint.textContent = "No previous customer booking";
+    } else {
+      hint.textContent = "";
+    }
   });
 }
 

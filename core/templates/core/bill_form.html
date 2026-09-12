@@ -527,10 +527,11 @@ function renderMaterialBalances(){
     const current = Number(balance.remaining || 0);
     const consumption = Number(used[pid] || 0);
     return `<div class="crow"><b>${balance.name || raw.name || pid}</b>
-      — booked left <b>${current.toFixed(3)}</b> ${balance.unit || raw.unit || ""}
+      — qty left <b>${current.toFixed(3)}</b> ${balance.unit || raw.unit || ""}
+      · last booked ₹${money(balance.last_rate || 0)}
+      · average ₹${money(balance.average_rate || 0)}
       · this bill uses <b>${consumption.toFixed(3)}</b>
-      · after bill <b>${(current - consumption).toFixed(3)}</b>
-      · average ₹${money(balance.average_rate || 0)}</div>`;
+      · after bill <b>${(current - consumption).toFixed(3)}</b></div>`;
   });
   box.style.display = rows.length ? "block" : "none";
   list.innerHTML = rows.join("");
@@ -552,6 +553,9 @@ async function loadMaterialBalances(){
     }
   } catch(e) { MATERIAL_BALANCES = {}; }
   renderMaterialBalances();
+  if(rp && rp.productId && !Number(rp.values?.rod_rate)){
+    loadRatePanel(rp.productId);
+  }
 }
 
 function applyStanding(d){
@@ -1141,6 +1145,18 @@ function renderRatePanel(){
   });
 }
 
+function bookedRodRate(product){
+  const bom = product?.bom || [];
+  for(const raw of bom){
+    const b = MATERIAL_BALANCES[String(raw.product_id)];
+    if(b && Number(b.average_rate) > 0) return Number(b.average_rate);
+  }
+  const leftover = Object.values(MATERIAL_BALANCES).find(
+    b => Number(b.remaining) > 0 && Number(b.average_rate) > 0
+  );
+  return leftover ? Number(leftover.average_rate) : null;
+}
+
 async function loadRatePanel(productId){
   const p = PRODUCTS.find(x => String(x.id) === String(productId));
   if(!p || !p.category_id){ hideRatePanel(); return; }
@@ -1149,6 +1165,10 @@ async function loadRatePanel(productId){
   // globals still come from today's Rate Card on the server.
   const last = PARTY_RATES[String(p.id)] || {};
   const seedValues = Object.assign({}, last.inputs || {});
+  if(seedValues.rod_rate === undefined || seedValues.rod_rate === "" || seedValues.rod_rate === null){
+    const booked = bookedRodRate(p);
+    if(booked != null) seedValues.rod_rate = booked;
+  }
   rp = {productId: p.id, category: p.category_id, values: seedValues,
         rows: [], rate: null, qty: null, errors: {}, seq: 0};
   try {

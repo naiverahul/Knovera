@@ -85,12 +85,9 @@
   <td>{% if b.kind == 'purchase' %}Order{% else %}Booking{% endif %}</td>
   <td>{{ b.party.name }}</td>
   <td>
-    {% with lines=b.lines.all %}
-      {% if lines %}{{ lines.0.product.name }}{% if lines|length > 1 %} +{{ lines|length|add:"-1" }}{% endif %}
-      {% else %}—{% endif %}
-    {% endwith %}
+    {% if b.product_label %}{{ b.product_label }}{% else %}—{% endif %}
   </td>
-  <td class="num">{% for ln in b.lines.all %}{% if forloop.first %}{{ ln.qty }}{% endif %}{% empty %}—{% endfor %}</td>
+  <td class="num">{% if b.print_qty %}{{ b.print_qty }}{% else %}—{% endif %}</td>
   <td class="num">{{ b.print_total }}</td>
   <td>{{ b.booking_date|date:"d/m/Y" }}</td>
   <td>{% if b.required_date %}{{ b.required_date|date:"d/m/Y" }}{% else %}—{% endif %}</td>

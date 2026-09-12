@@ -291,6 +291,11 @@ urlpatterns = [
         name="raw-material-price-history",
     ),
     path("api/booking/default-rate/", api.booking_default_rate, name="booking-default-rate"),
+    path(
+        "api/booking/material-balances/",
+        api.booking_material_balances,
+        name="booking-material-balances",
+    ),
     path("api/booking/standing/", api.booking_standing, name="booking-standing"),
     path("api/booking/", api.booking_create, name="booking-create"),
     path("api/booking/<int:pk>/", api.booking_reserve, name="booking-api-detail"),

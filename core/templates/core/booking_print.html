@@ -52,13 +52,13 @@
       </tr>
     </thead>
     <tbody>
-    {% for l in lines %}
+    {% for l in goods %}
     <tr>
       <td>{{ forloop.counter }}</td>
       <td>{{ l.product.name }} <span style="color:#555">{{ l.product.code }}</span></td>
       <td>{% if l.product.unit %}{{ l.product.unit.code }}{% else %}NOS{% endif %}</td>
       <td class="num">{{ l.qty }}</td>
-      <td class="num">{{ l.booked_rate }}</td>
+      <td class="num">{{ l.rate }}</td>
       <td class="num">{{ l.amount }}</td>
     </tr>
     {% empty %}
@@ -83,10 +83,11 @@
   </table>
   <p class="words"><b>Amount in words:</b> {{ booking.amount_in_words }}</p>
 
-  {% if booking.show_raw_material %}
+  {% if show_rm_extra %}
   <h3 style="margin:16px 0 4px;font-size:13px">Raw material</h3>
   <table>
-    <thead><tr><th>#</th><th>Material</th><th>Unit</th><th class="num">Quantity</th></tr></thead>
+    <thead><tr><th>#</th><th>Material</th><th>Unit</th>
+      <th class="num">Qty</th><th class="num">Rate ₹</th><th class="num">Amount ₹</th></tr></thead>
     <tbody>
       {% for m in booking.materials.all %}
       <tr>
@@ -94,6 +95,8 @@
         <td>{{ m.product.name }} <span style="color:#555">{{ m.product.code }}</span></td>
         <td>{% if m.product.unit %}{{ m.product.unit.code }}{% else %}NOS{% endif %}</td>
         <td class="num">{{ m.qty }}</td>
+        <td class="num">{{ m.rate }}</td>
+        <td class="num">{{ m.amount }}</td>
       </tr>
       {% endfor %}
     </tbody>

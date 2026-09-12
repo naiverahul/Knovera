@@ -8,7 +8,7 @@ from django.utils import timezone
 
 from . import detail_reports
 from .models import (
-    Bill, BillLine, CompanyProfile, Party, Product, ProductCategory,
+    Bill, BillLine, BillPackingLine, CompanyProfile, Party, Product, ProductCategory,
     PackagingType, Purchase, PurchaseLine, RateCardEntry, RateFormula,
     RateVariable, Unit,
 )
@@ -89,7 +89,7 @@ class DetailedReportTests(TestCase):
         self.assertEqual(r["nw"], Decimal("353.100"))  # 364.5 - 76*0.15
         self.assertEqual(r["rb_lines"], ["1444"])
         self.assertEqual(r["processing_rate"], Decimal("33"))
-        self.assertEqual(r["packing_material"], "Charak: 76")
+        self.assertEqual(r["packing_material"], "Charak")
         self.assertNotEqual(str(r["gw"]), bill.weight)
 
     def test_split_rod_rate_uses_components(self):
@@ -136,7 +136,45 @@ class DetailedReportTests(TestCase):
         self.assertEqual(r["pcs"], Decimal("52"))
         self.assertEqual(r["rb_lines"], ["1444"])
         self.assertEqual(r["processing_rate"], Decimal("29"))
-        self.assertEqual(r["packing_material"], "Charak: 52")
+        self.assertEqual(r["packing_material"], "Charak")
+
+    def test_processing_rates_sum(self):
+        RateVariable.objects.create(
+            category=self.cat, code="bunching", name="Bunching",
+            scope="product", unit="₹/kg", default_value=Decimal("12"),
+            is_processing_cost=True, sort_order=99,
+        )
+        bill = Bill.objects.create(party=self.cust, bill_date=self.today, bill_no="26-27/000020")
+        BillLine.objects.create(
+            bill=bill, product=self.prod, description="203",
+            units=Decimal("0"), rate=Decimal("0"),
+            rate_calc={
+                "category": self.cat.pk,
+                "inputs": {
+                    "gross_weight": "100", "reels_sr": "10",
+                    "rod_rate": "1444", "drawing": "33", "bunching": "12",
+                },
+            },
+        )
+        r = detail_reports.customer_rows(self.today, self.today, party=self.cust)[0]
+        self.assertEqual(r["processing_rate"], Decimal("45"))
+        self.assertEqual(r["rb_lines"], ["1444"])
+
+    def test_packing_column_is_name_only(self):
+        white = PackagingType.objects.get(code=PackagingType.CODE_WHITE)
+        bill = Bill.objects.create(party=self.cust, bill_date=self.today, bill_no="26-27/000033")
+        line = BillLine.objects.create(
+            bill=bill, product=self.prod, description="215/8.5",
+            units=Decimal("17.980"), rate=Decimal("1478"),
+        )
+        BillPackingLine.objects.create(
+            bill=bill, bill_line=line, packaging_type=white, qty=Decimal("4"),
+        )
+        r = detail_reports.customer_rows(self.today, self.today, party=self.cust)[0]
+        self.assertEqual(r["packing_material"], "White")
+        page = self.client.get(f"/reports/customer-detailed/?party={self.cust.pk}&all=1")
+        self.assertContains(page, ">White<")
+        self.assertNotContains(page, "White: 4")
 
     def test_pages_and_csv(self):
         bill = Bill.objects.create(party=self.cust, bill_date=self.today)
@@ -150,6 +188,8 @@ class DetailedReportTests(TestCase):
         self.assertContains(cust, "GW (kg)")
         self.assertContains(cust, "Packing Material")
         self.assertContains(cust, "Processing / Drawing Rate")
+        self.assertContains(cust, 'tbody class="bill"')
+        self.assertContains(cust, "border:1px solid var(--border)")
         csv_r = self.client.get("/reports/customer-detailed/", {"csv": "1", "party": self.cust.pk})
         self.assertIn("text/csv", csv_r["Content-Type"])
         self.assertIn(b"AMIT CABLE", csv_r.content)

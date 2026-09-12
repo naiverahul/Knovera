@@ -1919,10 +1919,54 @@ class Booking(models.Model):
             total += line.amount
         return total.quantize(Decimal("0.01"))
 
+    def slip_goods(self) -> list:
+        """Commercial rows on the slip / list / ledger.
+
+        Finished-product lines win. Materials-only bookings (customer copper
+        capture with no FG line) fall back to BookingMaterial so qty, rate and
+        amount are not silently zero.
+        """
+        rows = []
+        for ln in self.lines.all():
+            rows.append({
+                "product": ln.product,
+                "qty": ln.qty,
+                "rate": ln.booked_rate,
+                "booked_rate": ln.booked_rate,
+                "amount": ln.amount,
+                "unit_cost": ln.unit_cost,
+            })
+        if rows:
+            return rows
+        for m in self.materials.all():
+            rows.append({
+                "product": m.product,
+                "qty": m.qty,
+                "rate": m.rate,
+                "booked_rate": m.rate,
+                "amount": m.amount,
+                "unit_cost": Decimal("0"),
+            })
+        return rows
+
+    @property
+    def print_qty(self) -> Decimal:
+        return sum((row["qty"] for row in self.slip_goods()), Decimal("0"))
+
+    @property
+    def product_label(self) -> str:
+        rows = self.slip_goods()
+        if not rows:
+            return ""
+        name = rows[0]["product"].name
+        extra = len(rows) - 1
+        return f"{name} +{extra}" if extra else name
+
     @property
     def print_total(self) -> Decimal:
-        """Line amounts plus processing (drawing / other costs) for the slip."""
-        return (self.grand_total + self.processing_cost).quantize(Decimal("0.01"))
+        """Slip goods (FG lines, or RM when there are no lines) plus processing."""
+        goods = sum((row["amount"] for row in self.slip_goods()), Decimal("0"))
+        return (goods + self.processing_cost).quantize(Decimal("0.01"))
 
     @property
     def amount_in_words(self) -> str:
@@ -1965,6 +2009,7 @@ class Booking(models.Model):
             qs = qs.filter(product_id=product_id)
         rows = []
         total_qty = total_drawn = total_remaining = total_amount = Decimal("0")
+        line_booking_ids = set()
         for ln in qs[:2000]:
             drawn = ln.drawn_qty()
             remaining = ln.remaining_qty()
@@ -1976,10 +2021,40 @@ class Booking(models.Model):
                 "remaining": remaining,
                 "amount": amount,
             })
+            line_booking_ids.add(ln.booking_id)
             total_qty += ln.qty
             total_drawn += drawn
             total_remaining += remaining
             total_amount += amount
+        mat_qs = (
+            BookingMaterial.objects.filter(booking__booking_date__range=(date_from, date_to))
+            .exclude(booking_id__in=line_booking_ids)
+            .select_related("booking__party", "product__unit")
+            .order_by("booking__booking_date", "booking__booking_no", "id")
+        )
+        if kind in cls.Kind.values:
+            mat_qs = mat_qs.filter(booking__kind=kind)
+        if status in cls.Status.values:
+            mat_qs = mat_qs.filter(booking__status=status)
+        if party_id:
+            mat_qs = mat_qs.filter(booking__party_id=party_id)
+        if product_id:
+            mat_qs = mat_qs.filter(product_id=product_id)
+        for m in mat_qs[:2000]:
+            amount = m.amount
+            rows.append({
+                "booking": m.booking,
+                "line": m,
+                "drawn": Decimal("0"),
+                "remaining": m.qty,
+                "amount": amount,
+            })
+            total_qty += m.qty
+            total_remaining += m.qty
+            total_amount += amount
+        rows.sort(key=lambda r: (
+            r["booking"].booking_date, r["booking"].booking_no, r["line"].pk,
+        ))
         return {
             "rows": rows,
             "total_qty": total_qty,
@@ -2696,6 +2771,10 @@ class BookingMaterial(models.Model):
     @property
     def amount(self) -> Decimal:
         return (self.qty * self.rate).quantize(Decimal("0.01"))
+
+    @property
+    def booked_rate(self) -> Decimal:
+        return self.rate
 
 
 class BookingProcessing(models.Model):
@@ -5075,7 +5154,7 @@ class RateVariable(models.Model):
     )
     is_processing_cost = models.BooleanField(
         default=False,
-        help_text="Show this input as Processing / Drawing Rate in detailed reports.",
+        help_text="Include this input in Processing / Drawing Rate on detailed reports (summed).",
     )
     packaging_type = models.ForeignKey(
         "PackagingType",
