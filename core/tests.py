@@ -3106,6 +3106,9 @@ class ProductionAndLookupTests(TestCase):
         self.assertContains(r, 'title: "Product"')
         self.assertContains(r, "Copper 16 No.")
         self.assertContains(r, "Copy from")
+        self.assertContains(r, "Add product")
+        self.assertContains(r, "Entry remarks")
+        self.assertContains(r, "Line remarks")
         self.assertContains(r, "Add New Product")
         self.assertContains(r, "Qty / 1 unit")
         self.assertContains(r, 'id="btnProfile"')
@@ -3142,6 +3145,7 @@ class ProductionAndLookupTests(TestCase):
         line = ProductionEntryLine.objects.get()
         self.assertEqual(line.product_id, self.product.pk)
         self.assertEqual(line.qty, Decimal("3.000"))
+        self.assertEqual(line.remarks, "")
         self.assertEqual(self.product.on_hand, Decimal("3"))
         self.assertTrue(
             StockLedger.objects.filter(
@@ -3156,6 +3160,43 @@ class ProductionAndLookupTests(TestCase):
         self.assertNotContains(view, "entryDeleteForm")
         self.assertNotContains(view, "F4 Delete")
         self.assertNotContains(view, "ibar del")
+
+    def test_save_multiple_products_with_line_and_entry_remarks(self):
+        from .models import ProductionEntry, ProductionEntryLine
+
+        other = Product.objects.create(name="Copper 208", unit=self.nos)
+        r = self.client.post("/production/new/", {
+            "doc_no": "261",
+            "entry_date": timezone.localdate().isoformat(),
+            "remarks": "morning shift",
+            "lines-TOTAL_FORMS": "2",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-product": str(self.product.pk),
+            "lines-0-qty": "3",
+            "lines-0-remarks": "40 reel black",
+            "lines-0-sort_order": "0",
+            "lines-1-product": str(other.pk),
+            "lines-1-qty": "5",
+            "lines-1-remarks": "white reels",
+            "lines-1-sort_order": "1",
+        })
+        self.assertEqual(r.status_code, 302)
+        entry = ProductionEntry.objects.get()
+        self.assertEqual(entry.remarks, "morning shift")
+        lines = list(entry.lines.order_by("sort_order"))
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(lines[0].product_id, self.product.pk)
+        self.assertEqual(lines[0].remarks, "40 reel black")
+        self.assertEqual(lines[1].product_id, other.pk)
+        self.assertEqual(lines[1].remarks, "white reels")
+        listing = self.client.get("/production/")
+        self.assertContains(listing, "Entry remarks")
+        self.assertContains(listing, "morning shift")
+        self.assertContains(listing, "40 reel black")
+        self.assertContains(listing, "white reels")
+        self.assertContains(listing, "Copper 208")
 
     def test_saved_entry_view_mode_renders_when_other_docs_exist(self):
         from .models import ProductionEntry, ProductionEntryLine

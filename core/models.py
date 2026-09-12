@@ -1096,6 +1096,7 @@ class ProductionEntryLine(models.Model):
         max_digits=12, decimal_places=3,
         validators=[MinValueValidator(Decimal("0.001"))],
     )
+    remarks = models.CharField(max_length=200, blank=True)
     stock_posted = models.BooleanField(default=False)
     sort_order = models.PositiveSmallIntegerField(default=0)
 

@@ -17,7 +17,16 @@ button.ibar{font-family:inherit}
 .en-row input,.en-row select{padding:4px 6px;font-size:13px}
 .en-row #id_doc_no{width:90px}
 .en-box{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px;margin-bottom:8px}
-.entry-strip{display:grid;grid-template-columns:1.8fr 1.4fr 160px;gap:8px;align-items:end}
+.entry-strip{display:grid;grid-template-columns:1.6fr 1.2fr 140px 1.4fr auto;gap:8px;align-items:end}
+.entry-remarks{margin:0 0 10px}
+.entry-remarks label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}
+.entry-remarks input{width:100%;padding:6px 8px;font-size:13px}
+.stock-grid{width:100%;border-collapse:collapse;background:var(--bg);font-size:12.5px;border:1px solid var(--border);margin-bottom:10px}
+.stock-grid th{background:var(--table-head-bg);color:var(--table-head-text);padding:5px 8px;text-align:left;font-weight:400;border:1px solid var(--border)}
+.stock-grid td{border:1px solid var(--border);padding:4px 8px;vertical-align:middle}
+.stock-grid .num{text-align:right;font-variant-numeric:tabular-nums}
+.stock-grid tr.active{background:color-mix(in srgb, var(--accent) 8%, var(--bg))}
+.line-rmk{color:var(--muted);font-size:12px}
 .entry-strip label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}
 .entry-strip input,.entry-strip select{width:100%;padding:4px 6px}
 .qty-wrap{display:flex;align-items:center;gap:6px}
@@ -100,6 +109,27 @@ button.ibar{font-family:inherit}
         <div class="en-row"><label>Date</label>{{ form.entry_date }}</div>
       </div>
 
+      <div class="entry-remarks">
+        <label>Entry remarks</label>
+        {% if readonly %}
+        <p style="margin:0;font-size:13px">{% if entry.remarks %}{{ entry.remarks }}{% else %}—{% endif %}</p>
+        {% else %}
+        {{ form.remarks }}
+        {% endif %}
+      </div>
+
+      <table class="stock-grid" id="stockTable">
+        <thead>
+          <tr>
+            <th>Product</th>
+            <th class="num" style="width:120px">Qty</th>
+            <th>Line remarks</th>
+            {% if not readonly %}<th style="width:70px"></th>{% endif %}
+          </tr>
+        </thead>
+        <tbody id="stockBody"></tbody>
+      </table>
+
       <div class="en-box">
         <div class="entry-strip" id="entryStrip">
           <div>
@@ -122,21 +152,28 @@ button.ibar{font-family:inherit}
               <span class="unit-tag" id="eQtyUnit"></span>
             </div>
           </div>
+          {% if not readonly %}
+          <div>
+            <label>Line remarks</label>
+            <input type="text" id="eLineRemarks" maxlength="200">
+          </div>
+          <div>
+            <label>&nbsp;</label>
+            <button type="button" class="btn-mini" id="btnAddLine">Add product</button>
+          </div>
+          {% endif %}
         </div>
       </div>
       {% if not readonly %}
       <div class="en-actions">
         <a class="btn-mini" href="{% url 'product-new' %}" target="_blank" rel="noopener">Add New Product</a>
-        <div class="remarks"><label style="font-size:12.5px;color:var(--muted)">Remarks</label>{{ form.remarks }}</div>
       </div>
-      {% else %}
-      {% if entry.remarks %}<p style="margin:0 0 8px;font-size:13px"><b>Remarks:</b> {{ entry.remarks }}</p>{% endif %}
       {% endif %}
 
       <table class="lines-grid" id="linesTable">
         <thead>
           <tr>
-            <th>Product</th>
+            <th>BOM for selected product</th>
             <th class="num" style="width:140px">Qty / 1 unit</th>
             <th class="num" style="width:140px">Required</th>
             <th class="num" style="width:140px">Stock</th>
@@ -150,7 +187,7 @@ button.ibar{font-family:inherit}
       {{ formset.management_form }}
       {% for f in formset %}
         <div class="line-form" data-index="{{ forloop.counter0 }}">
-          {{ f.id }}{{ f.DELETE }}{{ f.product }}{{ f.qty }}{{ f.sort_order }}
+          {{ f.id }}{{ f.DELETE }}{{ f.product }}{{ f.qty }}{{ f.remarks }}{{ f.sort_order }}
         </div>
       {% endfor %}
     </div>
@@ -198,8 +235,13 @@ const PRODUCTS = {{ products_json|safe }};
 const COPY = {{ copy_docs_json|safe }};
 const READONLY = {{ readonly|yesno:"true,false" }};
 const PROFILE_URL = "{% url 'production-profile' 0 %}";
-const existingLines = [];
+const stockLines = [];
 const profileCache = {};
+let focusIdx = -1;
+
+function escAttr(s){
+  return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
 
 function qtyf(n, places){
   const x = Number(n);
@@ -253,19 +295,16 @@ function loadFromHidden(){
     const get = name => box.querySelector(`[name$="-${name}"]`);
     const product = get("product")?.value;
     if(!product && !get("id")?.value) return;
-    existingLines.push({
+    stockLines.push({
       id: get("id")?.value || "",
       product,
       qty: get("qty")?.value || "",
+      remarks: get("remarks")?.value || "",
       DELETE: !!(get("DELETE") && get("DELETE").checked),
     });
   });
-  const first = existingLines.find(l => !l.DELETE && l.product);
-  if(!first) return;
-  const prodSel = document.getElementById("eProduct");
-  prodSel.value = first.product;
-  if(window.Lookup) Lookup.sync(prodSel);
-  document.getElementById("eQty").value = first.qty || "";
+  const alive = stockLines.filter(l => !l.DELETE && l.product);
+  if(alive.length) focusIdx = stockLines.indexOf(alive[alive.length - 1]);
 }
 
 function setQtyUnit(){
@@ -274,11 +313,22 @@ function setQtyUnit(){
   if(el) el.textContent = p.unit || "";
 }
 
+function focusedProductId(){
+  const ln = focusIdx >= 0 ? stockLines[focusIdx] : null;
+  if(ln && !ln.DELETE && ln.product) return ln.product;
+  return document.getElementById("eProduct")?.value || "";
+}
+function focusedQty(){
+  const ln = focusIdx >= 0 ? stockLines[focusIdx] : null;
+  if(ln && !ln.DELETE && ln.product) return Number(ln.qty) || 0;
+  return Number(document.getElementById("eQty")?.value) || 0;
+}
+
 function renderBom(){
   const body = document.getElementById("linesBody");
   body.innerHTML = "";
-  const fg = productOf(document.getElementById("eProduct")?.value);
-  const produced = Number(document.getElementById("eQty")?.value) || 0;
+  const fg = productOf(focusedProductId());
+  const produced = focusedQty();
   const bom = fg.bom || [];
   if(!fg.id){
     body.innerHTML = `<tr><td colspan="4" style="color:var(--muted)">Pick a product — raw materials (qty per 1 finished unit) show here.</td></tr>`;
@@ -303,30 +353,85 @@ function renderBom(){
   });
 }
 
-function writeHidden(){
-  const hf = document.getElementById("hiddenForms");
+function renderStockLines(){
+  const body = document.getElementById("stockBody");
+  if(!body) return;
+  const alive = stockLines.map((l, i) => ({l, i})).filter(x => !x.l.DELETE && x.l.product);
+  if(!alive.length){
+    body.innerHTML = `<tr><td colspan="${READONLY ? 3 : 4}" style="color:var(--muted)">No products yet — pick a product and click Add product.</td></tr>`;
+    return;
+  }
+  body.innerHTML = "";
+  alive.forEach(({l, i}) => {
+    const p = productOf(l.product);
+    const tr = document.createElement("tr");
+    if(i === focusIdx) tr.className = "active";
+    tr.innerHTML = `<td>${escAttr(p.name || l.product)} <span style="color:var(--meta);font-size:11px">${escAttr(p.code || "")}</span></td>
+      <td class="num">${escAttr(l.qty)} <span class="unit-cell">${escAttr(p.unit || "")}</span></td>
+      <td class="line-rmk">${escAttr(l.remarks || "")}</td>
+      ${READONLY ? "" : `<td><button type="button" class="btn-mini" data-del="${i}">Remove</button></td>`}`;
+    tr.addEventListener("click", ev => {
+      if(ev.target.closest("[data-del]")) return;
+      focusIdx = i;
+      renderStockLines();
+      renderBom();
+    });
+    body.appendChild(tr);
+  });
+  body.querySelectorAll("[data-del]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const i = Number(btn.getAttribute("data-del"));
+      if(stockLines[i].id) stockLines[i].DELETE = true;
+      else stockLines.splice(i, 1);
+      if(focusIdx === i) focusIdx = -1;
+      renderStockLines();
+      renderBom();
+    });
+  });
+}
+
+function clearStrip(){
+  const prodSel = document.getElementById("eProduct");
+  if(prodSel){
+    prodSel.value = "";
+    if(window.Lookup) Lookup.sync(prodSel);
+  }
+  const qty = document.getElementById("eQty");
+  if(qty) qty.value = "";
+  const rmk = document.getElementById("eLineRemarks");
+  if(rmk) rmk.value = "";
+  setQtyUnit();
+}
+
+function addStripLine(){
   const product = document.getElementById("eProduct")?.value || "";
   const qty = document.getElementById("eQty")?.value || "";
-  const kept = existingLines.filter(l => l.id);
-  const firstId = (kept.find(l => !l.DELETE) || {}).id || "";
-  const extras = kept.filter(l => l.id && l.id !== firstId);
-  const total = 1 + extras.length;
+  const remarks = (document.getElementById("eLineRemarks")?.value || "").trim();
+  if(!product){ alert("Select a product."); return false; }
+  if(!qty || Number(qty) <= 0){ alert("Enter quantity."); return false; }
+  stockLines.push({id: "", product, qty, remarks, DELETE: false});
+  focusIdx = stockLines.length - 1;
+  clearStrip();
+  renderStockLines();
+  renderBom();
+  return true;
+}
+
+function writeHidden(){
+  const hf = document.getElementById("hiddenForms");
+  const initial = stockLines.filter(l => l.id).length;
   let html = "";
-  html += `<input type="hidden" name="lines-TOTAL_FORMS" value="${total}">`;
-  html += `<input type="hidden" name="lines-INITIAL_FORMS" value="${kept.length}">`;
+  html += `<input type="hidden" name="lines-TOTAL_FORMS" value="${stockLines.length}">`;
+  html += `<input type="hidden" name="lines-INITIAL_FORMS" value="${initial}">`;
   html += `<input type="hidden" name="lines-MIN_NUM_FORMS" value="0">`;
   html += `<input type="hidden" name="lines-MAX_NUM_FORMS" value="1000">`;
-  html += `<input type="hidden" name="lines-0-id" value="${firstId}">`;
-  html += `<input type="hidden" name="lines-0-product" value="${product}">`;
-  html += `<input type="hidden" name="lines-0-qty" value="${qty}">`;
-  html += `<input type="hidden" name="lines-0-sort_order" value="0">`;
-  extras.forEach((ln, i) => {
-    const idx = i + 1;
-    html += `<input type="hidden" name="lines-${idx}-id" value="${ln.id}">`;
-    html += `<input type="hidden" name="lines-${idx}-product" value="${ln.product}">`;
-    html += `<input type="hidden" name="lines-${idx}-qty" value="${ln.qty}">`;
+  stockLines.forEach((ln, idx) => {
+    html += `<input type="hidden" name="lines-${idx}-id" value="${escAttr(ln.id || "")}">`;
+    html += `<input type="hidden" name="lines-${idx}-product" value="${escAttr(ln.product || "")}">`;
+    html += `<input type="hidden" name="lines-${idx}-qty" value="${escAttr(ln.qty || "")}">`;
+    html += `<input type="hidden" name="lines-${idx}-remarks" value="${escAttr(ln.remarks || "")}">`;
     html += `<input type="hidden" name="lines-${idx}-sort_order" value="${idx}">`;
-    html += `<input type="hidden" name="lines-${idx}-DELETE" value="on">`;
+    if(ln.DELETE) html += `<input type="hidden" name="lines-${idx}-DELETE" value="on">`;
   });
   hf.innerHTML = html;
 }
@@ -336,7 +441,9 @@ document.addEventListener("DOMContentLoaded", () => {
   fillCopySelect();
   loadFromHidden();
   setQtyUnit();
+  renderStockLines();
   renderBom();
+  document.getElementById("btnAddLine")?.addEventListener("click", addStripLine);
 
   document.getElementById("eProduct")?.addEventListener("change", () => {
     setQtyUnit();
@@ -349,14 +456,21 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("copyFrom")?.addEventListener("change", e => {
     const doc = COPY.find(d => String(d.id) === String(e.target.value));
     if(!doc || !doc.lines || !doc.lines.length) return;
-    const ln = doc.lines[0];
-    const prodSel = document.getElementById("eProduct");
-    prodSel.value = ln.product || "";
-    if(window.Lookup) Lookup.sync(prodSel);
-    document.getElementById("eQty").value = ln.qty || "";
+    stockLines.forEach(ln => { if(ln.id) ln.DELETE = true; });
+    for(let i = stockLines.length - 1; i >= 0; i--){
+      if(!stockLines[i].id) stockLines.splice(i, 1);
+    }
+    doc.lines.forEach(ln => {
+      stockLines.push({
+        id: "", product: String(ln.product || ""), qty: ln.qty || "",
+        remarks: ln.remarks || "", DELETE: false,
+      });
+    });
     const remarks = document.getElementById("id_remarks");
     if(remarks && doc.remarks) remarks.value = doc.remarks;
-    setQtyUnit();
+    focusIdx = stockLines.findIndex(l => !l.DELETE && l.product);
+    clearStrip();
+    renderStockLines();
     renderBom();
   });
 
@@ -426,16 +540,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.getElementById("entryForm")?.addEventListener("submit", e => {
     if(READONLY){ e.preventDefault(); return; }
-    const product = document.getElementById("eProduct")?.value;
-    const qty = document.getElementById("eQty")?.value;
-    if(!product){
-      e.preventDefault();
-      alert("Select a product.");
-      return;
+    const stripProduct = document.getElementById("eProduct")?.value;
+    const stripQty = document.getElementById("eQty")?.value;
+    if(stripProduct || stripQty){
+      if(!addStripLine()){ e.preventDefault(); return; }
     }
-    if(!qty || Number(qty) <= 0){
+    if(!stockLines.some(l => !l.DELETE && l.product)){
       e.preventDefault();
-      alert("Enter quantity.");
+      alert("Add at least one product.");
       return;
     }
     writeHidden();

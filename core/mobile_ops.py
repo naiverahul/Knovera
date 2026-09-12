@@ -963,7 +963,8 @@ def _parse_production_lines(lines_in):
         qty = _parse_dec(raw.get("qty") or raw.get("units"))
         if qty <= 0:
             raise ValidationError("Qty must be greater than zero.")
-        parsed.append((product, qty, i))
+        remarks = str(raw.get("remarks") or "")[:200]
+        parsed.append((product, qty, remarks, i))
     return parsed
 
 
@@ -978,9 +979,9 @@ def _apply_production_header(obj, data):
 def _replace_production_lines(entry, parsed):
     for ln in list(entry.lines.all()):
         ln.delete()
-    for product, qty, i in parsed:
+    for product, qty, remarks, i in parsed:
         ProductionEntryLine.objects.create(
-            entry=entry, product=product, qty=qty, sort_order=i,
+            entry=entry, product=product, qty=qty, remarks=remarks, sort_order=i,
         )
 
 
@@ -1017,6 +1018,7 @@ def _production_detail_payload(e):
             "product_id": ln.product_id,
             "name": ln.product.name,
             "qty": _dec(ln.qty),
+            "remarks": ln.remarks or "",
             "unit": ln.product.unit.code if ln.product.unit_id else "",
             "posted": ln.stock_posted,
             "bom": bom,

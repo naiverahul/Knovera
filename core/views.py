@@ -1283,7 +1283,7 @@ def _copy_docs_payload(exclude_pk=None):
             "date": e.entry_date.strftime("%d/%m/%Y"),
             "remarks": e.remarks,
             "lines": [
-                {"product": ln.product_id, "qty": str(ln.qty)}
+                {"product": ln.product_id, "qty": str(ln.qty), "remarks": ln.remarks or ""}
                 for ln in e.lines.all()
             ],
         })
@@ -1474,6 +1474,7 @@ def production_print(request, pk):
             "product": ln.product,
             "qty": ln.qty,
             "unit": StockQty.unit_code(ln.product),
+            "remarks": ln.remarks or "",
             "boms": boms,
         })
     return render(request, "core/production_print.html", {

@@ -669,7 +669,7 @@ class ProductionEntryForm(forms.ModelForm):
         widgets = {
             "doc_no": forms.NumberInput(attrs={"min": "1"}),
             "entry_date": forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
-            "remarks": forms.TextInput(attrs={"maxlength": "200"}),
+            "remarks": forms.TextInput(attrs={"maxlength": "200", "placeholder": "Entry remarks"}),
         }
 
     def __init__(self, *args, **kwargs):
@@ -684,8 +684,9 @@ class ProductionEntryForm(forms.ModelForm):
 
 ProductionEntryLineFormSet = inlineformset_factory(
     ProductionEntry, ProductionEntryLine,
-    fields=["product", "qty", "sort_order"],
+    fields=["product", "qty", "remarks", "sort_order"],
     extra=0, can_delete=True,
+    widgets={"remarks": forms.TextInput(attrs={"maxlength": "200"})},
 )
 
 
