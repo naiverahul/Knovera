@@ -73,6 +73,37 @@
     </tbody>
   </table>
   <p class="words"><b>Amount in words:</b> {{ booking.amount_in_words }}</p>
+
+  {% if booking.show_raw_material %}
+  <h3 style="margin:16px 0 4px;font-size:13px">Raw material</h3>
+  <table>
+    <thead><tr><th>#</th><th>Material</th><th>Unit</th><th class="num">Quantity</th></tr></thead>
+    <tbody>
+      {% for m in booking.materials.all %}
+      <tr>
+        <td>{{ forloop.counter }}</td>
+        <td>{{ m.product.name }} <span style="color:#555">{{ m.product.code }}</span></td>
+        <td>{% if m.product.unit %}{{ m.product.unit.code }}{% else %}NOS{% endif %}</td>
+        <td class="num">{{ m.qty }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  {% if booking.show_processing %}
+  <h3 style="margin:16px 0 4px;font-size:13px">Processing</h3>
+  <table>
+    <thead><tr><th>Description</th><th class="num">Processing cost ₹</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>{{ booking.processing.description|default:"Processing" }}</td>
+        <td class="num">{{ booking.processing.cost }}</td>
+      </tr>
+    </tbody>
+  </table>
+  {% endif %}
+
   {% if booking.notes %}<p><b>Notes:</b> {{ booking.notes }}</p>{% endif %}
   <div class="sign">
     <span>Prepared by{% if booking.created_by %}<br>{{ booking.created_by.get_username }}{% endif %}</span>

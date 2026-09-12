@@ -1,0 +1,54 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}New booking{% endblock %}
+{% block head %}
+<style>
+.bk-start{max-width:860px;margin:0 auto}
+.bk-start h1{margin:0 0 4px}
+.bk-start .lede{color:var(--muted);margin:0 0 22px;font-size:14px}
+.bk-group{margin:0 0 26px}
+.bk-group h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:0 0 10px}
+.bk-cards{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media (max-width:720px){.bk-cards{grid-template-columns:1fr}}
+.bk-card{display:block;border:1px solid var(--border);border-radius:var(--radius);
+  padding:18px 18px 16px;text-decoration:none;color:inherit;background:var(--panel);
+  transition:border-color .12s,box-shadow .12s}
+.bk-card:hover{border-color:var(--accent);box-shadow:0 1px 8px rgba(0,0,0,.06)}
+.bk-card .t{font-weight:600;font-size:15px;margin:0 0 4px}
+.bk-card .d{color:var(--muted);font-size:12.5px;margin:0}
+.bk-card .tag{display:inline-block;font-size:11px;font-weight:600;letter-spacing:.04em;
+  color:var(--accent);margin-bottom:8px}
+</style>
+{% endblock %}
+{% block content %}
+<div class="bk-start">
+  <h1>Who is being booked?</h1>
+  <p class="lede">Pick the kind of booking. You can only see the fields that apply to your choice — nothing blank gets printed.</p>
+
+  <div class="bk-group">
+    <h2>Customer booking</h2>
+    <div class="bk-cards">
+      <a class="bk-card" href="{% url 'booking-new' %}?mode=cust_fg">
+        <span class="tag">Sale · quick</span>
+        <p class="t">Book finished good only</p>
+        <p class="d">Product, quantity, rate and delivery. No raw-material or processing fields.</p>
+      </a>
+      <a class="bk-card" href="{% url 'booking-new' %}?mode=cust_full">
+        <span class="tag">Sale · with costing</span>
+        <p class="t">Book with raw material + processing cost</p>
+        <p class="d">Finished good plus optional raw-material requirement and processing cost, with margin.</p>
+      </a>
+    </div>
+  </div>
+
+  <div class="bk-group">
+    <h2>Supplier booking</h2>
+    <div class="bk-cards">
+      <a class="bk-card" href="{% url 'booking-new' %}?mode=supplier">
+        <span class="tag">Purchase</span>
+        <p class="t">Book raw material</p>
+        <p class="d">Raw material, quantity, rate and amount — with an optional processing cost you can add.</p>
+      </a>
+    </div>
+  </div>
+</div>
+{% endblock %}

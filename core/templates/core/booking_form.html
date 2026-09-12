@@ -1,6 +1,6 @@
 {% extends "core/base.html" %}
 {% load static %}
-{% block topbar_title %}Book order{% endblock %}
+{% block topbar_title %}{% if is_supplier %}Book raw material{% elif is_customer_full %}Book with raw material + processing{% else %}Book finished good{% endif %}{% endblock %}
 {% block head %}
 <link rel="stylesheet" href="{% static 'core/lookup.css' %}">
 <style>
@@ -16,45 +16,45 @@
 .p-inputs input{width:110px}
 .status-warn{color:var(--danger);font-weight:600}
 .frow .lk-field{max-width:560px}
-#lineGrid .lk-field{min-width:240px;max-width:420px;padding:4px 6px}
-.kind-radios{display:flex;flex-wrap:nowrap;align-items:center;gap:16px}
-.kind-radios label{display:inline-flex;align-items:center;gap:6px;margin:0;font-weight:500;white-space:nowrap}
+#lineGrid .lk-field,#rmGrid .lk-field{min-width:240px;max-width:420px;padding:4px 6px}
 .no-hint{font-size:11px;color:var(--muted);margin:4px 0 0}
 #bookingNoPreview{font-variant-numeric:tabular-nums;font-weight:600;letter-spacing:.04em}
+.opt-head{display:flex;align-items:center;gap:10px;margin:22px 0 8px}
+.opt-head h2{margin:0;font-size:15px}
+.toggle{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
+.sum-grid{display:grid;grid-template-columns:auto 1fr;gap:4px 18px;max-width:340px;font-size:13.5px}
+.sum-grid .k{color:var(--muted)}
+.sum-grid .v{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+.sum-grid .total{border-top:1px solid var(--border);padding-top:6px;margin-top:4px}
+.hint-lede{color:var(--muted);margin:-6px 0 14px}
 </style>
 <link rel="stylesheet" href="{% static 'core/entry.css' %}">
 {% endblock %}
 {% block content %}
-<h1>Book order</h1>
-<p style="color:var(--muted);margin:-6px 0 14px">
-  Confirm to commit. Draft holds nothing. Finished stock is used first; leftover qty becomes a make / material need. Shortage does not block save.
+<h1>{% if is_supplier %}Book raw material{% elif is_customer_full %}Book with raw material + processing{% else %}Book finished good{% endif %}</h1>
+<p class="hint-lede">
+  {% if is_supplier %}Supplier order for raw material. Add a processing cost only if it applies.
+  {% elif is_customer_full %}Customer order with optional raw-material requirement and processing cost. Margin is shown for your reference and stays off the customer copy.
+  {% else %}Quick customer order for a finished good. Confirm to commit; draft holds nothing.{% endif %}
+  Finished stock is used first; shortage is advisory and never blocks save.
 </p>
+<p style="margin:-8px 0 14px"><a class="btn secondary small" href="{% url 'booking-new' %}">&larr; Change booking type</a></p>
 <div id="msgBox"></div>
 <form class="panel" id="bookingForm">
   {% csrf_token %}
-  <div class="frow"><label id="idLabel">Booking ID</label>
+  <div class="frow"><label id="idLabel">{% if is_supplier %}Order ID{% else %}Booking ID{% endif %}</label>
     <div>
-      <input type="text" id="bookingNoPreview" value="{{ next_sale_no }}" readonly>
+      <input type="text" id="bookingNoPreview" value="{% if is_supplier %}{{ next_purchase_no }}{% else %}{{ next_sale_no }}{% endif %}" readonly>
       <div class="no-hint">Assigned on save. Customer <b>BK</b> / supplier <b>PO</b>, month serial.</div>
     </div>
   </div>
-  <div class="frow"><label>Kind</label>
-    <div class="kind-radios">
-      <label>
-        <input type="radio" name="kind" value="sale" checked> Customer (sale)
-      </label>
-      <label>
-        <input type="radio" name="kind" value="purchase"> Supplier (purchase)
-      </label>
-    </div>
-  </div>
-  <div class="frow"><label id="partyLabel">Customer</label>
+  <div class="frow"><label id="partyLabel">{% if is_supplier %}Supplier{% else %}Customer{% endif %}</label>
     <select id="party" required><option value="">— select —</option></select></div>
-  <div class="frow"><label>Delivery</label>
+  <div class="frow"><label>{% if is_supplier %}Required{% else %}Delivery{% endif %}</label>
     <input type="date" id="required_date"></div>
   <div class="frow"><label>Notes</label><input type="text" id="notes" maxlength="200"></div>
 
-  <h2>Lines</h2>
+  <h2>{% if is_supplier %}Raw material{% else %}Finished product{% endif %}</h2>
   <table class="grid" id="lineGrid">
     <thead>
       <tr>
@@ -70,22 +70,64 @@
 
   <div class="pos-grid">
     <div class="panel pos-panel" id="fgPanel">
-      <h2>Finished goods</h2>
+      <h2>Stock position</h2>
       <p style="color:var(--muted)">Pick a product and qty.</p>
     </div>
     <div class="panel pos-panel" id="rmPanel">
-      <h2>Raw material</h2>
+      <h2>Material availability</h2>
       <p style="color:var(--muted)">Recipe loads from the product BOM.</p>
     </div>
   </div>
   <p id="statusLine" style="margin:12px 0 0;font-size:14px"></p>
   <p id="insightLine" style="color:var(--muted);font-size:12px;margin:6px 0 0"></p>
 
-  <p style="color:var(--muted);font-size:12px;margin:10px 0 0">
+  {% if is_customer_full %}
+  {# Optional raw-material capture — saved as BookingMaterial, only if rows are filled. #}
+  <div class="opt-head"><h2>Raw material required</h2>
+    <span style="color:var(--muted);font-size:12px">optional — leave empty to omit from the slip</span></div>
+  <table class="grid" id="rmGrid">
+    <thead>
+      <tr><th>Raw material</th><th class="num">Qty</th><th class="num">Rate ₹</th><th class="num">Amount ₹</th><th></th></tr>
+    </thead>
+    <tbody id="rmBody"></tbody>
+  </table>
+  <div style="margin-top:8px">
+    <button type="button" class="btn secondary" id="btnAddRm">+ Add raw material</button>
+  </div>
+  {% endif %}
+
+  {% if is_customer_full or is_supplier %}
+  {# Explicit "Add Processing Cost" — nothing saved/printed when off. #}
+  <div class="opt-head">
+    <h2>Processing</h2>
+    <label class="toggle"><input type="checkbox" id="addProcessing"> Add processing cost</label>
+  </div>
+  <div id="procBox" style="display:none">
+    <div class="frow"><label>Description</label><input type="text" id="proc_desc" maxlength="160" placeholder="e.g. Lamination"></div>
+    <div class="frow"><label>Quantity</label><input type="number" id="proc_qty" step="0.001" min="0"></div>
+    <div class="frow"><label>Rate ₹</label><input type="number" id="proc_rate" step="0.01" min="0"></div>
+    <div class="frow"><label>Cost ₹</label><input type="number" id="proc_cost" step="0.01" min="0">
+      <span style="color:var(--muted);font-size:12px">auto = qty × rate; override if needed</span></div>
+  </div>
+  {% endif %}
+
+  {% if is_customer_full %}
+  <div class="opt-head"><h2>Summary</h2></div>
+  <div class="sum-grid" id="sumGrid">
+    <span class="k">Selling value</span><span class="v" id="sumSell">₹0.00</span>
+    <span class="k">Raw material cost</span><span class="v" id="sumRm">₹0.00</span>
+    <span class="k">Processing cost</span><span class="v" id="sumProc">₹0.00</span>
+    <span class="k total">Total cost</span><span class="v total" id="sumCost">₹0.00</span>
+    <span class="k">Expected margin</span><span class="v" id="sumMargin">₹0.00</span>
+  </div>
+  <p style="color:var(--muted);font-size:12px;margin:8px 0 0">Margin is internal — it appears on the internal sheet, not the customer slip.</p>
+  {% endif %}
+
+  <p style="color:var(--muted);font-size:12px;margin:12px 0 0">
     Party / Product open a search pane — type to filter, ↑↓ Enter to pick.
   </p>
   <div style="margin-top:14px">
-    <button class="btn" type="button" id="btnSave">Confirm booking</button>
+    <button class="btn" type="button" id="btnSave">{% if is_supplier %}Confirm purchase order{% else %}Confirm booking{% endif %}</button>
     <button class="btn secondary" type="button" id="btnDraft">Save draft</button>
     <a class="btn secondary" href="{% url 'booking-list' %}">Cancel</a>
   </div>
@@ -100,17 +142,14 @@ const PRESELECT = "{{ preselect|escapejs }}";
 const RATE_URL = "{{ default_rate_url }}";
 const CREATE_URL = "{{ create_url }}";
 const EVAL_URL = "{{ rate_eval_url }}";
+const MODE = "{{ mode|escapejs }}";
+const KIND = "{{ kind|escapejs }}";
 const CSRF = document.querySelector("[name=csrfmiddlewaretoken]").value;
 const PARTY_MAP = Object.fromEntries(PARTIES.map(c => [String(c.id), c]));
 const PROD_MAP = Object.fromEntries(PRODUCTS.map(p => [String(p.id), p]));
 
-const NEXT_NO = {sale: "{{ next_sale_no|escapejs }}", purchase: "{{ next_purchase_no|escapejs }}"};
-
-function currentKind(){
-  return document.querySelector("input[name=kind]:checked")?.value || "sale";
-}
 function partyMatches(p){
-  if(currentKind() === "purchase") return p.party_type === "supplier" || p.party_type === "both";
+  if(KIND === "purchase") return p.party_type === "supplier" || p.party_type === "both";
   return p.party_type === "customer" || p.party_type === "both";
 }
 
@@ -152,18 +191,6 @@ if (window.Lookup) {
     }),
   });
 }
-
-function syncKindChrome(){
-  const sale = currentKind() === "sale";
-  document.getElementById("partyLabel").textContent = sale ? "Customer" : "Supplier";
-  document.getElementById("idLabel").textContent = sale ? "Booking ID" : "Order ID";
-  document.getElementById("bookingNoPreview").value = NEXT_NO[sale ? "sale" : "purchase"];
-  document.getElementById("btnSave").textContent = sale ? "Confirm booking" : "Confirm purchase order";
-  fillParties();
-}
-document.querySelectorAll("input[name=kind]").forEach(el => {
-  el.addEventListener("change", syncKindChrome);
-});
 
 const body = document.getElementById("lineBody");
 const quotes = {};
@@ -213,9 +240,10 @@ function addRow(productId){
     <td><button type="button" class="btn secondary small p-del">Remove</button></td>`;
   body.appendChild(tr);
   const prodSel = tr.querySelector(".p-prod");
-  tr.querySelector(".p-del").addEventListener("click", () => { tr.remove(); renderPos(); });
+  tr.querySelector(".p-del").addEventListener("click", () => { tr.remove(); renderPos(); renderSummary(); });
   prodSel.addEventListener("change", () => loadQuote(tr));
-  tr.querySelector(".p-qty").addEventListener("input", () => loadQuote(tr, true));
+  tr.querySelector(".p-qty").addEventListener("input", () => { loadQuote(tr, true); renderSummary(); });
+  tr.querySelector(".p-rate").addEventListener("input", renderSummary);
   tr.querySelector(".p-rate").addEventListener("focus", () => { tr._focus = true; renderPos(tr); });
   attachProductLookup(prodSel);
   if (productId) loadQuote(tr);
@@ -257,7 +285,7 @@ async function evalSheet(tr){
       body: JSON.stringify({product: Number(pid), category: q.category_id, overrides: overridesFrom(tr)}),
     });
     const d = await r.json();
-    if (d.rate != null) tr.querySelector(".p-rate").value = d.rate;
+    if (d.rate != null) { tr.querySelector(".p-rate").value = d.rate; renderSummary(); }
   } catch (e) { /* keep typed rate */ }
 }
 
@@ -294,6 +322,7 @@ async function loadQuote(tr, keepRate){
     hint.textContent = bits.join(" · ");
     if (!keepRate) renderInputs(tr, d);
     renderPos(tr);
+    renderSummary();
   } catch (e) {
     hint.textContent = "Could not load rate";
   }
@@ -310,7 +339,7 @@ function renderPos(tr){
   const status = document.getElementById("statusLine");
   const insight = document.getElementById("insightLine");
   if (!tr){
-    fg.innerHTML = "<h2>Finished goods</h2><p style='color:var(--muted)'>Pick a product and qty.</p>";
+    fg.innerHTML = "<h2>Stock position</h2><p style='color:var(--muted)'>Pick a product and qty.</p>";
     return;
   }
   const pid = tr.querySelector(".p-prod").value;
@@ -320,13 +349,13 @@ function renderPos(tr){
   const unit = (d && d.unit) || p.unit__code || "";
   const name = (d && d.name) || p.name || "";
   if (!d){
-    fg.innerHTML = "<h2>Finished goods</h2><p style='color:var(--muted)'>Pick a product and qty.</p>";
-    rm.innerHTML = "<h2>Raw material</h2><p style='color:var(--muted)'>Recipe loads from the product BOM.</p>";
+    fg.innerHTML = "<h2>Stock position</h2><p style='color:var(--muted)'>Pick a product and qty.</p>";
+    rm.innerHTML = "<h2>Material availability</h2><p style='color:var(--muted)'>Recipe loads from the product BOM.</p>";
     status.textContent = "";
     insight.textContent = "";
     return;
   }
-  fg.innerHTML = `<h2>Finished goods</h2>
+  fg.innerHTML = `<h2>Stock position</h2>
     <p><b>${name}</b> · ${qty} ${unit}</p>
     <p>Physical stock: <b>${d.on_hand}</b> ${unit}</p>
     <p>Reserved: <b>${d.committed || d.reserved}</b> ${unit}</p>
@@ -335,9 +364,9 @@ function renderPos(tr){
     <p>To manufacture: <b>${d.to_manufacture || 0}</b> ${unit}</p>`;
   const mats = d.materials || [];
   if (!mats.length){
-    rm.innerHTML = "<h2>Raw material</h2><p style='color:var(--muted)'>No recipe on this product — add BOM on the product master.</p>";
+    rm.innerHTML = "<h2>Material availability</h2><p style='color:var(--muted)'>No recipe on this product — add BOM on the product master.</p>";
   } else {
-    rm.innerHTML = "<h2>Raw material</h2>" + mats.map(m =>
+    rm.innerHTML = "<h2>Material availability</h2>" + mats.map(m =>
       `<p style="margin-top:10px"><b>${m.name}</b></p>
        <p>Required: <b>${m.required}</b> ${m.unit}</p>
        <p>Available: <b>${m.available}</b> ${m.unit}</p>
@@ -356,12 +385,125 @@ document.getElementById("required_date").addEventListener("change", () => {
 document.getElementById("btnAdd").addEventListener("click", () => addRow(""));
 addRow(PRESELECT || "");
 
+// ---- Raw-material capture (customer full only) ----
+const rmBody = document.getElementById("rmBody");
+function addRmRow(){
+  if (!rmBody) return;
+  const tr = document.createElement("tr");
+  tr.innerHTML = `<td>
+      <select class="rm-prod"><option value="">— raw material —</option>${productOptionHtml("")}</select>
+    </td>
+    <td><input type="number" class="rm-qty" step="0.001" min="0"></td>
+    <td><input type="number" class="rm-rate" step="0.01" min="0"></td>
+    <td class="num rm-amt">0.00</td>
+    <td><button type="button" class="btn secondary small rm-del">Remove</button></td>`;
+  rmBody.appendChild(tr);
+  attachProductLookup(tr.querySelector(".rm-prod"));
+  const recompute = () => {
+    const q = Number(tr.querySelector(".rm-qty").value || 0);
+    const r = Number(tr.querySelector(".rm-rate").value || 0);
+    tr.querySelector(".rm-amt").textContent = (q * r).toFixed(2);
+    renderSummary();
+  };
+  tr.querySelector(".rm-qty").addEventListener("input", recompute);
+  tr.querySelector(".rm-rate").addEventListener("input", recompute);
+  tr.querySelector(".rm-del").addEventListener("click", () => { tr.remove(); renderSummary(); });
+}
+const btnAddRm = document.getElementById("btnAddRm");
+if (btnAddRm) btnAddRm.addEventListener("click", addRmRow);
+
+// ---- Processing toggle ----
+const addProc = document.getElementById("addProcessing");
+const procBox = document.getElementById("procBox");
+if (addProc) {
+  addProc.addEventListener("change", () => {
+    procBox.style.display = addProc.checked ? "" : "none";
+    renderSummary();
+  });
+  ["proc_qty", "proc_rate", "proc_cost"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("input", () => {
+      if (id !== "proc_cost") {
+        const q = Number(document.getElementById("proc_qty").value || 0);
+        const r = Number(document.getElementById("proc_rate").value || 0);
+        const costEl = document.getElementById("proc_cost");
+        if (!costEl.dataset.touched) costEl.value = (q * r) ? (q * r).toFixed(2) : "";
+      }
+      renderSummary();
+    });
+  });
+  const costEl = document.getElementById("proc_cost");
+  if (costEl) costEl.addEventListener("input", () => { costEl.dataset.touched = "1"; });
+}
+
+function processingCost(){
+  if (!addProc || !addProc.checked) return 0;
+  const cost = Number(document.getElementById("proc_cost").value || 0);
+  if (cost > 0) return cost;
+  const q = Number(document.getElementById("proc_qty").value || 0);
+  const r = Number(document.getElementById("proc_rate").value || 0);
+  return q * r;
+}
+
+function renderSummary(){
+  const grid = document.getElementById("sumGrid");
+  if (!grid) return;
+  let sell = 0;
+  body.querySelectorAll("tr").forEach(tr => {
+    const q = Number(tr.querySelector(".p-qty").value || 0);
+    const r = Number(tr.querySelector(".p-rate").value || 0);
+    sell += q * r;
+  });
+  let rmCost = 0;
+  if (rmBody) rmBody.querySelectorAll("tr").forEach(tr => {
+    const q = Number(tr.querySelector(".rm-qty").value || 0);
+    const r = Number(tr.querySelector(".rm-rate").value || 0);
+    rmCost += q * r;
+  });
+  const proc = processingCost();
+  const totalCost = rmCost + proc;
+  const margin = sell - totalCost;
+  const f = n => "₹" + n.toFixed(2);
+  document.getElementById("sumSell").textContent = f(sell);
+  document.getElementById("sumRm").textContent = f(rmCost);
+  document.getElementById("sumProc").textContent = f(proc);
+  document.getElementById("sumCost").textContent = f(totalCost);
+  const m = document.getElementById("sumMargin");
+  m.textContent = f(margin);
+  m.style.color = margin < 0 ? "var(--danger)" : "";
+}
+renderSummary();
+
+function collectMaterials(){
+  const out = [];
+  if (!rmBody) return out;
+  rmBody.querySelectorAll("tr").forEach(tr => {
+    const product_id = tr.querySelector(".rm-prod").value;
+    const qty = tr.querySelector(".rm-qty").value;
+    const rate = tr.querySelector(".rm-rate").value;
+    if (product_id && Number(qty) > 0) out.push({product_id, qty, rate: rate || "0"});
+  });
+  return out;
+}
+
+function collectProcessing(){
+  if (!addProc || !addProc.checked) return null;
+  const cost = processingCost();
+  const desc = document.getElementById("proc_desc").value.trim();
+  if (!desc && !cost) return null;
+  return {
+    description: desc,
+    qty: document.getElementById("proc_qty").value || "0",
+    rate: document.getElementById("proc_rate").value || "0",
+    cost: cost || "0",
+  };
+}
+
 async function submit(status){
   const box = document.getElementById("msgBox");
   box.style.display = "none";
   const party_id = partySel.value;
   if (!party_id){ alert("Choose a party."); return; }
-  const kind = currentKind();
   const lines = [];
   body.querySelectorAll("tr").forEach(tr => {
     const product_id = tr.querySelector(".p-prod").value;
@@ -384,10 +526,12 @@ async function submit(status){
       credentials: "same-origin",
       headers: {"Content-Type": "application/json", "X-CSRFToken": CSRF},
       body: JSON.stringify({
-        party_id, kind, status,
+        party_id, kind: KIND, mode: MODE, status,
         notes: document.getElementById("notes").value,
         required_date: document.getElementById("required_date").value || null,
         lines,
+        materials: collectMaterials(),
+        processing: collectProcessing(),
       }),
     });
     const d = await r.json();

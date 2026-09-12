@@ -1724,6 +1724,20 @@ class Booking(models.Model):
         SALE = "sale", "Customer (sale)"
         PURCHASE = "purchase", "Supplier (purchase)"
 
+    class Mode(models.TextChoices):
+        """Which custom-booking workflow produced this row.
+
+        ``kind`` (sale/purchase) cannot tell Option 1 from Option 2: both are
+        sales and are byte-identical when no optional raw-material/processing is
+        added. ``mode`` records intent so the form and print views know whether
+        to offer/render the optional sections. Legacy rows default to CUST_FG
+        (customer) or SUPPLIER (purchase) and render as a plain booking.
+        """
+
+        CUST_FG = "cust_fg", "Customer — finished good only"
+        CUST_FULL = "cust_full", "Customer — raw material + processing"
+        SUPPLIER = "supplier", "Supplier — raw material"
+
     COMMITTED_STATUSES = (Status.CONFIRMED, Status.PARTIAL)
 
     NO_PREFIX_SALE = "BK"
@@ -1732,6 +1746,10 @@ class Booking(models.Model):
     booking_no = models.CharField(max_length=20, unique=True, blank=True)
     party = models.ForeignKey(Party, on_delete=models.PROTECT, related_name="bookings")
     kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.SALE)
+    mode = models.CharField(
+        max_length=12, choices=Mode.choices, default=Mode.CUST_FG,
+        help_text="Custom-booking workflow: which optional sections apply.",
+    )
     booking_date = models.DateField(default=timezone.localdate)
     required_date = models.DateField(
         null=True, blank=True, verbose_name="Required delivery date",
@@ -1786,6 +1804,47 @@ class Booking(models.Model):
         if self.kind == self.Kind.PURCHASE:
             return "Order ID"
         return "Booking ID"
+
+    @classmethod
+    def kind_for_mode(cls, mode) -> str:
+        """Sale for both customer modes; purchase for the supplier mode."""
+        return cls.Kind.PURCHASE if mode == cls.Mode.SUPPLIER else cls.Kind.SALE
+
+    @property
+    def show_raw_material(self) -> bool:
+        """Customer full booking with at least one raw-material row captured."""
+        return self.mode == self.Mode.CUST_FULL and self.materials.exists()
+
+    @property
+    def processing(self):
+        """The single optional processing row, or None when none was added."""
+        return self.processings.first()
+
+    @property
+    def show_processing(self) -> bool:
+        return self.processing is not None
+
+    @property
+    def raw_material_cost(self) -> Decimal:
+        total = Decimal("0")
+        for m in self.materials.all():
+            total += m.amount
+        return total.quantize(Decimal("0.01"))
+
+    @property
+    def processing_cost(self) -> Decimal:
+        proc = self.processing
+        return proc.cost if proc is not None else Decimal("0")
+
+    @property
+    def internal_total_cost(self) -> Decimal:
+        """RM cost + processing cost — internal costing basis (sheet only)."""
+        return (self.raw_material_cost + self.processing_cost).quantize(Decimal("0.01"))
+
+    @property
+    def expected_margin(self) -> Decimal:
+        """Selling value − (raw material + processing) cost. Internal only."""
+        return (self.grand_total - self.internal_total_cost).quantize(Decimal("0.01"))
 
     @property
     def grand_total(self) -> Decimal:
@@ -1995,18 +2054,28 @@ class Booking(models.Model):
     @transaction.atomic
     def create_reserved(
         cls, *, party, lines, user=None, notes="", booking_date=None, kind=None,
-        status=None, required_date=None,
+        status=None, required_date=None, mode=None, materials=None, processing=None,
     ):
         """Create header + lines. Confirmed sale overlays remaining qty (may exceed stock).
 
         ``lines`` = [{product_id, qty, rate, rate_calc?}, …].
         ``status`` draft | confirmed (default confirmed). Draft creates no overlay.
+        ``mode`` custom-booking workflow; when given it decides ``kind``.
+        ``materials`` optional raw-material capture (CUST_FULL only):
+        [{product_id, qty, rate}, …]. ``processing`` optional dict
+        {description, qty, rate, cost} saved as a single row when truthy.
         """
         if not lines:
             raise ValidationError("Add at least one product line.")
+        if mode is not None:
+            if mode not in cls.Mode.values:
+                raise ValidationError("Unknown booking mode.")
+            kind = cls.kind_for_mode(mode)
         kind = kind or cls.Kind.SALE
         if kind not in cls.Kind.values:
             raise ValidationError("Kind must be sale or purchase.")
+        if mode is None:
+            mode = cls.Mode.SUPPLIER if kind == cls.Kind.PURCHASE else cls.Mode.CUST_FG
         status = status or cls.Status.CONFIRMED
         if status not in (cls.Status.DRAFT, cls.Status.CONFIRMED):
             raise ValidationError("Status must be draft or confirmed.")
@@ -2057,6 +2126,7 @@ class Booking(models.Model):
         booking = cls(
             party=party,
             kind=kind,
+            mode=mode,
             notes=notes or "",
             booking_date=booking_date or timezone.localdate(),
             required_date=required_date,
@@ -2093,6 +2163,45 @@ class Booking(models.Model):
                 category_name=cat.name if cat is not None else "",
                 goods_type=(cat.goods_type or "") if cat is not None else "",
             )
+
+        # Optional raw-material capture — customer full booking only. Pure
+        # commercial capture; never touches the stock overlay.
+        if mode == cls.Mode.CUST_FULL and materials:
+            for raw in materials:
+                try:
+                    mpid = int(raw.get("product_id") or raw.get("product") or 0)
+                    mqty = Decimal(str(raw.get("qty") or "0"))
+                    mrate = Decimal(str(raw.get("rate") or "0"))
+                except Exception as exc:
+                    raise ValidationError("Each raw-material row needs product and qty.") from exc
+                if mpid <= 0 or mqty <= 0:
+                    continue  # blank row — skip, do not persist an empty section
+                mproduct = Product.objects.filter(pk=mpid, is_active=True).first()
+                if mproduct is None:
+                    raise ValidationError(f"Unknown or inactive raw material id {mpid}.")
+                BookingMaterial.objects.create(
+                    booking=booking, product=mproduct,
+                    qty=mqty, rate=mrate.quantize(Decimal("0.01")),
+                )
+
+        # Optional processing — one row, customer full or supplier. Presence of
+        # the row is the "processing added" signal; skip when nothing supplied.
+        if mode in (cls.Mode.CUST_FULL, cls.Mode.SUPPLIER) and processing:
+            desc = str(processing.get("description") or "").strip()[:160]
+            try:
+                pqty = Decimal(str(processing.get("qty") or "0"))
+                prate = Decimal(str(processing.get("rate") or "0"))
+                pcost = Decimal(str(processing.get("cost") or "0"))
+            except Exception as exc:
+                raise ValidationError("Processing qty/rate/cost must be numbers.") from exc
+            if pcost <= 0 and prate > 0 and pqty > 0:
+                pcost = (pqty * prate).quantize(Decimal("0.01"))
+            if desc or pcost > 0 or pqty > 0:
+                BookingProcessing.objects.create(
+                    booking=booking, description=desc,
+                    qty=pqty, rate=prate.quantize(Decimal("0.01")),
+                    cost=pcost.quantize(Decimal("0.01")),
+                )
         return booking
 
     @classmethod
@@ -2206,6 +2315,63 @@ class BookingLine(models.Model):
     @property
     def amount(self) -> Decimal:
         return (self.qty * self.booked_rate).quantize(Decimal("0.01"))
+
+
+class BookingMaterial(models.Model):
+    """Optional raw-material capture on a *customer* full booking (Option 1).
+
+    This is commercial capture, NOT a stock overlay. It deliberately lives
+    outside ``BookingLine`` so the position engine (which counts sale lines as
+    committed demand) never mistakes a captured raw material for a sale of that
+    raw material. Row existence = "raw material was added"; an empty related set
+    means the optional section is hidden and never printed.
+    """
+
+    booking = models.ForeignKey(
+        Booking, on_delete=models.CASCADE, related_name="materials",
+    )
+    product = models.ForeignKey(
+        Product, on_delete=models.PROTECT, related_name="booking_materials",
+    )
+    qty = models.DecimalField(
+        max_digits=12, decimal_places=3,
+        validators=[MinValueValidator(Decimal("0.001"))],
+    )
+    rate = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self):
+        return f"{self.product.code} × {self.qty} @ {self.rate}"
+
+    @property
+    def amount(self) -> Decimal:
+        return (self.qty * self.rate).quantize(Decimal("0.01"))
+
+
+class BookingProcessing(models.Model):
+    """Optional processing block on a booking (customer full or supplier).
+
+    At most one row per booking (``add_processing`` toggle). Its existence — not
+    a 0-vs-NULL value — is the unambiguous "processing was added" signal that
+    drives conditional print/UI.
+    """
+
+    booking = models.ForeignKey(
+        Booking, on_delete=models.CASCADE, related_name="processings",
+    )
+    description = models.CharField(max_length=160, blank=True)
+    qty = models.DecimalField(max_digits=12, decimal_places=3, default=Decimal("0"))
+    rate = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
+    cost = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
+
+    class Meta:
+        ordering = ["id"]
+        verbose_name_plural = "booking processing"
+
+    def __str__(self):
+        return f"Processing {self.description or '(unnamed)'} = {self.cost}"
 
 
 class BankAccount(models.Model):

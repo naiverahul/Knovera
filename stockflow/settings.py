@@ -102,7 +102,11 @@ MIDDLEWARE = [
     'core.middleware.ActiveSessionMiddleware',
     'core.middleware.AccessControlMiddleware',
     'core.middleware.TwoFactorSetupMiddleware',
+    'core.middleware.PdfRenderMiddleware',
 ]
+
+# Seconds a single print page may take to convert before falling back to HTML.
+PDF_TIMEOUT_SECONDS = int(os.environ.get("STOCKFLOW_PDF_TIMEOUT", "60"))
 
 ROOT_URLCONF = 'stockflow.urls'
 

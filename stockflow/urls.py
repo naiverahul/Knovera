@@ -104,6 +104,7 @@ urlpatterns = [
     path("booking/<int:pk>/confirm/", views.booking_confirm, name="booking-confirm"),
     path("booking/<int:pk>/dispatch/", views.booking_to_dispatch, name="booking-to-dispatch"),
     path("booking/<int:pk>/print/", views.booking_print, name="booking-print"),
+    path("booking/<int:pk>/sheet/", views.booking_sheet, name="booking-sheet"),
     path("materials/", views.material_dashboard, name="material-dashboard"),
 
     path("bills/", views.bill_list, name="bill-list"),

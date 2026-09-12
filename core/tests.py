@@ -1411,16 +1411,19 @@ class BookingReserveTests(TestCase):
         from .models import Booking
 
         self.client.force_login(self.user)
+        # Entry chooser at the bare URL; forms live behind ?mode=.
         self.assertEqual(self.client.get(reverse("booking-new")).status_code, 200)
-        self.assertContains(self.client.get(reverse("booking-new")), "Confirm booking")
-        self.assertContains(self.client.get(reverse("booking-new")), "Finished goods")
-        page = self.client.get(reverse("booking-new"))
-        self.assertContains(page, 'class="kind-radios"')
-        self.assertRegex(
-            page.content.decode(),
-            r'class="kind-radios">[\s\S]*name="kind" value="sale"'
-            r'[\s\S]*name="kind" value="purchase"[\s\S]*</div>',
-        )
+        self.assertContains(self.client.get(reverse("booking-new")), "Who is being booked?")
+        full = self.client.get(reverse("booking-new"), {"mode": "cust_full"})
+        self.assertEqual(full.status_code, 200)
+        self.assertContains(full, "Confirm booking")
+        self.assertContains(full, "Stock position")
+        self.assertContains(full, "Raw material required")
+        self.assertContains(full, "Add processing cost")
+        # Finished-good-only mode hides the optional raw-material/processing sections.
+        fg_only = self.client.get(reverse("booking-new"), {"mode": "cust_fg"})
+        self.assertNotContains(fg_only, "Raw material required")
+        self.assertNotContains(fg_only, "Add processing cost")
         self.assertEqual(self.client.get(reverse("booking-list")).status_code, 200)
         self.assertContains(self.client.get(reverse("booking-list")), "Material shortage")
         self.assertContains(self.client.get(reverse("booking-list")), "Ledger")
@@ -1599,16 +1602,24 @@ class BookingReserveTests(TestCase):
         self.assertNotEqual(sale.booking_no[:2], po.booking_no[:2])
 
         self.client.force_login(self.user)
-        form = self.client.get(reverse("booking-new"))
-        self.assertContains(form, "Booking ID")
-        self.assertContains(form, Booking.next_booking_no(Booking.Kind.SALE))
-        self.assertContains(form, Booking.next_booking_no(Booking.Kind.PURCHASE))
+        # /booking/new/ without a mode shows the "Who is being booked?" chooser.
+        start = self.client.get(reverse("booking-new"))
+        self.assertContains(start, "Who is being booked?")
+        self.assertContains(start, "mode=cust_fg")
+        self.assertContains(start, "mode=supplier")
+        # Each mode opens its own form with the right id label + serial preview.
+        cust_form = self.client.get(reverse("booking-new"), {"mode": "cust_fg"})
+        self.assertContains(cust_form, "Booking ID")
+        self.assertContains(cust_form, Booking.next_booking_no(Booking.Kind.SALE))
+        sup_form = self.client.get(reverse("booking-new"), {"mode": "supplier"})
+        self.assertContains(sup_form, "Order ID")
+        self.assertContains(sup_form, Booking.next_booking_no(Booking.Kind.PURCHASE))
 
         sale_print = self.client.get(reverse("booking-print", args=[sale.pk]))
         self.assertEqual(sale_print.status_code, 200)
         self.assertContains(sale_print, "BOOKING SUMMARY")
         self.assertContains(sale_print, sale.booking_no)
-        self.assertContains(sale_print, "Buyer")
+        self.assertContains(sale_print, "Customer")
 
         po_print = self.client.get(reverse("booking-print", args=[po.pk]))
         self.assertContains(po_print, "ORDER SUMMARY")

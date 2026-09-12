@@ -21,7 +21,8 @@
   {% if booking.dispatch_id and "dispatch" in access_keys %}
   <a class="btn secondary" href="{% url 'dispatch-detail' booking.dispatch_id %}">Open slip {{ booking.dispatch.slip_no }}</a>
   {% endif %}
-  <a class="btn secondary" href="{% url 'booking-print' booking.pk %}">Print {{ booking.document_title }}</a>
+  <a class="btn secondary" href="{% url 'booking-print' booking.pk %}">{% if booking.kind == 'purchase' %}Print order{% else %}Customer slip{% endif %}</a>
+  <a class="btn secondary" href="{% url 'booking-sheet' booking.pk %}">Internal sheet</a>
   <a class="btn secondary" href="{% url 'report-booking-ledger' %}">Ledger</a>
   <a class="btn secondary" href="{% url 'material-dashboard' %}">Material</a>
 </div>
@@ -41,6 +42,32 @@
     {% if booking.kind == 'sale' %}Sale hold is overlay until remaining hits 0 or the linked slip is gated. Draft does not hold stock.{% endif %}
   </p>
 </div>
+
+{% if booking.show_raw_material or booking.show_processing %}
+<div class="panel" style="margin-top:12px">
+  <h2 style="margin-top:0">Captured cost</h2>
+  {% if booking.show_raw_material %}
+  <table class="grid" style="margin-top:8px">
+    <thead><tr><th>Raw material</th><th class="num">Qty</th><th class="num">Rate ₹</th><th class="num">Amount ₹</th></tr></thead>
+    <tbody>
+    {% for m in booking.materials.all %}
+      <tr><td>{{ m.product.name }} <span style="color:var(--muted)">{{ m.product.code }}</span></td>
+        <td class="num">{{ m.qty }}</td><td class="num">{{ m.rate }}</td><td class="num">{{ m.amount }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% if booking.show_processing %}
+  <p style="margin:10px 0 0"><b>Processing:</b> {{ booking.processing.description|default:"Processing" }}
+    · qty {{ booking.processing.qty }} · rate ₹{{ booking.processing.rate }} · cost <b>₹{{ booking.processing.cost }}</b></p>
+  {% endif %}
+  {% if booking.kind == 'sale' %}
+  <p style="color:var(--muted);font-size:13px;margin:10px 0 0">Selling value ₹{{ booking.grand_total }}
+    · total cost ₹{{ booking.internal_total_cost }} · expected margin <b>₹{{ booking.expected_margin }}</b>
+    <span style="font-size:12px">(internal only)</span></p>
+  {% endif %}
+</div>
+{% endif %}
 
 {% if insights %}
 <div class="panel" style="margin-top:12px">
