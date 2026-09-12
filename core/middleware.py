@@ -1,14 +1,21 @@
-"""Keeps the device list fresh, enforces feature grants, and Owner 2FA setup."""
+"""Keeps the device list fresh, enforces feature grants, Owner 2FA setup, and
+serves printable pages as PDF."""
+
+import logging
+import re
 
 from django.contrib import messages
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.text import slugify
 
-from . import access, security, two_factor_policy
+from . import access, branding, pdf, security, two_factor_policy
 from .mobile_host import MOBILE, chosen_experience, is_mobile_host
 from .models import UserSession
+
+log = logging.getLogger(__name__)
 
 TOUCH_SECONDS = 120  # how often a browsing session refreshes its "last seen"
 LAST_TOUCH_KEY = "session_touched_at"
@@ -134,3 +141,68 @@ class TwoFactorSetupMiddleware:
         if chosen_experience(request) == MOBILE or request.path.startswith("/app/"):
             return redirect(reverse("two-factor-setup") + "?next=/app/")
         return redirect("two-factor-setup")
+
+
+class PdfRenderMiddleware:
+    """Serves any printable page as a PDF when `?format=pdf` is present.
+
+    Keeping the conversion here means every current and future print screen —
+    vouchers, slips, reports, lists — goes out through one code path that
+    carries the Knovera watermark and credit line. JSON, Excel and CSV
+    responses are untouched, so e-invoice payloads stay byte-exact.
+    """
+
+    PARAM = "format"
+    VALUE = "pdf"
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        if self._is_csv(response):
+            return self._tag_csv(response)
+        if not self._wants_pdf(request, response):
+            return response
+        options = pdf.PdfOptions(landscape=request.GET.get("landscape") == "1")
+        try:
+            payload = pdf.html_to_pdf(response.content.decode(response.charset), options)
+        except pdf.PdfError:
+            log.exception("PDF conversion failed for %s; serving HTML instead", request.path)
+            messages.error(
+                request, "Could not build the PDF. Showing the print page instead.",
+            )
+            return response
+        out = HttpResponse(payload, content_type="application/pdf")
+        out["Content-Disposition"] = f'inline; filename="{self._filename(request, response)}"'
+        return out
+
+    def _is_csv(self, response) -> bool:
+        if getattr(response, "streaming", False) or response.status_code != 200:
+            return False
+        return response.get("Content-Type", "").startswith("text/csv")
+
+    def _tag_csv(self, response):
+        """CSV cannot hold a watermark, so the credit goes on its own last row."""
+        body = response.content.decode(response.charset)
+        if branding.CREDIT_LINE in body:
+            return response
+        if body and not body.endswith("\n"):
+            body += "\r\n"
+        response.content = f"{body}\r\n{branding.CREDIT_LINE}\r\n".encode(response.charset)
+        return response
+
+    def _wants_pdf(self, request, response) -> bool:
+        if request.method != "GET" or request.GET.get(self.PARAM) != self.VALUE:
+            return False
+        if getattr(response, "streaming", False) or response.status_code != 200:
+            return False
+        return response.get("Content-Type", "").startswith("text/html")
+
+    def _filename(self, request, response) -> str:
+        title = ""
+        match = re.search(rb"<title>(.*?)</title>", response.content, re.S)
+        if match:
+            title = match.group(1).decode(response.charset, "replace")
+        slug = slugify(title.split("|")[0]) or slugify(request.path) or "document"
+        return f"{slug[:80]}.pdf"

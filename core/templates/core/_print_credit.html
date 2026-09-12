@@ -1,0 +1,46 @@
+{% load static %}{# Print-only Knovera AI mark: faint centred watermark + footer credit line. #}
+<style>
+.print-watermark,.print-credit{display:none}
+@media print{
+  /* Default paper margin for every printable page. Sheets that must run
+     edge-to-edge (billsheet.css) override this with their own @page rule. */
+  @page{margin:10mm}
+  .print-watermark{
+    display:block;position:fixed;top:50%;left:50%;
+    transform:translate(-50%,-50%);
+    width:58%;max-width:118mm;line-height:0;
+    pointer-events:none;z-index:9998;
+  }
+  .print-watermark img{width:100%;height:auto;display:block;opacity:.045}
+  .print-credit{
+    display:flex;position:fixed;bottom:4mm;left:0;right:0;
+    align-items:center;justify-content:center;gap:4px;
+    pointer-events:none;z-index:9999;
+  }
+  .print-credit img{width:7px;height:7px;opacity:.35}
+  .print-credit span{
+    font:400 6pt/1 "SF Mono",ui-monospace,Menlo,Consolas,monospace;
+    letter-spacing:.18em;text-transform:uppercase;color:#8a8a8a;opacity:.75;
+  }
+}
+</style>
+<div class="print-watermark" aria-hidden="true"><img src="{% static 'core/icons/knovera-ai-mark.svg' %}" alt=""></div>
+<div class="print-credit" aria-hidden="true"><img src="{% static 'core/icons/knovera-ai-mark.svg' %}" alt=""><span>Made by Knovera AI</span></div>
+<script>
+// Every Print button opens the server-built PDF instead of the browser print
+// dialog, so the file always carries the watermark and credit line. The PDF
+// viewer then handles printing.
+window.knoveraPdfUrl = (extra) => {
+  const url = new URL(location.href);
+  url.searchParams.set("format", "pdf");
+  if (extra) Object.entries(extra).forEach(([k, v]) => url.searchParams.set(k, v));
+  return url.toString();
+};
+document.querySelectorAll('[onclick*="print("]').forEach(el => {
+  el.removeAttribute("onclick");
+  el.addEventListener("click", e => {
+    e.preventDefault();
+    location.assign(window.knoveraPdfUrl());
+  });
+});
+</script>
