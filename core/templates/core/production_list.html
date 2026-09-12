@@ -2,8 +2,14 @@
 {% block topbar_title %}Production Entry{% endblock %}
 {% block content %}
 <h1>Production Entry</h1>
-<div class="actions">
+<div class="actions" style="flex-wrap:wrap;gap:8px">
   <a class="btn" href="{% url 'production-new' %}">+ New production (F2)</a>
+  <form method="get" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0">
+    <label style="font-size:12.5px">Start <input type="date" name="from" value="{{ date_from }}"></label>
+    <label style="font-size:12.5px">End <input type="date" name="to" value="{{ date_to }}"></label>
+    <button class="btn secondary" type="submit">Search</button>
+    {% if date_from or date_to %}<a class="btn secondary" href="{% url 'production-list' %}">All</a>{% endif %}
+  </form>
   <input class="filterbox" data-filter="#enGrid" placeholder="Search doc / remarks / product… ( / )">
 </div>
 <table class="grid" id="enGrid">
@@ -27,7 +33,7 @@
     </form>
   </td>
 </tr>
-{% empty %}<tr><td colspan="6">No production entries yet — press F2.</td></tr>{% endfor %}
+{% empty %}<tr><td colspan="6">{% if date_from or date_to %}No production entries in this date range.{% else %}No production entries yet — press F2.{% endif %}</td></tr>{% endfor %}
 </tbody>
 </table>
 {% endblock %}

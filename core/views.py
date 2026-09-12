@@ -1295,9 +1295,28 @@ def production_list(request):
     entries = (
         ProductionEntry.objects.prefetch_related("lines__product")
         .annotate(line_count=Count("lines"), total_qty=Coalesce(Sum("lines__qty"), DEC0))
-        .order_by("-entry_date", "-doc_no", "-pk")[:300]
+        .order_by("-entry_date", "-doc_no", "-pk")
     )
-    return render(request, "core/production_list.html", {"entries": entries})
+    date_from = date_to = None
+    try:
+        date_from = timezone.datetime.strptime(request.GET.get("from", ""), "%Y-%m-%d").date()
+    except ValueError:
+        pass
+    try:
+        date_to = timezone.datetime.strptime(request.GET.get("to", ""), "%Y-%m-%d").date()
+    except ValueError:
+        pass
+    if date_from and date_to and date_from > date_to:
+        date_from, date_to = date_to, date_from
+    if date_from:
+        entries = entries.filter(entry_date__gte=date_from)
+    if date_to:
+        entries = entries.filter(entry_date__lte=date_to)
+    return render(request, "core/production_list.html", {
+        "entries": entries[:300],
+        "date_from": date_from.isoformat() if date_from else "",
+        "date_to": date_to.isoformat() if date_to else "",
+    })
 
 
 @office

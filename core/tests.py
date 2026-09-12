@@ -3238,6 +3238,33 @@ class ProductionAndLookupTests(TestCase):
         self.assertContains(r, "Delete")
         self.assertContains(r, f"/production/{newer.pk}/?mode=edit")
         self.assertContains(r, f"/production/{newer.pk}/delete/")
+        self.assertContains(r, 'name="from"')
+        self.assertContains(r, 'name="to"')
+        self.assertContains(r, ">Search</button>")
+
+    def test_production_list_filters_by_start_and_end_date(self):
+        from .models import ProductionEntry, ProductionEntryLine
+
+        today = timezone.localdate()
+        older = ProductionEntry.objects.create(doc_no=1, entry_date=today - timedelta(days=10))
+        mid = ProductionEntry.objects.create(doc_no=2, entry_date=today - timedelta(days=5))
+        newer = ProductionEntry.objects.create(doc_no=3, entry_date=today)
+        for e in (older, mid, newer):
+            ProductionEntryLine.objects.create(entry=e, product=self.product, qty=Decimal("1"))
+
+        same = self.client.get("/production/", {"from": mid.entry_date.isoformat(), "to": mid.entry_date.isoformat()})
+        self.assertEqual(same.status_code, 200)
+        self.assertEqual([e.pk for e in same.context["entries"]], [mid.pk])
+
+        spanned = self.client.get("/production/", {
+            "from": older.entry_date.isoformat(), "to": mid.entry_date.isoformat(),
+        })
+        self.assertEqual([e.pk for e in spanned.context["entries"]], [mid.pk, older.pk])
+
+        swapped = self.client.get("/production/", {
+            "from": newer.entry_date.isoformat(), "to": older.entry_date.isoformat(),
+        })
+        self.assertEqual([e.pk for e in swapped.context["entries"]], [newer.pk, mid.pk, older.pk])
 
     def test_new_production_modify_opens_ledger(self):
         r = self.client.get("/production/new/")
