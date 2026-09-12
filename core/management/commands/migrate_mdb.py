@@ -67,6 +67,7 @@ from core.models import (
     Purchase,
     PurchaseAccount,
     PurchaseChargeAccount,
+    PurchaseChargeLine,
     PurchaseLine,
     StockLedger,
 )
@@ -783,7 +784,17 @@ class Command(BaseCommand):
                 purchase=p, product=prod_map[l["prodid"]], qty=l["qty"], rate=l["rate"],
                 description="", rate_calc=None,
             ).save()
+        for c in v.charges:
+            acct = self.charge_account_for(c, v.salesamt)
+            PurchaseChargeLine(
+                purchase=p, charge_account=acct,
+                percent=acct.percent if acct.is_tax else Decimal("0"),
+                before_after=c["before_after"], add_less=c["add_less"],
+                amount=c["amt"], is_tax_line=acct.is_tax,
+            ).save()
         p.recompute_totals()
+        if p.grand_total != v.billamt:
+            self._apply_purchase_source_round(p, v)
         if p.grand_total != v.billamt:
             raise CommandError(f"vno {v.vno}: purchase total {p.grand_total} != MDB Billamt {v.billamt}")
         self._backdate_purchase_stock(p, v)

@@ -95,7 +95,8 @@
     try {
       r = await fetch(url, Object.assign({ credentials: "same-origin" }, opts, { headers }));
     } catch (e) {
-      setNet(opts.method && opts.method !== "GET" ? "failed" : "waiting");
+      if (opts.method && opts.method !== "GET") setNet("failed");
+      else if (!navigator.onLine) setNet("waiting");
       const err = new Error("No internet connection. Your data could not be loaded.");
       err.offline = true;
       throw err;
@@ -112,13 +113,13 @@
       throw new Error("Session expired. Please sign in again.");
     }
     if (!r.ok) {
-      setNet(opts.method && opts.method !== "GET" ? "failed" : "synced");
+      if (opts.method && opts.method !== "GET") setNet("failed");
       const err = new Error(httpError(r, data));
       err.status = r.status;
       err.data = data;
       throw err;
     }
-    setNet("synced");
+    if (opts.method && opts.method !== "GET") setNet("synced");
     return data;
   }
 
@@ -219,13 +220,14 @@
       return;
     }
     if (options.root) {
+      const same = sameRoute(current, path);
       navState.stack = [path];
       navState.current = path;
       applyHash(path, isPrimaryRoot(current) ? "replace" : "push", navState.stack);
-      tick();
+      if (!same) tick();
       return;
     }
-    if (sameRoute(current, path)) { if (!options.skipRender) tick(); return; }
+    if (sameRoute(current, path)) { if (options.force) tick(); return; }
     let chain = chainFromState();
     if (!chain.length) chain = [current];
     if (!options.push && pathOnly(current) === pathOnly(path)) {
@@ -250,12 +252,14 @@
     if (!options.skipRender) tick();
   }
   function go(path, options) { navigate(path, options); }
+  let skipPopTick = false;
   function goBack(fallback) {
     fallback = fallback ? normalizePath(fallback) : fallbackFor(navState.current || route());
     const chain = chainFromState();
     if (chain.length > 1) {
       const expect = chain[chain.length - 2];
       const before = route();
+      skipPopTick = true;
       navBusy = true;
       try { history.back(); } catch (e) {}
       if (sameRoute(route(), before)) {
@@ -275,6 +279,7 @@
       }
       navBusy = false;
       tick();
+      setTimeout(function () { skipPopTick = false; }, 50);
       return;
     }
     if (fallback && !sameRoute(route(), fallback)) navigate(fallback, { replace: true });
@@ -691,6 +696,9 @@
       : lineFieldHtml(ln, i, "qty", opts);
     if (has("disc") || has("gst")) {
       body += `<div class="row2">${has("disc") ? lineFieldHtml(ln, i, "disc", opts) : ""}${has("gst") ? lineFieldHtml(ln, i, "gst", opts) : ""}</div>`;
+    }
+    if (has("remarks")) {
+      body += `<div class="field"><label>Remarks</label><input data-i="${i}" data-f="remarks" type="text" maxlength="200" value="${esc(ln.remarks || "")}"></div>`;
     }
     const stock = opts.stock && (ln.stock != null && ln.stock !== "")
       ? `<div class="meta">On hand ${esc(ln.stock)}${ln.unit ? " " + esc(ln.unit) : ""}</div>` : "";
@@ -1292,6 +1300,7 @@
   }
 
   async function renderScan() {
+    if (document.getElementById("scanVideo") && state.scan.mode === "idle" && state.scan.stream) return;
     stopCamera();
     state.scan.mode = "idle";
     state.scan.pending = null;
@@ -2253,6 +2262,30 @@
     const z = (n) => String(n).padStart(2, "0");
     return d.getFullYear() + "-" + z(d.getMonth() + 1) + "-" + z(d.getDate());
   }
+  function fmtIsoDate(iso) {
+    const p = String(iso || "").split("-");
+    const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+    const mon = months[Number(p[1]) - 1];
+    if (!mon || !p[2]) return iso || "";
+    return Number(p[2]) + " " + mon + " " + p[0];
+  }
+  function dateFieldHtml(id, value) {
+    return `<div class="field"><label>Date</label>
+      <div class="date-wrap">
+        <input id="${id}" type="date" value="${esc(value)}" aria-label="Date">
+        <span class="date-face" aria-hidden="true">${esc(fmtIsoDate(value))}</span>
+      </div>
+    </div>`;
+  }
+  function bindDateFace(id, onChange) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.oninput = function () {
+      const face = this.parentElement.querySelector(".date-face");
+      if (face) face.textContent = fmtIsoDate(this.value);
+      if (onChange) onChange(this.value);
+    };
+  }
   function sortProductionEntries(rows) {
     return (rows || []).slice().sort((a, b) => {
       const dd = String(b.entry_date || "").localeCompare(String(a.entry_date || ""));
@@ -2346,7 +2379,7 @@
       } catch (e) { previous = []; }
     }
     const draft = {
-      lines: (existing && existing.lines ? existing.lines : []).map((ln) => productLine(ln, { qty: ln.qty })),
+      lines: (existing && existing.lines ? existing.lines : []).map((ln) => productLine(ln, { qty: ln.qty, remarks: ln.remarks || "" })),
       remarks: (existing && existing.remarks) || "",
       date: (existing && existing.entry_date) || isoDateLocal(),
     };
@@ -2357,27 +2390,24 @@
       if (dt) draft.date = dt;
       const addBtn = `<button type="button" class="icon-btn" id="addLine" aria-label="Add product">${svg('<path d="M12 5v14M5 12h14"/>')}</button>`;
       const prevHtml = !id && previous.length
-        ? `<div class="sec">Previous entries</div>${previous.map((x) => productionCardHtml(x, { actions: true })).join("")}`
+        ? `<div class="sec">Previous entries</div>${previous.map((x) => productionCardHtml(x)).join("")}`
         : (!id ? `<a class="more-link" href="#/production"><span>Previous entries</span><span class="arrow">›</span></a>` : "");
       root.innerHTML = `${top(id ? "Modify production" : "Production entry", { fallback: "/production", right: addBtn })}
       <main class="page">
-        <div id="lines">${lineCardsHtml(draft.lines, ["qty"], { stock: true, empty: "Add a finished product" })}</div>
-        <div class="field"><label>Date</label><input id="prDate" type="date" value="${esc(draft.date)}"></div>
+        <div id="lines">${lineCardsHtml(draft.lines, ["qty", "remarks"], { stock: true, empty: "Add a finished product" })}</div>
+        ${dateFieldHtml("prDate", draft.date)}
         <div class="field"><label>Remarks</label><input id="rmk" value="${esc(draft.remarks)}"></div>
         ${sticky("Save production", "savePr")}
         ${prevHtml}
       </main>`;
       bindLineCards(draft.lines, paint);
+      bindDateFace("prDate", (v) => { draft.date = v; });
       document.getElementById("addLine").onclick = function () {
         pickProduct((p) => {
           draft.lines.push(productLine(p, { stock: p.qty || "0" }));
           paint();
         }, this);
       };
-      bindProductionDeletes((pk) => {
-        previous = previous.filter((x) => String(x.id) !== String(pk));
-        paint();
-      });
       document.getElementById("savePr").onclick = () => confirmLines(draft.lines, { onOk: postPr });
       async function postPr() {
         const btn = document.getElementById("savePr");
@@ -2668,7 +2698,9 @@
     </main>`;
   }
 
+  let tickGen = 0;
   async function tick() {
+    const gen = ++tickGen;
     closeSearchMenu();
     closeConfirmSheet();
     const p = parts();
@@ -2708,9 +2740,11 @@
           <a class="btn" href="#/">Go Home</a></main>`;
       }
     } catch (e) {
+      if (gen !== tickGen) return;
       root.innerHTML = top("Error") + `<main class="page">${failBox(e)}</main>`;
       bindRetry(tick);
     }
+    if (gen !== tickGen) return;
     try { root.scrollTop = 0; window.scrollTo(0, 0); } catch (e) {}
   }
 
@@ -2761,9 +2795,13 @@
     }
     navState.current = path;
   }
-  window.addEventListener("popstate", () => { if (navBusy) return; syncFromBrowser(); tick(); });
+  window.addEventListener("popstate", () => {
+    if (navBusy || skipPopTick) { syncFromBrowser(); return; }
+    syncFromBrowser();
+    tick();
+  });
   window.addEventListener("hashchange", () => {
-    if (navBusy) return;
+    if (navBusy || skipPopTick) return;
     if (sameRoute(route(), navState.current)) return;
     syncFromBrowser();
     tick();
@@ -2774,7 +2812,6 @@
     } else {
       setNet("synced");
     }
-    tick();
   });
   window.addEventListener("offline", () => {
     if (!(window.KnoveraGateOffline && window.KnoveraGateOffline.pingHealth)) setNet("offline");
@@ -2787,11 +2824,11 @@
   function fitKeyboard() {
     const vv = window.visualViewport;
     if (!vv || !document.body.classList.contains("app")) return;
-    document.body.style.height = Math.round(vv.height) + "px";
+    const keyboard = (window.innerHeight - vv.height) > 120;
+    document.body.style.height = keyboard ? Math.round(vv.height) + "px" : "";
   }
   if (window.visualViewport) {
     window.visualViewport.addEventListener("resize", fitKeyboard);
-    window.visualViewport.addEventListener("scroll", fitKeyboard);
   }
 
   async function boot() {

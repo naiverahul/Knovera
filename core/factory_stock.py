@@ -31,7 +31,7 @@ from .models import (
     StockLedger,
 )
 from .stock import StockQty
-from .stock_reports import _is_cancelled_dispatch_row, _latest_rates
+from .stock_reports import _is_cancelled_stock_row, _latest_rates, _production_cancel_index
 
 ZERO = Decimal("0")
 Q2 = Decimal("0.01")
@@ -338,12 +338,13 @@ def _collect(products, date_from: date, date_to: date):
         .select_related("product", "product__unit", "dispatch")
         .order_by("created_at", "id")
     )
+    phantom_ids = _production_cancel_index(ids)
     period_net = defaultdict(lambda: ZERO)
     for row in qs.iterator(chunk_size=2000):
         q = StockQty.from_deltas(row.product, row.delta_units, row.delta_kg)
         if q == 0:
             continue
-        if _is_cancelled_dispatch_row(row):
+        if _is_cancelled_stock_row(row, phantom_ids):
             continue
         day = _row_day(row)
         pid = row.product_id
@@ -447,6 +448,7 @@ def _monthly_series(products, buckets, end: date, n=12):
         .select_related("product", "product__unit", "dispatch")
     )
     pmap = {p.pk: p for p in products}
+    phantom_ids = _production_cancel_index(ids)
     for row in qs.iterator(chunk_size=2000):
         day = _row_day(row)
         key = date(day.year, day.month, 1)
@@ -456,7 +458,7 @@ def _monthly_series(products, buckets, end: date, n=12):
         p = pmap.get(row.product_id)
         if p is None:
             continue
-        if _is_cancelled_dispatch_row(row):
+        if _is_cancelled_stock_row(row, phantom_ids):
             continue
         q = StockQty.from_deltas(p, row.delta_units, row.delta_kg)
         kg = float(qty_to_kg(p, q))

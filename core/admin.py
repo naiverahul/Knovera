@@ -1,5 +1,9 @@
 from django.contrib import admin
+from django.db.models import DecimalField, OuterRef, Subquery, Sum, Value
+from django.db.models.functions import Coalesce
+from decimal import Decimal
 
+from .stock import StockQty
 from .models import (
     AppNotification,
     BackupRun,
@@ -114,12 +118,31 @@ class UnitAdmin(admin.ModelAdmin):
 
 @admin.register(Product)
 class ProductAdmin(admin.ModelAdmin):
-    list_display = ("code", "product_type", "name", "unit", "party", "hsn_code", "gst_percent", "stock_qty", "is_active")
+    list_display = ("code", "product_type", "name", "unit", "party", "hsn_code", "gst_percent", "stock_qty_display", "is_active")
     list_filter = ("product_type", "unit", "is_active")
+    list_select_related = ("unit", "party")
     search_fields = ("name", "code", "party__name", "party__code", "hsn_code")
     readonly_fields = ("code",)
     autocomplete_fields = ("party", "unit")
     inlines = [BomLineInline]
+
+    def get_queryset(self, request):
+        sub = (
+            StockLedger.objects.filter(product_id=OuterRef("pk"))
+            .values("product_id")
+            .annotate(q=Sum(StockQty.row_qty_expr()))
+            .values("q")
+        )
+        return super().get_queryset(request).annotate(
+            _stock_qty=Coalesce(
+                Subquery(sub, output_field=DecimalField(max_digits=14, decimal_places=3)),
+                Value(Decimal("0"), output_field=DecimalField(max_digits=14, decimal_places=3)),
+            )
+        )
+
+    @admin.display(description="Stock qty", ordering="_stock_qty")
+    def stock_qty_display(self, obj):
+        return obj._stock_qty
 
 
 @admin.register(Party)
@@ -138,9 +161,27 @@ class WeighLineInline(admin.TabularInline):
 
 @admin.register(EntryBatch)
 class EntryBatchAdmin(admin.ModelAdmin):
-    list_display = ("id", "product", "station", "status", "total_units", "total_kg", "opened_at", "closed_at")
+    list_display = ("id", "product", "station", "status", "total_units_display", "total_kg_display", "opened_at", "closed_at")
     list_filter = ("status", "product")
+    list_select_related = ("product",)
     inlines = [WeighLineInline]
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).annotate(
+            _total_units=Coalesce(Sum("weigh_lines__units"), Value(0)),
+            _total_kg=Coalesce(
+                Sum("weigh_lines__weight_kg"),
+                Value(Decimal("0"), output_field=DecimalField(max_digits=14, decimal_places=3)),
+            ),
+        )
+
+    @admin.display(description="Total units", ordering="_total_units")
+    def total_units_display(self, obj):
+        return obj._total_units
+
+    @admin.display(description="Total kg", ordering="_total_kg")
+    def total_kg_display(self, obj):
+        return obj._total_kg
 
 
 class ProductionEntryLineInline(admin.TabularInline):
@@ -165,6 +206,7 @@ class DispatchLineInline(admin.TabularInline):
 class DispatchAdmin(admin.ModelAdmin):
     list_display = ("slip_no", "party", "transport_name", "vehicle_number", "status", "is_billed", "gate_confirm_method", "created_at", "gated_at")
     list_filter = ("status", "gate_confirm_method")
+    list_select_related = ("party", "bill")
     search_fields = ("slip_no", "party__name", "vehicle_number")
     inlines = [DispatchLineInline]
     readonly_fields = ("qr_token", "slip_no", "gated_at", "gated_by", "gate_confirm_method")

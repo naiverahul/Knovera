@@ -818,7 +818,9 @@ class RateEngineViewTests(TestCase):
             "/purchases/new/",
             "/production/new/",
             "/dispatch/new/",
-            "/booking/new/",
+            "/booking/new/?mode=cust_fg",
+            "/booking/new/?mode=cust_full",
+            "/booking/new/?mode=supplier",
             "/vouchers/receipt/new/",
             "/vouchers/payment/new/",
             "/expenses/salary/new/",
@@ -2460,6 +2462,14 @@ class MasterDeleteTests(TestCase):
                 self.assertEqual(r.status_code, 302, url)
                 self.assertNotIn("/delete/", r.url)
 
+    def test_unused_product_deletes_on_post(self):
+        product = Product.objects.create(name="Loose SKU", unit=self.nos)
+        r = self.client.post(f"/products/{product.pk}/delete/")
+        self.assertEqual(r.status_code, 302, getattr(r, "content", b"")[:500])
+        self.assertFalse(Product.objects.filter(pk=product.pk).exists())
+        self.assertIn("/products/", r.url)
+        self.assertNotIn("/delete/", r.url)
+
     def test_product_with_zero_stock_history_does_not_500(self):
         product = Product.objects.create(name="Moved SKU", unit=self.nos)
         StockLedger.objects.create(
@@ -2469,6 +2479,21 @@ class MasterDeleteTests(TestCase):
             product=product, delta_units=Decimal("-1"), reason=StockLedger.Reason.ADJUSTMENT,
         )
         self.assertEqual(product.stock_units, 0)
+        r = self.client.post(f"/products/{product.pk}/delete/")
+        self.assertEqual(r.status_code, 302, getattr(r, "content", b"")[:500])
+        self.assertFalse(Product.objects.filter(pk=product.pk).exists())
+
+    def test_product_with_dispatch_refuses_delete_and_keeps_toolbar_live(self):
+        product = Product.objects.create(name="Shipped SKU", unit=self.nos)
+        slip = Dispatch.objects.create(party=self.party)
+        DispatchLine.objects.create(dispatch=slip, product=product, units=Decimal("2"))
+        page = self.client.get(f"/products/{product.pk}/edit/?mode=edit")
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "btnProductDelete")
+        self.assertContains(page, "Cannot delete yet")
+        self.assertContains(page, "dispatch line")
+        self.assertContains(page, f'action="/products/{product.pk}/delete/"')
+        self.assertNotContains(page, "ibar del disabled")
         r = self.client.post(f"/products/{product.pk}/delete/")
         self.assertEqual(r.status_code, 302, getattr(r, "content", b"")[:500])
         self.assertTrue(Product.objects.filter(pk=product.pk).exists())
@@ -2502,8 +2527,16 @@ class MasterDeleteTests(TestCase):
         product = Product.objects.create(name="Fresh SKU", unit=self.nos)
         r = self.client.get(f"/products/{product.pk}/edit/?mode=view")
         self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "btnProductDelete")
         self.assertContains(r, f'action="/products/{product.pk}/delete/"')
         self.assertNotContains(r, f'href="/products/{product.pk}/delete/"')
+        self.assertNotContains(r, "ibar del disabled")
+
+    def test_new_product_delete_is_a_button(self):
+        r = self.client.get("/products/new/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "btnProductDelete")
+        self.assertNotContains(r, "ibar del disabled")
 
 
 @override_settings(REQUIRE_OWNER_2FA=False)
@@ -3107,6 +3140,9 @@ class ProductionAndLookupTests(TestCase):
         self.assertContains(r, "Copper 16 No.")
         self.assertContains(r, "Copy from")
         self.assertContains(r, "Add product")
+        self.assertContains(r, "function editLine")
+        self.assertContains(r, "Edit this line")
+        self.assertContains(r, "Update line")
         self.assertContains(r, "Entry remarks")
         self.assertContains(r, "Line remarks")
         self.assertContains(r, "Add New Product")
@@ -3411,11 +3447,11 @@ class StockReportsTests(TestCase):
 
     def test_stock_ledger_without_product_lists_all_stock(self):
         from django.urls import reverse
-        from .models import Purchase, PurchaseLine
 
         other = Product.objects.create(name="PVC resin", unit=self.kg)
         idle = Product.objects.create(name="Idle scrap", unit=self.kg)
         self._buy("10")
+        from .models import Purchase, PurchaseLine
         PurchaseLine.objects.create(
             purchase=Purchase.objects.create(party=self.supplier),
             product=other, qty=Decimal("4"), rate=Decimal("20"),
@@ -3567,6 +3603,138 @@ class StockReportsTests(TestCase):
         cancelled = [row for row in r.context["rows"] if row["cancelled"]]
         self.assertEqual(len(cancelled), 2)
         self.assertContains(r, "cancelled")
+
+    def test_reversed_production_shows_cancelled_not_qty_in_ledger(self):
+        from django.urls import reverse
+        from .models import ProductionEntry, ProductionEntryLine
+
+        entry = ProductionEntry.objects.create(doc_no=35774, created_by=self.user)
+        ProductionEntryLine.objects.create(
+            entry=entry, product=self.raw, qty=Decimal("938.600"),
+        )
+        entry.delete()
+        self.assertEqual(self.raw.on_hand, Decimal("0"))
+
+        today = timezone.localdate()
+        r = self.client.get(reverse("report-stock-ledger"), {
+            "product": self.raw.pk,
+            "from": today.isoformat(),
+            "to": today.isoformat(),
+        })
+        self.assertEqual(r.status_code, 200)
+        ledger = r.context["ledger"]
+        cancelled = [row for row in ledger["rows"] if row["cancelled"]]
+        self.assertEqual(len(cancelled), 1)
+        self.assertTrue(any("Production" in str(row["doc_no"]) for row in cancelled))
+        self.assertFalse(any("Reverse" in str(row["doc_no"]) for row in ledger["rows"]))
+        self.assertEqual(ledger["total_in"], Decimal("0"))
+        self.assertEqual(ledger["total_out"], Decimal("0"))
+        self.assertEqual(ledger["closing"], Decimal("0"))
+        self.assertContains(r, "cancelled")
+        self.assertNotContains(r, "Reverse production")
+        self.assertNotContains(r, "938.600")
+
+    def test_edited_production_keeps_live_qty_hides_reverse(self):
+        from django.urls import reverse
+        from .models import ProductionEntry, ProductionEntryLine
+
+        entry = ProductionEntry.objects.create(doc_no=10, created_by=self.user)
+        line = ProductionEntryLine.objects.create(
+            entry=entry, product=self.raw, qty=Decimal("5"),
+        )
+        line.qty = Decimal("8")
+        line.save()
+        self.assertEqual(self.raw.on_hand, Decimal("8"))
+
+        today = timezone.localdate()
+        r = self.client.get(reverse("report-stock-ledger"), {
+            "product": self.raw.pk,
+            "from": today.isoformat(),
+            "to": today.isoformat(),
+        })
+        self.assertEqual(r.status_code, 200)
+        ledger = r.context["ledger"]
+        cancelled = [row for row in ledger["rows"] if row["cancelled"]]
+        live = [row for row in ledger["rows"] if not row["cancelled"]]
+        self.assertEqual(len(cancelled), 1)
+        self.assertEqual(len(live), 1)
+        self.assertEqual(live[0]["receipts"], Decimal("8"))
+        self.assertEqual(ledger["total_in"], Decimal("8"))
+        self.assertEqual(ledger["total_out"], Decimal("0"))
+        self.assertEqual(ledger["closing"], Decimal("8"))
+        self.assertFalse(any("Reverse" in str(row["doc_no"]) for row in ledger["rows"]))
+        self.assertNotContains(r, "Reverse production")
+
+    def test_reversed_production_excluded_from_summary_turnover(self):
+        from .models import ProductionEntry, ProductionEntryLine
+
+        self._buy("100")
+        entry = ProductionEntry.objects.create(doc_no=35775, created_by=self.user)
+        ProductionEntryLine.objects.create(
+            entry=entry, product=self.raw, qty=Decimal("197.500"),
+        )
+        entry.delete()
+        today = timezone.localdate()
+        r = self.client.get("/reports/stock-summary/", {
+            "from": today.isoformat(), "to": today.isoformat(),
+        })
+        self.assertEqual(r.status_code, 200)
+        rows = {row["p"].pk: row for row in r.context["rows"]}
+        raw = rows[self.raw.pk]
+        self.assertEqual(raw["receipts"], Decimal("100"))
+        self.assertEqual(raw["issued"], Decimal("0"))
+        self.assertEqual(raw["balance"], Decimal("100"))
+        self.assertNotContains(r, "197.50")
+
+    def test_reversed_production_excluded_from_day_book_totals(self):
+        from .models import ProductionEntry, ProductionEntryLine
+
+        self._buy("25")
+        entry = ProductionEntry.objects.create(doc_no=35774, created_by=self.user)
+        ProductionEntryLine.objects.create(
+            entry=entry, product=self.raw, qty=Decimal("10"),
+        )
+        entry.delete()
+        today = timezone.localdate()
+        r = self.client.get("/reports/stock-day-book/", {
+            "from": today.isoformat(), "to": today.isoformat(),
+        })
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.context["total_in"], Decimal("25"))
+        self.assertEqual(r.context["total_out"], Decimal("0"))
+        cancelled = [row for row in r.context["rows"] if row["cancelled"]]
+        self.assertEqual(len(cancelled), 1)
+        self.assertFalse(any("Reverse" in str(row["doc_no"]) for row in r.context["rows"]))
+        self.assertContains(r, "cancelled")
+        self.assertNotContains(r, "Reverse production")
+
+    def test_reversed_production_bom_still_nets_on_raw(self):
+        from .models import BomLine, ProductionEntry, ProductionEntryLine
+        from . import stock_reports
+
+        fin = Product.objects.create(name="Cable 215", unit=self.kg)
+        BomLine.objects.create(
+            finished_product=fin, raw_material=self.raw, qty_per_unit=Decimal("1"),
+        )
+        self._buy("100")
+        entry = ProductionEntry.objects.create(doc_no=80, created_by=self.user)
+        ProductionEntryLine.objects.create(entry=entry, product=fin, qty=Decimal("10"))
+        entry.delete()
+        self.assertEqual(self.raw.on_hand, Decimal("100"))
+        self.assertEqual(fin.on_hand, Decimal("0"))
+        qty, rec, iss = stock_reports._qty_maps([self.raw.pk, fin.pk])
+        self.assertEqual(qty[self.raw.pk], Decimal("100"))
+        self.assertEqual(qty[fin.pk], Decimal("0"))
+        self.assertEqual(rec[fin.pk], Decimal("0"))
+        self.assertEqual(iss[fin.pk], Decimal("0"))
+        self.assertEqual(rec[self.raw.pk], Decimal("100"))
+        self.assertEqual(iss[self.raw.pk], Decimal("0"))
+
+        today = timezone.localdate()
+        raw_ledger = stock_reports.ledger_for_product(self.raw, today, today)
+        self.assertFalse(any("Reverse" in str(row["doc_no"]) for row in raw_ledger["rows"]))
+        self.assertEqual(raw_ledger["total_in"], Decimal("100"))
+        self.assertEqual(raw_ledger["total_out"], Decimal("0"))
 
     def test_over_stock_filters_above_qty(self):
         self._buy("80")

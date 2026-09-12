@@ -1,11 +1,12 @@
 from django.contrib.auth.signals import user_logged_out
+from django.db.models import F
 from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
 from django.urls import reverse
 
 from .models import (
-    BackupRun, Bill, Dispatch, PartyVoucher, PartyVoucherLine, Purchase,
-    StockLedger, UserSession, WeighLine,
+    BackupRun, Bill, Dispatch, PartyVoucher, PartyVoucherLine, Product,
+    Purchase, StockLedger, UserSession, WeighLine,
 )
 from .notify import on_dispatch_billed, on_dispatch_cancelled, on_dispatch_gated, on_dispatch_published, push
 from .party_balance import (
@@ -208,6 +209,27 @@ def backup_notification(sender, instance: BackupRun, created, **kwargs):
         )
     else:
         push("backup", "BACKUP FAILED", instance.detail[:500] or "See server logs.", "max", link=link)
+
+
+@receiver(post_save, sender=StockLedger)
+def stock_ledger_bump_cached_stock(sender, instance: StockLedger, created, **kwargs):
+    """Bump Product.cached_stock by each new ledger row's on-hand contribution.
+
+    StockLedger is append-only (creates only; reversals/cancels post new rows), so
+    a create-time atomic F() bump keeps cached_stock equal to stock_qty without a
+    ledger scan. Runs inside the writer's transaction — no lost updates under
+    concurrency. ponytail: create-only; add edit/delete handling if rows ever
+    mutate in place, and a rebuild command if the cache can drift.
+    """
+    if not created:
+        return
+    from .stock import StockQty
+
+    delta = StockQty.from_deltas(instance.product, instance.delta_units, instance.delta_kg)
+    if delta:
+        Product.objects.filter(pk=instance.product_id).update(
+            cached_stock=F("cached_stock") + delta
+        )
 
 
 @receiver(post_save, sender=StockLedger)

@@ -16,7 +16,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.db.models.deletion import ProtectedError
-from django.db.models import Count, DecimalField, F, Sum, Value
+from django.db.models import Count, DecimalField, F, Q, Sum, Value
 from django.db.models.functions import Coalesce, TruncMonth
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -62,6 +62,7 @@ from .models import (
     BillFormat,
     BillFormatAsset,
     BillLine,
+    BomLine,
     Booking,
     CompanyProfile,
     Dispatch,
@@ -2170,7 +2171,13 @@ def _booking_line_rows(bookings):
         .select_related("unit", "category")
         .prefetch_related("bom_lines__raw_material__unit")
     }
-    states = {pid: booking_position.product_state(p) for pid, p in products.items()}
+    # One shared cache for the whole render: the expensive full-book
+    # manufacturing_demand scan runs once instead of once per product, and
+    # prime_batch pre-runs the per-SKU FIFO / RM lookups as set-based queries
+    # so positioning stays flat regardless of how many products are on the page.
+    ctx = {}
+    booking_position.prime_batch(products.values(), ctx=ctx)
+    states = {pid: booking_position.product_state(p, ctx=ctx) for pid, p in products.items()}
     rows = []
     for b in bookings:
         lines = list(b.lines.all())
@@ -2183,7 +2190,7 @@ def _booking_line_rows(bookings):
             mfg = alloc["to_manufacture"] if alloc else Decimal("0")
             mats = []
             if st and mfg > 0 and ln.product_id in products:
-                mats = booking_position.materials_for(products[ln.product_id], mfg)
+                mats = booking_position.materials_for(products[ln.product_id], mfg, ctx=ctx)
             rm_short = sum((m["shortage"] for m in mats), Decimal("0"))
             fg_short = (st or {}).get("shortage_fg") or Decimal("0")
             rows.append({
@@ -3743,16 +3750,28 @@ def report_purchase_journal_credit(request):
 
 @office
 def report_stock(request):
-    products = Product.objects.filter(is_active=True).select_related("unit")
+    from .stock import StockQty
+
+    products = list(Product.objects.filter(is_active=True).select_related("unit"))
+    ids = [p.pk for p in products]
+    qty_map = StockQty.qty_map(ids)
+    prod = (
+        StockLedger.objects.filter(
+            product_id__in=ids, reason=StockLedger.Reason.PRODUCTION,
+        )
+        .values("product_id")
+        .annotate(
+            machine=Coalesce(Sum("delta_kg", filter=Q(entry_mode=EntryMode.MACHINE)), DEC0),
+            manual=Coalesce(Sum("delta_kg", filter=Q(entry_mode=EntryMode.MANUAL)), DEC0),
+        )
+    )
+    prod_map = {r["product_id"]: r for r in prod}
     rows = []
     for p in products:
-        machine_kg = p.ledger_rows.filter(
-            reason=StockLedger.Reason.PRODUCTION, entry_mode=EntryMode.MACHINE
-        ).aggregate(w=Coalesce(Sum("delta_kg"), DEC0))["w"]
-        manual_kg = p.ledger_rows.filter(
-            reason=StockLedger.Reason.PRODUCTION, entry_mode=EntryMode.MANUAL
-        ).aggregate(w=Coalesce(Sum("delta_kg"), DEC0))["w"]
-        qty = p.stock_qty
+        qty = qty_map.get(p.pk, Decimal("0"))
+        pm = prod_map.get(p.pk)
+        machine_kg = pm["machine"] if pm else Decimal("0")
+        manual_kg = pm["manual"] if pm else Decimal("0")
         negative = qty < 0
         rows.append({
             "p": p, "qty": qty,
@@ -3769,10 +3788,13 @@ def report_stock(request):
 @office
 def report_negative_stock(request):
     """Products whose ledger balance is below zero (dispatch may overdraw — allowed)."""
-    products = Product.objects.filter(is_active=True).select_related("unit")
+    from .stock import StockQty
+
+    products = list(Product.objects.filter(is_active=True).select_related("unit"))
+    qty_map = StockQty.qty_map([p.pk for p in products])
     rows = []
     for p in products:
-        qty = p.stock_qty
+        qty = qty_map.get(p.pk, Decimal("0"))
         if qty >= 0:
             continue
         rows.append({
@@ -4011,12 +4033,26 @@ def factory_stock_dashboard(request):
 def report_loss(request):
     """BOM-expected raw consumption vs weight actually produced, per finished product."""
     date_from, date_to = _date_range(request, default_days=90)
+    prod = (
+        StockLedger.objects.filter(
+            product__is_active=True,
+            reason=StockLedger.Reason.PRODUCTION,
+            created_at__date__range=(date_from, date_to),
+        )
+        .values("product_id")
+        .annotate(u=Coalesce(Sum("delta_units"), DEC0), kg=Coalesce(Sum("delta_kg"), DEC0))
+    )
+    prod_map = {r["product_id"]: r for r in prod}
+    bom_qty_map = {
+        r["finished_product_id"]: r["s"]
+        for r in BomLine.objects.filter(finished_product__is_active=True)
+        .values("finished_product_id")
+        .annotate(s=Coalesce(Sum("qty_per_unit"), DEC0))
+    }
     rows = []
-    for p in Product.objects.filter(is_active=True).prefetch_related("bom_lines"):
-        produced = p.ledger_rows.filter(
-            reason=StockLedger.Reason.PRODUCTION, created_at__date__range=(date_from, date_to)
-        ).aggregate(u=Coalesce(Sum("delta_units"), DEC0), kg=Coalesce(Sum("delta_kg"), DEC0))
-        bom_qty = sum((b.qty_per_unit for b in p.bom_lines.all()), Decimal("0"))
+    for p in Product.objects.filter(is_active=True, pk__in=prod_map.keys()):
+        produced = prod_map[p.pk]
+        bom_qty = bom_qty_map.get(p.pk, Decimal("0"))
         expected_raw = bom_qty * produced["u"]
         actual_kg = produced["kg"]
         loss = expected_raw - actual_kg if expected_raw else Decimal("0")
@@ -4032,24 +4068,35 @@ def report_loss(request):
 @office
 def report_cost_margin(request):
     """Sale rate vs average / BOM unit cost — margin guard report."""
-    products = (
-        Product.objects.filter(is_active=True)
-        .select_related("unit")
-        .prefetch_related("bom_lines__raw_material__price_history", "price_history")
-        .order_by("code")
+    from .stock import StockQty
+
+    products = list(
+        Product.objects.filter(is_active=True).select_related("unit").order_by("code")
+    )
+    ids = [p.pk for p in products]
+    avg_map = costing.average_raw_cost_map(ids)
+    bom_map = costing.bom_unit_cost_map(ids)
+    qty_map = StockQty.qty_map(ids)
+    has_price = set(
+        RawMaterialPrice.objects.filter(product_id__in=ids)
+        .values_list("product_id", flat=True).distinct()
+    )
+    has_bom = set(
+        BomLine.objects.filter(finished_product_id__in=ids)
+        .values_list("finished_product_id", flat=True).distinct()
     )
     rows = []
     for p in products:
-        uc = costing.unit_cost(p)
-        avg = costing.average_raw_cost(p)
-        bom = costing.bom_unit_cost(p)
+        avg = avg_map.get(p.pk, Decimal("0"))
+        bom = bom_map.get(p.pk, Decimal("0"))
+        uc = bom or avg
         sale = p.sale_rate or Decimal("0")
         margin = (sale - uc).quantize(Decimal("0.01")) if uc or sale else Decimal("0")
-        if not (uc or avg or bom or sale or p.price_history.exists() or p.bom_lines.exists()):
+        if not (uc or avg or bom or sale or p.pk in has_price or p.pk in has_bom):
             continue
         rows.append({
             "p": p, "unit_cost": uc, "avg": avg, "bom": bom,
-            "sale": sale, "margin": margin, "on_hand": p.on_hand,
+            "sale": sale, "margin": margin, "on_hand": qty_map.get(p.pk, Decimal("0")),
         })
     return render(request, "core/report_cost_margin.html", {"rows": rows})
 

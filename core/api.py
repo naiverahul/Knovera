@@ -389,7 +389,9 @@ def _booking_payload(booking: Booking) -> dict:
                 "goods_type": ln.goods_type,
                 "rate_calc": ln.rate_calc,
             }
-            for ln in booking.lines.select_related("product", "product__unit")
+            for ln in booking.lines.select_related("product", "product__unit").prefetch_related(
+                "bill_draws", "purchase_draws",
+            )
         ],
     }
 

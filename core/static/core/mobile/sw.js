@@ -1,5 +1,5 @@
 /* Knovera mobile PWA — cache app shell only. Never cache stock POSTs. */
-const CACHE = "knovera-app-v10";
+const CACHE = "knovera-app-v12";
 const SHELL = [
   "/app/",
   "/app/manifest.json",
@@ -40,18 +40,29 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   if (url.pathname.startsWith("/app/") || url.pathname.startsWith("/static/core/")) {
-    const live = url.pathname.endsWith("app.css")
-      || url.pathname.endsWith("app.js")
-      || url.pathname.endsWith("sw.js")
-      || url.pathname === "/app/" || url.pathname === "/app";
+    if (url.pathname.endsWith("sw.js")) {
+      event.respondWith(fetch(req, { cache: "no-store" }));
+      return;
+    }
+    const key = new Request(url.origin + url.pathname, { credentials: "same-origin" });
     event.respondWith(
-      fetch(req, { cache: "no-store" }).then((res) => {
-        if (!live) {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(req, copy));
+      caches.match(key).then((hit) => {
+        const updating = fetch(req).then((res) => {
+          if (res && res.ok) {
+            const out = new URL(res.url);
+            if (out.pathname.startsWith("/app/") || out.pathname.startsWith("/static/core/")) {
+              const copy = res.clone();
+              caches.open(CACHE).then((c) => c.put(key, copy));
+            }
+          }
+          return res;
+        }).catch(() => hit || caches.match("/app/"));
+        if (hit) {
+          updating.catch(() => {});
+          return hit;
         }
-        return res;
-      }).catch(() => caches.match(req).then((hit) => hit || caches.match("/app/")))
+        return updating;
+      })
     );
   }
 });

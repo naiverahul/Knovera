@@ -11,9 +11,10 @@ demand by product if the live book grows past a few thousand lines.
 from datetime import date
 from decimal import Decimal
 
-from django.db.models import F
+from django.db.models import F, Sum
 
 ZERO = Decimal("0")
+_Q4 = Decimal("0.0001")  # matches costing.average_raw_cost quantize
 
 
 def _d(value) -> Decimal:
@@ -28,6 +29,144 @@ def committed_statuses():
     from .models import Booking
 
     return (Booking.Status.CONFIRMED, Booking.Status.PARTIAL)
+
+
+# ---------------------------------------------------------------- batch cache
+#
+# A list render positions many products. Without batching, product_state()
+# fires per-SKU queries (FIFO rows, RM committed/incoming, avg cost, on-hand)
+# once per product — O(products) fan-out. prime_batch() runs those lookups
+# once, set-based, and stashes them on the per-render ``ctx`` dict. The
+# accessors below read the batch when it covers the requested ids and fall
+# back to the original per-product queries otherwise, so single-SKU callers
+# (no ctx) keep byte-identical behaviour.
+
+
+def prime_batch(products, exclude_booking_id=None, ctx=None) -> None:
+    """Precompute the shared per-render position lookups for a set of products.
+
+    Populates ``ctx['_batch']`` so :func:`product_state` / :func:`materials_for`
+    reuse a handful of set-based queries instead of per-SKU fan-out. ``products``
+    should have ``bom_lines`` prefetched so raw-material ids are gathered without
+    extra queries. Safe no-op when ``ctx`` is None.
+    """
+    if ctx is None:
+        return
+    from .models import Product, RawMaterialPrice
+
+    prods = list(products)
+    fg_pids = {p.pk for p in prods}
+    raw_ids = set()
+    for p in prods:
+        for bom in p.bom_lines.all():
+            raw_ids.add(bom.raw_material_id)
+    all_pids = fg_pids | raw_ids
+
+    sale_by_pid = {}
+    incoming = {}
+    prod_map = {}
+    stock = {}
+    avg = {}
+    if all_pids:
+        pid_list = list(all_pids)
+        for row in remaining_sale_rows(pid_list, exclude_booking_id):
+            sale_by_pid.setdefault(row["product_id"], []).append(row)
+        incoming = incoming_map(pid_list)
+        prod_map = {
+            p.pk: p
+            for p in Product.objects.filter(pk__in=pid_list).select_related("unit")
+        }
+        stock = dict(
+            Product.objects.filter(pk__in=pid_list).values_list("pk", "cached_stock")
+        )
+        agg_rows = (
+            RawMaterialPrice.objects.filter(product_id__in=pid_list)
+            .values("product_id")
+            .annotate(amount=Sum(F("rate") * F("qty")), qty=Sum("qty"))
+        )
+        for r in agg_rows:
+            qty = r["qty"] or ZERO
+            if qty <= 0:
+                continue
+            avg[r["product_id"]] = (r["amount"] / qty).quantize(_Q4)
+
+    ctx["_batch"] = {
+        "exclude": exclude_booking_id,
+        "pids": all_pids,
+        "sale_by_pid": sale_by_pid,
+        "incoming": incoming,
+        "products": prod_map,
+        "stock": stock,
+        "avg": avg,
+    }
+
+
+def _batch(ctx):
+    return ctx.get("_batch") if ctx is not None else None
+
+
+def _stock_of(product, ctx=None) -> Decimal:
+    """On-hand for a read render. Prefer the batched ``cached_stock`` column;
+    otherwise the always-fresh ``cached_on_hand`` property (single-SKU path)."""
+    batch = _batch(ctx)
+    if batch is not None and product.pk in batch["pids"]:
+        val = batch["stock"].get(product.pk)
+        if val is not None:
+            return val
+    return product.cached_on_hand
+
+
+def _sale_rows_for(pid, exclude_booking_id, ctx):
+    batch = _batch(ctx)
+    if (
+        batch is not None
+        and batch["exclude"] == exclude_booking_id
+        and pid in batch["pids"]
+    ):
+        return list(batch["sale_by_pid"].get(pid, []))
+    return remaining_sale_rows([pid], exclude_booking_id)
+
+
+def _committed_for(pids, exclude_booking_id, ctx) -> dict:
+    batch = _batch(ctx)
+    if (
+        batch is not None
+        and batch["exclude"] == exclude_booking_id
+        and set(pids) <= batch["pids"]
+    ):
+        return {
+            pid: sum((r["remaining"] for r in batch["sale_by_pid"].get(pid, [])), ZERO)
+            for pid in pids
+        }
+    return committed_map(pids, exclude_booking_id)
+
+
+def _incoming_for(pids, ctx) -> dict:
+    batch = _batch(ctx)
+    if batch is not None and set(pids) <= batch["pids"]:
+        return {pid: batch["incoming"].get(pid, ZERO) for pid in pids}
+    return incoming_map(pids)
+
+
+def _products_for(pids, ctx) -> dict:
+    batch = _batch(ctx)
+    if batch is not None and set(pids) <= batch["pids"]:
+        return {pid: batch["products"][pid] for pid in pids if pid in batch["products"]}
+    from .models import Product
+
+    return {
+        p.pk: p
+        for p in Product.objects.filter(pk__in=pids).select_related("unit")
+    }
+
+
+def _avg_cost_for(raw, ctx) -> Decimal:
+    batch = _batch(ctx)
+    if batch is not None and raw.pk in batch["pids"]:
+        return batch["avg"].get(raw.pk, ZERO)
+    from .costing import average_raw_cost
+
+    return average_raw_cost(raw)
 
 
 def _sort_key(row):
@@ -127,8 +266,17 @@ def allocate(on_hand, rows) -> list:
     return out
 
 
-def manufacturing_demand(exclude_booking_id=None) -> dict:
-    """Raw product_id → qty required to make FG not covered by existing FG stock."""
+def manufacturing_demand(exclude_booking_id=None, ctx=None) -> dict:
+    """Raw product_id → qty required to make FG not covered by existing FG stock.
+
+    ``ctx`` is an optional per-render cache dict. When passed, the (expensive,
+    full-book) result is memoized by ``exclude_booking_id`` so a list render that
+    positions many products scans the open book once, not once per product.
+    """
+    if ctx is not None:
+        cache = ctx.setdefault("_mfg_demand", {})
+        if exclude_booking_id in cache:
+            return cache[exclude_booking_id]
     from .models import BookingLine, BomLine
 
     pids = list(
@@ -141,6 +289,8 @@ def manufacturing_demand(exclude_booking_id=None) -> dict:
         .distinct()
     )
     if not pids:
+        if ctx is not None:
+            ctx.setdefault("_mfg_demand", {})[exclude_booking_id] = {}
         return {}
     from .models import Product
 
@@ -165,7 +315,10 @@ def manufacturing_demand(exclude_booking_id=None) -> dict:
         recipe = boms.get(pid) or []
         if not recipe:
             continue
-        for alloc in allocate(product.on_hand, rows):
+        # ``products`` were just bulk-fetched, so the ``cached_stock`` column is
+        # already loaded — use it instead of re-querying via cached_on_hand.
+        on_hand = product.cached_stock if product.cached_stock is not None else product.cached_on_hand
+        for alloc in allocate(on_hand, rows):
             mfg = alloc["to_manufacture"]
             if mfg <= 0:
                 continue
@@ -173,6 +326,8 @@ def manufacturing_demand(exclude_booking_id=None) -> dict:
                 demand[bom.raw_material_id] = (
                     demand.get(bom.raw_material_id, ZERO) + bom.qty_per_unit * mfg
                 )
+    if ctx is not None:
+        ctx.setdefault("_mfg_demand", {})[exclude_booking_id] = demand
     return demand
 
 
@@ -190,26 +345,26 @@ def _rate_sheet(product):
         return None
 
 
-def materials_for(product, to_manufacture, exclude_booking_id=None) -> list:
-    from .costing import average_raw_cost
-    from .models import Product
-
-    recipe = list(product.bom_lines.select_related("raw_material", "raw_material__unit"))
+def materials_for(product, to_manufacture, exclude_booking_id=None, ctx=None) -> list:
+    # Reuse prefetched bom_lines when the caller primed them; otherwise pull
+    # the recipe (with its raw + unit) in one query.
+    prefetched = getattr(product, "_prefetched_objects_cache", None)
+    if prefetched is not None and "bom_lines" in prefetched:
+        recipe = list(product.bom_lines.all())
+    else:
+        recipe = list(product.bom_lines.select_related("raw_material", "raw_material__unit"))
     if not recipe:
         return []
     raw_ids = [b.raw_material_id for b in recipe]
-    others_mfg = manufacturing_demand(exclude_booking_id)
-    sale_on_raw = committed_map(raw_ids, exclude_booking_id)
-    incoming = incoming_map(raw_ids)
-    raws = {
-        p.pk: p
-        for p in Product.objects.filter(pk__in=raw_ids).select_related("unit")
-    }
+    others_mfg = manufacturing_demand(exclude_booking_id, ctx=ctx)
+    sale_on_raw = _committed_for(raw_ids, exclude_booking_id, ctx)
+    incoming = _incoming_for(raw_ids, ctx)
+    raws = _products_for(raw_ids, ctx)
     rows = []
     for bom in recipe:
         raw = raws.get(bom.raw_material_id) or bom.raw_material
         required = bom.qty_per_unit * to_manufacture
-        physical = raw.on_hand
+        physical = _stock_of(raw, ctx)
         reserved_others = sale_on_raw.get(raw.pk, ZERO) + others_mfg.get(raw.pk, ZERO)
         available = physical - reserved_others
         if available < ZERO:
@@ -232,7 +387,7 @@ def materials_for(product, to_manufacture, exclude_booking_id=None) -> list:
             "incoming": inc,
             "projected": projected,
             "shortage": shortage,
-            "average_cost": average_raw_cost(raw),
+            "average_cost": _avg_cost_for(raw, ctx),
         })
     return rows
 
@@ -243,15 +398,17 @@ def product_state(
     extra_required_date=None,
     extra_booking_date=None,
     exclude_booking_id=None,
+    ctx=None,
 ) -> dict:
     """Physical / committed / FIFO allocation / RM panel for one SKU.
 
     ``extra_qty`` is a not-yet-saved sale line (booking form preview).
     It is inserted into FIFO using ``extra_required_date`` when set.
+    ``ctx`` is an optional per-render cache (see ``manufacturing_demand``).
     """
     extra_qty = _d(extra_qty)
-    on_hand = product.on_hand
-    rows = remaining_sale_rows([product.pk], exclude_booking_id)
+    on_hand = _stock_of(product, ctx)
+    rows = _sale_rows_for(product.pk, exclude_booking_id, ctx)
     extra = None
     if extra_qty > 0:
         extra = {
@@ -282,7 +439,7 @@ def product_state(
 
     this_from = this["from_stock"] if this else ZERO
     this_mfg = this["to_manufacture"] if this else ZERO
-    materials = materials_for(product, this_mfg, exclude_booking_id)
+    materials = materials_for(product, this_mfg, exclude_booking_id, ctx=ctx)
     rm_shortage = sum((m["shortage"] for m in materials), ZERO)
     needs_material = this_mfg > 0 or rm_shortage > 0 or shortage_fg > 0
 
@@ -321,7 +478,7 @@ def product_state(
         "category_id": product.category_id,
         "category": cat.name if cat is not None else "",
         "goods_type": (cat.goods_type or "") if cat is not None else "",
-        "incoming": incoming_map([product.pk]).get(product.pk, ZERO),
+        "incoming": _incoming_for([product.pk], ctx).get(product.pk, ZERO),
     }
 
 
@@ -334,7 +491,7 @@ def material_dashboard(product) -> dict:
     demand = manufacturing_demand().get(product.pk, ZERO)
     sale_committed = committed_map([product.pk]).get(product.pk, ZERO)
     reserved = sale_committed + demand
-    physical = product.on_hand
+    physical = product.cached_on_hand
     available = physical - reserved
     if available < ZERO:
         available = ZERO

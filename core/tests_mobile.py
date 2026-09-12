@@ -146,6 +146,35 @@ class MobilePwaTests(TestCase):
         self.assertIn(b"scrollIntoView", js)
         self.assertIn(b"visualViewport", js)
 
+    def test_mobile_avoids_flash_between_usage(self):
+        js = self.client.get("/app/app.js").content.decode()
+        nav = js[js.find("function navigate"):js.find("function go(")]
+        self.assertIn("if (!same) tick()", nav)
+        self.assertIn("if (options.force) tick()", nav)
+        self.assertNotIn("if (!options.skipRender) tick(); return", nav)
+        online = js[js.find('addEventListener("online"'):js.find('addEventListener("offline"')]
+        self.assertNotIn("tick()", online)
+        pop = js[js.find('addEventListener("popstate"'):js.find('addEventListener("hashchange"')]
+        self.assertIn("skipPopTick", pop)
+        self.assertIn('addEventListener("resize", fitKeyboard)', js)
+        self.assertNotIn('addEventListener("scroll", fitKeyboard)', js)
+        self.assertIn("(window.innerHeight - vv.height) > 120", js)
+        self.assertIn('if (opts.method && opts.method !== "GET") setNet("synced")', js)
+        scan = js[js.find("async function renderScan"):js.find("async function renderStock")]
+        self.assertIn("scanVideo", scan)
+        self.assertIn("state.scan.stream", scan)
+        css = self.client.get("/app/app.css").content.decode()
+        self.assertRegex(css, r"\.net\s*\{[^}]*position:\s*fixed")
+        self.assertRegex(css, r"\.net\s*\{[^}]*z-index:\s*90")
+        self.client.force_login(self.office)
+        shell = self.client.get("/app/")
+        self.assertContains(shell, 'data-od-id="topbar"')
+        sw = self.client.get("/app/sw.js").content.decode()
+        self.assertIn("knovera-app-v12", sw)
+        self.assertIn("caches.match(key)", sw)
+        self.assertIn("if (hit)", sw)
+        self.assertNotIn("knovera-app-v10", sw)
+
     def test_global_search_icon_home_only(self):
         js = self.client.get("/app/app.js").content.decode()
         chrome = js[js.find("function chromeIcons"):js.find("function esc(")]
@@ -194,7 +223,7 @@ class MobilePwaTests(TestCase):
     def test_production_entry_shows_unit_stock_and_add_on_top(self):
         js = self.client.get("/app/app.js").content.decode()
         self.assertNotIn("Weighing-machine PRINT", js)
-        start = js.find("function renderProductionForm")
+        start = js.find("function isoDateLocal")
         self.assertGreater(start, 0)
         chunk = js[start:js.find("async function renderMaterials", start)]
         self.assertIn('id="addLine"', chunk)
@@ -207,12 +236,22 @@ class MobilePwaTests(TestCase):
         self.assertIn("p.qty", chunk)
         self.assertIn("confirmLines", chunk)
         self.assertIn("Previous entries", chunk)
-        self.assertIn('id="prDate"', chunk)
+        self.assertIn('dateFieldHtml("prDate"', chunk)
+        self.assertIn("date-wrap", chunk)
+        self.assertIn("date-face", chunk)
+        self.assertIn("function fmtIsoDate", chunk)
+        form_start = js.find("function renderProductionForm")
+        form = js[form_start:js.find("async function renderMaterials", form_start)]
+        self.assertNotIn("actions: true", form)
         css = self.client.get("/app/app.css").content.decode()
         self.assertIn(".qty-meta", css)
         self.assertIn(".card-head", css)
         self.assertIn(".line-remove", css)
         self.assertIn(".confirm-lines", css)
+        self.assertIn(".date-wrap", css)
+        self.assertIn(".date-face", css)
+        self.assertIn("opacity: 0", css)
+        self.assertIn(".date-wrap:focus-within", css)
 
     def test_line_cards_shared_across_draft_vouchers(self):
         js = self.client.get("/app/app.js").content.decode()
@@ -586,7 +625,7 @@ class MobilePwaTests(TestCase):
         self.assertIn(b'"theme_color": "#000000"', r.content)
         r = self.client.get("/app/sw.js")
         self.assertEqual(r.status_code, 200)
-        self.assertIn(b"knovera-app-v10", r.content)
+        self.assertIn(b"knovera-app-v12", r.content)
         self.assertIn("no-store", r["Cache-Control"])
         self.assertNotIn(b"jsQR.js", r.content)
         self.assertIn(b"gate_offline.js", r.content)

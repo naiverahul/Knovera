@@ -124,7 +124,7 @@ button.ibar{font-family:inherit}
             <th>Product</th>
             <th class="num" style="width:120px">Qty</th>
             <th>Line remarks</th>
-            {% if not readonly %}<th style="width:70px"></th>{% endif %}
+            {% if not readonly %}<th style="width:150px"></th>{% endif %}
           </tr>
         </thead>
         <tbody id="stockBody"></tbody>
@@ -238,6 +238,7 @@ const PROFILE_URL = "{% url 'production-profile' 0 %}";
 const stockLines = [];
 const profileCache = {};
 let focusIdx = -1;
+let editIdx = null;
 
 function escAttr(s){
   return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -365,22 +366,29 @@ function renderStockLines(){
   alive.forEach(({l, i}) => {
     const p = productOf(l.product);
     const tr = document.createElement("tr");
-    if(i === focusIdx) tr.className = "active";
+    if(i === focusIdx || i === editIdx) tr.className = "active";
     tr.innerHTML = `<td>${escAttr(p.name || l.product)} <span style="color:var(--meta);font-size:11px">${escAttr(p.code || "")}</span></td>
       <td class="num">${escAttr(l.qty)} <span class="unit-cell">${escAttr(p.unit || "")}</span></td>
       <td class="line-rmk">${escAttr(l.remarks || "")}</td>
-      ${READONLY ? "" : `<td><button type="button" class="btn-mini" data-del="${i}">Remove</button></td>`}`;
+      ${READONLY ? "" : `<td style="white-space:nowrap">
+        <button type="button" class="btn-mini" data-edit="${i}" title="Edit this line">Edit</button>
+        <button type="button" class="btn-mini" data-del="${i}">Remove</button></td>`}`;
     tr.addEventListener("click", ev => {
-      if(ev.target.closest("[data-del]")) return;
+      if(ev.target.closest("[data-del],[data-edit]")) return;
       focusIdx = i;
       renderStockLines();
       renderBom();
     });
     body.appendChild(tr);
   });
+  body.querySelectorAll("[data-edit]").forEach(btn => {
+    btn.addEventListener("click", () => editLine(Number(btn.getAttribute("data-edit"))));
+  });
   body.querySelectorAll("[data-del]").forEach(btn => {
     btn.addEventListener("click", () => {
       const i = Number(btn.getAttribute("data-del"));
+      if(i === editIdx){ editIdx = null; updateAddBtn(); }
+      else if(editIdx !== null && !stockLines[i].id && i < editIdx){ editIdx -= 1; }
       if(stockLines[i].id) stockLines[i].DELETE = true;
       else stockLines.splice(i, 1);
       if(focusIdx === i) focusIdx = -1;
@@ -388,6 +396,32 @@ function renderStockLines(){
       renderBom();
     });
   });
+}
+
+function updateAddBtn(){
+  const btn = document.getElementById("btnAddLine");
+  if(btn) btn.textContent = editIdx === null ? "Add product" : "Update line";
+}
+
+function editLine(i){
+  const ln = stockLines[i];
+  if(!ln || ln.DELETE) return;
+  editIdx = i;
+  focusIdx = i;
+  const prodSel = document.getElementById("eProduct");
+  if(prodSel){
+    prodSel.value = ln.product || "";
+    if(window.Lookup) Lookup.sync(prodSel);
+  }
+  const qty = document.getElementById("eQty");
+  if(qty) qty.value = ln.qty || "";
+  const rmk = document.getElementById("eLineRemarks");
+  if(rmk) rmk.value = ln.remarks || "";
+  setQtyUnit();
+  updateAddBtn();
+  renderStockLines();
+  renderBom();
+  document.getElementById("eQty")?.focus();
 }
 
 function clearStrip(){
@@ -409,8 +443,22 @@ function addStripLine(){
   const remarks = (document.getElementById("eLineRemarks")?.value || "").trim();
   if(!product){ alert("Select a product."); return false; }
   if(!qty || Number(qty) <= 0){ alert("Enter quantity."); return false; }
-  stockLines.push({id: "", product, qty, remarks, DELETE: false});
-  focusIdx = stockLines.length - 1;
+  if(editIdx !== null && stockLines[editIdx] && !stockLines[editIdx].DELETE){
+    const existing = stockLines[editIdx];
+    stockLines[editIdx] = {
+      id: existing.id || "",
+      product,
+      qty,
+      remarks,
+      DELETE: false,
+    };
+    focusIdx = editIdx;
+    editIdx = null;
+    updateAddBtn();
+  } else {
+    stockLines.push({id: "", product, qty, remarks, DELETE: false});
+    focusIdx = stockLines.length - 1;
+  }
   clearStrip();
   renderStockLines();
   renderBom();
@@ -469,6 +517,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const remarks = document.getElementById("id_remarks");
     if(remarks && doc.remarks) remarks.value = doc.remarks;
     focusIdx = stockLines.findIndex(l => !l.DELETE && l.product);
+    editIdx = null;
+    updateAddBtn();
     clearStrip();
     renderStockLines();
     renderBom();
