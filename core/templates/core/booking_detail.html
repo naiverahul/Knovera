@@ -12,7 +12,7 @@
   </form>
   {% endif %}
   {% if committed %}
-  {% if booking.kind == 'sale' and "dispatch" in access_keys %}
+  {% if booking.kind == 'sale' and booking.mode == 'cust_fg' and "dispatch" in access_keys %}
   <form method="post" action="{% url 'booking-to-dispatch' booking.pk %}" style="margin:0">{% csrf_token %}
     <button class="btn" type="submit">Create dispatch slip</button>
   </form>

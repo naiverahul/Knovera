@@ -1988,6 +1988,89 @@ class Booking(models.Model):
             "total_amount": total_amount.quantize(Decimal("0.01")),
         }
 
+    @classmethod
+    def customer_material_balances(
+        cls, party_id, product_ids=None, *, exclude_bill_id=None, exclude_booking_id=None,
+    ) -> dict:
+        """Pooled customer raw-material qty/rate, replayed in document-date order."""
+        wanted = set(product_ids or [])
+        materials = BookingMaterial.objects.filter(
+            booking__party_id=party_id,
+        ).exclude(
+            booking__status__in=[cls.Status.DRAFT, cls.Status.CANCELLED],
+        ).select_related("booking", "product")
+        if wanted:
+            materials = materials.filter(product_id__in=wanted)
+        if exclude_booking_id:
+            materials = materials.exclude(booking_id=exclude_booking_id)
+
+        usages = CustomerMaterialUsage.objects.filter(
+            bill_line__bill__party_id=party_id,
+            bill_line__bill__doc_type=Bill.DocType.INVOICE,
+        ).select_related("bill_line__bill", "product")
+        if wanted:
+            usages = usages.filter(product_id__in=wanted)
+        if exclude_bill_id:
+            usages = usages.exclude(bill_line__bill_id=exclude_bill_id)
+
+        events = []
+        last_rates = {}
+        names = {}
+        for row in materials:
+            events.append((
+                row.booking.booking_date, row.booking.created_at, 0, row.pk, row.product_id,
+                row.qty, row.rate,
+            ))
+            last_rates[row.product_id] = (
+                row.booking.booking_date, row.booking.created_at, row.pk, row.rate,
+            ) if (
+                row.product_id not in last_rates
+                or (row.booking.booking_date, row.booking.created_at, row.pk)
+                > last_rates[row.product_id][:3]
+            ) else last_rates[row.product_id]
+            names[row.product_id] = row.product
+        for row in usages:
+            events.append((
+                row.bill_line.bill.bill_date, row.bill_line.bill.created_at,
+                1, row.pk, row.product_id,
+                -row.qty, Decimal("0"),
+            ))
+            names[row.product_id] = row.product
+
+        state = {}
+        for _day, _created, event_kind, _pk, pid, delta, rate in sorted(events):
+            rec = state.setdefault(pid, {"qty": Decimal("0"), "value": Decimal("0")})
+            if event_kind == 0:
+                if rec["qty"] <= 0:
+                    rec["qty"] += delta
+                    rec["value"] = rec["qty"] * rate
+                else:
+                    rec["qty"] += delta
+                    rec["value"] += delta * rate
+            else:
+                avg = rec["value"] / rec["qty"] if rec["qty"] else Decimal("0")
+                rec["qty"] += delta
+                rec["value"] += delta * avg
+
+        out = {}
+        for pid in set(state) | wanted:
+            rec = state.get(pid, {"qty": Decimal("0"), "value": Decimal("0")})
+            avg = rec["value"] / rec["qty"] if rec["qty"] else Decimal("0")
+            product = names.get(pid)
+            out[pid] = {
+                "product_id": pid,
+                "name": product.name if product else "",
+                "code": product.code if product else "",
+                "unit": product.unit.code if product and product.unit_id else "",
+                "remaining": rec["qty"].quantize(Decimal("0.001")),
+                "average_rate": avg.quantize(Decimal("0.01")),
+                "last_rate": (
+                    last_rates[pid][3].quantize(Decimal("0.01"))
+                    if pid in last_rates else Decimal("0")
+                ),
+            }
+        return out
+
     def save(self, *args, **kwargs):
         if not self.booking_no:
             self.booking_no = self.next_booking_no(self.kind, self.booking_date)
@@ -2006,6 +2089,7 @@ class Booking(models.Model):
                 product_id__in=pids,
                 booking__status__in=cls.COMMITTED_STATUSES,
                 booking__kind=cls.Kind.SALE,
+                booking__mode=cls.Mode.CUST_FG,
             ).values("product_id").annotate(q=models.Sum("qty"))
         }
         drawn = {
@@ -2014,6 +2098,7 @@ class Booking(models.Model):
                 booking_line__product_id__in=pids,
                 booking_line__booking__status__in=cls.COMMITTED_STATUSES,
                 booking_line__booking__kind=cls.Kind.SALE,
+                booking_line__booking__mode=cls.Mode.CUST_FG,
             ).values("booking_line__product_id").annotate(q=models.Sum("units"))
         }
         out = {}
@@ -2034,6 +2119,8 @@ class Booking(models.Model):
             .prefetch_related("lines__product", "lines__bill_draws", "lines__purchase_draws")
             .order_by("booking_date", "booking_no")
         )
+        if kind == cls.Kind.SALE:
+            bookings = bookings.filter(mode=cls.Mode.CUST_FG)
         rows = []
         for booking in bookings:
             lines = []
@@ -2090,6 +2177,10 @@ class Booking(models.Model):
                 raise ValidationError(f"Booking {bl.booking.booking_no} is not for this party.")
             if bl.booking.kind != kind:
                 raise ValidationError(f"Booking {bl.booking.booking_no} does not match this voucher.")
+            if kind == cls.Kind.SALE and bl.booking.mode != cls.Mode.CUST_FG:
+                raise ValidationError(
+                    f"Booking {bl.booking.booking_no} uses pooled raw material, not a bill line."
+                )
             if bl.booking.status == cls.Status.CANCELLED:
                 raise ValidationError(f"Booking {bl.booking.booking_no} is cancelled.")
             if bl.booking.status == cls.Status.DRAFT:
@@ -2160,8 +2251,6 @@ class Booking(models.Model):
         [{product_id, qty, rate}, …]. ``processing`` optional dict
         {description, qty, rate, cost} saved as a single row when truthy.
         """
-        if not lines:
-            raise ValidationError("Add at least one product line.")
         if mode is not None:
             if mode not in cls.Mode.values:
                 raise ValidationError("Unknown booking mode.")
@@ -2178,6 +2267,8 @@ class Booking(models.Model):
             raise ValidationError("Customer booking needs a customer (or both) party.")
         if kind == cls.Kind.PURCHASE and not party.is_supplier:
             raise ValidationError("Supplier booking needs a supplier (or both) party.")
+        if not lines and not (mode == cls.Mode.CUST_FULL and materials):
+            raise ValidationError("Add at least one finished product or raw material line.")
         parsed = []
         needed = {}
         for raw in lines:
@@ -2307,7 +2398,7 @@ class Booking(models.Model):
     @transaction.atomic
     def update_reserved(
         self, *, party, lines, notes="", booking_date=None, required_date=None,
-        processing=None,
+        materials=None, processing=None,
     ):
         """Replace header, lines and processing on an editable booking."""
         if not self.can_edit():
@@ -2316,8 +2407,8 @@ class Booking(models.Model):
             raise ValidationError("Customer booking needs a customer (or both) party.")
         if self.kind == self.Kind.PURCHASE and not party.is_supplier:
             raise ValidationError("Supplier booking needs a supplier (or both) party.")
-        if not lines:
-            raise ValidationError("Add at least one product line.")
+        if not lines and not (self.mode == self.Mode.CUST_FULL and materials):
+            raise ValidationError("Add at least one finished product or raw material line.")
         parsed = []
         needed = {}
         for raw in lines:
@@ -2428,6 +2519,24 @@ class Booking(models.Model):
                     category_name=cat.name if cat is not None else "",
                     goods_type=(cat.goods_type or "") if cat is not None else "",
                 )
+        if self.mode == self.Mode.CUST_FULL:
+            self.materials.all().delete()
+            for raw in materials or []:
+                try:
+                    mpid = int(raw.get("product_id") or raw.get("product") or 0)
+                    mqty = Decimal(str(raw.get("qty") or "0"))
+                    mrate = Decimal(str(raw.get("rate") or "0"))
+                except Exception as exc:
+                    raise ValidationError("Each raw-material row needs product and qty.") from exc
+                if mpid <= 0 or mqty <= 0:
+                    continue
+                mproduct = Product.objects.filter(pk=mpid, is_active=True).first()
+                if mproduct is None:
+                    raise ValidationError(f"Unknown or inactive raw material id {mpid}.")
+                BookingMaterial.objects.create(
+                    booking=self, product=mproduct, qty=mqty,
+                    rate=mrate.quantize(Decimal("0.01")),
+                )
         type(self)._write_processing(self, processing)
         return self
 
@@ -2466,8 +2575,8 @@ class Booking(models.Model):
 
     @transaction.atomic
     def to_dispatch(self, user=None) -> "Dispatch":
-        if self.kind != self.Kind.SALE:
-            raise ValidationError("Only a customer booking can become a dispatch slip.")
+        if self.kind != self.Kind.SALE or self.mode != self.Mode.CUST_FG:
+            raise ValidationError("Only a finished-good customer booking can become a dispatch slip.")
         if self.status not in self.COMMITTED_STATUSES:
             raise ValidationError("Only a confirmed booking can become a dispatch slip.")
         if self.dispatch_id:
@@ -4357,6 +4466,26 @@ class Bill(models.Model):
             if delta and pid in products:
                 self._post_return_delta(products[pid], delta, user=user)
 
+    @transaction.atomic
+    def sync_customer_material_usage(self):
+        """Replace pooled customer RM usage from current invoice lines and BOMs."""
+        CustomerMaterialUsage.objects.filter(bill_line__bill=self).delete()
+        if self.doc_type != self.DocType.INVOICE:
+            return
+        rows = []
+        for line in self.lines.filter(product__isnull=False).prefetch_related(
+            "product__bom_lines",
+        ):
+            for bom in line.product.bom_lines.all():
+                qty = (
+                    (line.units or Decimal("0")) * bom.qty_per_unit
+                ).quantize(Decimal("0.0001"))
+                if qty > 0:
+                    rows.append(CustomerMaterialUsage(
+                        bill_line=line, product_id=bom.raw_material_id, qty=qty,
+                    ))
+        CustomerMaterialUsage.objects.bulk_create(rows)
+
     def delete_blockers(self) -> list[str]:
         n = self.credit_debit_notes.count()
         if n:
@@ -4528,6 +4657,30 @@ class BillLine(models.Model):
 
     def __str__(self):
         return f"{self.description} × {self.units}"
+
+
+class CustomerMaterialUsage(models.Model):
+    """BOM-derived draw from a customer's pooled raw-material booking balance."""
+
+    bill_line = models.ForeignKey(
+        BillLine, on_delete=models.CASCADE, related_name="customer_material_usages",
+    )
+    product = models.ForeignKey(
+        Product, on_delete=models.PROTECT, related_name="customer_material_usages",
+    )
+    qty = models.DecimalField(
+        max_digits=14, decimal_places=4,
+        validators=[MinValueValidator(Decimal("0.0001"))],
+    )
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["bill_line", "product"],
+                name="uniq_customer_material_usage_per_bill_line",
+            ),
+        ]
 
 
 class BillPackingLine(models.Model):
@@ -4919,6 +5072,10 @@ class RateVariable(models.Model):
     default_value = models.DecimalField(max_digits=14, decimal_places=4, default=Decimal("0"))
     show_on_bill = models.BooleanField(
         default=False, help_text="Unused. Kept so old snapshots still load.",
+    )
+    is_processing_cost = models.BooleanField(
+        default=False,
+        help_text="Show this input as Processing / Drawing Rate in detailed reports.",
     )
     packaging_type = models.ForeignKey(
         "PackagingType",

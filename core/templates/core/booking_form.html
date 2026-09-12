@@ -99,7 +99,24 @@ button.ibar{font-family:inherit}
         </div>
       </div>
 
+      {% if is_full %}
+      <h2 style="margin:8px 0 6px;font-size:15px">Raw material</h2>
+      <table class="grid" id="materialGrid">
+        <thead>
+          <tr>
+            <th>Raw material</th><th class="num">Qty</th><th class="num">Rate ₹</th><th class="num">Amount ₹</th><th></th>
+          </tr>
+        </thead>
+        <tbody id="materialBody"></tbody>
+      </table>
+      <div style="margin-top:8px">
+        <button type="button" class="btn secondary" id="btnAddMaterial"{% if readonly %} disabled{% endif %}>+ Add raw material</button>
+      </div>
+
+      <div class="opt-head"><h2>Finished product <span style="font-weight:400;color:var(--muted)">(optional information)</span></h2></div>
+      {% else %}
       <h2 style="margin:8px 0 6px;font-size:15px">{% if is_supplier %}Raw material{% else %}Finished product{% endif %}</h2>
+      {% endif %}
       <table class="grid" id="lineGrid">
         <thead>
           <tr>
@@ -112,6 +129,7 @@ button.ibar{font-family:inherit}
         <button type="button" class="btn secondary" id="btnAdd"{% if readonly %} disabled{% endif %}>+ Add line</button>
       </div>
 
+      {% if not is_full %}
       <div class="pos-grid">
         <div class="panel pos-panel" id="fgPanel">
           <h2>Stock position</h2>
@@ -124,6 +142,7 @@ button.ibar{font-family:inherit}
       </div>
       <p id="statusLine" style="margin:12px 0 0;font-size:14px"></p>
       <p id="insightLine" style="color:var(--muted);font-size:12px;margin:6px 0 0"></p>
+      {% endif %}
 
       <div class="opt-head">
         <h2>Processing</h2>
@@ -140,7 +159,7 @@ button.ibar{font-family:inherit}
 
       <div class="opt-head"><h2>Total</h2></div>
       <div class="sum-grid" id="sumGrid">
-        <span class="k">Line amount</span><span class="v" id="sumLines">₹0.00</span>
+        <span class="k">{% if is_full %}Raw material amount{% else %}Line amount{% endif %}</span><span class="v" id="sumLines">₹0.00</span>
         <span class="k">Processing</span><span class="v" id="sumProc">₹0.00</span>
         <span class="k total">Total</span><span class="v total" id="sumTotal">₹0.00</span>
       </div>
@@ -165,6 +184,7 @@ const PARTIES = {{ parties_json|safe }};
 const PRODUCTS = {{ products_json|safe }};
 const PRESELECT = "{{ preselect|escapejs }}";
 const RATE_URL = "{{ default_rate_url }}";
+const MATERIAL_BALANCES_URL = "{{ material_balances_url }}";
 const CREATE_URL = "{{ create_url }}";
 const UPDATE_URL = "{{ update_url|escapejs }}";
 const SEED = {{ seed_json|safe }};
@@ -175,7 +195,9 @@ const NEXT_PO = "{{ next_purchase_no|escapejs }}";
 const PARTY_MAP = Object.fromEntries(PARTIES.map(c => [String(c.id), c]));
 const PROD_MAP = Object.fromEntries(PRODUCTS.map(p => [String(p.id), p]));
 let KIND = "{{ kind|escapejs }}";
+const MODE = "{{ mode|escapejs }}";
 const MODE_SALE = "cust_fg";
+const MODE_FULL = "cust_full";
 const MODE_PO = "supplier";
 
 function partyMatches(p){
@@ -231,17 +253,17 @@ if (window.Lookup) {
 }
 document.querySelectorAll("input[name=kindPick]").forEach(el => {
   el.addEventListener("change", () => {
-    KIND = el.value;
-    fillParties();
-    syncKindLabels();
+    location.href = "{% url 'booking-new' %}?mode=" + (el.value === "purchase" ? MODE_PO : MODE_FULL);
   });
 });
 
 const body = document.getElementById("lineBody");
+const materialBody = document.getElementById("materialBody");
 const quotes = {};
+let materialBalances = {};
 
-function productOptionHtml(selected){
-  return PRODUCTS.map(p =>
+function productOptionHtml(selected, rawOnly){
+  return PRODUCTS.filter(p => !rawOnly || p.category__goods_type !== "finished_goods").map(p =>
     `<option value="${p.id}" ${String(p.id)===String(selected)?"selected":""}>${p.name} (${p.code})</option>`
   ).join("");
 }
@@ -275,6 +297,64 @@ function lineAmount(tr){
   const q = Number(tr.querySelector(".p-qty").value || 0);
   const r = Number(tr.querySelector(".p-rate").value || 0);
   return q * r;
+}
+
+async function loadMaterialBalances(){
+  materialBalances = {};
+  if(!materialBody || !partySel.value){ paintMaterialHints(); return; }
+  const qs = new URLSearchParams({party_id: partySel.value});
+  if(SEED && SEED.id) qs.set("exclude_booking", SEED.id);
+  materialBody.querySelectorAll(".m-prod").forEach(sel => {
+    if(sel.value) qs.append("product_id", sel.value);
+  });
+  try {
+    const r = await fetch(`${MATERIAL_BALANCES_URL}?${qs}`, {credentials:"same-origin"});
+    if(r.ok){
+      const d = await r.json();
+      (d.materials || []).forEach(row => { materialBalances[String(row.product_id)] = row; });
+    }
+  } catch(e) { materialBalances = {}; }
+  paintMaterialHints();
+}
+
+function paintMaterialHints(){
+  if(!materialBody) return;
+  materialBody.querySelectorAll("tr").forEach(tr => {
+    const pid = tr.querySelector(".m-prod").value;
+    const d = materialBalances[String(pid)];
+    tr.querySelector(".m-hint").textContent = d
+      ? `Last booking ₹${Number(d.last_rate || 0).toFixed(2)} · Average ₹${Number(d.average_rate || 0).toFixed(2)} · Quantity left ${Number(d.remaining).toFixed(3)} ${d.unit || ""}`
+      : (pid && partySel.value ? "No previous customer booking" : "");
+  });
+}
+
+function addMaterialRow(productId, qty, rate){
+  if(!materialBody) return;
+  const tr = document.createElement("tr");
+  tr.innerHTML = `<td>
+      <select class="m-prod"><option value="">— raw material —</option>${productOptionHtml(productId||"", true)}</select>
+      <div class="m-hint" style="font-size:11px;color:var(--muted);margin-top:2px"></div>
+    </td>
+    <td><input type="number" class="m-qty num-in" step="0.001" min="0.001" value="${qty||""}"></td>
+    <td><input type="number" class="m-rate num-in" step="0.01" min="0" value="${rate||""}"></td>
+    <td class="num m-amt">0.00</td>
+    <td><button type="button" class="btn secondary small m-del">Remove</button></td>`;
+  materialBody.appendChild(tr);
+  const paint = () => {
+    const q = Number(tr.querySelector(".m-qty").value || 0);
+    const r = Number(tr.querySelector(".m-rate").value || 0);
+    tr.querySelector(".m-amt").textContent = (q * r).toFixed(2);
+    renderSummary();
+  };
+  tr.querySelector(".m-prod").addEventListener("change", loadMaterialBalances);
+  tr.querySelector(".m-qty").addEventListener("input", paint);
+  tr.querySelector(".m-rate").addEventListener("input", paint);
+  tr.querySelector(".m-del").addEventListener("click", () => {
+    tr.remove(); loadMaterialBalances(); renderSummary();
+  });
+  attachProductLookup(tr.querySelector(".m-prod"));
+  paint();
+  loadMaterialBalances();
 }
 
 function addRow(productId, qty, rate){
@@ -347,6 +427,7 @@ function renderPos(tr){
   const rm = document.getElementById("rmPanel");
   const status = document.getElementById("statusLine");
   const insight = document.getElementById("insightLine");
+  if(!fg || !rm || !status || !insight) return;
   if (!tr){
     fg.innerHTML = "<h2>Stock position</h2><p style='color:var(--muted)'>Pick a product and qty.</p>";
     return;
@@ -392,6 +473,8 @@ document.getElementById("required_date").addEventListener("change", () => {
   body.querySelectorAll("tr").forEach(tr => { if (tr.querySelector(".p-prod").value) loadQuote(tr, true); });
 });
 document.getElementById("btnAdd").addEventListener("click", () => addRow(""));
+document.getElementById("btnAddMaterial")?.addEventListener("click", () => addMaterialRow(""));
+partySel.addEventListener("change", loadMaterialBalances);
 
 const addProc = document.getElementById("addProcessing");
 const procBox = document.getElementById("procBox");
@@ -446,7 +529,14 @@ function processingCost(){
 
 function renderSummary(){
   let lines = 0;
-  body.querySelectorAll("tr").forEach(tr => { lines += lineAmount(tr); });
+  if(materialBody){
+    materialBody.querySelectorAll("tr").forEach(tr => {
+      lines += Number(tr.querySelector(".m-qty").value || 0)
+        * Number(tr.querySelector(".m-rate").value || 0);
+    });
+  } else {
+    body.querySelectorAll("tr").forEach(tr => { lines += lineAmount(tr); });
+  }
   const proc = processingCost();
   const f = n => "₹" + n.toFixed(2);
   document.getElementById("sumLines").textContent = f(lines);
@@ -478,24 +568,38 @@ function collectLines(){
   return lines;
 }
 
+function collectMaterials(){
+  const materials = [];
+  if(!materialBody) return materials;
+  materialBody.querySelectorAll("tr").forEach(tr => {
+    const product_id = tr.querySelector(".m-prod").value;
+    const qty = tr.querySelector(".m-qty").value;
+    const rate = tr.querySelector(".m-rate").value;
+    if(product_id && qty) materials.push({product_id, qty, rate: rate || "0"});
+  });
+  return materials;
+}
+
 async function submit(goPrint){
   const box = document.getElementById("msgBox");
   box.style.display = "none";
   const party_id = partySel.value;
   if (!party_id){ alert("Choose a party."); return; }
   const lines = collectLines();
-  if (!lines.length){ alert("Add at least one line."); return; }
+  const materials = collectMaterials();
+  if (!lines.length && !materials.length){ alert("Add at least one raw material or finished product line."); return; }
   const btnSave = document.getElementById("btnSave");
   const btnPrint = document.getElementById("btnSavePrint");
   btnSave.disabled = true;
   if (btnPrint) btnPrint.disabled = true;
   const payload = {
-    party_id, kind: KIND, mode: KIND === "purchase" ? MODE_PO : MODE_SALE,
+    party_id, kind: KIND, mode: KIND === "purchase" ? MODE_PO : MODE,
     status: "confirmed",
     notes: document.getElementById("notes").value,
     booking_date: document.getElementById("booking_date").value || null,
     required_date: document.getElementById("required_date").value || null,
     lines,
+    materials,
     processing: collectProcessing(),
   };
   try {
@@ -537,6 +641,7 @@ if (SEED) {
   if (window.Lookup) Lookup.sync(partySel);
   document.getElementById("notes").value = SEED.notes || "";
   document.getElementById("required_date").value = SEED.required_date || "";
+  (SEED.materials || []).forEach(row => addMaterialRow(row.product_id, row.qty, row.rate));
   (SEED.lines || []).forEach(ln => addRow(ln.product_id, ln.qty, ln.rate));
   if (SEED.processing) {
     addProc.checked = true;
@@ -548,9 +653,11 @@ if (SEED) {
     document.getElementById("proc_qty").dataset.touched = "1";
     document.getElementById("proc_cost").dataset.touched = "1";
   }
-  if (!(SEED.lines || []).length) addRow(PRESELECT || "");
+  if (!(SEED.lines || []).length && MODE !== MODE_FULL) addRow(PRESELECT || "");
+  if (!(SEED.materials || []).length && MODE === MODE_FULL) addMaterialRow(PRESELECT || "");
 } else {
-  addRow(PRESELECT || "");
+  if(MODE === MODE_FULL) addMaterialRow(PRESELECT || "");
+  else addRow(PRESELECT || "");
 }
 renderSummary();
 

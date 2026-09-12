@@ -110,19 +110,30 @@ class _Worker:
                 self._thread.start()
 
     def _run(self):
-        from playwright.sync_api import sync_playwright
+        browser = None
+        playwright = None
+        while True:
+            html, options, result = self._jobs.get()
+            if browser is None:
+                try:
+                    from playwright.sync_api import sync_playwright
 
-        with sync_playwright() as pw:
-            browser = pw.chromium.launch(args=["--disable-dev-shm-usage"])
+                    playwright = sync_playwright().start()
+                    browser = playwright.chromium.launch(args=["--disable-dev-shm-usage"])
+                except Exception as exc:  # missing package/browser must fail fast
+                    if playwright is not None:
+                        try:
+                            playwright.stop()
+                        except Exception:
+                            log.exception("Failed to stop Playwright after browser startup error")
+                    playwright = None
+                    browser = None
+                    result.put(("error", exc))
+                    continue
             try:
-                while True:
-                    html, options, result = self._jobs.get()
-                    try:
-                        result.put(("ok", _render(browser, html, options)))
-                    except Exception as exc:  # noqa: BLE001 — reported to caller
-                        result.put(("error", exc))
-            finally:
-                browser.close()
+                result.put(("ok", _render(browser, html, options)))
+            except Exception as exc:  # noqa: BLE001 — reported to caller
+                result.put(("error", exc))
 
     def convert(self, html: str, options: PdfOptions) -> bytes:
         self._ensure_thread()

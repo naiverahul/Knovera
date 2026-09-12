@@ -1,7 +1,8 @@
 """Packing-style Detailed Report for Customer (sales) and Supplier (purchase).
 
 Columns match mill packing lists:
-No.  Bill and Product  Qty/PCS  GW (kg)  NW (kg)  R.B / Rate  To Value
+No.  Bill and Product  Packing Material  Qty/PCS  GW (kg)  NW (kg)
+Rod Rate  Processing / Drawing Rate  To Value
 
 Gross and net weight come from the voucher line rate snapshot on the bill /
 purchase — never from dispatch weighment.
@@ -126,29 +127,45 @@ def no_label(doc_no: str) -> str:
     return f"({n:02d})" if n < 100 else f"({n})"
 
 
-def rb_lines(values: dict, line) -> list[str]:
-    drawing = _first(values, DRAW_CODES)
-    draw_s = fmt_rod(drawing) if drawing is not None else ""
+def rod_rate_lines(values: dict, line, processing_rate=None) -> list[str]:
     comps = list(getattr(line, "component_rows", None) or [])
     if comps and len(comps) > 1:
-        rows = []
-        for c in comps:
-            kg = fmt_num(c["factor"], 3)
-            rod = fmt_rod(c["rate"])
-            if draw_s:
-                rows.append(f"{rod} x {kg}kg + {draw_s}")
-            else:
-                rows.append(f"{rod} x {kg}kg")
-        return rows
+        return [f"{fmt_rod(c['rate'])} x {fmt_num(c['factor'], 3)}kg" for c in comps]
     rod = _first(values, ROD_CODES)
-    if rod is not None and drawing is not None:
-        return [f"{fmt_rod(rod)} + {draw_s}"]
     if rod is not None:
         return [fmt_rod(rod)]
     rate = getattr(line, "rate", None)
-    if rate is not None:
+    if rate is not None and processing_rate is None:
         return [fmt_rod(Decimal(str(rate)))]
     return [""]
+
+
+def processing_rate(calc, values):
+    for row in (calc or {}).get("results") or []:
+        if row.get("is_processing_cost"):
+            value = to_dec(row.get("value"))
+            if value is not None:
+                return value
+    return _first(values, DRAW_CODES)
+
+
+def packing_material(line, calc) -> str:
+    if isinstance(line, BillLine):
+        items = getattr(line, "_prefetched_objects_cache", {}).get("packing_items")
+        if items is None:
+            items = line.packing_items.select_related("packaging_type").all()
+        items = sorted(items, key=lambda x: (x.packaging_type.sort_order, x.packaging_type.name))
+        shown = ", ".join(
+            f"{item.packaging_type.name}: {fmt_num(item.qty)}" for item in items if item.qty
+        )
+        if shown:
+            return shown
+    parts = []
+    for row in (calc or {}).get("results") or []:
+        value = to_dec(row.get("value"))
+        if row.get("is_packing") and value:
+            parts.append(f"{row.get('packing_name') or row.get('name')}: {fmt_num(value)}")
+    return ", ".join(parts)
 
 
 def size_of(line) -> str:
@@ -164,6 +181,7 @@ def _line_row(*, doc_no, date, party, line, voucher, voucher_kind, url_name):
     gw = _first(values, GW_CODES)
     nw = _first(values, NW_CODES)
     pcs = pcs_from_calc(values, calc)
+    process_rate = processing_rate(calc, values)
     amount = line.amount
     return {
         "no": no_label(doc_no),
@@ -171,10 +189,12 @@ def _line_row(*, doc_no, date, party, line, voucher, voucher_kind, url_name):
         "date": date,
         "party": party,
         "size": size_of(line),
+        "packing_material": packing_material(line, calc),
         "pcs": pcs,
         "gw": gw,
         "nw": nw,
-        "rb_lines": rb_lines(values, line),
+        "rb_lines": rod_rate_lines(values, line, process_rate),
+        "processing_rate": process_rate,
         "value": money(amount),
         "voucher": voucher,
         "voucher_kind": voucher_kind,
@@ -198,6 +218,7 @@ def totals_of(rows) -> dict:
 def customer_rows(date_from, date_to, party=None):
     qs = (
         BillLine.objects.select_related("bill", "bill__party", "product")
+        .prefetch_related("packing_items__packaging_type")
         .filter(
             bill__bill_date__gte=date_from,
             bill__bill_date__lte=date_to,

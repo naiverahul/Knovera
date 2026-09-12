@@ -76,19 +76,22 @@
   <h3>Raw material required (internal cost)</h3>
   <table>
     <thead><tr><th>#</th><th>Material</th><th>Unit</th><th class="num">Qty</th>
-      <th class="num">Rate ₹</th><th class="num">Amount ₹</th></tr></thead>
+      <th class="num">Rate ₹</th><th class="num">Amount ₹</th>
+      <th class="num">Avg rate ₹</th><th class="num">Qty left</th></tr></thead>
     <tbody>
-    {% for m in booking.materials.all %}
+    {% for row in material_rows %}
       <tr>
         <td>{{ forloop.counter }}</td>
-        <td>{{ m.product.name }} <span style="color:#555">{{ m.product.code }}</span></td>
-        <td>{% if m.product.unit %}{{ m.product.unit.code }}{% else %}NOS{% endif %}</td>
-        <td class="num">{{ m.qty }}</td>
-        <td class="num">{{ m.rate }}</td>
-        <td class="num">{{ m.amount }}</td>
+        <td>{{ row.line.product.name }} <span style="color:#555">{{ row.line.product.code }}</span></td>
+        <td>{% if row.line.product.unit %}{{ row.line.product.unit.code }}{% else %}NOS{% endif %}</td>
+        <td class="num">{{ row.line.qty }}</td>
+        <td class="num">{{ row.line.rate }}</td>
+        <td class="num">{{ row.line.amount }}</td>
+        <td class="num">{{ row.balance.average_rate|default:"0" }}</td>
+        <td class="num">{{ row.balance.remaining|default:"0" }}</td>
       </tr>
     {% endfor %}
-      <tr class="total"><td colspan="5">Raw material cost</td><td class="num">{{ booking.raw_material_cost }}</td></tr>
+      <tr class="total"><td colspan="5">Raw material cost</td><td class="num">{{ booking.raw_material_cost }}</td><td colspan="2"></td></tr>
     </tbody>
   </table>
   {% endif %}

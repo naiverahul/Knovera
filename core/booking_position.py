@@ -192,6 +192,7 @@ def remaining_sale_rows(product_ids, exclude_booking_id=None):
         BookingLine.objects.filter(
             product_id__in=pids,
             booking__kind=Booking.Kind.SALE,
+            booking__mode=Booking.Mode.CUST_FG,
             booking__status__in=committed_statuses(),
         )
         .exclude(booking_id=exclude_booking_id or 0)
@@ -282,6 +283,7 @@ def manufacturing_demand(exclude_booking_id=None, ctx=None) -> dict:
     pids = list(
         BookingLine.objects.filter(
             booking__kind="sale",
+            booking__mode="cust_fg",
             booking__status__in=committed_statuses(),
         )
         .exclude(booking_id=exclude_booking_id or 0)

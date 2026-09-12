@@ -9,11 +9,14 @@ from django.utils import timezone
 from . import detail_reports
 from .models import (
     Bill, BillLine, CompanyProfile, Party, Product, ProductCategory,
-    Purchase, PurchaseLine, RateCardEntry, RateFormula, RateVariable, Unit,
+    PackagingType, Purchase, PurchaseLine, RateCardEntry, RateFormula,
+    RateVariable, Unit,
 )
 
 
 def _charak():
+    PackagingType.ensure_defaults()
+    charak = PackagingType.objects.get(code=PackagingType.CODE_CHARAK)
     cat = ProductCategory.objects.create(name="Copper Charak", code="copper-charak-det")
     vs = [
         ("gross_weight", "Gross Weight", "line", "kg", "0"),
@@ -26,6 +29,8 @@ def _charak():
         RateVariable.objects.create(
             category=cat, code=code, name=name, scope=scope, unit=unit,
             default_value=Decimal(dv), sort_order=i,
+            is_processing_cost=code == "drawing",
+            packaging_type=charak if code == "reels_sr" else None,
         )
     RateCardEntry.objects.update_or_create(
         code="rod_rate", defaults={"name": "Rod Rate", "value": Decimal("1444")},
@@ -82,7 +87,9 @@ class DetailedReportTests(TestCase):
         self.assertEqual(r["pcs"], Decimal("76"))
         self.assertEqual(r["gw"], Decimal("364.500"))
         self.assertEqual(r["nw"], Decimal("353.100"))  # 364.5 - 76*0.15
-        self.assertEqual(r["rb_lines"], ["1444 + 33"])
+        self.assertEqual(r["rb_lines"], ["1444"])
+        self.assertEqual(r["processing_rate"], Decimal("33"))
+        self.assertEqual(r["packing_material"], "Charak: 76")
         self.assertNotEqual(str(r["gw"]), bill.weight)
 
     def test_split_rod_rate_uses_components(self):
@@ -103,7 +110,8 @@ class DetailedReportTests(TestCase):
             },
         )
         r = detail_reports.customer_rows(self.today, self.today, party=self.cust)[0]
-        self.assertEqual(r["rb_lines"], ["1444 x 13kg + 33", "1441 x 46.87kg + 33"])
+        self.assertEqual(r["rb_lines"], ["1444 x 13kg", "1441 x 46.87kg"])
+        self.assertEqual(r["processing_rate"], Decimal("33"))
         self.assertEqual(r["gw"], Decimal("181.550"))
 
     def test_purchase_uses_purchase_rate_calc(self):
@@ -126,7 +134,9 @@ class DetailedReportTests(TestCase):
         self.assertEqual(r["no"], "(08)")
         self.assertEqual(r["gw"], Decimal("280.700"))
         self.assertEqual(r["pcs"], Decimal("52"))
-        self.assertEqual(r["rb_lines"], ["1444 + 29"])
+        self.assertEqual(r["rb_lines"], ["1444"])
+        self.assertEqual(r["processing_rate"], Decimal("29"))
+        self.assertEqual(r["packing_material"], "Charak: 52")
 
     def test_pages_and_csv(self):
         bill = Bill.objects.create(party=self.cust, bill_date=self.today)
@@ -138,7 +148,8 @@ class DetailedReportTests(TestCase):
         self.assertEqual(cust.status_code, 200)
         self.assertContains(cust, "Customer Detailed Report")
         self.assertContains(cust, "GW (kg)")
-        self.assertContains(cust, "R.B / Rate")
+        self.assertContains(cust, "Packing Material")
+        self.assertContains(cust, "Processing / Drawing Rate")
         csv_r = self.client.get("/reports/customer-detailed/", {"csv": "1", "party": self.cust.pk})
         self.assertIn("text/csv", csv_r["Content-Type"])
         self.assertIn(b"AMIT CABLE", csv_r.content)

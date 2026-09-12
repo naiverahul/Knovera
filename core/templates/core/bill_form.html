@@ -149,6 +149,10 @@ button.ibar{font-family:inherit}
             <h4>Standing bookings — remaining = booked − billed. Apply fills the line.</h4>
             <div class="comp-list" id="standingList"></div>
           </div>
+          <div class="comp-box" id="materialBalanceBox" style="display:none;margin-top:6px">
+            <h4>Customer raw-material booking balance</h4>
+            <div class="comp-list" id="materialBalanceList"></div>
+          </div>
         </div>
         <div>
           <div class="sal-row"><label>{{ number_label }}</label>{{ form.bill_no }}</div>
@@ -373,8 +377,10 @@ const NEW_HREF = "{{ new_href|escapejs }}";
 const PARTY_EDIT_TPL = "{% url 'party-edit' 0 %}";
 const PARTY_RATES_URL = "{% url 'bill-party-rates' 0 %}";
 const STANDING_URL = "{{ standing_url }}";
+const MATERIAL_BALANCES_URL = "{{ material_balances_url }}";
 let PARTY_RATES = {};   // product_id -> {rate, bill_no, date} for the selected customer
 let STANDING = [];
+let MATERIAL_BALANCES = {};
 
 const lines = [];
 const chgs = [];
@@ -499,6 +505,53 @@ async function loadStanding(){
     }
   } catch(e) { STANDING = []; }
   renderStanding();
+}
+
+function renderMaterialBalances(){
+  const box = document.getElementById("materialBalanceBox");
+  const list = document.getElementById("materialBalanceList");
+  if(!box || !list) return;
+  const used = {};
+  lines.filter(line => !line.DELETE).forEach(line => {
+    const product = PRODUCTS.find(p => String(p.id) === String(line.product));
+    (product?.bom || []).forEach(raw => {
+      const pid = String(raw.product_id);
+      used[pid] = (used[pid] || 0)
+        + Number(line.units || 0) * Number(raw.qty_per_unit || 0);
+    });
+  });
+  const pids = new Set([...Object.keys(MATERIAL_BALANCES), ...Object.keys(used)]);
+  const rows = [...pids].map(pid => {
+    const balance = MATERIAL_BALANCES[pid] || {};
+    const raw = PRODUCTS.flatMap(p => p.bom || []).find(r => String(r.product_id) === pid) || {};
+    const current = Number(balance.remaining || 0);
+    const consumption = Number(used[pid] || 0);
+    return `<div class="crow"><b>${balance.name || raw.name || pid}</b>
+      — booked left <b>${current.toFixed(3)}</b> ${balance.unit || raw.unit || ""}
+      · this bill uses <b>${consumption.toFixed(3)}</b>
+      · after bill <b>${(current - consumption).toFixed(3)}</b>
+      · average ₹${money(balance.average_rate || 0)}</div>`;
+  });
+  box.style.display = rows.length ? "block" : "none";
+  list.innerHTML = rows.join("");
+}
+
+async function loadMaterialBalances(){
+  MATERIAL_BALANCES = {};
+  const pid = currentPartyId();
+  if(!pid){ renderMaterialBalances(); return; }
+  const qs = new URLSearchParams({party_id: pid});
+  if(BILL_ID) qs.set("exclude_bill", BILL_ID);
+  try {
+    const resp = await fetch(`${MATERIAL_BALANCES_URL}?${qs}`, {credentials:"same-origin"});
+    if(resp.ok){
+      const data = await resp.json();
+      (data.materials || []).forEach(row => {
+        MATERIAL_BALANCES[String(row.product_id)] = row;
+      });
+    }
+  } catch(e) { MATERIAL_BALANCES = {}; }
+  renderMaterialBalances();
 }
 
 function applyStanding(d){
@@ -823,6 +876,7 @@ function renderLines(){
       renderLines(); recompute(); renderStanding();
     });
   });
+  renderMaterialBalances();
 }
 
 function updateAddBtn(){
@@ -1234,6 +1288,7 @@ document.addEventListener("DOMContentLoaded", () => {
   renderCharges();
   recompute();
   loadStanding();
+  loadMaterialBalances();
   syncProfile();
   if(!READONLY) seedMissingRateCalcs();
 
@@ -1373,6 +1428,7 @@ document.addEventListener("DOMContentLoaded", () => {
     syncProductGate();
     loadPartyRates();
     loadStanding();
+    loadMaterialBalances();
     syncProfile();
     // A customised product of the previous customer must not linger in the strip.
     const selP = document.getElementById("eProduct");

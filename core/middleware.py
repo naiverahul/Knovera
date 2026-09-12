@@ -172,6 +172,7 @@ class PdfRenderMiddleware:
             messages.error(
                 request, "Could not build the PDF. Showing the print page instead.",
             )
+            self._open_browser_print(response)
             return response
         out = HttpResponse(payload, content_type="application/pdf")
         out["Content-Disposition"] = f'inline; filename="{self._filename(request, response)}"'
@@ -204,6 +205,13 @@ class PdfRenderMiddleware:
         if getattr(response, "streaming", False) or response.status_code != 200:
             return False
         return self._media_type(response) == "text/html"
+
+    def _open_browser_print(self, response):
+        """Use native printing when the optional server PDF engine is unavailable."""
+        charset = response.charset or "utf-8"
+        body = response.content.decode(charset)
+        script = "<script>window.addEventListener('load',()=>window.print())</script>"
+        response.content = body.replace("</body>", f"{script}</body>", 1).encode(charset)
 
     def _filename(self, request, response) -> str:
         title = ""

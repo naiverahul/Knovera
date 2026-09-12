@@ -85,6 +85,7 @@
   becomes the bill quantity (net weight) and <b>Rate</b> on the row that becomes the bill
   rate — both can still be typed on the voucher. Drag ⋮⋮ to set row order —
   same sequence on the bill (inputs, then calculated rows).
+  Tick <b>Processing</b> on one input to show it separately in detailed reports.
   Test values recalculate instantly.
 </p>
 
@@ -93,7 +94,7 @@
   <thead><tr>
     <th class="grip"></th>
     <th style="width:18%">Name</th><th style="width:12%">Code</th><th style="width:14%">Value from</th>
-    <th style="width:7%">Unit</th><th style="width:14%">Seed from bill packing</th><th style="width:10%">Default</th>
+    <th style="width:7%">Unit</th><th style="width:14%">Seed from bill packing</th><th class="chk">Processing</th><th style="width:10%">Default</th>
     <th style="width:11%">Test value</th><th class="del"></th>
   </tr></thead>
   <tbody></tbody>
@@ -190,6 +191,7 @@ function renderVars(){
         `<option value="${val}"${v.scope === val ? " selected" : ""}>${lbl}</option>`).join("")}</select></td>
       <td>${unitSelect("k", i, v.unit)}</td>
       <td>${packSelect(i, v.packaging_type)}</td>
+      <td class="chk"><input type="checkbox" data-k="is_processing_cost" data-i="${i}"${v.is_processing_cost ? " checked" : ""}></td>
       <td><input type="number" step="any" data-k="default_value" data-i="${i}" value="${esc(v.default_value)}"></td>
       <td><input type="number" step="any" class="tv" data-code="${esc(v.code)}"
            value="${testVals[v.code] !== undefined ? esc(testVals[v.code]) : esc(v.default_value)}"></td>
@@ -311,7 +313,7 @@ function wireSort(tableId, arr){
 }
 
 document.getElementById("addVar").addEventListener("click", () => {
-  vars.push({code: "", name: "", scope: "product", unit: "", default_value: 0, packaging_type: ""});
+  vars.push({code: "", name: "", scope: "product", unit: "", default_value: 0, packaging_type: "", is_processing_cost: false});
   rerender();
 });
 document.getElementById("addFormula").addEventListener("click", () => {
@@ -323,7 +325,7 @@ document.addEventListener("input", e => {
   const t = e.target;
   if (t.dataset.k !== undefined && t.dataset.i !== undefined) {
     const v = vars[+t.dataset.i];
-    v[t.dataset.k] = t.value;
+    v[t.dataset.k] = t.dataset.k === "is_processing_cost" ? t.checked : t.value;
     if (t.dataset.k === "name" && !v._locked) {
       v.code = uniqueSlug(t.value, v);
       const codeCell = t.closest("tr")?.querySelector("input.code");
@@ -352,6 +354,10 @@ document.addEventListener("change", e => {
   if (t.dataset.k === "scope") { vars[+t.dataset.i].scope = t.value; dirty = true; scheduleEval(); }
   if (t.dataset.k === "packaging_type") { vars[+t.dataset.i].packaging_type = t.value || ""; dirty = true; }
   if (t.dataset.k === "unit") { vars[+t.dataset.i].unit = t.value; dirty = true; }
+  if (t.dataset.k === "is_processing_cost" && t.checked) {
+    vars.forEach((v, i) => { v.is_processing_cost = i === +t.dataset.i; });
+    rerender(); dirty = true;
+  }
   if (t.dataset.fk === "unit") { fs[+t.dataset.i].unit = t.value; dirty = true; }
   if (t.dataset.fk === "is_rate") {
     // Single rate row: untick others.
