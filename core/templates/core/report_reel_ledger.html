@@ -3,9 +3,12 @@
 {% block topbar_title %}Reports → Packing material ledger{% endblock %}
 {% block content %}
 <h1>Packing material ledger</h1>
-<p style="color:var(--muted)">Every movement: received → loaded in production → issued with billing → empty return.</p>
+<p style="color:var(--muted)">
+  Every movement: bought / received → loaded in production → issued with billing → empty return.
+  Pick one type and one account to get a running balance.
+</p>
 
-<form method="get" class="actions" style="gap:10px;align-items:end">
+<form method="get" class="actions" style="gap:10px;align-items:end;flex-wrap:wrap">
   <div>
     <label style="display:block;font-size:12px;color:var(--muted)">Packing type</label>
     <select name="type">
@@ -25,18 +28,36 @@
       {% endfor %}
     </select>
   </div>
+  <div>
+    <label style="display:block;font-size:12px;color:var(--muted)">From</label>
+    <input type="date" name="from" value="{{ date_from }}">
+  </div>
+  <div>
+    <label style="display:block;font-size:12px;color:var(--muted)">To</label>
+    <input type="date" name="to" value="{{ date_to }}">
+  </div>
   <button class="btn" type="submit">Filter</button>
   <a class="btn secondary" href="{% url 'report-reels' %}">Balances</a>
+  <a class="btn secondary" href="{% url 'empty-return-new' %}">Empty return</a>
 </form>
 
 <table class="grid">
   <thead>
     <tr>
       <th>Date</th><th>Type</th><th>Account</th><th>Reason</th><th>Document</th>
-      <th class="num">Qty</th><th>Note</th>
+      <th class="num">In</th><th class="num">Out</th>
+      {% if with_balance %}<th class="num">Balance</th>{% endif %}
+      <th>Note</th>
     </tr>
   </thead>
   <tbody>
+  {% if with_balance and date_from %}
+  <tr>
+    <td>{{ date_from }}</td><td colspan="4" style="color:var(--muted)">Opening balance</td>
+    <td class="num"></td><td class="num"></td>
+    <td class="num"><b>{{ opening|floatformat:0 }}</b></td><td></td>
+  </tr>
+  {% endif %}
   {% for row in rows %}
   <tr>
     <td>{{ row.created_at|date:"d/m/Y H:i" }}</td>
@@ -52,12 +73,24 @@
       {% elif row.empty_return %}{{ row.empty_return.slip_no }}
       {% else %}—{% endif %}
     </td>
-    <td class="num">{{ row.delta_qty|floatformat:0 }}</td>
+    {% if row.delta_qty >= 0 %}
+    <td class="num">{{ row.delta_qty|floatformat:0 }}</td><td class="num"></td>
+    {% else %}
+    <td class="num"></td><td class="num">{{ row.delta_qty|floatformat:0 }}</td>
+    {% endif %}
+    {% if with_balance %}<td class="num">{{ row.running|floatformat:0 }}</td>{% endif %}
     <td>{{ row.note }}</td>
   </tr>
   {% empty %}
-  <tr><td colspan="7" style="color:var(--muted)">No packing movements yet.</td></tr>
+  <tr><td colspan="{% if with_balance %}9{% else %}8{% endif %}" style="color:var(--muted)">No packing movements for this filter.</td></tr>
   {% endfor %}
+  {% if with_balance and rows %}
+  <tr>
+    <td colspan="5" style="text-align:right"><b>Closing balance</b></td>
+    <td class="num"></td><td class="num"></td>
+    <td class="num"><b>{{ closing|floatformat:0 }}</b></td><td></td>
+  </tr>
+  {% endif %}
   </tbody>
 </table>
 {% endblock %}

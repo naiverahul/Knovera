@@ -2110,26 +2110,65 @@ def packaging_receive(request):
 
 @office
 def report_reel_ledger(request):
-    """Row-by-row packing material movements: production → dispatch → return."""
-    rows = ReturnableLedger.objects.select_related(
+    """Packing material ledger: bought → loaded in production → issued with bill → returned.
+
+    With one type + one account selected it shows opening and a running balance,
+    like a bank statement. Otherwise it is a plain movement list.
+    """
+    qs = ReturnableLedger.objects.select_related(
         "packaging_type", "party", "dispatch", "empty_return", "production",
     )
     type_id = request.GET.get("type") or ""
     if type_id.isdigit():
-        rows = rows.filter(packaging_type_id=int(type_id))
+        qs = qs.filter(packaging_type_id=int(type_id))
     party_id = request.GET.get("party") or ""
     if party_id == "plant":
-        rows = rows.filter(party__isnull=True)
+        qs = qs.filter(party__isnull=True)
     elif party_id.isdigit():
-        rows = rows.filter(party_id=int(party_id))
+        qs = qs.filter(party_id=int(party_id))
+
+    date_from = date_to = None
+    try:
+        date_from = timezone.datetime.strptime(request.GET.get("from", ""), "%Y-%m-%d").date()
+    except ValueError:
+        pass
+    try:
+        date_to = timezone.datetime.strptime(request.GET.get("to", ""), "%Y-%m-%d").date()
+    except ValueError:
+        pass
+    if date_from and date_to and date_from > date_to:
+        date_from, date_to = date_to, date_from
+
+    # running balance only means something on a single type + single account
+    with_balance = bool(type_id.isdigit() and party_id)
+    opening = Decimal("0")
+    if with_balance and date_from:
+        opening = qs.filter(created_at__date__lt=date_from).aggregate(
+            s=Sum("delta_qty"))["s"] or Decimal("0")
+    if date_from:
+        qs = qs.filter(created_at__date__gte=date_from)
+    if date_to:
+        qs = qs.filter(created_at__date__lte=date_to)
+
+    rows = list(qs.order_by("created_at", "id")[:1000])
+    balance = opening
+    for row in rows:
+        balance += row.delta_qty
+        row.running = balance
+
     return render(request, "core/report_reel_ledger.html", {
-        "rows": rows[:500],
+        "rows": rows,
         "types": PackagingType.objects.filter(is_active=True),
         "parties": Party.objects.filter(
             party_type__in=[Party.Type.CUSTOMER, Party.Type.BOTH], is_active=True,
         ).order_by("name"),
         "sel_type": type_id,
         "sel_party": party_id,
+        "date_from": date_from.isoformat() if date_from else "",
+        "date_to": date_to.isoformat() if date_to else "",
+        "with_balance": with_balance,
+        "opening": opening,
+        "closing": balance,
     })
 
 
