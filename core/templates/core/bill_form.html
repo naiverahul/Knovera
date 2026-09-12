@@ -25,12 +25,6 @@ button.ibar{font-family:inherit}
 .entry-meta{display:grid;grid-template-columns:1fr 110px 90px;gap:8px;margin:0 0 8px;padding:0 2px}
 .entry-meta label{font-size:11px;color:var(--muted)}
 .entry-meta input{width:100%;padding:4px 6px;font-size:13px}
-.pack-strip{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:end;background:var(--bg);border:1px dashed var(--border);border-radius:var(--radius-sm);padding:8px;margin:0 0 8px}
-.pack-strip h4{margin:0;font-size:11.5px;color:var(--fg);font-weight:600;width:100%}
-.pack-strip .hint{font-size:11px;color:var(--muted);font-weight:500}
-.pack-strip #packCells{display:contents}
-.pack-cell label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}
-.pack-cell input{width:72px;padding:4px 6px;font-size:13px}
 .comp-box{background:var(--bg);border:1px dashed var(--border);border-radius:var(--radius-sm);padding:7px 8px;margin-bottom:8px}
 .comp-box h4{margin:0 0 5px;font-size:11.5px;color:var(--fg);font-weight:600}
 .comp-entry{display:grid;grid-template-columns:90px 14px 90px 14px 100px auto 1fr;gap:5px;align-items:center;font-size:12px}
@@ -149,9 +143,9 @@ button.ibar{font-family:inherit}
             <h4>Standing bookings — remaining = booked − billed. Apply fills the line.</h4>
             <div class="comp-list" id="standingList"></div>
           </div>
-          <div class="comp-box" id="materialBalanceBox" style="display:none;margin-top:6px">
-            <h4>Customer raw-material booking balance</h4>
-            <div class="comp-list" id="materialBalanceList"></div>
+          <div class="comp-box" id="materialBalanceBox" style="margin-top:6px">
+            <h4>Customer booked copper — qty left, last booked rate, average</h4>
+            <div class="comp-list" id="materialBalanceList">Pick a customer to load qty left, last booked rate and average.</div>
           </div>
         </div>
         <div>
@@ -183,11 +177,8 @@ button.ibar{font-family:inherit}
         <div><label>HSN</label><input type="text" id="eHsn"></div>
         <div><label>GST %</label><input type="number" id="eGst" step="0.01" value="0"></div>
       </div>
-      <div class="pack-strip" id="packStrip">
-        <h4>Packing <span class="hint">— empties leaving with this line (customer packing account). Independent of the rate formula.</span></h4>
-        <div id="packCells"></div>
-      </div>
-      <div id="lastRateHint" style="font-size:12px;color:var(--fg);font-weight:600;margin:3px 0 0"></div>
+      <div id="lastRateHint" style="font-size:12px;font-weight:600;margin:3px 0 0"></div>
+      <div id="bookedCopperHint" class="comp-box" style="display:none;margin:6px 0 8px;font-size:13px;font-weight:600;line-height:1.45"></div>
       <div id="costMarginHint" style="font-size:12px;margin:2px 0 6px"></div>
 
       <div class="comp-box" id="compBox">
@@ -207,6 +198,7 @@ button.ibar{font-family:inherit}
       <div class="comp-box" id="ratePanel" style="display:none">
         <h4>Rate calculation — <span id="rpCatName"></span>
           <span style="font-weight:500;color:var(--muted)">(edit values for this bill; Qty / Rate ticks on the Rate Sheet fill the line — you can still type them)</span></h4>
+        <p id="rpBookedCopper" style="margin:6px 0 8px;font-size:13px;font-weight:600;line-height:1.45"></p>
         <table id="rpTable">
           <thead><tr>
             <th>Row</th><th style="width:140px;text-align:right">Value</th><th>Formula</th><th style="width:70px">Unit</th>
@@ -381,6 +373,7 @@ const MATERIAL_BALANCES_URL = "{{ material_balances_url }}";
 let PARTY_RATES = {};   // product_id -> {rate, bill_no, date} for the selected customer
 let STANDING = [];
 let MATERIAL_BALANCES = {};
+let materialBalanceError = "";
 
 const lines = [];
 const chgs = [];
@@ -507,11 +500,78 @@ async function loadStanding(){
   renderStanding();
 }
 
+function selectedProduct(){
+  const pid = document.getElementById("eProduct")?.value;
+  return PRODUCTS.find(p => String(p.id) === String(pid)) || null;
+}
+
+function bookedCopperRows(product){
+  const usedIds = [];
+  const bom = product?.bom || [];
+  bom.forEach(raw => usedIds.push(String(raw.product_id)));
+  const ids = new Set([...Object.keys(MATERIAL_BALANCES), ...usedIds]);
+  return [...ids].map(pid => {
+    const balance = MATERIAL_BALANCES[pid] || {};
+    const raw = bom.find(r => String(r.product_id) === pid)
+      || PRODUCTS.flatMap(p => p.bom || []).find(r => String(r.product_id) === pid)
+      || {};
+    return {
+      product_id: pid,
+      name: balance.name || raw.name || pid,
+      unit: balance.unit || raw.unit || "",
+      remaining: Number(balance.remaining || 0),
+      last_rate: Number(balance.last_rate || 0),
+      average_rate: Number(balance.average_rate || 0),
+    };
+  });
+}
+
+function bookedCopperLine(row){
+  return `${row.name}: qty left ${row.remaining.toFixed(3)} ${row.unit} · last booked ₹${money(row.last_rate)} · average ₹${money(row.average_rate)}`;
+}
+
+function paintBookedCopperHints(){
+  const product = selectedProduct();
+  const rows = bookedCopperRows(product);
+  const html = materialBalanceError
+    ? materialBalanceError
+    : (!currentPartyId()
+      ? "Pick a customer to load qty left, last booked rate and average."
+      : (rows.length
+        ? rows.map(bookedCopperLine).join("<br>")
+        : "No booked copper for this customer."));
+  const hint = document.getElementById("bookedCopperHint");
+  if(hint){
+    hint.style.display = currentPartyId() || materialBalanceError ? "block" : "none";
+    hint.innerHTML = html;
+  }
+  const rpHint = document.getElementById("rpBookedCopper");
+  if(rpHint){
+    rpHint.innerHTML = (!currentPartyId() && !materialBalanceError)
+      ? ""
+      : html;
+  }
+}
+
 function renderMaterialBalances(){
   const box = document.getElementById("materialBalanceBox");
   const list = document.getElementById("materialBalanceList");
   if(!box || !list) return;
+  if(!currentPartyId() && !materialBalanceError){
+    list.textContent = "Pick a customer to load qty left, last booked rate and average.";
+    return;
+  }
+  if(materialBalanceError){
+    list.textContent = materialBalanceError;
+    return;
+  }
   const used = {};
+  const stripQty = Number(document.getElementById("eQty")?.value || 0);
+  const strip = selectedProduct();
+  (strip?.bom || []).forEach(raw => {
+    const pid = String(raw.product_id);
+    used[pid] = (used[pid] || 0) + stripQty * Number(raw.qty_per_unit || 0);
+  });
   lines.filter(line => !line.DELETE).forEach(line => {
     const product = PRODUCTS.find(p => String(p.id) === String(line.product));
     (product?.bom || []).forEach(raw => {
@@ -533,12 +593,15 @@ function renderMaterialBalances(){
       · this bill uses <b>${consumption.toFixed(3)}</b>
       · after bill <b>${(current - consumption).toFixed(3)}</b></div>`;
   });
-  box.style.display = rows.length ? "block" : "none";
-  list.innerHTML = rows.join("");
+  list.innerHTML = rows.length
+    ? rows.join("")
+    : `<div class="crow">No booked copper for this customer.</div>`;
+  paintBookedCopperHints();
 }
 
 async function loadMaterialBalances(){
   MATERIAL_BALANCES = {};
+  materialBalanceError = "";
   const pid = currentPartyId();
   if(!pid){ renderMaterialBalances(); return; }
   const qs = new URLSearchParams({party_id: pid});
@@ -550,11 +613,18 @@ async function loadMaterialBalances(){
       (data.materials || []).forEach(row => {
         MATERIAL_BALANCES[String(row.product_id)] = row;
       });
+    } else {
+      materialBalanceError = "Could not load booked copper.";
     }
-  } catch(e) { MATERIAL_BALANCES = {}; }
+  } catch(e) {
+    MATERIAL_BALANCES = {};
+    materialBalanceError = "Could not load booked copper.";
+  }
   renderMaterialBalances();
   if(rp && rp.productId && !Number(rp.values?.rod_rate)){
     loadRatePanel(rp.productId);
+  } else {
+    paintBookedCopperHints();
   }
 }
 
@@ -766,76 +836,16 @@ function packingSub(ln){
   return parts.length ? `<div class="sub">Packing: ${parts.join(" ")}</div>` : "";
 }
 
-function readDraftPacking(){
-  return PACK_TYPES.map(t => {
-    const el = document.getElementById("ePack-" + t.id);
-    const qty = el ? el.value : "";
-    return Number(qty) > 0 ? {type_id: t.id, qty: qty} : null;
+function packingFromRatePanel(){
+  if(!rp) return [];
+  return (rp.rows || []).filter(r => r.kind === "input" && r.packing_type_id).map(r => {
+    const qty = rp.values[r.code];
+    return Number(qty) > 0 ? {type_id: r.packing_type_id, qty: String(qty)} : null;
   }).filter(Boolean);
 }
 
-function fillDraftPacking(rows){
-  const map = {};
-  (rows || []).forEach(r => { map[String(r.type_id)] = r.qty; });
-  PACK_TYPES.forEach(t => {
-    const el = document.getElementById("ePack-" + t.id);
-    if(el) el.value = map[String(t.id)] || "";
-  });
-}
-
-function clearDraftPacking(){
-  PACK_TYPES.forEach(t => {
-    const el = document.getElementById("ePack-" + t.id);
-    if(el) el.value = "";
-  });
-}
-
-function renderPackCells(){
-  const wrap = document.getElementById("packCells");
-  const strip = document.getElementById("packStrip");
-  if(!wrap) return;
-  if(!PACK_TYPES.length){
-    if(strip) strip.style.display = "none";
-    wrap.innerHTML = "";
-    return;
-  }
-  if(strip) strip.style.display = "";
-  wrap.innerHTML = PACK_TYPES.map(t =>
-    `<div class="pack-cell">
-      <label>${esc(t.name)}</label>
-      <input type="number" id="ePack-${t.id}" min="0" step="1" placeholder="0">
-    </div>`
-  ).join("");
-  wrap.querySelectorAll("input").forEach(inp => {
-    inp.addEventListener("input", onPackingQtyChanged);
-  });
-}
-
-let packSeedTimer = null;
-function onPackingQtyChanged(){
-  if(!rp) return;
-  clearTimeout(packSeedTimer);
-  packSeedTimer = setTimeout(() => seedRateFromPacking(true), 200);
-}
-
-function seedRateFromPacking(reeval){
-  if(!rp) return false;
-  const byType = {};
-  readDraftPacking().forEach(r => { byType[String(r.type_id)] = Number(r.qty); });
-  let changed = false;
-  (rp.rows || []).forEach(r => {
-    if(r.kind !== "input" || !r.packing_type_id) return;
-    if(byType[String(r.packing_type_id)] === undefined) return;
-    const v = byType[String(r.packing_type_id)];
-    if(String(rp.values[r.code]) !== String(v)){
-      rp.values[r.code] = v;
-      changed = true;
-    }
-  });
-  if(changed && reeval){
-    rpEval(rp.productId, rp.values).then(data => { if(rp) rpApply(data); }).catch(() => {});
-  }
-  return changed;
+function linePacking(){
+  return packingFromRatePanel();
 }
 
 function renderLines(){
@@ -907,8 +917,6 @@ function editLine(i){
   draftComps.length = 0;
   (ln.components || []).forEach(c => draftComps.push({factor: c.factor, rate: c.rate, amount: c.amount}));
   renderDraftComps();
-
-  fillDraftPacking(ln.packing || []);
 
   const rc = ln.rate_calc;
   if(rc && rc.results && rc.results.length){
@@ -1129,6 +1137,8 @@ function renderRatePanel(){
   });
   rpStatus();
 
+  paintBookedCopperHints();
+
   let t = null;
   body.querySelectorAll(".rp-val").forEach(inp => {
     inp.addEventListener("input", () => {
@@ -1150,11 +1160,14 @@ function bookedRodRate(product){
   for(const raw of bom){
     const b = MATERIAL_BALANCES[String(raw.product_id)];
     if(b && Number(b.average_rate) > 0) return Number(b.average_rate);
+    if(b && Number(b.last_rate) > 0) return Number(b.last_rate);
   }
   const leftover = Object.values(MATERIAL_BALANCES).find(
     b => Number(b.remaining) > 0 && Number(b.average_rate) > 0
   );
-  return leftover ? Number(leftover.average_rate) : null;
+  if(leftover) return Number(leftover.average_rate);
+  const last = Object.values(MATERIAL_BALANCES).find(b => Number(b.last_rate) > 0);
+  return last ? Number(last.last_rate) : null;
 }
 
 async function loadRatePanel(productId){
@@ -1173,7 +1186,6 @@ async function loadRatePanel(productId){
         rows: [], rate: null, qty: null, errors: {}, seq: 0};
   try {
     rpApply(await rpEval(p.id, seedValues), true);
-    seedRateFromPacking(true);
   } catch(e) {
     hideRatePanel();
   }
@@ -1299,7 +1311,6 @@ function writeHidden(){
 document.addEventListener("DOMContentLoaded", () => {
   fillProductSelect();
   fillChargeSelect();
-  renderPackCells();
   attachLookups();
   syncProductGate();      // products locked until a customer is picked
   loadPartyRates();       // pre-load last-billed rates when editing an old bill
@@ -1323,7 +1334,10 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   ["eQty","eRate","eDisc"].forEach(id => {
-    document.getElementById(id)?.addEventListener("input", syncEntryAmount);
+    document.getElementById(id)?.addEventListener("input", () => {
+      syncEntryAmount();
+      if(id === "eQty") renderMaterialBalances();
+    });
   });
   ["cFactor","cRate"].forEach(id => {
     document.getElementById(id)?.addEventListener("input", () => {
@@ -1336,7 +1350,12 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("eProduct")?.addEventListener("change", async e => {
     const opt = e.target.selectedOptions[0];
     const hintEl = document.getElementById("lastRateHint");
-    if(!opt || !opt.value){ hideRatePanel(); if(hintEl) hintEl.textContent = ""; return; }
+    if(!opt || !opt.value){
+      hideRatePanel();
+      if(hintEl) hintEl.textContent = "";
+      renderMaterialBalances();
+      return;
+    }
     document.getElementById("eHsn").value = opt.dataset.hsn || "";
     document.getElementById("eGst").value = opt.dataset.gst || "0";
     document.getElementById("eUnit").value = opt.dataset.unit || "";
@@ -1353,7 +1372,7 @@ document.addEventListener("DOMContentLoaded", () => {
       : "";
     syncEntryAmount();
     loadRatePanel(opt.value);
-  });
+    renderMaterialBalances();
 
   document.getElementById("btnAddComp")?.addEventListener("click", () => {
     const factor = Number(document.getElementById("cFactor").value)||0;
@@ -1391,7 +1410,7 @@ document.addEventListener("DOMContentLoaded", () => {
       } : null,
       booking_line: (editIdx !== null && String(lines[editIdx].product) === String(product))
         ? (lines[editIdx].booking_line || "") : "",
-      packing: readDraftPacking(),
+      packing: linePacking(),
       DELETE: false,
     };
     if(editIdx !== null){ lines[editIdx] = ln; editIdx = null; updateAddBtn(); }
@@ -1399,7 +1418,6 @@ document.addEventListener("DOMContentLoaded", () => {
     draftComps.length = 0;
     renderDraftComps();
     hideRatePanel();
-    clearDraftPacking();
     ["eQty","eRate","eAmt","eDesc"].forEach(id => document.getElementById(id).value = "");
     document.getElementById("eDisc").value = "0";
     renderLines(); recompute(); renderStanding();

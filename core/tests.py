@@ -1432,7 +1432,8 @@ class BookingReserveTests(TestCase):
         self.assertContains(form, "Add processing cost")
         self.assertContains(form, "Raw material")
         self.assertContains(form, "This customer's booked copper")
-        self.assertContains(form, "Last booking")
+        self.assertContains(form, "Last booked")
+        self.assertContains(form, "Qty left")
         self.assertContains(form, 'id="booking_date"')
         self.assertContains(form, 'class="ibar save"')
         self.assertNotContains(form, "Who is being booked?")
@@ -1830,6 +1831,56 @@ class CustomBookingWorkflowTests(TestCase):
         self.assertEqual(Decimal(row["last_rate"]), Decimal("10.00"))
         self.assertEqual(Decimal(row["average_rate"]), Decimal("10.00"))
         self.assertEqual(Decimal(row["remaining"]), Decimal("500.000"))
+
+    def test_cancelled_booking_still_exposes_last_rate(self):
+        from .models import Booking
+
+        b = Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "500", "rate": "14"}],
+        )
+        b.cancel_booking()
+        balance = Booking.customer_material_balances(
+            self.customer.pk, [self.raw.pk],
+        )[self.raw.pk]
+        self.assertEqual(balance["remaining"], Decimal("0.000"))
+        self.assertEqual(balance["last_rate"], Decimal("14.00"))
+        self.assertEqual(balance["average_rate"], Decimal("14.00"))
+
+    @override_settings(REQUIRE_OWNER_2FA=False)
+    def test_staff_with_bills_can_read_booked_copper(self):
+        from django.contrib.auth.models import User
+        from django.urls import reverse
+        from .models import Booking, UserAccess
+
+        Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "500", "rate": "12.50"}],
+        )
+        clerk = User.objects.create_user("bill-clerk", password="x")
+        UserAccess.objects.create(user=clerk, keys=["bills"])
+        self.client.force_login(clerk)
+        bill = self.client.get("/bills/new/?source=blank")
+        self.assertEqual(bill.status_code, 200)
+        self.assertContains(bill, "qty left, last booked rate, average")
+        self.assertContains(bill, 'id="bookedCopperHint"')
+        self.assertContains(bill, 'id="rpBookedCopper"')
+
+        bal = self.client.get(reverse("booking-material-balances"), {
+            "party_id": self.customer.pk,
+        })
+        self.assertEqual(bal.status_code, 200, bal.content)
+        row = next(r for r in bal.json()["materials"] if int(r["product_id"]) == self.raw.pk)
+        self.assertEqual(Decimal(row["last_rate"]), Decimal("12.50"))
+        self.assertEqual(Decimal(row["remaining"]), Decimal("500.000"))
+
+        other = User.objects.create_user("stock-only", password="x")
+        UserAccess.objects.create(user=other, keys=["products"])
+        self.client.force_login(other)
+        denied = self.client.get(reverse("booking-material-balances"), {
+            "party_id": self.customer.pk,
+        })
+        self.assertEqual(denied.status_code, 403)
 
     def test_supplier_optional_processing(self):
         from .models import Booking

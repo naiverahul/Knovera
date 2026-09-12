@@ -37,7 +37,10 @@ button.ibar{font-family:inherit}
 .sum-grid .total{border-top:1px solid var(--border);padding-top:6px;margin-top:4px}
 .hint-bar{font-size:12px;color:var(--muted);padding:8px 12px 10px;border-top:1px solid var(--border);background:var(--surface-warm)}
 .hidden-forms{display:none}
-#lineGrid .num-in{width:110px}
+#lineGrid .num-in,#materialGrid .num-in{width:110px}
+.book-stat{font-size:13px;font-weight:600;color:var(--fg);margin-top:4px;line-height:1.35}
+.book-stat.warn{font-weight:500;color:var(--muted)}
+#customerBook{margin:0 0 12px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-warm)}
 </style>
 <link rel="stylesheet" href="{% static 'core/entry.css' %}">
 {% endblock %}
@@ -100,9 +103,9 @@ button.ibar{font-family:inherit}
       </div>
 
       {% if is_full %}
-      <div id="customerBook" class="panel" style="display:none;margin:0 0 12px">
+      <div id="customerBook" class="panel">
         <h2 style="margin:0 0 6px;font-size:14px">This customer's booked copper</h2>
-        <p id="customerBookEmpty" style="display:none;margin:0;color:var(--muted);font-size:13px"></p>
+        <p id="customerBookEmpty" style="margin:0;color:var(--muted);font-size:13px">Pick a customer. Quantity left, last booked rate and average load here.</p>
         <table class="grid" id="customerBookTable" style="display:none;margin:0">
           <thead>
             <tr>
@@ -277,6 +280,7 @@ const body = document.getElementById("lineBody");
 const materialBody = document.getElementById("materialBody");
 const quotes = {};
 let materialBalances = {};
+let materialBalanceError = "";
 
 function productOptionHtml(selected, rawOnly){
   return PRODUCTS.filter(p => !rawOnly || p.category__goods_type !== "finished_goods").map(p =>
@@ -317,6 +321,7 @@ function lineAmount(tr){
 
 async function loadMaterialBalances(){
   materialBalances = {};
+  materialBalanceError = "";
   if(!partySel.value){
     paintMaterialHints();
     paintCustomerBook();
@@ -329,8 +334,12 @@ async function loadMaterialBalances(){
     if(r.ok){
       const d = await r.json();
       (d.materials || []).forEach(row => { materialBalances[String(row.product_id)] = row; });
+    } else {
+      materialBalanceError = "Could not load booked copper.";
     }
-  } catch(e) { materialBalances = {}; }
+  } catch(e) {
+    materialBalanceError = "Could not load booked copper.";
+  }
   paintMaterialHints();
   fillMaterialRates();
   paintCustomerBook();
@@ -339,15 +348,22 @@ async function loadMaterialBalances(){
 function paintCustomerBook(){
   const box = document.getElementById("customerBook");
   if(!box) return;
-  if(!partySel.value){
-    box.style.display = "none";
-    return;
-  }
-  const rows = Object.values(materialBalances).filter(d => d && d.product_id);
-  box.style.display = "block";
   const empty = document.getElementById("customerBookEmpty");
   const table = document.getElementById("customerBookTable");
   const bodyEl = document.getElementById("customerBookBody");
+  if(!partySel.value){
+    empty.style.display = "";
+    table.style.display = "none";
+    empty.textContent = "Pick a customer. Quantity left, last booked rate and average load here.";
+    return;
+  }
+  if(materialBalanceError){
+    empty.style.display = "";
+    table.style.display = "none";
+    empty.textContent = materialBalanceError;
+    return;
+  }
+  const rows = Object.values(materialBalances).filter(d => d && d.product_id);
   if(!rows.length){
     empty.style.display = "";
     table.style.display = "none";
@@ -390,13 +406,21 @@ function paintMaterialHints(){
     const pid = tr.querySelector(".m-prod").value;
     const d = materialBalances[String(pid)];
     const hint = tr.querySelector(".m-hint");
+    hint.className = "m-hint book-stat";
     if(d){
-      hint.textContent = `Last booking ₹${Number(d.last_rate || 0).toFixed(2)} · Average ₹${Number(d.average_rate || 0).toFixed(2)} · Quantity left ${Number(d.remaining).toFixed(3)} ${d.unit || ""}`;
+      hint.classList.remove("warn");
+      hint.textContent = `Qty left ${Number(d.remaining || 0).toFixed(3)} ${d.unit || ""} · Last booked ₹${Number(d.last_rate || 0).toFixed(2)} · Average ₹${Number(d.average_rate || 0).toFixed(2)}`;
     } else if(pid && !partySel.value){
-      hint.textContent = "Pick customer to load last booked rate and average";
+      hint.classList.add("warn");
+      hint.textContent = "Pick customer to load qty left, last booked rate and average";
+    } else if(pid && materialBalanceError){
+      hint.classList.add("warn");
+      hint.textContent = materialBalanceError;
     } else if(pid){
-      hint.textContent = "No previous customer booking";
+      hint.classList.add("warn");
+      hint.textContent = "No previous customer booking for this material";
     } else {
+      hint.classList.add("warn");
       hint.textContent = "";
     }
   });
@@ -407,7 +431,7 @@ function addMaterialRow(productId, qty, rate){
   const tr = document.createElement("tr");
   tr.innerHTML = `<td>
       <select class="m-prod"><option value="">— raw material —</option>${productOptionHtml(productId||"", true)}</select>
-      <div class="m-hint" style="font-size:11px;color:var(--muted);margin-top:2px"></div>
+      <div class="m-hint book-stat warn"></div>
     </td>
     <td><input type="number" class="m-qty num-in" step="0.001" min="0.001" value="${qty||""}"></td>
     <td><input type="number" class="m-rate num-in" step="0.01" min="0" value="${rate||""}"></td>

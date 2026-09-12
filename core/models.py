@@ -2072,8 +2072,8 @@ class Booking(models.Model):
         materials = BookingMaterial.objects.filter(
             booking__party_id=party_id,
         ).exclude(
-            booking__status__in=[cls.Status.DRAFT, cls.Status.CANCELLED],
-        ).select_related("booking", "product")
+            booking__status=cls.Status.DRAFT,
+        ).select_related("booking", "product", "product__unit")
         if wanted:
             materials = materials.filter(product_id__in=wanted)
         if exclude_booking_id:
@@ -2092,10 +2092,6 @@ class Booking(models.Model):
         last_rates = {}
         names = {}
         for row in materials:
-            events.append((
-                row.booking.booking_date, row.booking.created_at, 0, row.pk, row.product_id,
-                row.qty, row.rate,
-            ))
             last_rates[row.product_id] = (
                 row.booking.booking_date, row.booking.created_at, row.pk, row.rate,
             ) if (
@@ -2104,6 +2100,11 @@ class Booking(models.Model):
                 > last_rates[row.product_id][:3]
             ) else last_rates[row.product_id]
             names[row.product_id] = row.product
+            if row.booking.status in cls.COMMITTED_STATUSES:
+                events.append((
+                    row.booking.booking_date, row.booking.created_at, 0, row.pk, row.product_id,
+                    row.qty, row.rate,
+                ))
         for row in usages:
             events.append((
                 row.bill_line.bill.bill_date, row.bill_line.bill.created_at,
@@ -2128,9 +2129,14 @@ class Booking(models.Model):
                 rec["value"] += delta * avg
 
         out = {}
-        for pid in set(state) | wanted:
+        for pid in set(state) | wanted | set(last_rates):
             rec = state.get(pid, {"qty": Decimal("0"), "value": Decimal("0")})
-            avg = rec["value"] / rec["qty"] if rec["qty"] else Decimal("0")
+            if rec["qty"]:
+                avg = rec["value"] / rec["qty"]
+            elif pid in last_rates:
+                avg = last_rates[pid][3]
+            else:
+                avg = Decimal("0")
             product = names.get(pid)
             out[pid] = {
                 "product_id": pid,
@@ -4376,7 +4382,10 @@ class Bill(models.Model):
         product_lines = list(
             self.lines.filter(product__isnull=False).select_related(
                 "product", "product__unit", "product__category",
-            ).prefetch_related("packing_items__packaging_type")
+            ).prefetch_related(
+                "packing_items__packaging_type",
+                "product__category__variables__packaging_type",
+            )
         )
         if not product_lines:
             raise ValidationError("Add bill lines before creating a dispatch slip.")
@@ -4408,7 +4417,7 @@ class Bill(models.Model):
         from .stock import StockQty
 
         dispatch.lines.all().delete()
-        from .returnable import packing_qty_from_bill_line
+        from .returnable import sync_line_packing_with_rate_calc
 
         for line in product_lines:
             weight_kg = line.units if StockQty.is_weight(line.product) else None
@@ -4418,7 +4427,7 @@ class Bill(models.Model):
                 units=line.units,
                 weight_kg=weight_kg,
                 rate=line.rate,
-                packing_qty=packing_qty_from_bill_line(line),
+                packing_qty=sync_line_packing_with_rate_calc(line),
             )
         was_ungated = dispatch.gated_at is None
         if was_ungated:
@@ -4447,13 +4456,16 @@ class Bill(models.Model):
         if not self.dispatch_id or not self.needs_dispatch:
             return False
         dispatch = self.dispatch
-        from .returnable import packing_qty_from_bill_line, sync_dispatch_issue
+        from .returnable import sync_dispatch_issue, sync_line_packing_with_rate_calc
 
         dlines = list(dispatch.lines.select_related("product").order_by("id"))
         blines = list(
             self.lines.filter(product__isnull=False)
             .select_related("product", "product__category")
-            .prefetch_related("packing_items__packaging_type")
+            .prefetch_related(
+                "packing_items__packaging_type",
+                "product__category__variables__packaging_type",
+            )
             .order_by("sort_order", "id")
         )
         if len(dlines) == len(blines):
@@ -4473,7 +4485,7 @@ class Bill(models.Model):
         for dline, bline in pairs:
             if dline.product_id != bline.product_id:
                 continue
-            qty = packing_qty_from_bill_line(bline)
+            qty = sync_line_packing_with_rate_calc(bline)
             if dline.packing_qty != qty:
                 dline.packing_qty = qty
                 dline.save(update_fields=["packing_qty"])

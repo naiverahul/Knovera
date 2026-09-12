@@ -253,6 +253,7 @@ URL_FEATURES = {
     "raw-material-price-history": "products",
     "booking-default-rate": "bookings",
     "booking-standing": "bookings",
+    "booking-material-balances": "bookings",
     "booking-create": "bookings",
     "booking-api-detail": "bookings",
     "booking-reserve": "bookings",
@@ -442,6 +443,8 @@ def resolve_feature(request) -> str | None:
         return "notifications"
     if name == "rate-eval":
         return "__rate_eval__"
+    if name == "booking-material-balances":
+        return "__booking_balances__"
     if name in {
         "party-list", "party-new", "party-edit", "party-delete",
         "party-print", "party-check-code", "party-ledger",
@@ -465,6 +468,8 @@ def _allowed_for_request(user, feature: str) -> bool:
         return user.is_superuser
     if feature == "__rate_eval__":
         return has_any(user, *RATE_EVAL_KEYS)
+    if feature == "__booking_balances__":
+        return has_any(user, "bookings", "bills")
     if feature in {"customers", "report.customer_ledger"}:
         return has_any(user, "customers", "report.customer_ledger")
     if feature in {"suppliers", "report.supplier_ledger"}:

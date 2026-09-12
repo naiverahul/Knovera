@@ -14,7 +14,7 @@ from decimal import Decimal, InvalidOperation
 from django.db import transaction
 from django.db.models import Sum
 
-from .models import Bill, BillPackingLine, PackagingType, ReturnableLedger
+from .models import Bill, BillLine, BillPackingLine, PackagingType, ReturnableLedger
 
 ZERO = Decimal("0")
 
@@ -109,14 +109,25 @@ def type_code_to_variable_code(category) -> dict[str, str]:
 
 
 def packing_qty_from_rate_calc(product, rate_calc) -> dict[str, str]:
-    """Map flagged rate-sheet inputs to packing codes. Used only to seed formulas."""
+    """Map flagged rate-sheet inputs (no of reels) to packing codes."""
     cat = getattr(product, "category", None) if product else None
-    inputs = (rate_calc or {}).get("inputs") or {}
-    return packing_qty_from_inputs(cat, inputs)
+    return packing_qty_from_inputs(cat, rate_calc_input_values(rate_calc))
+
+
+def rate_calc_input_values(rate_calc) -> dict:
+    """Inputs plus snapshot rows, so old bills without a clean inputs dict still map."""
+    calc = rate_calc or {}
+    values = dict(calc.get("inputs") or {})
+    for row in calc.get("results") or []:
+        code = row.get("code")
+        if not code or row.get("value") is None:
+            continue
+        values.setdefault(code, row["value"])
+    return values
 
 
 def packing_qty_from_bill_line(line) -> dict[str, str]:
-    """Ledger source: explicit bill packing rows, not rate_calc."""
+    """Packing rows stored on the bill line."""
     if line is None or not getattr(line, "pk", None):
         return {}
     rows = getattr(line, "_prefetched_objects_cache", {}).get("packing_items")
@@ -192,6 +203,69 @@ def save_bill_packing_from_payload(bill, formset, raw) -> None:
             ))
     if to_create:
         BillPackingLine.objects.bulk_create(to_create)
+    _sync_saved_lines_with_rate_calc(bill)
+
+
+def effective_packing_qty(line) -> dict[str, str]:
+    """Packing qty is the category rate-sheet reel count. No separate bill packing box."""
+    leftover = packing_qty_from_bill_line(line)
+    product = getattr(line, "product", None)
+    cat = getattr(product, "category", None) if product else None
+    mapped = variable_code_to_type(cat) if cat else {}
+    if not mapped:
+        return leftover
+    values = rate_calc_input_values(getattr(line, "rate_calc", None))
+    if not any(code in values for code in mapped):
+        return leftover
+    return packing_qty_from_inputs(cat, values)
+
+
+def sync_line_packing_with_rate_calc(line) -> dict[str, str]:
+    """Persist packing rows so reel counts on the rate sheet post to the packing account."""
+    qty = effective_packing_qty(line)
+    set_line_packing_from_qty(line, qty)
+    return qty
+
+
+def _sync_saved_lines_with_rate_calc(bill) -> None:
+    lines = (
+        bill.lines.filter(product__isnull=False)
+        .select_related("product__category")
+        .prefetch_related(
+            "product__category__variables__packaging_type",
+            "packing_items__packaging_type",
+        )
+    )
+    for line in lines:
+        sync_line_packing_with_rate_calc(line)
+
+
+def backfill_bill_packing_from_rate(*, sync_ledger=True) -> tuple[int, int]:
+    """Copy category reel counts from saved bills onto packing rows and the packing account."""
+    n_lines = 0
+    touched = set()
+    qs = (
+        BillLine.objects.filter(product__isnull=False)
+        .select_related("product__category")
+        .prefetch_related(
+            "product__category__variables__packaging_type",
+            "packing_items__packaging_type",
+        )
+    )
+    for line in qs:
+        before = packing_qty_from_bill_line(line)
+        after = effective_packing_qty(line)
+        if before == after:
+            continue
+        set_line_packing_from_qty(line, after)
+        n_lines += 1
+        touched.add(line.bill_id)
+    n_slips = 0
+    if sync_ledger and touched:
+        for bill in Bill.objects.filter(pk__in=touched, dispatch_id__isnull=False):
+            bill.sync_returnable_packing()
+            n_slips += 1
+    return n_lines, n_slips
 
 
 def packing_qty_from_inputs(category, inputs: dict) -> dict[str, str]:
