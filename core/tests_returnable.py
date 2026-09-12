@@ -417,3 +417,25 @@ class PackingFullCycleTests(TestCase):
         self.assertEqual(entry.lines.get().packing_qty, {"white": "22"})
         Loc = ReturnableLedger.Location
         self.assertEqual(returnable.plant_qty(self.white, Loc.LOADED), Decimal("22"))
+
+    def test_packing_ledger_page_running_balance(self):
+        returnable.sync_production_packing(self.entry, user=self.user)
+        slip = _slip(self.party, self.fin, "10", {"white": "40"})
+        slip.gate_scan(user=self.user)
+        er = EmptyReturn.objects.create(party=self.party)
+        EmptyReturnLine.objects.create(empty_return=er, packaging_type=self.white, qty=Decimal("40"))
+        er.post(user=self.user)
+
+        self.client.force_login(self.user)
+        r = self.client.get(f"/reports/reels/ledger/?type={self.white.pk}&party=plant")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.context["with_balance"])
+        self.assertEqual(r.context["closing"], Decimal("100"))
+        self.assertContains(r, "Loaded in production")
+        # customer account view balances to zero after the return
+        r = self.client.get(f"/reports/reels/ledger/?type={self.white.pk}&party={self.party.pk}")
+        self.assertEqual(r.context["closing"], Decimal("0"))
+        # unfiltered movement list still renders
+        r = self.client.get("/reports/reels/ledger/")
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(r.context["with_balance"])
