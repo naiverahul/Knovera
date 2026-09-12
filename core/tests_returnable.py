@@ -224,6 +224,21 @@ class ReturnablePackingTests(TestCase):
         self.assertContains(r, self.party.name)
         self.assertNotContains(r, "Reel")
 
+    def test_empty_return_packing_lookup_uses_master_and_customer_ledger(self):
+        self.client.force_login(self.user)
+        slip = _slip(self.party, self.fin, "10", {"white": "2"})
+        slip.gate_scan(user=self.user)
+        r = self.client.get(reverse("empty-return-new"))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "title: \"Packing type\"")
+        self.assertContains(r, '"code": "white"')
+        self.assertContains(r, '"code": "black"')
+        payload = json.loads(r.context["packing_types_json"])
+        codes = {row["code"] for row in payload}
+        self.assertEqual(codes, set(PackagingType.objects.filter(is_active=True).values_list("code", flat=True)))
+        held = json.loads(r.context["packing_outstanding_json"])
+        self.assertEqual(held[str(self.party.pk)][str(self.white.pk)], "2")
+
     def test_flagged_variable_does_not_post_packing_on_bill(self):
         cat = ProductCategory.objects.create(
             name="Copper Flagged", code="copper-flagged", goods_type="finished_goods",

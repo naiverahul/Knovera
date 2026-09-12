@@ -1640,6 +1640,145 @@ class BookingReserveTests(TestCase):
 
 
 @override_settings(REQUIRE_OWNER_2FA=False)
+class CustomBookingWorkflowTests(TestCase):
+    """Mode marker, optional raw-material/processing capture, conditional print."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+        from .models import StockLedger, EntryMode
+
+        Unit.ensure_standards()
+        self.nos = Unit.objects.get(code="NOS")
+        CompanyProfile.objects.create(name="ORFLAX", gstin="27AAAAA0000A1Z5", state_code="27")
+        self.customer = Party.objects.create(
+            name="Acme Retail", party_type="customer", state_code="27", gstin="27EEEEE4444E1Z5",
+        )
+        self.supplier = Party.objects.create(
+            name="Mill Co", party_type="supplier", state_code="27", gstin="27HHHHH7777H1Z5",
+        )
+        self.fg = Product.objects.create(name="Carton", unit=self.nos, sale_rate=Decimal("100"))
+        self.raw = Product.objects.create(name="Kraft Paper", unit=self.nos, sale_rate=Decimal("0"))
+        StockLedger.objects.create(
+            product=self.fg, delta_units=Decimal("50"), delta_kg=Decimal("0"),
+            reason=StockLedger.Reason.PRODUCTION, entry_mode=EntryMode.MANUAL,
+        )
+        self.user = User.objects.create_user("office", password="x", is_superuser=True)
+
+    def test_customer_fg_only_has_no_optional_capture(self):
+        from .models import Booking
+
+        b = Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FG,
+            lines=[{"product_id": self.fg.pk, "qty": "5", "rate": "120"}],
+            # materials/processing supplied but must be ignored for this mode:
+            materials=[{"product_id": self.raw.pk, "qty": "9", "rate": "4"}],
+            processing={"description": "Lam", "cost": "50"},
+        )
+        self.assertEqual(b.kind, Booking.Kind.SALE)
+        self.assertEqual(b.mode, Booking.Mode.CUST_FG)
+        self.assertFalse(b.materials.exists())
+        self.assertFalse(b.show_raw_material)
+        self.assertFalse(b.show_processing)
+
+    def test_customer_full_captures_material_and_processing(self):
+        from .models import Booking
+
+        b = Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL,
+            lines=[{"product_id": self.fg.pk, "qty": "10", "rate": "100"}],
+            materials=[{"product_id": self.raw.pk, "qty": "20", "rate": "5"}],
+            processing={"description": "Lamination", "qty": "10", "rate": "3", "cost": "0"},
+        )
+        self.assertTrue(b.show_raw_material)
+        self.assertEqual(b.raw_material_cost, Decimal("100.00"))
+        self.assertTrue(b.show_processing)
+        # cost auto-derived from qty*rate when 0 was posted
+        self.assertEqual(b.processing_cost, Decimal("30.00"))
+        self.assertEqual(b.internal_total_cost, Decimal("130.00"))
+        self.assertEqual(b.grand_total, Decimal("1000.00"))
+        self.assertEqual(b.expected_margin, Decimal("870.00"))
+        # Raw-material capture must NOT leak into the sale overlay.
+        self.assertEqual(self.raw.reserved_qty(), Decimal("0"))
+
+    def test_customer_full_blank_optional_rows_are_skipped(self):
+        from .models import Booking
+
+        b = Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL,
+            lines=[{"product_id": self.fg.pk, "qty": "2", "rate": "100"}],
+            materials=[{"product_id": self.raw.pk, "qty": "0", "rate": "5"}],
+            processing={"description": "", "qty": "0", "rate": "0", "cost": "0"},
+        )
+        self.assertFalse(b.show_raw_material)
+        self.assertFalse(b.show_processing)
+
+    def test_supplier_optional_processing(self):
+        from .models import Booking
+
+        off = Booking.create_reserved(
+            party=self.supplier, mode=Booking.Mode.SUPPLIER,
+            lines=[{"product_id": self.raw.pk, "qty": "100", "rate": "5"}],
+        )
+        self.assertEqual(off.kind, Booking.Kind.PURCHASE)
+        self.assertFalse(off.show_processing)
+        on = Booking.create_reserved(
+            party=self.supplier, mode=Booking.Mode.SUPPLIER,
+            lines=[{"product_id": self.raw.pk, "qty": "100", "rate": "5"}],
+            processing={"description": "Slitting", "qty": "100", "rate": "1", "cost": "100"},
+        )
+        self.assertTrue(on.show_processing)
+        self.assertEqual(on.processing_cost, Decimal("100.00"))
+        # Supplier never captures BookingMaterial rows.
+        self.assertFalse(on.show_raw_material)
+
+    def test_conditional_print_customer_slip(self):
+        from django.urls import reverse
+        from .models import Booking
+
+        self.client.force_login(self.user)
+        fg = Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FG,
+            lines=[{"product_id": self.fg.pk, "qty": "3", "rate": "100"}],
+        )
+        slip = self.client.get(reverse("booking-print", args=[fg.pk]))
+        self.assertContains(slip, "Made Using Knovera AI")
+        self.assertNotContains(slip, "Raw material")
+        self.assertNotContains(slip, "Processing")
+
+        full = Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL,
+            lines=[{"product_id": self.fg.pk, "qty": "3", "rate": "100"}],
+            materials=[{"product_id": self.raw.pk, "qty": "6", "rate": "5"}],
+            processing={"description": "Lamination", "cost": "40"},
+        )
+        slip2 = self.client.get(reverse("booking-print", args=[full.pk]))
+        self.assertContains(slip2, "Raw material")
+        self.assertContains(slip2, "Processing")
+        self.assertContains(slip2, "Kraft Paper")
+        # Customer slip hides internal costing/margin.
+        self.assertNotContains(slip2, "Expected margin")
+        self.assertNotContains(slip2, "Unit cost")
+
+    def test_internal_sheet_shows_costing(self):
+        from django.urls import reverse
+        from .models import Booking
+
+        self.client.force_login(self.user)
+        full = Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL,
+            lines=[{"product_id": self.fg.pk, "qty": "10", "rate": "100"}],
+            materials=[{"product_id": self.raw.pk, "qty": "20", "rate": "5"}],
+            processing={"description": "Lamination", "cost": "30"},
+        )
+        sheet = self.client.get(reverse("booking-sheet", args=[full.pk]))
+        self.assertEqual(sheet.status_code, 200)
+        self.assertContains(sheet, "INTERNAL BOOKING SHEET")
+        self.assertContains(sheet, "Expected margin")
+        self.assertContains(sheet, "Availability")
+        self.assertContains(sheet, "Made Using Knovera AI")
+
+
+@override_settings(REQUIRE_OWNER_2FA=False)
 class BookingPositionTests(TestCase):
     """FG-first allocation, BomLine explode, rate snapshot, draft overlay."""
 

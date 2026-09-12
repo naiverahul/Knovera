@@ -5,6 +5,9 @@
 {% block head %}
 <link rel="stylesheet" href="{% static 'core/lookup.css' %}">
 <link rel="stylesheet" href="{% static 'core/entry.css' %}">
+<style>
+#emptyReturnForm .grid .lk-field{min-width:220px;max-width:420px;padding:4px 6px}
+</style>
 {% endblock %}
 {% block content %}
 <h1>{% if obj %}Empty return {{ obj.slip_no }}{% else %}New empty packing return{% endif %}</h1>
@@ -44,25 +47,53 @@
 <script src="{% static 'core/lookup.js' %}"></script>
 <script>
 (function () {
+  if (!window.Lookup) return;
   const PARTIES = {{ parties_json|default:"[]"|safe }};
+  const PACK_TYPES = {{ packing_types_json|default:"[]"|safe }};
+  const OUTSTANDING = {{ packing_outstanding_json|default:"{}"|safe }};
   const party = document.getElementById("id_party");
-  if (!window.Lookup || !party) return;
-  const pmap = {};
-  PARTIES.forEach(p => { pmap[String(p.id)] = p; });
-  Lookup.attach(party, {
-    title: "Customer",
-    placeholder: "— select customer —",
-    searchHint: "name / code / city / GSTIN",
-    columns: [
-      {key: "code", label: "Code", width: "130px"},
-      {key: "name", label: "Name"},
-      {key: "city", label: "City", width: "130px", cls: "muted"},
-      {key: "gstin", label: "GSTIN", width: "165px", cls: "muted"},
-    ],
-    rows: () => Array.from(party.options).filter(o => o.value).map(o => {
-      const p = pmap[o.value] || {};
-      return {value: o.value, code: p.code || "", name: p.name || o.textContent.trim(), city: p.city || "", gstin: p.gstin || ""};
-    }),
+  if (party) {
+    const pmap = {};
+    PARTIES.forEach(p => { pmap[String(p.id)] = p; });
+    Lookup.attach(party, {
+      title: "Customer",
+      placeholder: "— select customer —",
+      searchHint: "name / code / city / GSTIN",
+      columns: [
+        {key: "code", label: "Code", width: "130px"},
+        {key: "name", label: "Name"},
+        {key: "city", label: "City", width: "130px", cls: "muted"},
+        {key: "gstin", label: "GSTIN", width: "165px", cls: "muted"},
+      ],
+      rows: () => Array.from(party.options).filter(o => o.value).map(o => {
+        const p = pmap[o.value] || {};
+        return {value: o.value, code: p.code || "", name: p.name || o.textContent.trim(), city: p.city || "", gstin: p.gstin || ""};
+      }),
+    });
+  }
+  function packingRows() {
+    const held = (party && party.value && OUTSTANDING[String(party.value)]) || {};
+    return PACK_TYPES.map(t => ({
+      value: String(t.id),
+      code: t.code || "",
+      name: t.name || "",
+      label: t.label || "",
+      held: held[String(t.id)] || "",
+    }));
+  }
+  document.querySelectorAll("#emptyReturnForm select[name$='-packaging_type']").forEach(sel => {
+    Lookup.attach(sel, {
+      title: "Packing type",
+      placeholder: "— packing type —",
+      searchHint: "name / code / print",
+      columns: [
+        {key: "code", label: "Code", width: "110px"},
+        {key: "name", label: "Name"},
+        {key: "label", label: "Print", width: "80px", cls: "muted"},
+        {key: "held", label: "With party", width: "90px", cls: "num muted"},
+      ],
+      rows: packingRows,
+    });
   });
 })();
 </script>

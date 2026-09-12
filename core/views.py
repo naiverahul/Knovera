@@ -2051,11 +2051,33 @@ def empty_return_form(request, pk=None):
     posted = bool(obj and obj.is_posted)
     form = EmptyReturnForm(request.POST or None, instance=obj)
     formset = EmptyReturnLineFormSet(request.POST or None, instance=obj)
+    PackagingType.ensure_defaults()
+    packing_types = [
+        {
+            "id": t.pk, "code": t.code, "name": t.name,
+            "label": t.short_label or t.name,
+        }
+        for t in PackagingType.objects.filter(is_active=True)
+    ]
+    outstanding = {}
+    for row in returnable.customer_balances():
+        outstanding.setdefault(str(row["party_id"]), {})[str(row["type"].pk)] = format(
+            row["qty"].normalize(), "f",
+        )
+    parties = list(
+        Party.objects.filter(
+            party_type__in=[Party.Type.CUSTOMER, Party.Type.BOTH], is_active=True,
+        ).order_by("name").values("id", "name", "code", "city", "gstin")
+    )
+    ctx = {
+        "form": form, "formset": formset, "obj": obj, "posted": posted,
+        "parties_json": json.dumps(parties, default=str),
+        "packing_types_json": json.dumps(packing_types, default=str),
+        "packing_outstanding_json": json.dumps(outstanding, default=str),
+    }
     if posted:
         messages.info(request, f"{obj.slip_no} already posted — view only.")
-        return render(request, "core/empty_return_form.html", {
-            "form": form, "formset": formset, "obj": obj, "posted": True,
-        })
+        return render(request, "core/empty_return_form.html", ctx)
     if request.method == "POST" and form.is_valid() and formset.is_valid():
         if not any(f.cleaned_data and not f.cleaned_data.get("DELETE") for f in formset.forms):
             messages.error(request, "Add at least one packing line.")
@@ -2069,15 +2091,7 @@ def empty_return_form(request, pk=None):
             header.post(user=request.user)
             messages.success(request, f"Empty return {header.slip_no} posted.")
             return redirect("empty-return-list")
-    parties = list(
-        Party.objects.filter(
-            party_type__in=[Party.Type.CUSTOMER, Party.Type.BOTH], is_active=True,
-        ).order_by("name").values("id", "name", "code", "city", "gstin")
-    )
-    return render(request, "core/empty_return_form.html", {
-        "form": form, "formset": formset, "obj": obj, "posted": False,
-        "parties_json": json.dumps(parties, default=str),
-    })
+    return render(request, "core/empty_return_form.html", ctx)
 
 
 @office
