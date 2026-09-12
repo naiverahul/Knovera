@@ -25,7 +25,6 @@ from .models import (
     ProductCategory,
     ProductionEntry,
     ProductionEntryLine,
-    ProductionPackingLine,
     Purchase,
     PurchaseAccount,
     PurchaseChargeAccount,
@@ -685,9 +684,12 @@ class ProductionEntryForm(forms.ModelForm):
 
 ProductionEntryLineFormSet = inlineformset_factory(
     ProductionEntry, ProductionEntryLine,
-    fields=["product", "qty", "remarks", "sort_order"],
+    fields=["product", "qty", "remarks", "packing_qty", "sort_order"],
     extra=0, can_delete=True,
-    widgets={"remarks": forms.TextInput(attrs={"maxlength": "200"})},
+    widgets={
+        "remarks": forms.TextInput(attrs={"maxlength": "200"}),
+        "packing_qty": forms.HiddenInput(),
+    },
 )
 
 
@@ -852,29 +854,6 @@ class EmptyReturnLineForm(forms.ModelForm):
 EmptyReturnLineFormSet = inlineformset_factory(
     EmptyReturn, EmptyReturnLine,
     form=EmptyReturnLineForm,
-    extra=3,
-    can_delete=True,
-)
-
-
-class ProductionPackingLineForm(forms.ModelForm):
-    class Meta:
-        model = ProductionPackingLine
-        fields = ["packaging_type", "qty"]
-        widgets = {
-            "qty": forms.NumberInput(attrs={"step": "1", "min": "0.001"}),
-        }
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        PackagingType.ensure_defaults()
-        self.fields["packaging_type"].queryset = PackagingType.objects.filter(is_active=True)
-        self.fields["packaging_type"].empty_label = "— packing type —"
-
-
-ProductionPackingFormSet = inlineformset_factory(
-    ProductionEntry, ProductionPackingLine,
-    form=ProductionPackingLineForm,
     extra=3,
     can_delete=True,
 )

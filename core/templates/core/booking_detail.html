@@ -3,6 +3,9 @@
 {% block content %}
 <div class="actions">
   <a class="btn secondary" href="{% url 'booking-list' %}">← Bookings</a>
+  {% if booking.status != 'fulfilled' and booking.status != 'cancelled' %}
+  <a class="btn" href="{% url 'booking-edit' booking.pk %}">Edit</a>
+  {% endif %}
   {% if booking.status == 'draft' %}
   <form method="post" action="{% url 'booking-confirm' booking.pk %}" style="margin:0">{% csrf_token %}
     <button class="btn" type="submit">Confirm booking</button>

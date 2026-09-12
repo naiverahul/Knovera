@@ -1140,6 +1140,10 @@ class ProductionEntryLine(models.Model):
         validators=[MinValueValidator(Decimal("0.001"))],
     )
     remarks = models.CharField(max_length=200, blank=True)
+    packing_qty = models.JSONField(
+        default=dict, blank=True,
+        help_text='Packing loaded for this product, by type code, e.g. {"white": "22"}.',
+    )
     stock_posted = models.BooleanField(default=False)
     sort_order = models.PositiveSmallIntegerField(default=0)
 
@@ -1148,6 +1152,12 @@ class ProductionEntryLine(models.Model):
 
     def __str__(self):
         return f"{self.product.code} × {self.qty}"
+
+    @property
+    def packing_display(self) -> str:
+        from .returnable import format_packing
+
+        return format_packing(self.packing_qty)
 
     def _stock_deltas(self):
         from .stock import StockQty
@@ -1748,21 +1758,6 @@ class EmptyReturnLine(models.Model):
         return f"{self.packaging_type.code} × {self.qty}"
 
 
-class ProductionPackingLine(models.Model):
-    """Packing material loaded during a production voucher. Consumes empty plant stock."""
-
-    entry = models.ForeignKey(ProductionEntry, on_delete=models.CASCADE, related_name="packing_lines")
-    packaging_type = models.ForeignKey(
-        PackagingType, on_delete=models.PROTECT, related_name="production_rows",
-    )
-    qty = models.DecimalField(
-        max_digits=12, decimal_places=3, validators=[MinValueValidator(Decimal("0.001"))],
-    )
-
-    def __str__(self):
-        return f"{self.packaging_type.code} × {self.qty}"
-
-
 class InsufficientStock(ValidationError):
     """Booking reserve failed — payload lists per-SKU shortfall."""
 
@@ -1867,8 +1862,8 @@ class Booking(models.Model):
     @property
     def document_title(self) -> str:
         if self.kind == self.Kind.PURCHASE:
-            return "Order Summary"
-        return "Booking Summary"
+            return "Purchase Order"
+        return "Booking Order"
 
     @property
     def id_label(self) -> str:
@@ -1925,8 +1920,29 @@ class Booking(models.Model):
         return total.quantize(Decimal("0.01"))
 
     @property
+    def print_total(self) -> Decimal:
+        """Line amounts plus processing (drawing / other costs) for the slip."""
+        return (self.grand_total + self.processing_cost).quantize(Decimal("0.01"))
+
+    @property
     def amount_in_words(self) -> str:
-        return rupees_in_words(self.grand_total)
+        return rupees_in_words(self.print_total)
+
+    def can_edit(self) -> bool:
+        return self.status not in (self.Status.FULFILLED, self.Status.CANCELLED)
+
+    def delete_blockers(self) -> list:
+        blockers = []
+        if self.status == self.Status.FULFILLED:
+            blockers.append("Booking is fulfilled.")
+        if self.dispatch_id:
+            slip = self.dispatch.slip_no if getattr(self, "dispatch", None) else "linked"
+            blockers.append(f"Linked dispatch {slip} — cancel the slip first.")
+        for ln in self.lines.all():
+            if ln.drawn_qty() > 0:
+                blockers.append("Qty already billed or purchased against this booking.")
+                break
+        return blockers
 
     @classmethod
     def ledger_rows(
@@ -2263,25 +2279,157 @@ class Booking(models.Model):
                     qty=mqty, rate=mrate.quantize(Decimal("0.01")),
                 )
 
-        # Optional processing — one row, customer full or supplier. Presence of
-        # the row is the "processing added" signal; skip when nothing supplied.
-        if mode in (cls.Mode.CUST_FULL, cls.Mode.SUPPLIER) and processing:
-            desc = str(processing.get("description") or "").strip()[:160]
-            try:
-                pqty = Decimal(str(processing.get("qty") or "0"))
-                prate = Decimal(str(processing.get("rate") or "0"))
-                pcost = Decimal(str(processing.get("cost") or "0"))
-            except Exception as exc:
-                raise ValidationError("Processing qty/rate/cost must be numbers.") from exc
-            if pcost <= 0 and prate > 0 and pqty > 0:
-                pcost = (pqty * prate).quantize(Decimal("0.01"))
-            if desc or pcost > 0 or pqty > 0:
-                BookingProcessing.objects.create(
-                    booking=booking, description=desc,
-                    qty=pqty, rate=prate.quantize(Decimal("0.01")),
-                    cost=pcost.quantize(Decimal("0.01")),
-                )
+        cls._write_processing(booking, processing)
         return booking
+
+    @classmethod
+    def _write_processing(cls, booking, processing):
+        """One optional processing row (drawing / other costs). Presence = printed."""
+        booking.processings.all().delete()
+        if not processing:
+            return
+        desc = str(processing.get("description") or "").strip()[:160]
+        try:
+            pqty = Decimal(str(processing.get("qty") or "0"))
+            prate = Decimal(str(processing.get("rate") or "0"))
+            pcost = Decimal(str(processing.get("cost") or "0"))
+        except Exception as exc:
+            raise ValidationError("Processing qty/rate/cost must be numbers.") from exc
+        if pcost <= 0 and prate > 0 and pqty > 0:
+            pcost = (pqty * prate).quantize(Decimal("0.01"))
+        if desc or pcost > 0 or pqty > 0:
+            BookingProcessing.objects.create(
+                booking=booking, description=desc,
+                qty=pqty, rate=prate.quantize(Decimal("0.01")),
+                cost=pcost.quantize(Decimal("0.01")),
+            )
+
+    @transaction.atomic
+    def update_reserved(
+        self, *, party, lines, notes="", booking_date=None, required_date=None,
+        processing=None,
+    ):
+        """Replace header, lines and processing on an editable booking."""
+        if not self.can_edit():
+            raise ValidationError("This booking cannot be edited.")
+        if self.kind == self.Kind.SALE and not party.is_customer:
+            raise ValidationError("Customer booking needs a customer (or both) party.")
+        if self.kind == self.Kind.PURCHASE and not party.is_supplier:
+            raise ValidationError("Supplier booking needs a supplier (or both) party.")
+        if not lines:
+            raise ValidationError("Add at least one product line.")
+        parsed = []
+        needed = {}
+        for raw in lines:
+            try:
+                pid = int(raw.get("product_id") or raw.get("product") or 0)
+                qty = Decimal(str(raw.get("qty") or raw.get("units") or "0"))
+                rate = Decimal(str(raw.get("rate") or "0"))
+            except Exception as exc:
+                raise ValidationError("Each line needs product, qty and rate.") from exc
+            if pid <= 0 or qty <= 0:
+                raise ValidationError("Each line needs a product and qty > 0.")
+            calc = raw.get("rate_calc") if isinstance(raw.get("rate_calc"), dict) else {}
+            needed[pid] = needed.get(pid, Decimal("0")) + qty
+            parsed.append({"product_id": pid, "qty": qty, "rate": rate, "rate_calc": calc})
+
+        existing = list(self.lines.select_related("product").prefetch_related(
+            "bill_draws", "purchase_draws",
+        ))
+        drawn_map = {ln.product_id: ln.drawn_qty() for ln in existing}
+        any_drawn = any(q > 0 for q in drawn_map.values())
+        if any_drawn:
+            new_pids = {item["product_id"] for item in parsed}
+            if new_pids != set(drawn_map):
+                raise ValidationError("Cannot add or remove products after qty is billed or purchased.")
+            for item in parsed:
+                drawn = drawn_map.get(item["product_id"], Decimal("0"))
+                if item["qty"] < drawn:
+                    raise ValidationError("Qty cannot go below billed / purchased qty.")
+
+        pids = list(needed)
+        locked_ids = list(
+            Product.objects.select_for_update().filter(pk__in=pids).order_by("pk")
+            .values_list("pk", flat=True)
+        )
+        locked = {
+            p.pk: p
+            for p in Product.objects.filter(pk__in=locked_ids)
+            .select_related("category", "unit")
+            .prefetch_related("category__variables", "category__formulas", "rate_values")
+        }
+        from .costing import booking_quote
+        from .rate_engine import build_snapshot
+
+        already = type(self).reserved_qty_map(pids) if self.kind == self.Kind.SALE else {}
+        quotes = {}
+        for pid, qty in needed.items():
+            product = locked.get(pid)
+            if product is None or not product.is_active:
+                raise ValidationError(f"Unknown or inactive product id {pid}.")
+            quotes[pid] = booking_quote(product, reserved_override=already.get(pid, Decimal("0")))
+
+        self.party = party
+        if booking_date:
+            self.booking_date = booking_date
+        self.required_date = required_date
+        self.notes = notes or ""
+        self.save(update_fields=["party", "booking_date", "required_date", "notes"])
+
+        def _rate_for(item, product, q):
+            engine_rate = q.get("rate_engine")
+            cat = product.category
+            overrides = (item["rate_calc"] or {}).get("inputs") or {}
+            snap = None
+            if cat is not None:
+                snap, ev_rate, _meta = build_snapshot(cat, product=product, overrides=overrides)
+                if ev_rate is not None:
+                    engine_rate = Decimal(str(ev_rate)).quantize(Decimal("0.01"))
+            rate = item["rate"]
+            if rate <= 0:
+                rate = engine_rate if engine_rate is not None else q["default_rate"]
+            return rate.quantize(Decimal("0.01")), snap, cat
+
+        if any_drawn:
+            by_pid = {ln.product_id: ln for ln in existing}
+            for item in parsed:
+                product = locked[item["product_id"]]
+                q = quotes[item["product_id"]]
+                rate, snap, cat = _rate_for(item, product, q)
+                ln = by_pid[item["product_id"]]
+                ln.qty = item["qty"]
+                ln.booked_rate = rate
+                ln.default_rate = q["default_rate"]
+                ln.unit_cost = q["unit_cost"]
+                ln.on_hand = q["on_hand"]
+                ln.available = q["available"]
+                ln.rate_calc = snap
+                ln.category = cat
+                ln.category_name = cat.name if cat is not None else ""
+                ln.goods_type = (cat.goods_type or "") if cat is not None else ""
+                ln.save()
+        else:
+            self.lines.all().delete()
+            for item in parsed:
+                product = locked[item["product_id"]]
+                q = quotes[item["product_id"]]
+                rate, snap, cat = _rate_for(item, product, q)
+                BookingLine.objects.create(
+                    booking=self,
+                    product=product,
+                    qty=item["qty"],
+                    booked_rate=rate,
+                    default_rate=q["default_rate"],
+                    unit_cost=q["unit_cost"],
+                    on_hand=q["on_hand"],
+                    available=q["available"],
+                    rate_calc=snap,
+                    category=cat,
+                    category_name=cat.name if cat is not None else "",
+                    goods_type=(cat.goods_type or "") if cat is not None else "",
+                )
+        type(self)._write_processing(self, processing)
+        return self
 
     @classmethod
     def fulfill_for_dispatch(cls, dispatch):

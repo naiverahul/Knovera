@@ -424,12 +424,14 @@ def sync_production_packing(entry, user=None, desired_override=None) -> bool:
     Pass desired_override={} to reverse everything (delete path).
     """
     Loc = ReturnableLedger.Location
+    types_by_code = {t.code: t for t in PackagingType.objects.filter(is_active=True)}
     if desired_override is None:
         desired = defaultdict(lambda: ZERO)
-        for line in entry.packing_lines.all():
-            qty = _qty(line.qty)
-            if qty > 0:
-                desired[line.packaging_type_id] += qty
+        for line in entry.lines.all():
+            for code, raw in normalize_packing_qty(line.packing_qty).items():
+                ptype = types_by_code.get(code)
+                if ptype is not None:
+                    desired[ptype.pk] += _qty(raw)
     else:
         desired = dict(desired_override)
     posted = defaultdict(lambda: ZERO)

@@ -357,6 +357,7 @@ def _dec(value) -> str:
 
 
 def _booking_payload(booking: Booking) -> dict:
+    proc = booking.processing
     return {
         "ok": True,
         "id": booking.pk,
@@ -369,6 +370,14 @@ def _booking_payload(booking: Booking) -> dict:
         "notes": booking.notes,
         "dispatch_id": booking.dispatch_id,
         "kind": booking.kind,
+        "mode": booking.mode,
+        "print_total": _dec(booking.print_total),
+        "processing": None if proc is None else {
+            "description": proc.description,
+            "qty": _dec(proc.qty),
+            "rate": _dec(proc.rate),
+            "cost": _dec(proc.cost),
+        },
         "lines": [
             {
                 "id": ln.pk,
@@ -407,6 +416,60 @@ def _parse_date(raw):
         return date_cls.fromisoformat(str(raw)[:10])
     except ValueError:
         return None
+
+
+def _booking_write_fields(request):
+    """Parse create/update body. Returns (error Response or None, kwargs)."""
+    try:
+        party_id = int(request.data.get("party_id") or 0)
+    except (TypeError, ValueError):
+        party_id = 0
+    party = Party.objects.filter(pk=party_id, is_active=True).first()
+    if party is None:
+        return Response(
+            {"ok": False, "error": "Customer / supplier required."},
+            status=status.HTTP_400_BAD_REQUEST,
+        ), None
+    lines = request.data.get("lines") or []
+    if isinstance(lines, str):
+        try:
+            import json as _json
+            lines = _json.loads(lines)
+        except ValueError:
+            return Response(
+                {"ok": False, "error": "lines must be a list."},
+                status=status.HTTP_400_BAD_REQUEST,
+            ), None
+    if not isinstance(lines, list):
+        return Response(
+            {"ok": False, "error": "lines must be a list."},
+            status=status.HTTP_400_BAD_REQUEST,
+        ), None
+    notes = (request.data.get("notes") or "")[:200]
+    kind = str(request.data.get("kind") or Booking.Kind.SALE).strip().lower()
+    mode = request.data.get("mode")
+    mode = str(mode).strip().lower() if mode else None
+    raw_status = str(request.data.get("status") or Booking.Status.CONFIRMED).strip().lower()
+    if raw_status not in (Booking.Status.DRAFT, Booking.Status.CONFIRMED):
+        raw_status = Booking.Status.CONFIRMED
+    processing = request.data.get("processing")
+    if not isinstance(processing, dict):
+        processing = None
+    materials = request.data.get("materials") or []
+    if not isinstance(materials, list):
+        materials = []
+    return None, {
+        "party": party,
+        "lines": lines,
+        "notes": notes,
+        "kind": kind,
+        "mode": mode,
+        "status": raw_status,
+        "required_date": _parse_date(request.data.get("required_date")),
+        "booking_date": _parse_date(request.data.get("booking_date")),
+        "processing": processing,
+        "materials": materials,
+    }
 
 
 @api_view(["GET"])
@@ -449,60 +512,72 @@ def booking_default_rate(request):
 @permission_classes([IsAuthenticated])
 def booking_create(request):
     """Create a draft or confirmed booking. Over-commit is allowed; position is on the detail page."""
-    try:
-        party_id = int(request.data.get("party_id") or 0)
-    except (TypeError, ValueError):
-        party_id = 0
-    party = Party.objects.filter(pk=party_id, is_active=True).first()
-    if party is None:
-        return Response({"ok": False, "error": "Customer / supplier required."}, status=status.HTTP_400_BAD_REQUEST)
-    lines = request.data.get("lines") or []
-    if isinstance(lines, str):
-        try:
-            import json as _json
-            lines = _json.loads(lines)
-        except ValueError:
-            return Response({"ok": False, "error": "lines must be a list."}, status=status.HTTP_400_BAD_REQUEST)
-    if not isinstance(lines, list):
-        return Response({"ok": False, "error": "lines must be a list."}, status=status.HTTP_400_BAD_REQUEST)
-    notes = (request.data.get("notes") or "")[:200]
-    kind = str(request.data.get("kind") or Booking.Kind.SALE).strip().lower()
-    mode = request.data.get("mode")
-    mode = str(mode).strip().lower() if mode else None
-    raw_status = str(request.data.get("status") or Booking.Status.CONFIRMED).strip().lower()
-    if raw_status not in (Booking.Status.DRAFT, Booking.Status.CONFIRMED):
-        raw_status = Booking.Status.CONFIRMED
-    required_date = _parse_date(request.data.get("required_date"))
-    booking_date = _parse_date(request.data.get("booking_date"))
-    materials = request.data.get("materials") or []
-    if not isinstance(materials, list):
-        materials = []
-    processing = request.data.get("processing")
-    if not isinstance(processing, dict):
-        processing = None
+    err, fields = _booking_write_fields(request)
+    if err is not None:
+        return err
     try:
         booking = Booking.create_reserved(
-            party=party, lines=lines, user=request.user, notes=notes, kind=kind,
-            mode=mode, status=raw_status, required_date=required_date,
-            booking_date=booking_date, materials=materials, processing=processing,
+            party=fields["party"], lines=fields["lines"], user=request.user,
+            notes=fields["notes"], kind=fields["kind"], mode=fields["mode"],
+            status=fields["status"], required_date=fields["required_date"],
+            booking_date=fields["booking_date"], materials=fields["materials"],
+            processing=fields["processing"],
         )
     except ValidationError as exc:
         return Response(
             {"ok": False, "error": "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)},
             status=status.HTTP_400_BAD_REQUEST,
         )
-    booking = Booking.objects.select_related("party").prefetch_related("lines__product").get(pk=booking.pk)
+    booking = (
+        Booking.objects.select_related("party")
+        .prefetch_related("lines__product", "processings")
+        .get(pk=booking.pk)
+    )
     return Response(_booking_payload(booking), status=status.HTTP_201_CREATED)
 
 
-@api_view(["GET", "POST"])
+@api_view(["GET", "POST", "PUT", "DELETE"])
 @permission_classes([IsAuthenticated])
 def booking_reserve(request, pk: int):
-    """GET = retrieve. POST = confirm a draft (idempotent for confirmed)."""
-    booking = Booking.objects.filter(pk=pk).select_related("party").prefetch_related("lines__product").first()
+    """GET retrieve. POST confirm draft. PUT update. DELETE when unblocked."""
+    booking = (
+        Booking.objects.filter(pk=pk).select_related("party", "dispatch")
+        .prefetch_related("lines__product", "lines__bill_draws", "lines__purchase_draws", "processings")
+        .first()
+    )
     if booking is None:
         return Response({"ok": False, "error": "No such booking."}, status=status.HTTP_404_NOT_FOUND)
     if request.method == "GET":
+        return Response(_booking_payload(booking))
+    if request.method == "DELETE":
+        blockers = booking.delete_blockers()
+        if blockers:
+            return Response(
+                {"ok": False, "error": " ".join(blockers)},
+                status=status.HTTP_409_CONFLICT,
+            )
+        booking.delete()
+        return Response({"ok": True})
+    if request.method == "PUT":
+        err, fields = _booking_write_fields(request)
+        if err is not None:
+            return err
+        try:
+            booking.update_reserved(
+                party=fields["party"], lines=fields["lines"], notes=fields["notes"],
+                booking_date=fields["booking_date"], required_date=fields["required_date"],
+                processing=fields["processing"],
+            )
+        except ValidationError as exc:
+            return Response(
+                {"ok": False, "error": "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        booking = (
+            Booking.objects.select_related("party")
+            .prefetch_related("lines__product", "processings")
+            .get(pk=booking.pk)
+        )
         return Response(_booking_payload(booking))
     if booking.status in Booking.COMMITTED_STATUSES:
         return Response(_booking_payload(booking))
