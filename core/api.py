@@ -465,15 +465,24 @@ def booking_create(request):
         return Response({"ok": False, "error": "lines must be a list."}, status=status.HTTP_400_BAD_REQUEST)
     notes = (request.data.get("notes") or "")[:200]
     kind = str(request.data.get("kind") or Booking.Kind.SALE).strip().lower()
+    mode = request.data.get("mode")
+    mode = str(mode).strip().lower() if mode else None
     raw_status = str(request.data.get("status") or Booking.Status.CONFIRMED).strip().lower()
     if raw_status not in (Booking.Status.DRAFT, Booking.Status.CONFIRMED):
         raw_status = Booking.Status.CONFIRMED
     required_date = _parse_date(request.data.get("required_date"))
     booking_date = _parse_date(request.data.get("booking_date"))
+    materials = request.data.get("materials") or []
+    if not isinstance(materials, list):
+        materials = []
+    processing = request.data.get("processing")
+    if not isinstance(processing, dict):
+        processing = None
     try:
         booking = Booking.create_reserved(
             party=party, lines=lines, user=request.user, notes=notes, kind=kind,
-            status=raw_status, required_date=required_date, booking_date=booking_date,
+            mode=mode, status=raw_status, required_date=required_date,
+            booking_date=booking_date, materials=materials, processing=processing,
         )
     except ValidationError as exc:
         return Response(

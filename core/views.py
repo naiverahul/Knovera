@@ -23,6 +23,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 
+from .branding import CREDIT_LINE
 from .einvoice import build_payload, preflight
 
 from .forms import (
@@ -2226,9 +2227,19 @@ def booking_list(request):
 
 @office
 def booking_form(request, pk=None):
-    """New booking only. Existing rows open as detail."""
+    """New booking only. Existing rows open as detail.
+
+    Without ``?mode=`` this shows the "Who is being booked?" entry screen; with
+    a mode it renders the workflow-specific form (customer FG-only, customer
+    full, or supplier).
+    """
     if pk:
         return redirect("booking-detail", pk=pk)
+    mode = (request.GET.get("mode") or "").strip().lower()
+    if mode not in Booking.Mode.values:
+        return render(request, "core/booking_start.html", {
+            "modes": Booking.Mode,
+        })
     preselect = request.GET.get("product") or ""
     parties = list(
         Party.objects.filter(is_active=True).values(
@@ -2241,10 +2252,16 @@ def booking_form(request, pk=None):
             "category_id", "category__name", "category__goods_type",
         )
     )
+    kind = Booking.kind_for_mode(mode)
     return render(request, "core/booking_form.html", {
         "parties_json": json.dumps(parties, default=str),
         "products_json": json.dumps(products, default=str),
         "preselect": preselect,
+        "mode": mode,
+        "kind": kind,
+        "is_supplier": mode == Booking.Mode.SUPPLIER,
+        "is_customer_full": mode == Booking.Mode.CUST_FULL,
+        "is_customer_fg": mode == Booking.Mode.CUST_FG,
         "default_rate_url": reverse("booking-default-rate"),
         "create_url": reverse("booking-create"),
         "rate_eval_url": reverse("rate-eval"),
@@ -2331,23 +2348,39 @@ def booking_to_dispatch(request, pk):
         return redirect("booking-detail", pk=pk)
 
 
-@office
-def booking_print(request, pk):
+def _booking_print_context(pk):
     booking = get_object_or_404(
         Booking.objects.select_related("party", "created_by").prefetch_related(
             "lines__product__unit", "lines__bill_draws", "lines__purchase_draws",
+            "materials__product__unit", "processings",
         ),
         pk=pk,
     )
     lines = list(booking.lines.all())
     total_qty = sum((ln.qty for ln in lines), Decimal("0"))
-    return render(request, "core/booking_print.html", {
+    return booking, {
         "booking": booking,
         "company": CompanyProfile.get(),
         "lines": lines,
         "total_qty": total_qty,
         "total_amount": booking.grand_total,
-    })
+    }
+
+
+@office
+def booking_print(request, pk):
+    """Customer-facing / supplier-facing slip. Customer-safe fields only."""
+    _booking, ctx = _booking_print_context(pk)
+    return render(request, "core/booking_print.html", ctx)
+
+
+@office
+def booking_sheet(request, pk):
+    """Internal booking sheet — adds RM cost, unit cost, margin and availability."""
+    booking, ctx = _booking_print_context(pk)
+    rows = _booking_line_rows([booking])
+    ctx["rows"] = rows
+    return render(request, "core/booking_sheet.html", ctx)
 
 
 @office
@@ -2438,7 +2471,12 @@ def _ar_csv(filename, headers, rows):
     writer = csv.writer(buf)
     writer.writerow(headers)
     writer.writerows(rows)
-    resp = HttpResponse(buf.getvalue(), content_type="text/csv")
+    body = buf.getvalue()
+    if CREDIT_LINE not in body:
+        if body and not body.endswith("\n"):
+            body += "\r\n"
+        body += f"\r\n{CREDIT_LINE}\r\n"
+    resp = HttpResponse(body, content_type="text/csv")
     resp["Content-Disposition"] = f'attachment; filename="{filename}"'
     return resp
 
@@ -3546,16 +3584,15 @@ def report_purchase_register(request):
         party=ctx["party"], salesman=ctx["salesman"], q=ctx["q"], product=product,
     )
     if request.GET.get("csv"):
-        resp = HttpResponse(content_type="text/csv")
-        resp["Content-Disposition"] = "attachment; filename=purchase-register.csv"
-        w = csv.writer(resp)
-        w.writerow(["Date", "Bill No", "Bill Amount", "Tax", "Party", "Product", "Qty", "Net Rate"])
-        for r in data["rows"]:
-            w.writerow([
-                r["date"], r["bill_no"], r["bill_amount"], r["tax"],
-                r["party"], r["product"], r["qty"], r["rate"],
-            ])
-        return resp
+        return _ar_csv(
+            "purchase-register.csv",
+            ["Date", "Bill No", "Bill Amount", "Tax", "Party", "Product", "Qty", "Net Rate"],
+            [
+                [r["date"], r["bill_no"], r["bill_amount"], r["tax"],
+                 r["party"], r["product"], r["qty"], r["rate"]]
+                for r in data["rows"]
+            ],
+        )
     return render(request, "core/report_purchase_register.html", {
         **ctx, **data, "product": product, "products": products,
         "sel_product": str(product.pk) if product else "",

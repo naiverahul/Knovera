@@ -177,19 +177,25 @@ class PdfRenderMiddleware:
         out["Content-Disposition"] = f'inline; filename="{self._filename(request, response)}"'
         return out
 
+    def _media_type(self, response) -> str:
+        raw = response.headers.get("Content-Type") or ""
+        return raw.split(";")[0].strip().lower()
+
     def _is_csv(self, response) -> bool:
         if getattr(response, "streaming", False) or response.status_code != 200:
             return False
-        return response.get("Content-Type", "").startswith("text/csv")
+        return self._media_type(response) in {"text/csv", "application/csv"}
 
     def _tag_csv(self, response):
         """CSV cannot hold a watermark, so the credit goes on its own last row."""
-        body = response.content.decode(response.charset)
+        charset = response.charset or "utf-8"
+        body = response.content.decode(charset)
         if branding.CREDIT_LINE in body:
             return response
         if body and not body.endswith("\n"):
             body += "\r\n"
-        response.content = f"{body}\r\n{branding.CREDIT_LINE}\r\n".encode(response.charset)
+        response.content = f"{body}\r\n{branding.CREDIT_LINE}\r\n".encode(charset)
+        response["Content-Length"] = str(len(response.content))
         return response
 
     def _wants_pdf(self, request, response) -> bool:
@@ -197,7 +203,7 @@ class PdfRenderMiddleware:
             return False
         if getattr(response, "streaming", False) or response.status_code != 200:
             return False
-        return response.get("Content-Type", "").startswith("text/html")
+        return self._media_type(response) == "text/html"
 
     def _filename(self, request, response) -> str:
         title = ""

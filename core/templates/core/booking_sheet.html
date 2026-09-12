@@ -1,0 +1,147 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Internal sheet {{ booking.booking_no }}{% endblock %}
+{% block head %}
+<style>
+.doc{background:#fff;border:1px solid var(--border);max-width:800px;margin:0 auto 24px;padding:26px 30px;font-size:13px}
+.doc h2{margin:0;font-size:17px;text-align:center}
+.doc .sub{text-align:center;color:#333;font-size:12px;margin-bottom:10px}
+.doc .doctype{text-align:center;font-weight:700;letter-spacing:.12em;margin:8px 0 14px;font-size:13px;
+  border-top:2px solid #000;border-bottom:2px solid #000;padding:3px 0}
+.doc .confidential{text-align:center;font-size:11px;letter-spacing:.14em;color:#a00;margin:-8px 0 12px;font-weight:700}
+.meta{display:flex;justify-content:space-between;gap:20px;margin-bottom:12px}
+.meta div{font-size:12.5px}
+.doc h3{margin:16px 0 4px;font-size:13px}
+.doc table{width:100%;border-collapse:collapse;margin:8px 0}
+.doc th,.doc td{border:1px solid #444;padding:4px 7px;font-size:12.5px}
+.doc th{background:#eee;text-align:left}
+.doc td.num,.doc th.num{text-align:right;font-variant-numeric:tabular-nums}
+.doc .total td{font-weight:700;border-top:2px solid #000}
+.warn{color:#a00;font-weight:700}
+.sumtab{max-width:360px;margin-left:auto}
+@media print{.doc{border:none;margin:0;max-width:none}}
+</style>
+{% endblock %}
+{% block content %}
+<div class="actions no-print">
+  <button class="btn" type="button" onclick="print()">Print (Ctrl+P)</button>
+  <a class="btn secondary" href="{% url 'booking-print' booking.pk %}">Customer slip</a>
+  <a class="btn secondary" href="{% url 'booking-detail' booking.pk %}">Open {{ booking.booking_no }}</a>
+</div>
+
+<div class="doc">
+  <h2>{{ company.name }}</h2>
+  <div class="sub">{{ company.address }} {% if company.gstin %}· GSTIN: {{ company.gstin }}{% endif %}</div>
+  <div class="doctype">INTERNAL BOOKING SHEET</div>
+  <div class="confidential">CONFIDENTIAL — NOT FOR CUSTOMER</div>
+  <div class="meta">
+    <div>
+      <b>{% if booking.kind == 'purchase' %}Supplier{% else %}Customer{% endif %}:</b> {{ booking.party.name }} ({{ booking.party.code }})<br>
+      {{ booking.party.address|linebreaksbr }}
+      {% if booking.party.phone %}<br>Phone: {{ booking.party.phone }}{% endif %}
+    </div>
+    <div>
+      <b>{{ booking.id_label }}:</b> {{ booking.booking_no }}<br>
+      <b>Date:</b> {{ booking.booking_date|date:"d/m/Y" }}<br>
+      {% if booking.required_date %}<b>Required:</b> {{ booking.required_date|date:"d/m/Y" }}<br>{% endif %}
+      <b>Status:</b> {{ booking.get_status_display }}
+    </div>
+  </div>
+
+  <h3>{% if booking.kind == 'purchase' %}Raw material{% else %}Finished product{% endif %}</h3>
+  <table>
+    <thead>
+      <tr><th>#</th><th>Product</th><th>Unit</th><th class="num">Qty</th>
+        <th class="num">Rate ₹</th><th class="num">Amount ₹</th><th class="num">Unit cost ₹</th></tr>
+    </thead>
+    <tbody>
+    {% for l in lines %}
+    <tr>
+      <td>{{ forloop.counter }}</td>
+      <td>{{ l.product.name }} <span style="color:#555">{{ l.product.code }}</span></td>
+      <td>{% if l.product.unit %}{{ l.product.unit.code }}{% else %}NOS{% endif %}</td>
+      <td class="num">{{ l.qty }}</td>
+      <td class="num">{{ l.booked_rate }}</td>
+      <td class="num">{{ l.amount }}</td>
+      <td class="num">{{ l.unit_cost }}</td>
+    </tr>
+    {% empty %}
+    <tr><td colspan="7">No lines.</td></tr>
+    {% endfor %}
+    <tr class="total"><td colspan="3">Total</td><td class="num">{{ total_qty }}</td><td></td>
+      <td class="num">{{ total_amount }}</td><td></td></tr>
+    </tbody>
+  </table>
+
+  {% if booking.show_raw_material %}
+  <h3>Raw material required (internal cost)</h3>
+  <table>
+    <thead><tr><th>#</th><th>Material</th><th>Unit</th><th class="num">Qty</th>
+      <th class="num">Rate ₹</th><th class="num">Amount ₹</th></tr></thead>
+    <tbody>
+    {% for m in booking.materials.all %}
+      <tr>
+        <td>{{ forloop.counter }}</td>
+        <td>{{ m.product.name }} <span style="color:#555">{{ m.product.code }}</span></td>
+        <td>{% if m.product.unit %}{{ m.product.unit.code }}{% else %}NOS{% endif %}</td>
+        <td class="num">{{ m.qty }}</td>
+        <td class="num">{{ m.rate }}</td>
+        <td class="num">{{ m.amount }}</td>
+      </tr>
+    {% endfor %}
+      <tr class="total"><td colspan="5">Raw material cost</td><td class="num">{{ booking.raw_material_cost }}</td></tr>
+    </tbody>
+  </table>
+  {% endif %}
+
+  {% if booking.show_processing %}
+  <h3>Processing</h3>
+  <table>
+    <thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Rate ₹</th><th class="num">Cost ₹</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>{{ booking.processing.description|default:"Processing" }}</td>
+        <td class="num">{{ booking.processing.qty }}</td>
+        <td class="num">{{ booking.processing.rate }}</td>
+        <td class="num">{{ booking.processing.cost }}</td>
+      </tr>
+    </tbody>
+  </table>
+  {% endif %}
+
+  {% if booking.kind != 'purchase' %}
+  <h3>Costing &amp; margin</h3>
+  <table class="sumtab">
+    <tbody>
+      <tr><td>Selling value</td><td class="num">{{ booking.grand_total }}</td></tr>
+      {% if booking.show_raw_material %}<tr><td>Raw material cost</td><td class="num">{{ booking.raw_material_cost }}</td></tr>{% endif %}
+      {% if booking.show_processing %}<tr><td>Processing cost</td><td class="num">{{ booking.processing_cost }}</td></tr>{% endif %}
+      <tr><td>Total cost</td><td class="num">{{ booking.internal_total_cost }}</td></tr>
+      <tr class="total"><td>Expected margin</td><td class="num">{{ booking.expected_margin }}</td></tr>
+    </tbody>
+  </table>
+  {% endif %}
+
+  <h3>Availability</h3>
+  <table>
+    <thead><tr><th>Product</th><th class="num">On hand</th><th class="num">Committed</th>
+      <th class="num">Available</th><th class="num">Required</th><th class="num">Shortage</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      {% if r.line %}
+      <tr>
+        <td>{{ r.line.product.name }} <span style="color:#555">{{ r.line.product.code }}</span></td>
+        <td class="num">{{ r.state.on_hand|default:"0" }}</td>
+        <td class="num">{{ r.state.committed|default:"0" }}</td>
+        <td class="num">{{ r.state.available|default:"0" }}</td>
+        <td class="num">{{ r.line.qty }}</td>
+        <td class="num {% if r.shortage %}warn{% endif %}">{{ r.shortage|default:"0" }}</td>
+      </tr>
+      {% endif %}
+    {% endfor %}
+    </tbody>
+  </table>
+  <p style="color:#555;font-size:11.5px">Shortage is advisory only — over-commitment is allowed.</p>
+
+  {% if booking.notes %}<p><b>Internal notes:</b> {{ booking.notes }}</p>{% endif %}
+</div>
+{% endblock %}

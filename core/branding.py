@@ -5,4 +5,4 @@ The print watermark and its credit line live in
 Excel) uses the string below so the wording never drifts between formats.
 """
 
-CREDIT_LINE = "Made by Knovera AI"
+CREDIT_LINE = "Made Using Knovera AI"
