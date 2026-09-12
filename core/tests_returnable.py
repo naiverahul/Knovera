@@ -168,7 +168,7 @@ class ReturnablePackingTests(TestCase):
         self.assertEqual(returnable.customer_qty(self.party, self.white), Decimal("3"))
         self.assertEqual(bill.dispatch.lines.get().packing_qty.get("white"), "3")
 
-    def test_formula_only_bill_does_not_post_packing(self):
+    def test_formula_reel_count_posts_packing(self):
         bill = Bill.objects.create(party=self.party)
         BillLine.objects.create(
             bill=bill, product=self.fin, description=self.fin.name,
@@ -180,9 +180,9 @@ class ReturnablePackingTests(TestCase):
         )
         dispatch = bill.ensure_dispatch_slip(user=self.user)
         dline = dispatch.lines.get()
-        self.assertFalse(dline.packing_qty)
-        self.assertEqual(returnable.customer_qty(self.party, self.white), Decimal("0"))
-        self.assertFalse(ReturnableLedger.objects.filter(dispatch=dispatch).exists())
+        self.assertEqual(dline.packing_qty.get("white"), "100")
+        self.assertEqual(returnable.customer_qty(self.party, self.white), Decimal("100"))
+        self.assertTrue(ReturnableLedger.objects.filter(dispatch=dispatch).exists())
 
     def test_gate_is_idempotent_for_packing(self):
         slip = _slip(self.party, self.fin, "10", {"white": "3"})
@@ -239,7 +239,7 @@ class ReturnablePackingTests(TestCase):
         held = json.loads(r.context["packing_outstanding_json"])
         self.assertEqual(held[str(self.party.pk)][str(self.white.pk)], "2")
 
-    def test_flagged_variable_does_not_post_packing_on_bill(self):
+    def test_flagged_variable_posts_packing_on_bill(self):
         cat = ProductCategory.objects.create(
             name="Copper Flagged", code="copper-flagged", goods_type="finished_goods",
         )
@@ -255,7 +255,7 @@ class ReturnablePackingTests(TestCase):
             rate_calc={"category": cat.pk, "inputs": {"white_count": 7}},
         )
         bill.ensure_dispatch_slip(user=self.user)
-        self.assertEqual(returnable.customer_qty(self.party, self.white), Decimal("0"))
+        self.assertEqual(returnable.customer_qty(self.party, self.white), Decimal("7"))
 
     def test_rate_sheet_saves_packing_flag(self):
         self.client.force_login(self.user)
@@ -299,13 +299,14 @@ class ReturnablePackingTests(TestCase):
         self.assertEqual(drum.name, "Drum")
         self.assertEqual(drum.tare_kg, Decimal("1.500"))
 
-    def test_bill_form_has_packing_qty(self):
+    def test_bill_form_has_no_separate_packing_box(self):
         self.client.force_login(self.user)
         r = self.client.get(reverse("bill-new") + "?source=blank")
         self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "packStrip")
-        self.assertContains(r, "empties leaving")
-        self.assertContains(r, "Independent of the rate formula")
+        self.assertNotContains(r, "packStrip")
+        self.assertNotContains(r, "Independent of the rate formula")
+        self.assertContains(r, "packingFromRatePanel")
+        self.assertContains(r, "linePacking")
 
     def test_save_bill_packing_from_payload(self):
         bill = Bill.objects.create(party=self.party)
@@ -328,6 +329,60 @@ class ReturnablePackingTests(TestCase):
         self.assertEqual(rows, {"white": Decimal("8")})
         returnable.save_bill_packing_from_payload(bill, _Formset(), "[]")
         self.assertFalse(line.packing_items.exists())
+
+    def test_save_bill_packing_uses_rate_reel_count(self):
+        bill = Bill.objects.create(party=self.party)
+        line = BillLine.objects.create(
+            bill=bill, product=self.fin, description=self.fin.name,
+            units=Decimal("10"), rate=Decimal("1400"),
+            rate_calc={
+                "category": self.fin_cat.pk,
+                "inputs": {"no_of_reels": 4, "no_of_black_reels": 1},
+            },
+        )
+
+        class _Form:
+            cleaned_data = {"DELETE": False}
+            instance = line
+
+        class _Formset:
+            forms = [_Form()]
+
+        returnable.save_bill_packing_from_payload(bill, _Formset(), json.dumps([
+            [{"type_id": self.white.pk, "qty": "8"}, {"type_id": self.charak.pk, "qty": "2"}],
+        ]))
+        rows = {r.packaging_type.code: r.qty for r in line.packing_items.all()}
+        self.assertEqual(rows, {"white": Decimal("4"), "black": Decimal("1")})
+
+    def test_backfill_copies_rate_reel_counts_to_packing_account(self):
+        bill = Bill.objects.create(party=self.party)
+        BillLine.objects.create(
+            bill=bill, product=self.fin, description=self.fin.name,
+            units=Decimal("17.98"), rate=Decimal("1400"),
+            rate_calc={
+                "category": self.fin_cat.pk,
+                "inputs": {"no_of_reels": 4, "no_of_black_reels": 0},
+            },
+        )
+        n_lines, _n_slips = returnable.backfill_bill_packing_from_rate()
+        self.assertEqual(n_lines, 1)
+        pack = bill.lines.get().packing_items.get()
+        self.assertEqual(pack.packaging_type_id, self.white.pk)
+        self.assertEqual(pack.qty, Decimal("4"))
+        bill.ensure_dispatch_slip(user=self.user)
+        self.assertEqual(returnable.customer_qty(self.party, self.white), Decimal("4"))
+
+    def test_results_snapshot_maps_reel_count(self):
+        bill = Bill.objects.create(party=self.party)
+        line = BillLine.objects.create(
+            bill=bill, product=self.fin, description=self.fin.name,
+            units=Decimal("10"), rate=Decimal("1400"),
+            rate_calc={
+                "category": self.fin_cat.pk,
+                "results": [{"kind": "input", "code": "no_of_reels", "value": 6}],
+            },
+        )
+        self.assertEqual(returnable.effective_packing_qty(line).get("white"), "6")
 
 
 @override_settings(REQUIRE_OWNER_2FA=False)
