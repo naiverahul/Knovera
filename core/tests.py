@@ -854,6 +854,23 @@ class RateEngineViewTests(TestCase):
         self.assertContains(r, "— Select product —")
         self.assertContains(r, "type name or code")
 
+    def test_bill_form_product_opens_search_pane(self):
+        r = self.client.get("/bills/new/?source=blank")
+        html = r.content.decode()
+        self.assertIn("core/lookup.js", html)
+        self.assertIn('title: "Product"', html)
+        self.assertIn('title: "Customer"', html)
+        self.assertIn("name / code / HSN", html)
+        self.assertIn("attachLookups();", html)
+        start = html.find('getElementById("eProduct")?.addEventListener("change"')
+        end = html.find('getElementById("btnAddComp")', start)
+        self.assertGreater(start, -1)
+        self.assertGreater(end, start)
+        self.assertRegex(
+            html[start:end],
+            r"renderMaterialBalances\(\);\s*\}\);",
+        )
+
     def test_purchase_form_shows_optional_category_and_vendor_inputs(self):
         r = self.client.get("/purchases/new/")
         self.assertEqual(r.status_code, 200)
