@@ -1879,7 +1879,10 @@ class CustomBookingWorkflowTests(TestCase):
         self.client.force_login(clerk)
         bill = self.client.get("/bills/new/?source=blank")
         self.assertEqual(bill.status_code, 200)
-        self.assertContains(bill, "qty left, last booked rate, average")
+        self.assertContains(bill, "This customer's booked copper")
+        self.assertContains(bill, "Last booked ₹")
+        self.assertContains(bill, "Qty left")
+        self.assertContains(bill, "Value ₹")
         self.assertContains(bill, 'id="bookedCopperHint"')
         self.assertContains(bill, 'id="rpBookedCopper"')
 
