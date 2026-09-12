@@ -12,7 +12,7 @@
   On the bill, type packing qty next to the product line. That qty posts to the customer packing account.
 </p>
 <table class="grid">
-  <thead><tr><th>Code</th><th>Name</th><th>Print</th><th class="num">Tare kg</th><th>Rate qty code</th><th class="num">At plant</th><th></th></tr></thead>
+  <thead><tr><th>Code</th><th>Name</th><th>Print</th><th class="num">Tare kg</th><th>Rate qty code</th><th class="num">Empty store</th><th class="num">Loaded on stock</th><th class="num">At plant</th><th></th></tr></thead>
   <tbody>
   {% for row in rows %}
   <tr>
@@ -21,11 +21,38 @@
     <td>{{ row.type.short_label }}</td>
     <td class="num">{{ row.type.tare_kg|floatformat:3 }}</td>
     <td>{{ row.type.rate_qty_code|default:"—" }}</td>
+    <td class="num">{{ row.empty|floatformat:0 }}</td>
+    <td class="num">{{ row.loaded|floatformat:0 }}</td>
     <td class="num">{{ row.qty|floatformat:0 }}</td>
     <td><a class="btn small secondary" href="{% url 'packaging-type-edit' row.type.pk %}">Edit</a></td>
   </tr>
   {% endfor %}
   </tbody>
 </table>
-<p style="color:var(--muted);font-size:12.5px">Plant qty is NOS of packing still here. Customer outstanding is on Reports → Packing with customers.</p>
+
+<h2 style="margin-top:20px">Receive packing material</h2>
+<form method="post" action="{% url 'packaging-receive' %}" class="actions" style="gap:10px;align-items:end">
+  {% csrf_token %}
+  <div>
+    <label style="display:block;font-size:12px;color:var(--muted)">Packing type</label>
+    <select name="type" required>
+      <option value="">— packing type —</option>
+      {% for row in rows %}<option value="{{ row.type.pk }}">{{ row.type.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div>
+    <label style="display:block;font-size:12px;color:var(--muted)">Qty (NOS)</label>
+    <input type="number" name="qty" step="1" min="1" required style="width:110px">
+  </div>
+  <div>
+    <label style="display:block;font-size:12px;color:var(--muted)">Note</label>
+    <input type="text" name="note" maxlength="200" placeholder="Supplier / bill no.">
+  </div>
+  <button class="btn" type="submit">Add to empty store</button>
+</form>
+<p style="color:var(--muted);font-size:12.5px">
+  Empty store fills here (received) and from empty returns. Production moves empties onto stock;
+  dispatch/billing moves loaded packing to the customer account.
+  Full trail: <a href="{% url 'report-reel-ledger' %}">packing material ledger</a>.
+</p>
 {% endblock %}

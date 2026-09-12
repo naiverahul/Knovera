@@ -328,3 +328,69 @@ class ReturnablePackingTests(TestCase):
         self.assertEqual(rows, {"white": Decimal("8")})
         returnable.save_bill_packing_from_payload(bill, _Formset(), "[]")
         self.assertFalse(line.packing_items.exists())
+
+
+@override_settings(REQUIRE_OWNER_2FA=False)
+class PackingFullCycleTests(TestCase):
+    """Receive empties → production loads → dispatch issues → empty return."""
+
+    def setUp(self):
+        from .models import ProductionEntry, ProductionPackingLine
+
+        Unit.ensure_standards()
+        PackagingType.ensure_defaults()
+        self.kg = Unit.objects.get(code="KG")
+        CompanyProfile.objects.create(name="ORFLAX", gstin="27AAAAA0000A1Z5", state_code="27")
+        self.user = User.objects.create_user("office", password="x", is_superuser=True)
+        self.party = _party()
+        self.white = PackagingType.objects.get(code="white")
+        cat = ProductCategory.objects.create(
+            name="Copper Finished", code="copper-cycle-fin", goods_type="finished_goods",
+            tracks_returnable_packaging=True,
+        )
+        cat.packaging_types.set([self.white])
+        self.fin = Product.objects.create(name="Copper 223/8.8", unit=self.kg, category=cat)
+        # receive 100 empties
+        ReturnableLedger.objects.create(
+            packaging_type=self.white, party=None, delta_qty=Decimal("100"),
+            reason=ReturnableLedger.Reason.PURCHASE,
+        )
+        self.entry = ProductionEntry.objects.create(created_by=self.user)
+        ProductionPackingLine.objects.create(
+            entry=self.entry, packaging_type=self.white, qty=Decimal("40"),
+        )
+
+    def _bal(self):
+        Loc = ReturnableLedger.Location
+        return (
+            returnable.plant_qty(self.white, Loc.EMPTY),
+            returnable.plant_qty(self.white, Loc.LOADED),
+            returnable.customer_qty(self.party, self.white),
+        )
+
+    def test_full_cycle_ledger(self):
+        returnable.sync_production_packing(self.entry, user=self.user)
+        self.assertEqual(self._bal(), (Decimal("60"), Decimal("40"), Decimal("0")))
+
+        slip = _slip(self.party, self.fin, "10", {"white": "40"})
+        slip.gate_scan(user=self.user)
+        self.assertEqual(self._bal(), (Decimal("60"), Decimal("0"), Decimal("40")))
+
+        er = EmptyReturn.objects.create(party=self.party)
+        EmptyReturnLine.objects.create(empty_return=er, packaging_type=self.white, qty=Decimal("40"))
+        er.post(user=self.user)
+        self.assertEqual(self._bal(), (Decimal("100"), Decimal("0"), Decimal("0")))
+
+    def test_production_sync_is_incremental_and_reversible(self):
+        returnable.sync_production_packing(self.entry, user=self.user)
+        returnable.sync_production_packing(self.entry, user=self.user)  # idempotent
+        self.assertEqual(self._bal(), (Decimal("60"), Decimal("40"), Decimal("0")))
+
+        line = self.entry.packing_lines.get()
+        line.qty = Decimal("25")
+        line.save()
+        returnable.sync_production_packing(self.entry, user=self.user)
+        self.assertEqual(self._bal(), (Decimal("75"), Decimal("25"), Decimal("0")))
+
+        self.entry.delete()
+        self.assertEqual(self._bal(), (Decimal("100"), Decimal("0"), Decimal("0")))

@@ -231,10 +231,13 @@ def sync_category_packing_from_variables(category) -> None:
     category.packaging_types.add(*type_ids)
 
 
-def plant_qty(packaging_type) -> Decimal:
-    agg = ReturnableLedger.objects.filter(
+def plant_qty(packaging_type, location=None) -> Decimal:
+    qs = ReturnableLedger.objects.filter(
         packaging_type=packaging_type, party__isnull=True,
-    ).aggregate(s=Sum("delta_qty"))
+    )
+    if location:
+        qs = qs.filter(location=location)
+    agg = qs.aggregate(s=Sum("delta_qty"))
     return agg["s"] or ZERO
 
 
@@ -248,9 +251,19 @@ def customer_qty(party, packaging_type) -> Decimal:
 
 
 def plant_balances() -> list[dict]:
+    """Per type: total at plant plus the empty / loaded-on-stock split."""
+    Loc = ReturnableLedger.Location
+    grouped = {
+        (row["packaging_type_id"], row["location"]): row["s"] or ZERO
+        for row in ReturnableLedger.objects.filter(party__isnull=True)
+        .values("packaging_type_id", "location")
+        .annotate(s=Sum("delta_qty"))
+    }
     rows = []
     for t in PackagingType.objects.filter(is_active=True):
-        rows.append({"type": t, "qty": plant_qty(t)})
+        empty = grouped.get((t.pk, Loc.EMPTY), ZERO)
+        loaded = grouped.get((t.pk, Loc.LOADED), ZERO)
+        rows.append({"type": t, "qty": empty + loaded, "empty": empty, "loaded": loaded})
     return rows
 
 
@@ -322,6 +335,7 @@ def post_dispatch_issue(dispatch, user=None) -> bool:
     for ptype, qty in totals.items():
         ReturnableLedger.objects.create(
             packaging_type=ptype, party=None, delta_qty=-qty,
+            location=ReturnableLedger.Location.LOADED,
             reason=ReturnableLedger.Reason.ISSUE, dispatch=dispatch,
             created_by=user, note=f"Issue {dispatch.slip_no}",
         )
@@ -348,7 +362,7 @@ def reverse_dispatch_issue(dispatch, user=None) -> bool:
     for row in rows:
         ReturnableLedger.objects.create(
             packaging_type=row.packaging_type, party=row.party,
-            delta_qty=-row.delta_qty,
+            delta_qty=-row.delta_qty, location=row.location,
             reason=ReturnableLedger.Reason.ADJUSTMENT,
             dispatch=dispatch, created_by=user, note=note,
         )
@@ -392,11 +406,56 @@ def sync_dispatch_issue(dispatch, user=None) -> bool:
         )
         ReturnableLedger.objects.create(
             packaging_type=ptype, party=None, delta_qty=-delta,
+            location=ReturnableLedger.Location.LOADED,
             reason=reason, dispatch=dispatch, created_by=user, note=note,
         )
         ReturnableLedger.objects.create(
             packaging_type=ptype, party=dispatch.party, delta_qty=delta,
             reason=reason, dispatch=dispatch, created_by=user, note=note,
+        )
+        changed = True
+    return changed
+
+
+@transaction.atomic
+def sync_production_packing(entry, user=None, desired_override=None) -> bool:
+    """Match ledger to this voucher's packing lines: empty store → loaded on stock.
+
+    Pass desired_override={} to reverse everything (delete path).
+    """
+    Loc = ReturnableLedger.Location
+    if desired_override is None:
+        desired = defaultdict(lambda: ZERO)
+        for line in entry.packing_lines.all():
+            qty = _qty(line.qty)
+            if qty > 0:
+                desired[line.packaging_type_id] += qty
+    else:
+        desired = dict(desired_override)
+    posted = defaultdict(lambda: ZERO)
+    for row in ReturnableLedger.objects.filter(
+        production=entry, party__isnull=True, location=Loc.LOADED,
+    ):
+        posted[row.packaging_type_id] += row.delta_qty
+    types = {t.pk: t for t in PackagingType.objects.all()}
+    changed = False
+    for pid in set(desired) | set(posted):
+        ptype = types.get(pid)
+        if ptype is None:
+            continue
+        delta = desired.get(pid, ZERO) - posted.get(pid, ZERO)
+        if delta == 0:
+            continue
+        note = f"Production #{entry.doc_no}"
+        ReturnableLedger.objects.create(
+            packaging_type=ptype, party=None, delta_qty=-delta, location=Loc.EMPTY,
+            reason=ReturnableLedger.Reason.PRODUCTION, production=entry,
+            created_by=user, note=note,
+        )
+        ReturnableLedger.objects.create(
+            packaging_type=ptype, party=None, delta_qty=delta, location=Loc.LOADED,
+            reason=ReturnableLedger.Reason.PRODUCTION, production=entry,
+            created_by=user, note=note,
         )
         changed = True
     return changed

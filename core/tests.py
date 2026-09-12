@@ -3164,6 +3164,10 @@ class ProductionAndLookupTests(TestCase):
         from .models import ProductionEntry, ProductionEntryLine
 
         r = self.client.post("/production/new/", {
+            "packing-TOTAL_FORMS": "0",
+            "packing-INITIAL_FORMS": "0",
+            "packing-MIN_NUM_FORMS": "0",
+            "packing-MAX_NUM_FORMS": "1000",
             "doc_no": "260",
             "entry_date": timezone.localdate().isoformat(),
             "remarks": "desk",
@@ -3202,6 +3206,10 @@ class ProductionAndLookupTests(TestCase):
 
         other = Product.objects.create(name="Copper 208", unit=self.nos)
         r = self.client.post("/production/new/", {
+            "packing-TOTAL_FORMS": "0",
+            "packing-INITIAL_FORMS": "0",
+            "packing-MIN_NUM_FORMS": "0",
+            "packing-MAX_NUM_FORMS": "1000",
             "doc_no": "261",
             "entry_date": timezone.localdate().isoformat(),
             "remarks": "morning shift",
@@ -3274,6 +3282,10 @@ class ProductionAndLookupTests(TestCase):
         from .models import ProductionEntry
 
         r = self.client.post("/production/new/", {
+            "packing-TOTAL_FORMS": "0",
+            "packing-INITIAL_FORMS": "0",
+            "packing-MIN_NUM_FORMS": "0",
+            "packing-MAX_NUM_FORMS": "1000",
             "doc_no": "1",
             "entry_date": timezone.localdate().isoformat(),
             "lines-TOTAL_FORMS": "0",
