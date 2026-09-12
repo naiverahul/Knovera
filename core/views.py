@@ -3817,10 +3817,14 @@ def report_stock_ledger(request):
     prev_id = next_id = None
     if product:
         ledger = stock_reports.ledger_for_product(product, date_from, date_to)
+        ledgers = [ledger]
         prev_id, next_id = stock_reports.product_nav(product)
+    else:
+        ledgers = stock_reports.ledgers_for_period(date_from, date_to)
     return render(request, "core/report_stock_ledger.html", {
         "product": product,
         "ledger": ledger,
+        "ledgers": ledgers,
         "products": products,
         "date_from": date_from, "date_to": date_to,
         "sel_product": str(product.pk) if product else "",

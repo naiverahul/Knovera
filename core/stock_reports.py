@@ -269,25 +269,16 @@ def product_nav(product):
     return prev_id, next_id
 
 
-def ledger_for_product(product, date_from, date_to):
-    opening_map, _, _ = _qty_maps([product.pk], before=date_from)
-    opening = opening_map[product.pk]
-    qs = (
-        StockLedger.objects.filter(
-            product=product, created_at__date__range=(date_from, date_to),
-        )
-        .select_related(
-            "product", "product__unit",
-            "dispatch", "dispatch__party",
-            "bill", "bill__party",
-            "production_line", "production_line__entry",
-            "weigh_line", "weigh_line__batch",
-        )
-        .order_by("created_at", "id")
-    )
-    rows = list(qs)
-    purchases = _purchase_index(r.note for r in rows)
-    dispatch_rates = _dispatch_rates({r.dispatch_id for r in rows if r.dispatch_id})
+_LEDGER_SELECT = (
+    "product", "product__unit",
+    "dispatch", "dispatch__party",
+    "bill", "bill__party",
+    "production_line", "production_line__entry",
+    "weigh_line", "weigh_line__batch",
+)
+
+
+def _ledger_from_rows(product, opening, rows, purchases, dispatch_rates):
     balance = opening
     out = []
     total_in = ZERO
@@ -339,6 +330,7 @@ def ledger_for_product(product, date_from, date_to):
             "cancelled": cancelled,
         })
     return {
+        "product": product,
         "opening": opening,
         "rows": out,
         "total_in": total_in,
@@ -346,6 +338,50 @@ def ledger_for_product(product, date_from, date_to):
         "total_returned": total_returned,
         "closing": balance,
     }
+
+
+def ledger_for_product(product, date_from, date_to):
+    opening_map, _, _ = _qty_maps([product.pk], before=date_from)
+    opening = opening_map[product.pk]
+    rows = list(
+        StockLedger.objects.filter(
+            product=product, created_at__date__range=(date_from, date_to),
+        )
+        .select_related(*_LEDGER_SELECT)
+        .order_by("created_at", "id")
+    )
+    purchases = _purchase_index(r.note for r in rows)
+    dispatch_rates = _dispatch_rates({r.dispatch_id for r in rows if r.dispatch_id})
+    return _ledger_from_rows(product, opening, rows, purchases, dispatch_rates)
+
+
+def ledgers_for_period(date_from, date_to):
+    """One running ledger per active product that has opening stock or movement."""
+    products = list(
+        Product.objects.filter(is_active=True).select_related("unit").order_by("name")
+    )
+    ids = [p.pk for p in products]
+    opening_map, _, _ = _qty_maps(ids, before=date_from)
+    by_pid = defaultdict(list)
+    period_rows = list(
+        StockLedger.objects.filter(
+            product_id__in=ids, created_at__date__range=(date_from, date_to),
+        )
+        .select_related(*_LEDGER_SELECT)
+        .order_by("created_at", "id")
+    )
+    for row in period_rows:
+        by_pid[row.product_id].append(row)
+    purchases = _purchase_index(r.note for r in period_rows)
+    dispatch_rates = _dispatch_rates({r.dispatch_id for r in period_rows if r.dispatch_id})
+    out = []
+    for product in products:
+        rows = by_pid.get(product.pk, [])
+        opening = opening_map[product.pk]
+        if opening == 0 and not rows:
+            continue
+        out.append(_ledger_from_rows(product, opening, rows, purchases, dispatch_rates))
+    return out
 
 
 def stock_summary(date_from, date_to, category_id=None):

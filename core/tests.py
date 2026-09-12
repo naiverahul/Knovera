@@ -3368,6 +3368,33 @@ class StockReportsTests(TestCase):
             product=self.raw, qty=Decimal(qty), rate=Decimal(rate),
         )
 
+    def test_stock_ledger_without_product_lists_all_stock(self):
+        from django.urls import reverse
+        from .models import Purchase, PurchaseLine
+
+        other = Product.objects.create(name="PVC resin", unit=self.kg)
+        idle = Product.objects.create(name="Idle scrap", unit=self.kg)
+        self._buy("10")
+        PurchaseLine.objects.create(
+            purchase=Purchase.objects.create(party=self.supplier),
+            product=other, qty=Decimal("4"), rate=Decimal("20"),
+        )
+        today = timezone.localdate()
+        r = self.client.get(reverse("report-stock-ledger"), {
+            "from": today.isoformat(), "to": today.isoformat(),
+        })
+        self.assertEqual(r.status_code, 200)
+        names = [block["product"].name for block in r.context["ledgers"]]
+        self.assertEqual(names, ["Copper 16 No.", "PVC resin"])
+        self.assertNotIn(idle.name, names)
+        self.assertContains(r, "<h2>Copper 16 No.</h2>")
+        self.assertContains(r, "<h2>PVC resin</h2>")
+        self.assertNotContains(r, "<h2>Idle scrap</h2>")
+        self.assertNotContains(r, "Pick a product")
+        self.assertIsNone(r.context["product"])
+        self.assertContains(r, "10.000")
+        self.assertContains(r, "4.000")
+
     def test_menu_nests_negative_stock_under_stock_reports(self):
         r = self.client.get("/")
         self.assertEqual(r.status_code, 200)

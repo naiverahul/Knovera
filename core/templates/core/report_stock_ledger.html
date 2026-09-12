@@ -55,9 +55,10 @@
   {% endif %}
   <button class="btn small secondary" type="button" onclick="print()">Print</button>
 </form>
-{% if product %}
+{% for ledger in ledgers %}
+{% if not product %}<h2>{{ ledger.product.name }}</h2>{% endif %}
 <p class="ledger-bal"><b>Balance = {{ ledger.closing|floatformat:2 }}</b>
- · {{ product.code }} · {{ product.unit.code|default:"NOS" }}</p>
+ · {{ ledger.product.code }} · {{ ledger.product.unit.code|default:"NOS" }}</p>
 <table class="grid">
 <thead><tr>
   <th>Date</th><th>Doc No</th>
@@ -114,9 +115,9 @@
 </tr>
 </tbody>
 </table>
-{% else %}
-<p style="color:var(--muted)">Pick a product. Running receipts, issues, and balance for the period.</p>
-{% endif %}
+{% empty %}
+<p style="color:var(--muted)">No stock in this period.</p>
+{% endfor %}
 {% endblock %}
 {% block scripts %}
 <script src="{% static 'core/lookup.js' %}"></script>
