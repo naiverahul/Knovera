@@ -99,3 +99,11 @@ class StockQty:
             .annotate(q=models.Sum(cls.row_qty_expr()))
         )
         return {r["product_id"]: (r["q"] or ZERO) for r in rows}
+
+
+def refresh_cached_stock(product_id) -> None:
+    """Rebuild Product.cached_stock from ledger for one SKU (idempotent)."""
+    from .models import Product
+
+    qty = StockQty.qty_map([product_id]).get(product_id, ZERO)
+    Product.objects.filter(pk=product_id).update(cached_stock=qty)

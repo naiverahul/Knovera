@@ -16,6 +16,7 @@ from .models import (
     Product, ProductCategory, ProductionEntry, ProductionEntryLine, Purchase,
     PurchaseLine, StockLedger, Unit,
 )
+from .stock import refresh_cached_stock
 
 
 def _fresh(pk):
