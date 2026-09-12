@@ -45,6 +45,7 @@ from .forms import (
     ProductForm,
     ProductionEntryForm,
     ProductionEntryLineFormSet,
+    ProductionPackingFormSet,
     PurchaseAccountForm,
     PurchaseChargeAccountForm,
     PurchaseChargeFormSet,
@@ -85,6 +86,7 @@ from .models import (
     RateFormula,
     RateVariable,
     RawMaterialPrice,
+    ReturnableLedger,
     StockLedger,
     TwoFactorDevice,
     Unit,
@@ -1333,9 +1335,10 @@ def production_form(request, pk=None):
 
     form = ProductionEntryForm(request.POST or None, instance=entry)
     formset = ProductionEntryLineFormSet(request.POST or None, instance=entry, prefix="lines")
+    packing_formset = ProductionPackingFormSet(request.POST or None, instance=entry, prefix="packing")
 
     if request.method == "POST" and not readonly:
-        if form.is_valid() and formset.is_valid():
+        if form.is_valid() and formset.is_valid() and packing_formset.is_valid():
             alive = [f for f in formset.forms if f.cleaned_data and not f.cleaned_data.get("DELETE")]
             if not alive:
                 form.add_error(None, "Add at least one product line.")
@@ -1347,6 +1350,9 @@ def production_form(request, pk=None):
                 obj.save()
                 formset.instance = obj
                 formset.save()
+                packing_formset.instance = obj
+                packing_formset.save()
+                returnable.sync_production_packing(obj, user=request.user)
                 if is_new:
                     n = obj.lines.count()
                     qty = obj.lines.aggregate(s=Coalesce(Sum("qty"), DEC0))["s"]
@@ -1363,6 +1369,8 @@ def production_form(request, pk=None):
     return render(request, "core/production_form.html", {
         "form": form,
         "formset": formset,
+        "packing_formset": packing_formset,
+        "packing_plant": returnable.plant_balances(),
         "entry": entry,
         "mode": mode,
         "readonly": readonly,
@@ -2058,6 +2066,53 @@ def packaging_type_edit(request, pk):
         messages.success(request, f"Saved {ptype.name}.")
         return redirect("packaging-type-list")
     return render(request, "core/packaging_type_form.html", {"form": form, "ptype": ptype})
+
+
+@office
+def packaging_receive(request):
+    """Add empty packing material into plant stock (purchase / opening)."""
+    if request.method == "POST":
+        ptype = PackagingType.objects.filter(pk=request.POST.get("type") or 0).first()
+        try:
+            qty = Decimal(request.POST.get("qty") or "0")
+        except InvalidOperation:
+            qty = Decimal("0")
+        if ptype is None or qty <= 0:
+            messages.error(request, "Pick a packing type and a positive qty.")
+        else:
+            ReturnableLedger.objects.create(
+                packaging_type=ptype, party=None, delta_qty=qty,
+                reason=ReturnableLedger.Reason.PURCHASE,
+                created_by=request.user,
+                note=(request.POST.get("note") or "").strip()[:200],
+            )
+            messages.success(request, f"Received {qty.normalize()} × {ptype.name} into empty store.")
+    return redirect("packaging-type-list")
+
+
+@office
+def report_reel_ledger(request):
+    """Row-by-row packing material movements: production → dispatch → return."""
+    rows = ReturnableLedger.objects.select_related(
+        "packaging_type", "party", "dispatch", "empty_return", "production",
+    )
+    type_id = request.GET.get("type") or ""
+    if type_id.isdigit():
+        rows = rows.filter(packaging_type_id=int(type_id))
+    party_id = request.GET.get("party") or ""
+    if party_id == "plant":
+        rows = rows.filter(party__isnull=True)
+    elif party_id.isdigit():
+        rows = rows.filter(party_id=int(party_id))
+    return render(request, "core/report_reel_ledger.html", {
+        "rows": rows[:500],
+        "types": PackagingType.objects.filter(is_active=True),
+        "parties": Party.objects.filter(
+            party_type__in=[Party.Type.CUSTOMER, Party.Type.BOTH], is_active=True,
+        ).order_by("name"),
+        "sel_type": type_id,
+        "sel_party": party_id,
+    })
 
 
 @office

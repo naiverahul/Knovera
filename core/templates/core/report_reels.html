@@ -21,14 +21,20 @@
   </div>
   <button class="btn" type="submit">Filter</button>
   {% if "dispatch" in access_keys %}<a class="btn secondary" href="{% url 'empty-return-new' %}">Empty return</a>{% endif %}
+  <a class="btn secondary" href="{% url 'report-reel-ledger' %}">Full ledger</a>
 </form>
 
 <h2>At plant</h2>
 <table class="grid">
-  <thead><tr><th>Packing type</th><th class="num">Qty</th></tr></thead>
+  <thead><tr><th>Packing type</th><th class="num">Empty store</th><th class="num">Loaded on stock</th><th class="num">Total</th></tr></thead>
   <tbody>
   {% for row in plant %}
-  <tr><td>{{ row.type.name }}</td><td class="num">{{ row.qty|floatformat:0 }}</td></tr>
+  <tr>
+    <td>{{ row.type.name }}</td>
+    <td class="num">{{ row.empty|floatformat:0 }}</td>
+    <td class="num">{{ row.loaded|floatformat:0 }}</td>
+    <td class="num">{{ row.qty|floatformat:0 }}</td>
+  </tr>
   {% endfor %}
   </tbody>
 </table>

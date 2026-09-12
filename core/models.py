@@ -1123,6 +1123,9 @@ class ProductionEntry(models.Model):
 
     @transaction.atomic
     def delete(self, *args, **kwargs):
+        from .returnable import sync_production_packing
+
+        sync_production_packing(self, desired_override={})
         self.reverse_stock()
         super().delete(*args, **kwargs)
 
@@ -1641,10 +1644,15 @@ class ReturnableLedger(models.Model):
     class Reason(models.TextChoices):
         OPENING = "opening", "Opening"
         PURCHASE = "purchase", "Packaging received"
+        PRODUCTION = "production", "Loaded in production"
         ISSUE = "issue", "Issued with dispatch"
         EMPTY_RETURN = "empty_return", "Empty return"
         ADJUSTMENT = "adjustment", "Adjustment"
         SCRAP = "scrap", "Scrap / lost"
+
+    class Location(models.TextChoices):
+        EMPTY = "empty", "Empty store"
+        LOADED = "loaded", "Loaded on stock"
 
     packaging_type = models.ForeignKey(
         PackagingType, on_delete=models.PROTECT, related_name="ledger_rows",
@@ -1654,12 +1662,19 @@ class ReturnableLedger(models.Model):
         help_text="Blank = plant. Set = packing account at this customer.",
     )
     delta_qty = models.DecimalField(max_digits=12, decimal_places=3)
+    location = models.CharField(
+        max_length=10, choices=Location.choices, default=Location.EMPTY,
+        help_text="Plant bucket only: empty store vs loaded onto finished stock. Ignored for customer rows.",
+    )
     reason = models.CharField(max_length=20, choices=Reason.choices)
     dispatch = models.ForeignKey(
         Dispatch, null=True, blank=True, on_delete=models.SET_NULL, related_name="reel_rows",
     )
     empty_return = models.ForeignKey(
         "EmptyReturn", null=True, blank=True, on_delete=models.SET_NULL, related_name="ledger_rows",
+    )
+    production = models.ForeignKey(
+        ProductionEntry, null=True, blank=True, on_delete=models.SET_NULL, related_name="packing_rows",
     )
     note = models.CharField(max_length=200, blank=True)
     created_by = models.ForeignKey(
@@ -1725,6 +1740,21 @@ class EmptyReturn(models.Model):
 class EmptyReturnLine(models.Model):
     empty_return = models.ForeignKey(EmptyReturn, on_delete=models.CASCADE, related_name="lines")
     packaging_type = models.ForeignKey(PackagingType, on_delete=models.PROTECT)
+    qty = models.DecimalField(
+        max_digits=12, decimal_places=3, validators=[MinValueValidator(Decimal("0.001"))],
+    )
+
+    def __str__(self):
+        return f"{self.packaging_type.code} × {self.qty}"
+
+
+class ProductionPackingLine(models.Model):
+    """Packing material loaded during a production voucher. Consumes empty plant stock."""
+
+    entry = models.ForeignKey(ProductionEntry, on_delete=models.CASCADE, related_name="packing_lines")
+    packaging_type = models.ForeignKey(
+        PackagingType, on_delete=models.PROTECT, related_name="production_rows",
+    )
     qty = models.DecimalField(
         max_digits=12, decimal_places=3, validators=[MinValueValidator(Decimal("0.001"))],
     )

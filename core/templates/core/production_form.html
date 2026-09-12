@@ -181,6 +181,28 @@ button.ibar{font-family:inherit}
         </thead>
         <tbody id="linesBody"></tbody>
       </table>
+
+      <h3 style="margin:18px 0 6px">Packing material used</h3>
+      <p style="margin:0 0 8px;color:var(--muted);font-size:12.5px">
+        Reels loaded on this production. Moves them from the empty store onto stock —
+        empty store now:
+        {% for row in packing_plant %}{{ row.type.short_label }} {{ row.empty|floatformat:0 }}{% if not forloop.last %}, {% endif %}{% endfor %}.
+      </p>
+      {{ packing_formset.management_form }}
+      <table class="lines-grid">
+        <thead><tr><th>Packing type</th><th class="num" style="width:140px">Qty (NOS)</th><th style="width:120px"></th></tr></thead>
+        <tbody>
+        {% for f in packing_formset %}
+        <tr>
+          <td>{% for hidden in f.hidden_fields %}{{ hidden }}{% endfor %}
+            {{ f.packaging_type }}{{ f.packaging_type.errors }}</td>
+          <td class="num">{{ f.qty }}{{ f.qty.errors }}</td>
+          <td>{% if not readonly and f.instance.pk %}<label style="font-size:12px">{{ f.DELETE }} remove</label>
+              {% else %}<span style="display:none">{{ f.DELETE }}</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
     </div>
 
     <div class="hidden-forms" id="hiddenForms" aria-hidden="true">
