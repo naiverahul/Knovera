@@ -9,6 +9,7 @@ from django.http import HttpResponse
 from django.template.loader import render_to_string
 from django.test import Client, RequestFactory, SimpleTestCase, TestCase, override_settings
 
+from . import pdf
 from .branding import CREDIT_LINE
 from .middleware import PdfRenderMiddleware
 from .models import CompanyProfile, Party, Product, Unit
@@ -91,7 +92,18 @@ class PdfResponseTests(TestCase):
         resp = self.client.get("/products/print/?format=pdf")
         self.assertEqual(resp.status_code, 200)
         self.assertTrue(resp["Content-Type"].startswith("text/html"))
+        self.assertContains(resp, "window.print()")
         convert.assert_called_once()
+
+
+class PdfWorkerFailureTests(SimpleTestCase):
+    @override_settings(PDF_TIMEOUT_SECONDS=1)
+    @patch("playwright.sync_api.sync_playwright", side_effect=RuntimeError("no browser"))
+    def test_browser_startup_failure_returns_immediately(self, start):
+        worker = pdf._Worker()
+        with self.assertRaisesRegex(PdfError, "no browser"):
+            worker.convert("<html></html>", pdf.PdfOptions())
+        start.assert_called_once()
 
 
 class CsvCreditTests(SimpleTestCase):

@@ -226,7 +226,8 @@ def draft_category(variables: list[dict], formulas: list[dict]):
             pk=None, code=(r.get("code") or "").strip(), name=r.get("name") or "",
             scope=scope, unit=r.get("unit") or "",
             default_value=_as_float(r.get("default_value")),
-            show_on_bill=False, sort_order=i,
+            show_on_bill=False, is_processing_cost=bool(r.get("is_processing_cost")),
+            sort_order=i,
             packaging_type_id=pack_id, packaging_type=None,
         ))
     frows = []
@@ -282,6 +283,7 @@ def resolve_inputs(category, product=None, overrides: dict | None = None):
             "value": value,
             "editable": var.scope != RateVariable.Scope.CONSTANT,
             "kind": "input",
+            "is_processing_cost": bool(getattr(var, "is_processing_cost", False)),
             "is_packing": bool(getattr(var, "packaging_type_id", None)),
             "packing_type_id": getattr(var, "packaging_type_id", None) or "",
             "packing_name": (

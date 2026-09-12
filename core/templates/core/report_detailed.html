@@ -48,17 +48,19 @@
 <tr>
   <th>No.</th>
   <th>Bill and Product</th>
+  <th>Packing Material</th>
   <th class="num">Qty/PCS</th>
   <th class="num">GW (kg)</th>
   <th class="num">NW (kg)</th>
-  <th>R.B / Rate</th>
+  <th>Rod Rate</th>
+  <th class="num">Processing / Drawing Rate</th>
   <th class="num">To Value</th>
 </tr>
 </thead>
 <tbody>
 {% for g in groups %}
 <tr class="bill-head">
-  <td colspan="7">{{ g.date|date:"d/m/Y" }}
+  <td colspan="9">{{ g.date|date:"d/m/Y" }}
     · {% if g.voucher_kind == "purchase" %}<a href="{% url 'purchase-edit' g.voucher.pk %}">{{ g.doc_no }}</a>
       {% else %}<a href="{% url 'bill-edit' g.voucher.pk %}">{{ g.doc_no }}</a>{% endif %}
     {% if not party %} · {{ g.party.name }}{% endif %}
@@ -68,29 +70,34 @@
 <tr>
   <td>{{ r.no }}</td>
   <td class="size">{{ r.size }}</td>
+  <td>{{ r.packing_material }}</td>
   <td class="num">{% if r.pcs is not None %}{{ r.pcs|floatformat:"-3" }}{% endif %}</td>
   <td class="num">{% if r.gw is not None %}{{ r.gw|floatformat:3 }}{% endif %}</td>
   <td class="num">{% if r.nw is not None %}{{ r.nw|floatformat:3 }}{% endif %}</td>
   <td class="rb">{{ r.rb_lines.0 }}</td>
+  <td class="num">{% if r.processing_rate is not None %}{{ r.processing_rate|floatformat:"-2" }}{% endif %}</td>
   <td class="num">{% if r.rb_lines|length < 2 %}{{ r.value|floatformat:2 }}{% endif %}</td>
 </tr>
 {% for extra in r.rb_lines|slice:"1:" %}
 <tr>
-  <td></td><td></td><td></td><td></td><td></td>
+  <td></td><td></td><td></td><td></td><td></td><td></td>
   <td class="rb">{{ extra }}</td>
+  <td></td>
   <td class="num">{% if forloop.last %}{{ r.value|floatformat:2 }}{% endif %}</td>
 </tr>
 {% endfor %}
 {% endfor %}
 {% empty %}
-<tr><td colspan="7">No invoice lines in this period.</td></tr>
+<tr><td colspan="9">No invoice lines in this period.</td></tr>
 {% endfor %}
 {% if groups %}
 <tr class="total">
   <td colspan="2">Total :</td>
+  <td></td>
   <td class="num">{% if totals.pcs %}{{ totals.pcs|floatformat:"-3" }}{% endif %}</td>
   <td class="num">{% if totals.gw %}{{ totals.gw|floatformat:3 }}{% endif %}</td>
   <td class="num">{% if totals.nw %}{{ totals.nw|floatformat:3 }}{% endif %}</td>
+  <td></td>
   <td></td>
   <td class="num">{{ totals.value|floatformat:2 }}</td>
 </tr>

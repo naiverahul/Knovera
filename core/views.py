@@ -64,6 +64,7 @@ from .models import (
     BillLine,
     BomLine,
     Booking,
+    BookingMaterial,
     CompanyProfile,
     Dispatch,
     EmptyReturn,
@@ -1782,6 +1783,7 @@ def bill_form(request, pk=None):
                         formset.instance = obj
                         charge_formset.instance = obj
                         formset.save()
+                        obj.sync_customer_material_usage()
                         charge_formset.save()
                         returnable.save_bill_packing_from_payload(
                             obj, formset, request.POST.get("packing_json"),
@@ -1844,6 +1846,16 @@ def bill_form(request, pk=None):
             "unit__code": p.unit.code if p.unit_id else "",
             "category_id": p.category_id, "party_id": p.party_id,
             "unit_cost": costs.get(p.pk) or Decimal("0"),
+            "bom": [
+                {
+                    "product_id": row.raw_material_id,
+                    "name": row.raw_material.name,
+                    "code": row.raw_material.code,
+                    "unit": row.raw_material.unit.code if row.raw_material.unit_id else "",
+                    "qty_per_unit": str(row.qty_per_unit),
+                }
+                for row in p.bom_lines.all()
+            ],
         }
         for p in products
     ]
@@ -1904,6 +1916,7 @@ def bill_form(request, pk=None):
         "company": CompanyProfile.get(),
         "next_bill_no": Bill.next_bill_no(),
         "products_json": json.dumps(products_payload, default=str),
+        "material_balances_url": reverse("booking-material-balances"),
         "charges_json": json.dumps(charge_accounts, default=str),
         "customers_json": json.dumps(customers, default=str),
         "banks_json": json.dumps(banks, default=str),
@@ -2407,6 +2420,14 @@ def _booking_form_seed(booking):
             }
             for ln in booking.lines.all()
         ],
+        "materials": [
+            {
+                "product_id": row.product_id,
+                "qty": str(row.qty),
+                "rate": str(row.rate),
+            }
+            for row in booking.materials.all()
+        ],
         "processing": None if proc is None else {
             "description": proc.description,
             "qty": str(proc.qty),
@@ -2425,7 +2446,7 @@ def booking_form(request, pk=None):
             Booking.objects.select_related("party", "dispatch")
             .prefetch_related(
                 "lines__product", "lines__bill_draws", "lines__purchase_draws",
-                "processings",
+                "materials__product", "processings",
             ),
             pk=pk,
         )
@@ -2437,9 +2458,12 @@ def booking_form(request, pk=None):
         if raw_mode == Booking.Mode.SUPPLIER or raw_kind == Booking.Kind.PURCHASE:
             kind = Booking.Kind.PURCHASE
             mode = Booking.Mode.SUPPLIER
-        else:
+        elif raw_mode == Booking.Mode.CUST_FG:
             kind = Booking.Kind.SALE
             mode = Booking.Mode.CUST_FG
+        else:
+            kind = Booking.Kind.SALE
+            mode = Booking.Mode.CUST_FULL
     preselect = request.GET.get("product") or ""
     parties = list(
         Party.objects.filter(is_active=True).values(
@@ -2463,10 +2487,12 @@ def booking_form(request, pk=None):
         "mode": mode,
         "kind": kind,
         "is_supplier": kind == Booking.Kind.PURCHASE,
+        "is_full": mode == Booking.Mode.CUST_FULL,
         "readonly": readonly,
         "blockers": blockers,
         "today": timezone.localdate().isoformat(),
         "default_rate_url": reverse("booking-default-rate"),
+        "material_balances_url": reverse("booking-material-balances"),
         "create_url": reverse("booking-create"),
         "update_url": reverse("booking-api-detail", args=[booking.pk]) if booking else "",
         "next_sale_no": Booking.next_booking_no(Booking.Kind.SALE),
@@ -2578,11 +2604,19 @@ def _booking_print_context(pk):
         pk=pk,
     )
     lines = list(booking.lines.all())
+    materials = list(booking.materials.all())
+    balances = Booking.customer_material_balances(
+        booking.party_id, {row.product_id for row in materials},
+    )
     total_qty = sum((ln.qty for ln in lines), Decimal("0"))
     return booking, {
         "booking": booking,
         "company": CompanyProfile.get(),
         "lines": lines,
+        "material_rows": [
+            {"line": row, "balance": balances.get(row.product_id, {})}
+            for row in materials
+        ],
         "total_qty": total_qty,
         "total_amount": booking.grand_total,
         "print_total": booking.print_total,
@@ -2619,6 +2653,39 @@ def report_booking_ledger(request):
         product_id=int(product_id) if product_id.isdigit() else None,
         status=status_filter,
     )
+    material_qs = BookingMaterial.objects.filter(
+        booking__booking_date__range=(date_from, date_to),
+        booking__mode=Booking.Mode.CUST_FULL,
+    ).exclude(
+        booking__status__in=[Booking.Status.DRAFT, Booking.Status.CANCELLED],
+    ).select_related("booking__party", "product__unit").order_by(
+        "booking__booking_date", "booking__booking_no", "id",
+    )
+    if kind_filter == Booking.Kind.PURCHASE:
+        material_qs = material_qs.none()
+    if party_id.isdigit():
+        material_qs = material_qs.filter(booking__party_id=int(party_id))
+    if product_id.isdigit():
+        material_qs = material_qs.filter(product_id=int(product_id))
+    if status_filter in Booking.Status.values:
+        material_qs = material_qs.filter(booking__status=status_filter)
+    material_lines = list(material_qs[:2000])
+    balance_cache = {}
+    for row in material_lines:
+        key = (row.booking.party_id, row.product_id)
+        if key not in balance_cache:
+            balance_cache[key] = Booking.customer_material_balances(
+                row.booking.party_id, [row.product_id],
+            )[row.product_id]
+    material_rows = [
+        {
+            "booking": row.booking,
+            "line": row,
+            "balance": balance_cache[(row.booking.party_id, row.product_id)],
+            "amount": row.amount,
+        }
+        for row in material_lines
+    ]
     if request.GET.get("csv") == "1":
         buf = io.StringIO()
         writer = csv.writer(buf)
@@ -2634,6 +2701,13 @@ def report_booking_ledger(request):
                 ln.booked_rate, r["amount"], b.status,
                 b.required_date or "",
             ])
+        for r in material_rows:
+            b, ln, balance = r["booking"], r["line"], r["balance"]
+            writer.writerow([
+                b.booking_date, b.booking_no, "customer_raw", b.party.name, b.party.code,
+                ln.product.name, ln.product.code, ln.qty, "", balance["remaining"],
+                ln.rate, r["amount"], b.status, b.required_date or "",
+            ])
         resp = HttpResponse(buf.getvalue(), content_type="text/csv")
         resp["Content-Disposition"] = (
             f'attachment; filename="booking-ledger-{date_from}-to-{date_to}.csv"'
@@ -2643,6 +2717,7 @@ def report_booking_ledger(request):
     products = Product.objects.filter(is_active=True).order_by("name").values("id", "name", "code")[:400]
     return render(request, "core/report_booking_ledger.html", {
         "rows": ledger["rows"],
+        "material_rows": material_rows,
         "total_qty": ledger["total_qty"],
         "total_drawn": ledger["total_drawn"],
         "total_remaining": ledger["total_remaining"],
@@ -2942,13 +3017,18 @@ def report_customer_outstanding_days(request):
 def _detailed_csv(filename, rows):
     return _ar_csv(
         filename,
-        ["no", "bill_and_product", "qty_pcs", "gw_kg", "nw_kg", "rb_rate", "to_value", "doc_no", "date", "party"],
+        [
+            "no", "bill_and_product", "packing_material", "qty_pcs", "gw_kg",
+            "nw_kg", "rod_rate", "processing_drawing_rate", "to_value",
+            "doc_no", "date", "party",
+        ],
         [[
-            r["no"], r["size"],
+            r["no"], r["size"], r["packing_material"],
             detail_reports.fmt_num(r["pcs"]) if r["pcs"] is not None else "",
             detail_reports.fmt_num(r["gw"]) if r["gw"] is not None else "",
             detail_reports.fmt_num(r["nw"]) if r["nw"] is not None else "",
             " | ".join(x for x in r["rb_lines"] if x),
+            detail_reports.fmt_rod(r["processing_rate"]) if r["processing_rate"] is not None else "",
             r["value"], r["doc_no"], r["date"], r["party"].name,
         ] for r in rows],
     )
@@ -4706,6 +4786,7 @@ def _category_definition(cat: ProductCategory) -> dict:
                 "code": v.code, "name": v.name, "scope": v.scope, "unit": v.unit,
                 "default_value": float(v.default_value),
                 "packaging_type": v.packaging_type_id or "",
+                "is_processing_cost": v.is_processing_cost,
             }
             for v in cat.variables.all()
         ],
@@ -4749,6 +4830,8 @@ def rate_sheet_save(request, pk):
         return JsonResponse({"ok": False, "errors": ["Bad JSON."]}, status=400)
 
     errors = rate_engine.validate_definition(variables, formulas)
+    if sum(bool(row.get("is_processing_cost")) for row in variables) > 1:
+        errors.append("Only one input can be marked as Processing cost.")
     if errors:
         return JsonResponse({"ok": False, "errors": errors}, status=400)
 
@@ -4782,6 +4865,7 @@ def rate_sheet_save(request, pk):
             obj.unit = (row.get("unit") or "").strip()[:16]
             obj.default_value = Decimal(str(row.get("default_value") or "0"))
             obj.show_on_bill = False
+            obj.is_processing_cost = bool(row.get("is_processing_cost"))
             obj.packaging_type_id = pack_by_code.get(code)
             obj.sort_order = i
             obj.save()

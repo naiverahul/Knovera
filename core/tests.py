@@ -965,7 +965,10 @@ class RateEngineViewTests(TestCase):
         r = self.client.post(f"/categories/{self.cat.pk}/sheet/save/", json.dumps({
             "variables": [
                 {"code": "gross_weight", "name": "Gross Weight", "scope": "line", "default_value": 0},
-                {"code": "rod_rate", "name": "Rod Rate", "scope": "global", "default_value": 1382},
+                {
+                    "code": "rod_rate", "name": "Rod Rate", "scope": "global",
+                    "default_value": 1382, "is_processing_cost": True,
+                },
             ],
             "formulas": [
                 {"code": "rate", "name": "Rate", "expression": "rod_rate", "is_rate": True},
@@ -975,6 +978,7 @@ class RateEngineViewTests(TestCase):
         self.assertTrue(r.json()["ok"])
         self.assertEqual(self.cat.variables.count(), 2)
         self.assertEqual(self.cat.formulas.count(), 1)
+        self.assertTrue(self.cat.variables.get(code="rod_rate").is_processing_cost)
         # Removed variables are gone; kept codes updated in place.
         self.assertFalse(self.cat.variables.filter(code="drawing").exists())
 
@@ -1713,6 +1717,64 @@ class CustomBookingWorkflowTests(TestCase):
         )
         self.assertFalse(b.show_raw_material)
         self.assertFalse(b.show_processing)
+
+    def test_customer_raw_only_booking_and_weighted_remaining_average(self):
+        from .models import Bill, BillLine, BomLine, Booking
+
+        BomLine.objects.create(
+            finished_product=self.fg, raw_material=self.raw, qty_per_unit=Decimal("1"),
+        )
+        first = Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "100", "rate": "10"}],
+        )
+        self.assertFalse(first.lines.exists())
+
+        bill = Bill.objects.create(party=self.customer)
+        line = BillLine.objects.create(
+            bill=bill, product=self.fg, description=self.fg.name,
+            units=Decimal("90"), rate=Decimal("100"),
+        )
+        bill.sync_customer_material_usage()
+        balance = Booking.customer_material_balances(
+            self.customer.pk, [self.raw.pk],
+        )[self.raw.pk]
+        self.assertEqual(balance["remaining"], Decimal("10.000"))
+        self.assertEqual(balance["average_rate"], Decimal("10.00"))
+
+        Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "100", "rate": "20"}],
+        )
+        balance = Booking.customer_material_balances(
+            self.customer.pk, [self.raw.pk],
+        )[self.raw.pk]
+        self.assertEqual(balance["remaining"], Decimal("110.000"))
+        self.assertEqual(balance["average_rate"], Decimal("19.09"))
+
+        line.units = Decimal("220")
+        line.save()
+        bill.sync_customer_material_usage()
+        balance = Booking.customer_material_balances(
+            self.customer.pk, [self.raw.pk],
+        )[self.raw.pk]
+        self.assertEqual(balance["remaining"], Decimal("-20.000"))
+
+        Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "10", "rate": "30"}],
+        )
+        balance = Booking.customer_material_balances(
+            self.customer.pk, [self.raw.pk],
+        )[self.raw.pk]
+        self.assertEqual(balance["remaining"], Decimal("-10.000"))
+        self.assertEqual(balance["average_rate"], Decimal("30.00"))
+
+        bill.delete()
+        balance = Booking.customer_material_balances(
+            self.customer.pk, [self.raw.pk],
+        )[self.raw.pk]
+        self.assertEqual(balance["remaining"], Decimal("210.000"))
 
     def test_supplier_optional_processing(self):
         from .models import Booking

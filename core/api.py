@@ -378,6 +378,15 @@ def _booking_payload(booking: Booking) -> dict:
             "rate": _dec(proc.rate),
             "cost": _dec(proc.cost),
         },
+        "materials": [
+            {
+                "id": row.pk,
+                "product_id": row.product_id,
+                "qty": _dec(row.qty),
+                "rate": _dec(row.rate),
+            }
+            for row in booking.materials.all()
+        ],
         "lines": [
             {
                 "id": ln.pk,
@@ -508,6 +517,52 @@ def booking_default_rate(request):
     return Response(body)
 
 
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def booking_material_balances(request):
+    """Customer pooled RM balance used by booking and bill entry screens."""
+    try:
+        party_id = int(request.query_params.get("party_id") or 0)
+    except (TypeError, ValueError):
+        party_id = 0
+    if party_id <= 0:
+        return Response(
+            {"ok": False, "error": "party_id required."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    product_ids = {
+        int(value) for value in request.query_params.getlist("product_id")
+        if str(value).isdigit()
+    }
+    exclude_bill = request.query_params.get("exclude_bill") or ""
+    exclude_booking = request.query_params.get("exclude_booking") or ""
+    balances = Booking.customer_material_balances(
+        party_id,
+        product_ids or None,
+        exclude_bill_id=int(exclude_bill) if exclude_bill.isdigit() else None,
+        exclude_booking_id=int(exclude_booking) if exclude_booking.isdigit() else None,
+    )
+    if product_ids:
+        products = Product.objects.filter(pk__in=product_ids).select_related("unit")
+        for product in products:
+            row = balances[product.pk]
+            row["name"] = product.name
+            row["code"] = product.code
+            row["unit"] = product.unit.code if product.unit_id else ""
+    return Response({
+        "ok": True,
+        "materials": [
+            {
+                **row,
+                "remaining": _dec(row["remaining"]),
+                "average_rate": _dec(row["average_rate"]),
+                "last_rate": _dec(row["last_rate"]),
+            }
+            for row in balances.values()
+        ],
+    })
+
+
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def booking_create(request):
@@ -566,7 +621,7 @@ def booking_reserve(request, pk: int):
             booking.update_reserved(
                 party=fields["party"], lines=fields["lines"], notes=fields["notes"],
                 booking_date=fields["booking_date"], required_date=fields["required_date"],
-                processing=fields["processing"],
+                materials=fields["materials"], processing=fields["processing"],
             )
         except ValidationError as exc:
             return Response(
