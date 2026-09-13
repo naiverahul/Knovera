@@ -191,11 +191,12 @@ class PdfRenderMiddleware:
         """CSV cannot hold a watermark, so the credit goes on its own last row."""
         charset = response.charset or "utf-8"
         body = response.content.decode(charset)
-        if branding.CREDIT_LINE in body:
+        line = branding.credit_line()
+        if branding.CREDIT_PREFIX in body:
             return response
         if body and not body.endswith("\n"):
             body += "\r\n"
-        response.content = f"{body}\r\n{branding.CREDIT_LINE}\r\n".encode(charset)
+        response.content = f"{body}\r\n{line}\r\n".encode(charset)
         response["Content-Length"] = str(len(response.content))
         return response
 

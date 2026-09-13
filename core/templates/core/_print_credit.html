@@ -17,19 +17,18 @@
     align-items:center;justify-content:center;gap:4px;
     pointer-events:none;z-index:9999;
   }
-  .print-credit img{width:7px;height:7px;opacity:.35}
+  .print-credit img{width:12px;height:12px;opacity:.45}
   .print-credit span{
-    font:400 6pt/1 "SF Mono",ui-monospace,Menlo,Consolas,monospace;
-    letter-spacing:.18em;text-transform:uppercase;color:#8a8a8a;opacity:.75;
+    font:400 9pt/1.2 "SF Mono",ui-monospace,Menlo,Consolas,monospace;
+    letter-spacing:.08em;text-transform:uppercase;color:#8a8a8a;opacity:.85;
   }
 }
 </style>
 <div class="print-watermark" aria-hidden="true"><img src="{% static 'core/icons/knovera-ai-mark.svg' %}" alt=""></div>
-<div class="print-credit" aria-hidden="true"><img src="{% static 'core/icons/knovera-ai-mark.svg' %}" alt=""><span>Made Using Knovera AI</span></div>
+<div class="print-credit" aria-hidden="true"><img src="{% static 'core/icons/knovera-ai-mark.svg' %}" alt=""><span>Made Using Knovera AI{% if company_name %} for {{ company_name }}{% elif company %} for {{ company.name }}{% endif %}</span></div>
 <script>
-// Every Print button opens the server-built PDF instead of the browser print
-// dialog, so the file always carries the watermark and credit line. The PDF
-// viewer then handles printing.
+// Every Print button opens the server-built PDF in a new tab, so the
+// voucher stays put and the file always carries the watermark and credit.
 window.knoveraPdfUrl = (extra) => {
   const url = new URL(location.href);
   url.searchParams.set("format", "pdf");
@@ -40,7 +39,7 @@ document.querySelectorAll('[onclick*="print("]').forEach(el => {
   el.removeAttribute("onclick");
   el.addEventListener("click", e => {
     e.preventDefault();
-    location.assign(window.knoveraPdfUrl());
+    window.open(window.knoveraPdfUrl(), "_blank", "noopener,noreferrer");
   });
 });
 </script>

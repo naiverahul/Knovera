@@ -11,7 +11,7 @@ from openpyxl.utils import get_column_letter
 from .expense_models import ExpenseCategory, SalaryEntry
 from .models import CompanyProfile
 
-from .branding import CREDIT_LINE
+from .branding import credit_line
 
 INR = '₹#,##,##0.00'
 THIN = Border(
@@ -58,8 +58,8 @@ def _text(cell, value):
 def _stamp_credit(wb: Workbook):
     """Knovera credit as a print footer, so data cells stay clean for imports."""
     for ws in wb.worksheets:
-        ws.oddFooter.center.text = CREDIT_LINE
-        ws.oddFooter.center.size = 8
+        ws.oddFooter.center.text = credit_line(_company_name())
+        ws.oddFooter.center.size = 9
         ws.oddFooter.center.color = "8A8A8A"
 
 

@@ -2,13 +2,13 @@
 
 One pipeline serves every printable page, so any document that leaves the app —
 voucher, slip, invoice, report, list — carries the same paper layout, the faint
-Knovera watermark and the `Made by Knovera AI` credit line.
+Knovera watermark and the `Made Using Knovera AI for <company>` credit line.
 
 ## How it works
 
 | Piece | File | Job |
 | --- | --- | --- |
-| Watermark + credit + default paper margin | `core/templates/core/_print_credit.html` | Print-only CSS and markup. Included once in `core/base.html`, so all templates that extend it are covered. Also rewrites Print buttons to open the PDF. |
+| Watermark + credit + default paper margin | `core/templates/core/_print_credit.html` | Print-only CSS and markup. Included once in `core/base.html`, so all templates that extend it are covered. Also rewrites Print buttons to open the PDF in a new tab. |
 | Logo mark | `core/static/core/icons/knovera-ai-mark.svg` | Vector node graph, `currentColor`, thin strokes. |
 | PDF engine | `core/pdf.py` | One Chromium (Playwright) in a worker thread for the process lifetime. Converts a rendered page with print media emulated. |
 | Request hook | `core.middleware.PdfRenderMiddleware` | Turns any HTML page into a PDF when `?format=pdf` is present; appends the credit row to CSV exports. |
