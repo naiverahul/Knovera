@@ -172,6 +172,8 @@ URL_FEATURES = {
     "booking-sheet": "bookings",
     "material-dashboard": "bookings",
     "report-booking-ledger": "bookings",
+    "report-booking-product": "bookings",
+    "report-booking-age": "bookings",
     "bill-list": "bills",
     "bill-new": "bills",
     "bill-edit": "bills",

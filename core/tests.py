@@ -743,6 +743,37 @@ class RateEngineTests(TestCase):
         self.assertEqual(line.rate_calc["inputs"]["gross_weight"], 75.1)
         self.assertEqual(line.rate_calc["inputs"]["reels_sr"], 17.0)
 
+    def test_from_dispatch_prefers_fifo_booked_rod_rate(self):
+        from .models import BomLine, Booking, Dispatch, DispatchLine
+
+        party = Party.objects.create(name="VKS booked", state_code="27")
+        copper = Product.objects.create(name="Copper 16", unit=Unit.objects.get(code="KG"))
+        product = Product.objects.create(name="8.3 Wire B", category=self.cat)
+        BomLine.objects.create(
+            finished_product=product, raw_material=copper, qty_per_unit=Decimal("1"),
+        )
+        Booking.create_reserved(
+            party=party, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": copper.pk, "qty": "200", "rate": "1478"}],
+        )
+        prior = Bill.objects.create(party=party)
+        BillLine.objects.create(
+            bill=prior, product=product, description="8.3 Wire B",
+            units=Decimal("1"), rate=Decimal("0"),
+            rate_calc={
+                "category": self.cat.pk,
+                "inputs": {"drawing": 31, "rod_rate": 1528},
+                "show": {"rod_rate": True},
+            },
+        )
+        slip = Dispatch.objects.create(party=party)
+        DispatchLine.objects.create(dispatch=slip, product=product, units=Decimal("10"))
+
+        bill = Bill.from_dispatch(slip)
+        line = bill.lines.get()
+        self.assertEqual(line.rate_calc["inputs"]["rod_rate"], 1478.0)
+        self.assertEqual(line.rate, Decimal("1509.00"))  # 1478 + last billed drawing 31
+
     def test_from_dispatch_keeps_explicit_dispatch_rate_without_engine(self):
         from .models import Dispatch, DispatchLine
 
@@ -1684,16 +1715,16 @@ class BookingReserveTests(TestCase):
 
         ledger = self.client.get(reverse("report-booking-ledger"))
         self.assertEqual(ledger.status_code, 200)
-        self.assertContains(ledger, sale.booking_no)
-        self.assertContains(ledger, po.booking_no)
+        self.assertContains(ledger, "Party Wise")
+        self.assertContains(ledger, "Product Wise")
+        self.assertContains(ledger, "Age Analysis")
         csv_resp = self.client.get(reverse("report-booking-ledger"), {"csv": "1"})
         self.assertEqual(csv_resp.status_code, 200)
-        body = csv_resp.content.decode()
-        self.assertIn(sale.booking_no, body)
-        self.assertIn(po.booking_no, body)
-        filtered = self.client.get(reverse("report-booking-ledger"), {"kind": "purchase"})
-        self.assertContains(filtered, po.booking_no)
-        self.assertNotContains(filtered, sale.booking_no)
+        self.assertIn("last_booked_rate", csv_resp.content.decode())
+        product_page = self.client.get(reverse("report-booking-product"))
+        self.assertEqual(product_page.status_code, 200)
+        age_page = self.client.get(reverse("report-booking-age"))
+        self.assertEqual(age_page.status_code, 200)
 
 
 @override_settings(REQUIRE_OWNER_2FA=False)
@@ -1794,6 +1825,8 @@ class CustomBookingWorkflowTests(TestCase):
         )[self.raw.pk]
         self.assertEqual(balance["remaining"], Decimal("10.000"))
         self.assertEqual(balance["average_rate"], Decimal("10.00"))
+        self.assertEqual(balance["fifo_rate"], Decimal("10.00"))
+        self.assertEqual(balance["fifo_qty"], Decimal("10.000"))
 
         Booking.create_reserved(
             party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
@@ -1804,6 +1837,9 @@ class CustomBookingWorkflowTests(TestCase):
         )[self.raw.pk]
         self.assertEqual(balance["remaining"], Decimal("110.000"))
         self.assertEqual(balance["average_rate"], Decimal("19.09"))
+        self.assertEqual(balance["last_rate"], Decimal("20.00"))
+        self.assertEqual(balance["fifo_rate"], Decimal("10.00"))
+        self.assertEqual(balance["fifo_qty"], Decimal("10.000"))
 
         line.units = Decimal("220")
         line.save()
@@ -1812,6 +1848,8 @@ class CustomBookingWorkflowTests(TestCase):
             self.customer.pk, [self.raw.pk],
         )[self.raw.pk]
         self.assertEqual(balance["remaining"], Decimal("-20.000"))
+        self.assertEqual(balance["fifo_rate"], Decimal("0.00"))
+        self.assertEqual(balance["fifo_qty"], Decimal("0.000"))
 
         Booking.create_reserved(
             party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
@@ -1828,6 +1866,89 @@ class CustomBookingWorkflowTests(TestCase):
             self.customer.pk, [self.raw.pk],
         )[self.raw.pk]
         self.assertEqual(balance["remaining"], Decimal("210.000"))
+        self.assertEqual(balance["fifo_rate"], Decimal("10.00"))
+        self.assertEqual(balance["fifo_qty"], Decimal("100.000"))
+
+    def test_fifo_pools_same_rate_then_advances(self):
+        from .models import Bill, BillLine, BomLine, Booking
+
+        BomLine.objects.create(
+            finished_product=self.fg, raw_material=self.raw, qty_per_unit=Decimal("1"),
+        )
+        for qty, rate in (("100", "1478"), ("50", "1478"), ("80", "1485")):
+            Booking.create_reserved(
+                party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+                materials=[{"product_id": self.raw.pk, "qty": qty, "rate": rate}],
+            )
+        balance = Booking.customer_material_balances(
+            self.customer.pk, [self.raw.pk],
+        )[self.raw.pk]
+        self.assertEqual(balance["remaining"], Decimal("230.000"))
+        self.assertEqual(balance["fifo_rate"], Decimal("1478.00"))
+        self.assertEqual(balance["fifo_qty"], Decimal("150.000"))
+        self.assertEqual(balance["last_rate"], Decimal("1485.00"))
+
+        bill = Bill.objects.create(party=self.customer)
+        BillLine.objects.create(
+            bill=bill, product=self.fg, description=self.fg.name,
+            units=Decimal("160"), rate=Decimal("100"),
+        )
+        bill.sync_customer_material_usage()
+        balance = Booking.customer_material_balances(
+            self.customer.pk, [self.raw.pk],
+        )[self.raw.pk]
+        self.assertEqual(balance["remaining"], Decimal("70.000"))
+        self.assertEqual(balance["fifo_rate"], Decimal("1485.00"))
+        self.assertEqual(balance["fifo_qty"], Decimal("70.000"))
+
+    def test_booking_report_running_columns_after_book_and_bill(self):
+        from datetime import date
+
+        from . import booking_reports
+        from .models import Bill, BillLine, BomLine, Booking
+
+        BomLine.objects.create(
+            finished_product=self.fg, raw_material=self.raw, qty_per_unit=Decimal("1"),
+        )
+        first = Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "100", "rate": "10"}],
+        )
+        Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "100", "rate": "20"}],
+        )
+        bill = Bill.objects.create(party=self.customer)
+        BillLine.objects.create(
+            bill=bill, product=self.fg, description=self.fg.name,
+            units=Decimal("90"), rate=Decimal("100"),
+        )
+        bill.sync_customer_material_usage()
+        groups = booking_reports.party_groups(
+            date(2000, 1, 1), date(2099, 12, 31), party_id=self.customer.pk,
+        )
+        self.assertEqual(len(groups), 1)
+        rows = groups[0]["rows"]
+        self.assertEqual(rows[0]["doc"], first.booking_no)
+        self.assertEqual(rows[0]["remaining"], Decimal("100.000"))
+        self.assertEqual(rows[0]["last_qty"], Decimal("100.000"))
+        self.assertEqual(rows[1]["remaining"], Decimal("200.000"))
+        self.assertEqual(rows[1]["average_rate"], Decimal("15.00"))
+        self.assertEqual(rows[1]["last_rate"], Decimal("20.00"))
+        self.assertEqual(rows[1]["last_qty"], Decimal("100.000"))
+        bill_row = next(r for r in rows if r["kind"] == "bill")
+        self.assertEqual(bill_row["remaining"], Decimal("110.000"))
+        self.assertEqual(bill_row["last_rate"], Decimal("20.00"))
+        self.assertEqual(bill_row["last_qty"], Decimal("100.000"))
+        self.assertEqual(groups[0]["closing"]["remaining"], Decimal("110.000"))
+
+        labels, age, *_rest = booking_reports.age_rows(
+            date(2099, 12, 31), (7, 14, 21, 28), party_id=self.customer.pk,
+        )
+        self.assertEqual(labels, ["1 - 7", "8 - 14", "15 - 21", "22 - 28", "Or More"])
+        self.assertEqual(age[0]["total"], Decimal("110.000"))
+        self.assertEqual(age[0]["last_qty"], Decimal("100.000"))
+        self.assertEqual(age[0]["cells"][-1], Decimal("110.000"))
 
     def test_raw_only_print_list_ledger_show_qty_cost_and_rates(self):
         from django.urls import reverse
@@ -1857,11 +1978,22 @@ class CustomBookingWorkflowTests(TestCase):
         self.assertContains(listing, "500")
         self.assertContains(listing, "5000.00")
 
-        ledger = self.client.get(reverse("report-booking-ledger"))
+        ledger = self.client.get(reverse("report-booking-ledger"), {"party": self.customer.pk, "all": "1"})
         self.assertContains(ledger, b.booking_no)
         self.assertContains(ledger, "500")
-        self.assertContains(ledger, "10.00")
-        self.assertContains(ledger, "Average rate")
+        self.assertContains(ledger, "Avg Rate")
+        self.assertContains(ledger, "Last booked rate")
+        self.assertContains(ledger, "Last booked qty left")
+        self.assertNotContains(ledger, "Customer raw-material bookings")
+        product_page = self.client.get(reverse("report-booking-product"), {"all": "1"})
+        self.assertContains(product_page, "Kraft Paper")
+        self.assertContains(product_page, b.booking_no)
+        age = self.client.get(reverse("report-booking-age"))
+        self.assertContains(age, "Age Analysis")
+        self.assertContains(age, "Weekly days")
+        self.assertContains(age, "1 - 7")
+        self.assertContains(age, "8 - 14")
+        self.assertContains(age, "Kraft Paper")
 
         bal = self.client.get(reverse("booking-material-balances"), {
             "party_id": self.customer.pk, "product_id": self.raw.pk,
@@ -1904,8 +2036,10 @@ class CustomBookingWorkflowTests(TestCase):
         self.assertEqual(bill.status_code, 200)
         self.assertContains(bill, "This customer's booked copper")
         self.assertContains(bill, "Last booked ₹")
+        self.assertContains(bill, "Last booked qty")
         self.assertContains(bill, "Qty left")
-        self.assertContains(bill, "Value ₹")
+        self.assertContains(bill, "Average ₹")
+        self.assertNotContains(bill, "Value ₹")
         self.assertContains(bill, 'id="bookedCopperHint"')
         self.assertContains(bill, 'id="rpBookedCopper"')
 
@@ -1915,6 +2049,8 @@ class CustomBookingWorkflowTests(TestCase):
         self.assertEqual(bal.status_code, 200, bal.content)
         row = next(r for r in bal.json()["materials"] if int(r["product_id"]) == self.raw.pk)
         self.assertEqual(Decimal(row["last_rate"]), Decimal("12.50"))
+        self.assertEqual(Decimal(row["fifo_rate"]), Decimal("12.50"))
+        self.assertEqual(Decimal(row["fifo_qty"]), Decimal("500.000"))
         self.assertEqual(Decimal(row["remaining"]), Decimal("500.000"))
 
         other = User.objects.create_user("stock-only", password="x")
@@ -4658,6 +4794,12 @@ class CustomerARReportsTests(TestCase):
         cells = {r["bill"].pk: r["cells"] for r in aged}
         self.assertEqual(cells[self.fresh.pk][0], Decimal("400.00"))
         self.assertEqual(cells[self.old.pk][1], Decimal("1000.00"))
+        wlabels, waged = ar_reports.aging_invoice_rows(rows, (7, 14, 21, 28))
+        self.assertEqual(wlabels[0], "1 - 7")
+        self.assertEqual(wlabels[1], "8 - 14")
+        wcells = {r["bill"].pk: r["cells"] for r in waged}
+        self.assertEqual(wcells[self.fresh.pk][1], Decimal("400.00"))
+        self.assertEqual(wcells[self.old.pk][-1], Decimal("1000.00"))
         old_only = ar_reports.load_invoice_rows(as_of=self.today, min_days=30)
         ids = {r["bill"].pk for r in old_only}
         self.assertIn(self.old.pk, ids)
@@ -4684,6 +4826,7 @@ class CustomerARReportsTests(TestCase):
             "Receivable Statement",
             "Receivable Summary",
             "Age Analysis",
+            "Weekly Analysis",
             "Invoice Wise Outstanding",
             "Customer's Grading",
             "All Customer Outstanding (Days)",
@@ -4699,6 +4842,7 @@ class CustomerARReportsTests(TestCase):
             "/reports/receivable-summary/",
             "/reports/receivable-summary/?rtype=aging",
             f"/reports/age-analysis/?party={self.a.pk}",
+            f"/reports/age-analysis/?party={self.a.pk}&weekly=1",
             "/reports/invoice-outstanding/",
             "/reports/customer-grading/",
             "/reports/customer-outstanding-days/",
@@ -4710,6 +4854,9 @@ class CustomerARReportsTests(TestCase):
                 self.assertEqual(r.status_code, 200, url)
         ledger = self.client.get(f"/reports/customer-ledger/?party={self.a.pk}")
         self.assertContains(ledger, "AMIT CABLE")
+        weekly = self.client.get(f"/reports/age-analysis/?party={self.a.pk}&weekly=1")
+        self.assertContains(weekly, "Weekly Analysis")
+        self.assertContains(weekly, "1 - 7")
         stmt = self.client.get(f"/reports/receivable-statement/?party={self.a.pk}")
         self.assertContains(stmt, "Unadjusted receipt")
         self.assertContains(stmt, self.old.bill_no)
@@ -4822,6 +4969,11 @@ class SupplierAPReportsTests(TestCase):
         cells = {r["purchase"].pk: r["cells"] for r in aged}
         self.assertEqual(cells[self.fresh.pk][0], Decimal("400.00"))
         self.assertEqual(cells[self.old.pk][1], Decimal("1000.00"))
+        wlabels, waged = ar_reports.aging_invoice_rows(rows, (7, 14, 21, 28))
+        self.assertEqual(wlabels[0], "1 - 7")
+        wcells = {r["purchase"].pk: r["cells"] for r in waged}
+        self.assertEqual(wcells[self.fresh.pk][1], Decimal("400.00"))
+        self.assertEqual(wcells[self.old.pk][-1], Decimal("1000.00"))
         old_only = supplier_reports.load_invoice_rows(as_of=self.today, min_days=30)
         ids = {r["purchase"].pk for r in old_only}
         self.assertIn(self.old.pk, ids)
@@ -4855,6 +5007,7 @@ class SupplierAPReportsTests(TestCase):
             "Payable Statement",
             "Payable Summary",
             "Age Analysis",
+            "Weekly Analysis",
             "Invoice Wise Outstanding",
             "All Supplier Outstanding (Days)",
             "Detailed Report",
@@ -4869,6 +5022,7 @@ class SupplierAPReportsTests(TestCase):
             "/reports/payable-summary/",
             "/reports/payable-summary/?rtype=aging",
             f"/reports/supplier-age-analysis/?party={self.a.pk}",
+            f"/reports/supplier-age-analysis/?party={self.a.pk}&weekly=1",
             "/reports/supplier-invoice-outstanding/",
             "/reports/supplier-outstanding-days/",
             "/reports/supplier-detailed/",
@@ -4880,6 +5034,9 @@ class SupplierAPReportsTests(TestCase):
         ledger = self.client.get(f"/reports/supplier-ledger/?party={self.a.pk}")
         self.assertContains(ledger, "AMT 16 NO.")
         self.assertContains(ledger, "Supplier Ledger")
+        weekly = self.client.get(f"/reports/supplier-age-analysis/?party={self.a.pk}&weekly=1")
+        self.assertContains(weekly, "Weekly Analysis")
+        self.assertContains(weekly, "1 - 7")
         stmt = self.client.get(f"/reports/payable-statement/?party={self.a.pk}")
         self.assertContains(stmt, "Unadjusted Payment")
         self.assertContains(stmt, "51")

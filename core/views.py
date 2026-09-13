@@ -64,7 +64,6 @@ from .models import (
     BillLine,
     BomLine,
     Booking,
-    BookingMaterial,
     CompanyProfile,
     Dispatch,
     EmptyReturn,
@@ -92,8 +91,8 @@ from .models import (
     Unit,
 )
 from . import (
-    ar_reports, booking_position, costing, detail_reports, factory_stock, purchase_reports,
-    rate_engine, returnable, sales_reports, stock_reports, supplier_reports,
+    ar_reports, booking_position, booking_reports, costing, detail_reports, factory_stock,
+    purchase_reports, rate_engine, returnable, sales_reports, stock_reports, supplier_reports,
 )
 from .party_balance import ar_ap_totals
 
@@ -2645,103 +2644,130 @@ def booking_sheet(request, pk):
     return render(request, "core/booking_sheet.html", ctx)
 
 
+def _booking_report_period(request):
+    date_from, date_to = stock_reports.parse_period(request, fy=True)
+    if _flag(request, "all"):
+        date_from = date(2000, 1, 1)
+    return date_from, date_to
+
+
+def _booking_product(request):
+    raw = (request.GET.get("product") or "").strip()
+    if not raw.isdigit():
+        return None
+    return Product.objects.filter(pk=int(raw)).first()
+
+
+def _booking_csv_rows(groups, *, include_party=True):
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    headers = ["date", "particular", "qty_in", "qty_out", "avg_rate",
+               "qty_left", "last_booked_rate", "last_booked_qty_left", "product"]
+    if include_party:
+        headers.insert(1, "party")
+    writer.writerow(headers)
+    for g in groups:
+        if g.get("opening"):
+            row = [
+                "", "Opening", "", "", g["opening"]["average_rate"],
+                g["opening"]["remaining"], g["opening"]["last_rate"],
+                g["opening"]["last_qty"], g["product"].name,
+            ]
+            if include_party:
+                row.insert(1, g["party"].name)
+            writer.writerow(row)
+        for r in g["rows"]:
+            row = [
+                r["date"], r["doc"], r["qty_in"] or "", r["qty_out"] or "",
+                r["average_rate"], r["remaining"], r["last_rate"], r["last_qty"],
+                g["product"].name,
+            ]
+            if include_party:
+                row.insert(1, g["party"].name)
+            writer.writerow(row)
+    return buf.getvalue()
+
+
 @office
 def report_booking_ledger(request):
-    date_from, date_to = _date_range(request, default_days=30)
-    kind_filter = (request.GET.get("kind") or "").strip()
-    status_filter = (request.GET.get("status") or "").strip()
-    party_id = (request.GET.get("party") or "").strip()
-    product_id = (request.GET.get("product") or "").strip()
-    ledger = Booking.ledger_rows(
+    date_from, date_to = _booking_report_period(request)
+    party = _get_customer(request)
+    customers, prev_url, next_url = _ar_nav(request, party)
+    product = _booking_product(request)
+    groups = booking_reports.party_groups(
         date_from, date_to,
-        kind=kind_filter,
-        party_id=int(party_id) if party_id.isdigit() else None,
-        product_id=int(product_id) if product_id.isdigit() else None,
-        status=status_filter,
+        party_id=party.pk if party else None,
+        product_id=product.pk if product else None,
     )
-    material_qs = BookingMaterial.objects.filter(
-        booking__booking_date__range=(date_from, date_to),
-        booking__mode=Booking.Mode.CUST_FULL,
-    ).exclude(
-        booking__status__in=[Booking.Status.DRAFT, Booking.Status.CANCELLED],
-    ).select_related("booking__party", "product__unit").order_by(
-        "booking__booking_date", "booking__booking_no", "id",
-    )
-    if kind_filter == Booking.Kind.PURCHASE:
-        material_qs = material_qs.none()
-    if party_id.isdigit():
-        material_qs = material_qs.filter(booking__party_id=int(party_id))
-    if product_id.isdigit():
-        material_qs = material_qs.filter(product_id=int(product_id))
-    if status_filter in Booking.Status.values:
-        material_qs = material_qs.filter(booking__status=status_filter)
-    material_lines = list(material_qs[:2000])
-    balance_cache = {}
-    for row in material_lines:
-        key = (row.booking.party_id, row.product_id)
-        if key not in balance_cache:
-            balance_cache[key] = Booking.customer_material_balances(
-                row.booking.party_id, [row.product_id],
-            )[row.product_id]
-    material_rows = [
-        {
-            "booking": row.booking,
-            "line": row,
-            "balance": balance_cache[(row.booking.party_id, row.product_id)],
-            "amount": row.amount,
-        }
-        for row in material_lines
-    ]
     if request.GET.get("csv") == "1":
-        buf = io.StringIO()
-        writer = csv.writer(buf)
-        writer.writerow([
-            "date", "booking_no", "kind", "party", "party_code", "product", "product_code",
-            "qty", "drawn", "remaining", "rate", "amount", "status", "delivery",
-        ])
-        seen = set()
-        for r in ledger["rows"]:
-            b, ln = r["booking"], r["line"]
-            writer.writerow([
-                b.booking_date, b.booking_no, b.kind, b.party.name, b.party.code,
-                ln.product.name, ln.product.code, ln.qty, r["drawn"], r["remaining"],
-                ln.booked_rate, r["amount"], b.status,
-                b.required_date or "",
-            ])
-            seen.add((b.booking_no, ln.product_id))
-        for r in material_rows:
-            b, ln, balance = r["booking"], r["line"], r["balance"]
-            if (b.booking_no, ln.product_id) in seen:
-                continue
-            writer.writerow([
-                b.booking_date, b.booking_no, "customer_raw", b.party.name, b.party.code,
-                ln.product.name, ln.product.code, ln.qty, "", balance["remaining"],
-                ln.rate, r["amount"], b.status, b.required_date or "",
-            ])
-        resp = HttpResponse(buf.getvalue(), content_type="text/csv")
+        resp = HttpResponse(
+            _booking_csv_rows(groups), content_type="text/csv",
+        )
         resp["Content-Disposition"] = (
-            f'attachment; filename="booking-ledger-{date_from}-to-{date_to}.csv"'
+            f'attachment; filename="booking-party-{date_from}-to-{date_to}.csv"'
         )
         return resp
-    parties = Party.objects.filter(is_active=True).order_by("name").values("id", "name", "code")[:400]
-    products = Product.objects.filter(is_active=True).order_by("name").values("id", "name", "code")[:400]
     return render(request, "core/report_booking_ledger.html", {
-        "rows": ledger["rows"],
-        "material_rows": material_rows,
-        "total_qty": ledger["total_qty"],
-        "total_drawn": ledger["total_drawn"],
-        "total_remaining": ledger["total_remaining"],
-        "total_amount": ledger["total_amount"],
-        "date_from": date_from,
-        "date_to": date_to,
-        "kind_filter": kind_filter,
-        "status_filter": status_filter,
-        "party_id": party_id,
-        "product_id": product_id,
-        "kinds": Booking.Kind.choices,
-        "statuses": Booking.Status.choices,
-        "parties": parties,
-        "products": products,
+        "party": party, "groups": groups,
+        "customers": customers, "products": booking_reports.booked_products(),
+        "product_id": str(product.pk) if product else "",
+        "date_from": date_from, "date_to": date_to,
+        "prev_url": prev_url, "next_url": next_url,
+    })
+
+
+@office
+def report_booking_product(request):
+    date_from, date_to = _booking_report_period(request)
+    party = _get_customer(request)
+    product = _booking_product(request)
+    customers, _prev, _next = _ar_nav(request, party)
+    groups = booking_reports.party_groups(
+        date_from, date_to,
+        party_id=party.pk if party else None,
+        product_id=product.pk if product else None,
+    )
+    if request.GET.get("csv") == "1":
+        resp = HttpResponse(
+            _booking_csv_rows(groups), content_type="text/csv",
+        )
+        resp["Content-Disposition"] = (
+            f'attachment; filename="booking-product-{date_from}-to-{date_to}.csv"'
+        )
+        return resp
+    return render(request, "core/report_booking_product.html", {
+        "party": party, "product": product,
+        "product_blocks": booking_reports.product_groups(
+            date_from, date_to,
+            party_id=party.pk if party else None,
+            product_id=product.pk if product else None,
+        ),
+        "customers": customers, "products": booking_reports.booked_products(),
+        "date_from": date_from, "date_to": date_to,
+    })
+
+
+@office
+def report_booking_age(request):
+    as_of = stock_reports.parse_as_of(request)
+    party = _get_customer(request)
+    product = _booking_product(request)
+    customers, prev_url, next_url = _ar_nav(request, party)
+    buckets = stock_reports.parse_buckets(request, defaults=(7, 14, 21, 28))
+    print_summary = _flag(request, "print_summary")
+    labels, rows, tot_cells, tot_all = booking_reports.age_rows(
+        as_of, buckets,
+        party_id=party.pk if party else None,
+        product_id=product.pk if product else None,
+        summary=print_summary,
+    )
+    return render(request, "core/report_booking_age.html", {
+        "party": party, "as_of": as_of,
+        "customers": customers, "products": booking_reports.booked_products(),
+        "product_id": str(product.pk) if product else "",
+        "prev_url": prev_url, "next_url": next_url,
+        "print_summary": print_summary, "buckets": buckets,
+        "labels": labels, "rows": rows, "tot_cells": tot_cells, "tot_all": tot_all,
     })
 
 
@@ -2916,7 +2942,10 @@ def report_age_analysis(request):
     only_due = _flag(request, "only_due")
     auto_adjust = _flag(request, "auto_adjust")
     print_summary = _flag(request, "print_summary")
-    buckets = stock_reports.parse_buckets(request)
+    weekly = _flag(request, "weekly")
+    buckets = stock_reports.parse_buckets(
+        request, defaults=(7, 14, 21, 28) if weekly else (30, 60, 90, 120),
+    )
     labels, rows, tot_cells, tot_all = [], [], [], ar_reports.ZERO
     if party is not None:
         inv = ar_reports.load_invoice_rows(
@@ -2935,7 +2964,7 @@ def report_age_analysis(request):
         "party": party, "as_of": as_of, "customers": customers,
         "prev_url": prev_url, "next_url": next_url,
         "only_due": only_due, "auto_adjust": auto_adjust,
-        "print_summary": print_summary, "buckets": buckets,
+        "print_summary": print_summary, "weekly": weekly, "buckets": buckets,
         "labels": labels, "rows": rows, "tot_cells": tot_cells, "tot_all": tot_all,
     })
 
@@ -3238,7 +3267,10 @@ def report_supplier_age_analysis(request):
     only_due = _flag(request, "only_due")
     auto_adjust = _flag(request, "auto_adjust")
     print_summary = _flag(request, "print_summary")
-    buckets = stock_reports.parse_buckets(request)
+    weekly = _flag(request, "weekly")
+    buckets = stock_reports.parse_buckets(
+        request, defaults=(7, 14, 21, 28) if weekly else (30, 60, 90, 120),
+    )
     labels, rows, tot_cells, tot_all = [], [], [], ar_reports.ZERO
     if party is not None:
         inv = supplier_reports.load_invoice_rows(
@@ -3258,7 +3290,7 @@ def report_supplier_age_analysis(request):
         "party": party, "as_of": as_of, "customers": suppliers, "parties": suppliers,
         "prev_url": prev_url, "next_url": next_url,
         "only_due": only_due, "auto_adjust": auto_adjust,
-        "print_summary": print_summary, "buckets": buckets,
+        "print_summary": print_summary, "weekly": weekly, "buckets": buckets,
         "labels": labels, "rows": rows, "tot_cells": tot_cells, "tot_all": tot_all,
     })
 

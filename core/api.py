@@ -557,6 +557,8 @@ def booking_material_balances(request):
                 "remaining": _dec(row["remaining"]),
                 "average_rate": _dec(row["average_rate"]),
                 "last_rate": _dec(row["last_rate"]),
+                "fifo_rate": _dec(row.get("fifo_rate") or 0),
+                "fifo_qty": _dec(row.get("fifo_qty") or 0),
             }
             for row in balances.values()
         ],

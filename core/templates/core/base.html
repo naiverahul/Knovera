@@ -784,7 +784,7 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
         {% if "bookings" in access_keys %}<a href="{% url 'booking-new' %}">Book Order</a>{% endif %}
         {% if "bookings" in access_keys %}<div class="sep"></div>{% endif %}
         {% if "bookings" in access_keys %}<a href="{% url 'booking-list' %}">Bookings</a>{% endif %}
-        {% if "bookings" in access_keys %}<a href="{% url 'report-booking-ledger' %}">Booking Ledger</a>{% endif %}
+        {% if "bookings" in access_keys %}<a href="{% url 'report-booking-ledger' %}">Booking Report</a>{% endif %}
         {% if "bookings" in access_keys %}<a href="{% url 'material-dashboard' %}">Material</a>{% endif %}
       </div>
     </div>
@@ -826,6 +826,7 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
             <a href="{% url 'report-receivable-statement' %}">Receivable Statement</a>
             <a href="{% url 'report-receivable-summary' %}">Receivable Summary</a>
             <a href="{% url 'report-age-analysis' %}">Age Analysis</a>
+            <a href="{% url 'report-age-analysis' %}?weekly=1">Weekly Analysis</a>
             <a href="{% url 'report-invoice-outstanding' %}">Invoice Wise Outstanding</a>
             <a href="{% url 'report-customer-grading' %}">Customer's Grading</a>
             <a href="{% url 'report-customer-outstanding-days' %}">All Customer Outstanding (Days)</a>
@@ -841,6 +842,7 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
             <a href="{% url 'report-payable-statement' %}">Payable Statement</a>
             <a href="{% url 'report-payable-summary' %}">Payable Summary</a>
             <a href="{% url 'report-supplier-age-analysis' %}">Age Analysis</a>
+            <a href="{% url 'report-supplier-age-analysis' %}?weekly=1">Weekly Analysis</a>
             <a href="{% url 'report-supplier-invoice-outstanding' %}">Invoice Wise Outstanding</a>
             <a href="{% url 'report-supplier-outstanding-days' %}">All Supplier Outstanding (Days)</a>
             <a href="{% url 'report-supplier-detailed' %}">Detailed Report</a>
@@ -907,7 +909,16 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
         {% endif %}
         {% if "report.loss" in access_keys %}<a href="{% url 'report-loss' %}">Production Loss</a>{% endif %}
         {% if "report.cost_margin" in access_keys %}<a href="{% url 'report-cost-margin' %}">Cost &amp; Margin</a>{% endif %}
-        {% if "bookings" in access_keys %}<a href="{% url 'report-booking-ledger' %}">Booking Ledger</a>{% endif %}
+        {% if "bookings" in access_keys %}
+        <div class="has-sub">
+          <button type="button">Booking Report <span class="caret">▸</span></button>
+          <div class="menu-flyout">
+            <a href="{% url 'report-booking-ledger' %}">Party Wise</a>
+            <a href="{% url 'report-booking-product' %}">Product Wise</a>
+            <a href="{% url 'report-booking-age' %}">Age Analysis</a>
+          </div>
+        </div>
+        {% endif %}
         {% if "report.booking_pnl" in access_keys %}<a href="{% url 'report-booking-pnl' %}">Booking Profit / Loss</a>{% endif %}
         {% if access_keys|has_any:"report.dispatch,dispatch,report.pending_slips,report.gst,report.expenses,expenses,report.backups" %}
         <div class="sep"></div>

@@ -2067,13 +2067,23 @@ class Booking(models.Model):
     def customer_material_balances(
         cls, party_id, product_ids=None, *, exclude_bill_id=None, exclude_booking_id=None,
     ) -> dict:
-        """Pooled customer raw-material qty/rate, replayed in document-date order."""
+        """Pooled customer RM qty/rate in document-date order.
+
+        Remaining + average stay weighted-average. ``fifo_rate`` / ``fifo_qty``
+        are the oldest remaining layer (consecutive same-rate lots pooled).
+        ``last_rate`` is still the newest booking rate.
+        """
+        from collections import deque
+        from heapq import merge
+
         wanted = set(product_ids or [])
         materials = BookingMaterial.objects.filter(
             booking__party_id=party_id,
         ).exclude(
             booking__status=cls.Status.DRAFT,
-        ).select_related("booking", "product", "product__unit")
+        ).select_related("booking", "product", "product__unit").order_by(
+            "booking__booking_date", "booking__created_at", "pk",
+        )
         if wanted:
             materials = materials.filter(product_id__in=wanted)
         if exclude_booking_id:
@@ -2082,40 +2092,41 @@ class Booking(models.Model):
         usages = CustomerMaterialUsage.objects.filter(
             bill_line__bill__party_id=party_id,
             bill_line__bill__doc_type=Bill.DocType.INVOICE,
-        ).select_related("bill_line__bill", "product")
+        ).select_related("bill_line__bill", "product").order_by(
+            "bill_line__bill__bill_date", "bill_line__bill__created_at", "pk",
+        )
         if wanted:
             usages = usages.filter(product_id__in=wanted)
         if exclude_bill_id:
             usages = usages.exclude(bill_line__bill_id=exclude_bill_id)
 
-        events = []
+        book_events = []
         last_rates = {}
         names = {}
         for row in materials:
-            last_rates[row.product_id] = (
-                row.booking.booking_date, row.booking.created_at, row.pk, row.rate,
-            ) if (
-                row.product_id not in last_rates
-                or (row.booking.booking_date, row.booking.created_at, row.pk)
-                > last_rates[row.product_id][:3]
-            ) else last_rates[row.product_id]
+            last_rates[row.product_id] = row.rate
             names[row.product_id] = row.product
             if row.booking.status in cls.COMMITTED_STATUSES:
-                events.append((
-                    row.booking.booking_date, row.booking.created_at, 0, row.pk, row.product_id,
-                    row.qty, row.rate,
+                book_events.append((
+                    row.booking.booking_date, row.booking.created_at, 0, row.pk,
+                    row.product_id, row.qty, row.rate,
                 ))
+        use_events = []
         for row in usages:
-            events.append((
-                row.bill_line.bill.bill_date, row.bill_line.bill.created_at,
-                1, row.pk, row.product_id,
-                -row.qty, Decimal("0"),
-            ))
             names[row.product_id] = row.product
+            use_events.append((
+                row.bill_line.bill.bill_date, row.bill_line.bill.created_at,
+                1, row.pk, row.product_id, -row.qty, Decimal("0"),
+            ))
 
         state = {}
-        for _day, _created, event_kind, _pk, pid, delta, rate in sorted(events):
+        lots = {}
+        deficit = {}
+        for _day, _created, event_kind, _pk, pid, delta, rate in merge(
+            book_events, use_events,
+        ):
             rec = state.setdefault(pid, {"qty": Decimal("0"), "value": Decimal("0")})
+            dq = lots.setdefault(pid, deque())
             if event_kind == 0:
                 if rec["qty"] <= 0:
                     rec["qty"] += delta
@@ -2123,21 +2134,45 @@ class Booking(models.Model):
                 else:
                     rec["qty"] += delta
                     rec["value"] += delta * rate
+                add = delta
+                owed = deficit.get(pid) or Decimal("0")
+                if owed:
+                    take = add if add < owed else owed
+                    add -= take
+                    deficit[pid] = owed - take
+                if add > 0:
+                    if dq and dq[-1][1] == rate:
+                        dq[-1][0] += add
+                    else:
+                        dq.append([add, rate])
             else:
                 avg = rec["value"] / rec["qty"] if rec["qty"] else Decimal("0")
                 rec["qty"] += delta
                 rec["value"] += delta * avg
+                need = -delta
+                while need > 0 and dq:
+                    take = dq[0][0] if dq[0][0] < need else need
+                    dq[0][0] -= take
+                    need -= take
+                    if dq[0][0] == 0:
+                        dq.popleft()
+                if need:
+                    deficit[pid] = (deficit.get(pid) or Decimal("0")) + need
 
+        zero = Decimal("0")
         out = {}
         for pid in set(state) | wanted | set(last_rates):
-            rec = state.get(pid, {"qty": Decimal("0"), "value": Decimal("0")})
+            rec = state.get(pid, {"qty": zero, "value": zero})
             if rec["qty"]:
                 avg = rec["value"] / rec["qty"]
             elif pid in last_rates:
-                avg = last_rates[pid][3]
+                avg = last_rates[pid]
             else:
-                avg = Decimal("0")
+                avg = zero
             product = names.get(pid)
+            head = lots.get(pid) or ()
+            fifo_qty = head[0][0] if head else zero
+            fifo_rate = head[0][1] if head else zero
             out[pid] = {
                 "product_id": pid,
                 "name": product.name if product else "",
@@ -2146,9 +2181,11 @@ class Booking(models.Model):
                 "remaining": rec["qty"].quantize(Decimal("0.001")),
                 "average_rate": avg.quantize(Decimal("0.01")),
                 "last_rate": (
-                    last_rates[pid][3].quantize(Decimal("0.01"))
-                    if pid in last_rates else Decimal("0")
+                    last_rates[pid].quantize(Decimal("0.01"))
+                    if pid in last_rates else zero
                 ),
+                "fifo_rate": fifo_rate.quantize(Decimal("0.01")),
+                "fifo_qty": fifo_qty.quantize(Decimal("0.001")),
             }
         return out
 
@@ -4311,9 +4348,12 @@ class Bill(models.Model):
         )
         bill.save()
         dlines = list(
-            dispatch.lines.select_related("product", "product__unit", "product__category")
+            dispatch.lines.select_related(
+                "product", "product__unit", "product__category",
+            ).prefetch_related("product__bom_lines")
         )
         last_by_product = {}
+        booked_rod = {}
         pids = [ln.product_id for ln in dlines]
         if pids:
             last_by_product = {
@@ -4325,6 +4365,21 @@ class Bill(models.Model):
                 .distinct("product_id")
                 .values("product_id", "rate", "rate_calc")
             }
+            raw_ids = {
+                bom.raw_material_id
+                for line in dlines
+                for bom in line.product.bom_lines.all()
+            }
+            if raw_ids:
+                balances = Booking.customer_material_balances(
+                    dispatch.party_id, raw_ids,
+                )
+                for line in dlines:
+                    for bom in line.product.bom_lines.all():
+                        row = balances.get(bom.raw_material_id) or {}
+                        if (row.get("remaining") or 0) > 0 and (row.get("fifo_rate") or 0) > 0:
+                            booked_rod[line.product_id] = row["fifo_rate"]
+                            break
         for line in dlines:
             product = line.product
             last = last_by_product.get(product.pk) or {}
@@ -4342,6 +4397,9 @@ class Bill(models.Model):
                 seed_inputs = merge_packing_into_inputs(
                     product.category, seed_inputs, line.packing_qty,
                 )
+            fifo_rod = booked_rod.get(product.pk)
+            if fifo_rod:
+                seed_inputs["rod_rate"] = float(fifo_rod)
             rate_calc = None
             if product.category_id:
                 rate_calc = {
