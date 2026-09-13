@@ -23,7 +23,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 
-from .branding import CREDIT_LINE
+from .branding import CREDIT_PREFIX, credit_line
 from .einvoice import build_payload, preflight
 
 from .forms import (
@@ -2779,10 +2779,11 @@ def _ar_csv(filename, headers, rows):
     writer.writerow(headers)
     writer.writerows(rows)
     body = buf.getvalue()
-    if CREDIT_LINE not in body:
+    line = credit_line()
+    if CREDIT_PREFIX not in body:
         if body and not body.endswith("\n"):
             body += "\r\n"
-        body += f"\r\n{CREDIT_LINE}\r\n"
+        body += f"\r\n{line}\r\n"
     resp = HttpResponse(body, content_type="text/csv")
     resp["Content-Disposition"] = f'attachment; filename="{filename}"'
     return resp

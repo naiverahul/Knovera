@@ -10,7 +10,7 @@ from django.template.loader import render_to_string
 from django.test import Client, RequestFactory, SimpleTestCase, TestCase, override_settings
 
 from . import pdf
-from .branding import CREDIT_LINE
+from .branding import CREDIT_PREFIX, credit_line
 from .middleware import PdfRenderMiddleware
 from .models import CompanyProfile, Party, Product, Unit
 from .pdf import PdfError
@@ -41,11 +41,14 @@ class PrintCreditCoverageTests(SimpleTestCase):
         )
 
     def test_credit_partial_renders_watermark_and_line(self):
-        html = render_to_string("core/_print_credit.html")
-        self.assertIn(CREDIT_LINE, html)
+        html = render_to_string("core/_print_credit.html", {"company_name": "Test Co"})
+        self.assertIn(CREDIT_PREFIX, html)
+        self.assertIn("Made Using Knovera AI for Test Co", html)
         self.assertIn("knovera-ai-mark.svg", html)
         self.assertIn("@media print", html)
         self.assertIn("@page{margin:10mm}", html)
+        self.assertIn("9pt", html)
+        self.assertIn('window.open(window.knoveraPdfUrl(), "_blank"', html)
 
     def test_bill_sheet_uses_named_page_so_credit_margin_does_not_win(self):
         css = (Path(__file__).resolve().parent / "static" / "core" / "billsheet.css").read_text()
@@ -74,7 +77,7 @@ class PdfResponseTests(TestCase):
     def test_html_print_page_shows_credit(self):
         resp = self.client.get("/products/print/")
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, CREDIT_LINE)
+        self.assertContains(resp, "Made Using Knovera AI for Test Co")
         self.assertTrue(resp["Content-Type"].startswith("text/html"))
 
     @patch("core.middleware.pdf.html_to_pdf", return_value=FAKE_PDF)
@@ -112,7 +115,11 @@ class PdfWorkerFailureTests(SimpleTestCase):
         start.assert_called_once()
 
 
-class CsvCreditTests(SimpleTestCase):
+class CsvCreditTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        CompanyProfile.objects.create(name="Test Co")
+
     def test_csv_middleware_appends_credit_row(self):
         def view(request):
             return HttpResponse(
@@ -123,6 +130,13 @@ class CsvCreditTests(SimpleTestCase):
         resp = PdfRenderMiddleware(view)(RequestFactory().get("/csv"))
         rows = resp.content.decode().strip().splitlines()
         self.assertEqual(resp["Content-Type"].split(";")[0], "text/csv")
-        self.assertEqual(rows[-1], CREDIT_LINE)
+        self.assertEqual(rows[-1], credit_line("Test Co"))
         self.assertEqual(rows[0].split(",")[0], "Date")
-        self.assertFalse(re.search(rf"^{re.escape(CREDIT_LINE)},", resp.content.decode(), re.M))
+        self.assertFalse(re.search(rf"^{re.escape(CREDIT_PREFIX)},", resp.content.decode(), re.M))
+
+    def test_credit_line_uses_company_name(self):
+        self.assertEqual(
+            credit_line("ORFLAX (INDIA) PVT. LTD."),
+            "Made Using Knovera AI for ORFLAX (INDIA) PVT. LTD.",
+        )
+        self.assertEqual(credit_line(), "Made Using Knovera AI for Test Co")
