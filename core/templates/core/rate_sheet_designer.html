@@ -229,21 +229,35 @@ function collectTestVals(){
 }
 
 let evalTimer = null;
+let evalAbort = null;
+let lastEvalKey = null;
+let lastEvalData = null;
 function scheduleEval(){ clearTimeout(evalTimer); evalTimer = setTimeout(runEval, 350); }
 
 async function runEval(){
   collectTestVals();
   const overrides = {};
   vars.forEach(v => { if (testVals[v.code] !== undefined && testVals[v.code] !== "") overrides[v.code] = testVals[v.code]; });
+  const payload = {definition: {variables: vars, formulas: fs}, overrides};
+  const key = JSON.stringify(payload);
   let resp, data;
+  if (key === lastEvalKey && lastEvalData) {
+    data = lastEvalData;
+    resp = {ok: true};
+  } else {
   try {
+    if (evalAbort) { try { evalAbort.abort(); } catch (e) {} }
+    evalAbort = new AbortController();
     resp = await fetch(CFG.evalUrl, {
       method: "POST",
       headers: {"Content-Type": "application/json", "X-CSRFToken": CFG.csrf},
-      body: JSON.stringify({definition: {variables: vars, formulas: fs}, overrides}),
+      body: JSON.stringify(payload),
+      signal: evalAbort.signal,
     });
     data = await resp.json();
-  } catch (e) { return; }
+    if (resp.ok) { lastEvalKey = key; lastEvalData = data; }
+  } catch (e) { if (e && e.name === "AbortError") return; return; }
+  }
   document.querySelectorAll("[data-err]").forEach(el => el.textContent = "");
   if (!resp.ok) {
     document.getElementById("saveErrors").textContent = (data.errors || [data.error || "Cannot evaluate."]).join("\n");

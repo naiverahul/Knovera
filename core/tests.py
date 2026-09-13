@@ -830,6 +830,48 @@ class RateEngineViewTests(TestCase):
             "gross_weight - reels_weight",
         )
 
+    def test_eval_endpoint_caches_identical_payload(self):
+        from django.core.cache import cache
+        from core import rate_eval_cache
+
+        cache.clear()
+        payload = {
+            "category": self.cat.pk,
+            "overrides": {"gross_weight": 77.4, "reels_sr": 16},
+        }
+        body = json.dumps(payload)
+        r1 = self.client.post("/rate/eval/", body, content_type="application/json")
+        self.assertEqual(r1.status_code, 200)
+        key = rate_eval_cache.make_key(
+            category_id=self.cat.pk, product=None, overrides=payload["overrides"],
+        )
+        self.assertIsNotNone(rate_eval_cache.get_result(key))
+        r2 = self.client.post("/rate/eval/", body, content_type="application/json")
+        self.assertEqual(r2.status_code, 200)
+        self.assertEqual(r1.json(), r2.json())
+
+    def test_eval_cache_busts_after_category_bump(self):
+        from django.core.cache import cache
+        from core import rate_eval_cache
+
+        cache.clear()
+        payload = {
+            "category": self.cat.pk,
+            "overrides": {"gross_weight": 10, "reels_sr": 1},
+        }
+        body = json.dumps(payload)
+        self.client.post("/rate/eval/", body, content_type="application/json")
+        key_before = rate_eval_cache.make_key(
+            category_id=self.cat.pk, product=None, overrides=payload["overrides"],
+        )
+        self.assertIsNotNone(rate_eval_cache.get_result(key_before))
+        rate_eval_cache.bump_category(self.cat.pk)
+        key_after = rate_eval_cache.make_key(
+            category_id=self.cat.pk, product=None, overrides=payload["overrides"],
+        )
+        self.assertNotEqual(key_before, key_after)
+        self.assertIsNone(rate_eval_cache.get_result(key_after))
+
     def test_product_and_bill_forms_show_formula_column(self):
         r = self.client.get("/products/new/")
         self.assertContains(r, ">Formula</th>")
