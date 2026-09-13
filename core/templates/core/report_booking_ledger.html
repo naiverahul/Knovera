@@ -43,36 +43,6 @@
   <button class="btn secondary" type="button" onclick="print()">Print</button>
   <a class="btn secondary" href="?from={{ date_from|date:'Y-m-d' }}&to={{ date_to|date:'Y-m-d' }}&kind={{ kind_filter }}&status={{ status_filter }}&party={{ party_id }}&product={{ product_id }}&csv=1">CSV</a>
 </form>
-{% if material_rows %}
-<h2>Customer raw-material bookings</h2>
-<table class="grid" style="margin-bottom:18px">
-<thead>
-<tr>
-  <th>Date</th><th>ID</th><th>Customer</th><th>Raw material</th>
-  <th class="num">Booked qty</th><th class="num">Booking rate ₹</th>
-  <th class="num">Average rate ₹</th><th class="num">Quantity left</th>
-  <th class="num">Amount ₹</th><th>Status</th><th class="no-print"></th>
-</tr>
-</thead>
-<tbody>
-{% for r in material_rows %}
-<tr>
-  <td>{{ r.booking.booking_date|date:"d/m/Y" }}</td>
-  <td><a href="{% url 'booking-detail' r.booking.pk %}"><b>{{ r.booking.booking_no }}</b></a></td>
-  <td>{{ r.booking.party.name }}</td>
-  <td>{{ r.line.product.name }}</td>
-  <td class="num">{{ r.line.qty }}</td>
-  <td class="num">{{ r.line.rate }}</td>
-  <td class="num">{{ r.balance.average_rate }}</td>
-  <td class="num">{{ r.balance.remaining }}</td>
-  <td class="num">{{ r.amount }}</td>
-  <td><span class="pill {{ r.booking.status }}">{{ r.booking.get_status_display }}</span></td>
-  <td class="no-print"><a href="{% url 'booking-print' r.booking.pk %}">Print</a></td>
-</tr>
-{% endfor %}
-</tbody>
-</table>
-{% endif %}
 <h2>Booked lines</h2>
 <table class="grid">
 <thead>
@@ -87,7 +57,7 @@
 {% for r in rows %}
 <tr>
   <td>{{ r.booking.booking_date|date:"d/m/Y" }}</td>
-  <td><a href="{% url 'booking-detail' r.booking.pk %}"><b>{{ r.booking.booking_no }}</b></a></td>
+  <td><a href="{% url 'booking-detail' r.booking.pk }}"><b>{{ r.booking.booking_no }}</b></a></td>
   <td>{% if r.booking.kind == 'purchase' %}Order{% else %}Booking{% endif %}</td>
   <td>{{ r.booking.party.name }}</td>
   <td>{{ r.line.product.name }}</td>

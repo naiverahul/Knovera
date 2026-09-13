@@ -163,15 +163,15 @@ button.ibar{font-family:inherit}
 
       <div id="materialBalanceBox">
         <h2>This customer's booked copper</h2>
-        <p id="materialBalanceEmpty" style="margin:0;color:var(--muted);font-size:13px">Pick a customer. Quantity left, last booked rate and average load here.</p>
+        <p id="materialBalanceEmpty" style="margin:0;color:var(--muted);font-size:13px">Pick a customer. Quantity left, FIFO booked rate and average load here.</p>
         <table class="grid" id="materialBalanceTable" style="display:none;margin:0">
           <thead>
             <tr>
               <th>Material</th>
+              <th class="num">Average ₹</th>
               <th class="num">Qty left</th>
               <th class="num">Last booked ₹</th>
-              <th class="num">Average ₹</th>
-              <th class="num">Value ₹</th>
+              <th class="num">Last booked qty</th>
             </tr>
           </thead>
           <tbody id="materialBalanceBody"></tbody>
@@ -524,6 +524,13 @@ function selectedProduct(){
   return PRODUCTS.find(p => String(p.id) === String(pid)) || null;
 }
 
+function fifoBookedRate(balance){
+  if(Number(balance?.remaining) > 0 && Number(balance?.fifo_rate) > 0){
+    return Number(balance.fifo_rate);
+  }
+  return null;
+}
+
 function bookedCopperRows(product){
   const usedIds = [];
   const bom = product?.bom || [];
@@ -539,6 +546,8 @@ function bookedCopperRows(product){
       name: balance.name || raw.name || pid,
       unit: balance.unit || raw.unit || "",
       remaining: Number(balance.remaining || 0),
+      fifo_rate: Number(balance.fifo_rate || 0),
+      fifo_qty: Number(balance.fifo_qty || 0),
       last_rate: Number(balance.last_rate || 0),
       average_rate: Number(balance.average_rate || 0),
     };
@@ -546,7 +555,7 @@ function bookedCopperRows(product){
 }
 
 function bookedCopperLine(row){
-  return `${row.name}: qty left ${row.remaining.toFixed(3)} ${row.unit} · last booked ₹${money(row.last_rate)} · average ₹${money(row.average_rate)}`;
+  return `${row.name}: qty left ${row.remaining.toFixed(3)} ${row.unit} · last booked ₹${money(row.fifo_rate)} × ${row.fifo_qty.toFixed(3)} · average ₹${money(row.average_rate)}`;
 }
 
 function paintBookedCopperHints(){
@@ -555,7 +564,7 @@ function paintBookedCopperHints(){
   const html = materialBalanceError
     ? materialBalanceError
     : (!currentPartyId()
-      ? "Pick a customer to load qty left, last booked rate and average."
+      ? "Pick a customer to load qty left, FIFO booked rate and average."
       : (rows.length
         ? rows.map(bookedCopperLine).join("<br>")
         : "No booked copper for this customer."));
@@ -581,7 +590,7 @@ function renderMaterialBalances(){
   if(!currentPartyId() && !materialBalanceError){
     empty.style.display = "";
     table.style.display = "none";
-    empty.textContent = "Pick a customer. Quantity left, last booked rate and average load here.";
+    empty.textContent = "Pick a customer. Quantity left, FIFO booked rate and average load here.";
     paintBookedCopperHints();
     return;
   }
@@ -604,14 +613,15 @@ function renderMaterialBalances(){
   table.style.display = "";
   bodyEl.innerHTML = rows.map(d => {
     const rem = Number(d.remaining || 0);
-    const last = Number(d.last_rate || 0);
+    const fifo = Number(d.fifo_rate || 0);
+    const fifoQty = Number(d.fifo_qty || 0);
     const avg = Number(d.average_rate || 0);
     return `<tr>
       <td>${esc(d.name || "")} <span style="color:var(--muted)">${esc(d.code || "")}</span></td>
-      <td class="num">${rem.toFixed(3)} ${esc(d.unit || "")}</td>
-      <td class="num">${last.toFixed(2)}</td>
       <td class="num">${avg.toFixed(2)}</td>
-      <td class="num">${(rem * avg).toFixed(2)}</td>
+      <td class="num">${rem.toFixed(3)} ${esc(d.unit || "")}</td>
+      <td class="num">${fifo.toFixed(2)}</td>
+      <td class="num">${fifoQty.toFixed(3)} ${esc(d.unit || "")}</td>
     </tr>`;
   }).join("");
   paintBookedCopperHints();
@@ -1206,30 +1216,22 @@ function renderRatePanel(){
 function bookedRodRate(product){
   const bom = product?.bom || [];
   for(const raw of bom){
-    const b = MATERIAL_BALANCES[String(raw.product_id)];
-    if(b && Number(b.average_rate) > 0) return Number(b.average_rate);
-    if(b && Number(b.last_rate) > 0) return Number(b.last_rate);
+    const rate = fifoBookedRate(MATERIAL_BALANCES[String(raw.product_id)]);
+    if(rate != null) return rate;
   }
-  const leftover = Object.values(MATERIAL_BALANCES).find(
-    b => Number(b.remaining) > 0 && Number(b.average_rate) > 0
-  );
-  if(leftover) return Number(leftover.average_rate);
-  const last = Object.values(MATERIAL_BALANCES).find(b => Number(b.last_rate) > 0);
-  return last ? Number(last.last_rate) : null;
+  const leftover = Object.values(MATERIAL_BALANCES).find(b => fifoBookedRate(b) != null);
+  return leftover ? fifoBookedRate(leftover) : null;
 }
 
 async function loadRatePanel(productId){
   const p = PRODUCTS.find(x => String(x.id) === String(productId));
   if(!p || !p.category_id){ hideRatePanel(); return; }
   await PARTY_RATES_READY;
-  // Seed the panel with what this customer got last time (line/product inputs);
-  // globals still come from today's Rate Card on the server.
+  // Last billed line/product inputs, then FIFO booked copper overwrites rod_rate.
   const last = PARTY_RATES[String(p.id)] || {};
   const seedValues = Object.assign({}, last.inputs || {});
-  if(seedValues.rod_rate === undefined || seedValues.rod_rate === "" || seedValues.rod_rate === null){
-    const booked = bookedRodRate(p);
-    if(booked != null) seedValues.rod_rate = booked;
-  }
+  const booked = bookedRodRate(p);
+  if(booked != null) seedValues.rod_rate = booked;
   rp = {productId: p.id, category: p.category_id, values: seedValues,
         show: Object.assign({}, last.show || {}),
         showSeeded: last.show != null,
@@ -1254,11 +1256,14 @@ async function seedMissingRateCalcs(){
   for(const ln of pending){
     const p = PRODUCTS.find(x => String(x.id) === String(ln.product));
     const last = PARTY_RATES[String(p.id)] || {};
+    const inputs = Object.assign({}, last.inputs || {});
+    const booked = bookedRodRate(p);
+    if(booked != null) inputs.rod_rate = booked;
     try {
-      const data = await rpEval(p.id, last.inputs || {});
+      const data = await rpEval(p.id, inputs);
       ln.rate_calc = {
         category: p.category_id,
-        inputs: Object.assign({}, last.inputs || {}),
+        inputs,
         results: (data.inputs || []).concat(data.results || []),
         ...(last.show != null ? {show: Object.assign({}, last.show)} : {}),
       };
@@ -1370,9 +1375,9 @@ document.addEventListener("DOMContentLoaded", () => {
   renderCharges();
   recompute();
   loadStanding();
-  loadMaterialBalances();
+  const matsReady = loadMaterialBalances();
   syncProfile();
-  if(!READONLY) seedMissingRateCalcs();
+  if(!READONLY) matsReady.then(() => seedMissingRateCalcs());
 
   document.getElementById("id_declared_amount")?.addEventListener("input", recompute);
   document.getElementById("id_apply_round_off")?.addEventListener("change", recompute);
@@ -1412,15 +1417,19 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("eUnit").value = opt.dataset.unit || "";
     if(!document.getElementById("eDesc").value) document.getElementById("eDesc").value = opt.textContent.replace(/\s*\([^)]*\)\s*$/, "");
     await PARTY_RATES_READY;
-    // Default rate: what this customer paid last time > product master rate.
+    // Default rate: FIFO leftover booking > last billed > product master.
     const last = PARTY_RATES[opt.value];
+    const booked = fifoBookedRate(MATERIAL_BALANCES[opt.value]);
     if(!draftComps.length){
-      if(last) document.getElementById("eRate").value = money(last.rate);
+      if(booked != null) document.getElementById("eRate").value = money(booked);
+      else if(last) document.getElementById("eRate").value = money(last.rate);
       else if(opt.dataset.rate) document.getElementById("eRate").value = opt.dataset.rate;
     }
-    if(hintEl) hintEl.textContent = last
-      ? `Last billed to this customer: ₹${money(last.rate)} on ${last.bill_no} (${last.date})`
-      : "";
+    if(hintEl) hintEl.textContent = booked != null
+      ? `FIFO booked leftover: ₹${money(booked)}`
+      : (last
+        ? `Last billed to this customer: ₹${money(last.rate)} on ${last.bill_no} (${last.date})`
+        : "");
     syncEntryAmount();
     loadRatePanel(opt.value);
     renderMaterialBalances();

@@ -64,7 +64,6 @@ from .models import (
     BillLine,
     BomLine,
     Booking,
-    BookingMaterial,
     CompanyProfile,
     Dispatch,
     EmptyReturn,
@@ -2659,39 +2658,6 @@ def report_booking_ledger(request):
         product_id=int(product_id) if product_id.isdigit() else None,
         status=status_filter,
     )
-    material_qs = BookingMaterial.objects.filter(
-        booking__booking_date__range=(date_from, date_to),
-        booking__mode=Booking.Mode.CUST_FULL,
-    ).exclude(
-        booking__status__in=[Booking.Status.DRAFT, Booking.Status.CANCELLED],
-    ).select_related("booking__party", "product__unit").order_by(
-        "booking__booking_date", "booking__booking_no", "id",
-    )
-    if kind_filter == Booking.Kind.PURCHASE:
-        material_qs = material_qs.none()
-    if party_id.isdigit():
-        material_qs = material_qs.filter(booking__party_id=int(party_id))
-    if product_id.isdigit():
-        material_qs = material_qs.filter(product_id=int(product_id))
-    if status_filter in Booking.Status.values:
-        material_qs = material_qs.filter(booking__status=status_filter)
-    material_lines = list(material_qs[:2000])
-    balance_cache = {}
-    for row in material_lines:
-        key = (row.booking.party_id, row.product_id)
-        if key not in balance_cache:
-            balance_cache[key] = Booking.customer_material_balances(
-                row.booking.party_id, [row.product_id],
-            )[row.product_id]
-    material_rows = [
-        {
-            "booking": row.booking,
-            "line": row,
-            "balance": balance_cache[(row.booking.party_id, row.product_id)],
-            "amount": row.amount,
-        }
-        for row in material_lines
-    ]
     if request.GET.get("csv") == "1":
         buf = io.StringIO()
         writer = csv.writer(buf)
@@ -2699,7 +2665,6 @@ def report_booking_ledger(request):
             "date", "booking_no", "kind", "party", "party_code", "product", "product_code",
             "qty", "drawn", "remaining", "rate", "amount", "status", "delivery",
         ])
-        seen = set()
         for r in ledger["rows"]:
             b, ln = r["booking"], r["line"]
             writer.writerow([
@@ -2707,16 +2672,6 @@ def report_booking_ledger(request):
                 ln.product.name, ln.product.code, ln.qty, r["drawn"], r["remaining"],
                 ln.booked_rate, r["amount"], b.status,
                 b.required_date or "",
-            ])
-            seen.add((b.booking_no, ln.product_id))
-        for r in material_rows:
-            b, ln, balance = r["booking"], r["line"], r["balance"]
-            if (b.booking_no, ln.product_id) in seen:
-                continue
-            writer.writerow([
-                b.booking_date, b.booking_no, "customer_raw", b.party.name, b.party.code,
-                ln.product.name, ln.product.code, ln.qty, "", balance["remaining"],
-                ln.rate, r["amount"], b.status, b.required_date or "",
             ])
         resp = HttpResponse(buf.getvalue(), content_type="text/csv")
         resp["Content-Disposition"] = (
@@ -2727,7 +2682,6 @@ def report_booking_ledger(request):
     products = Product.objects.filter(is_active=True).order_by("name").values("id", "name", "code")[:400]
     return render(request, "core/report_booking_ledger.html", {
         "rows": ledger["rows"],
-        "material_rows": material_rows,
         "total_qty": ledger["total_qty"],
         "total_drawn": ledger["total_drawn"],
         "total_remaining": ledger["total_remaining"],
