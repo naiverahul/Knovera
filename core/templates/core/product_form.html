@@ -473,6 +473,9 @@ button.ibar{font-family:inherit}
   }
 
   let pt = null;
+  let previewAbort = null;
+  let lastPreviewKey = null;
+  let lastPreviewData = null;
   function schedulePreview(){ clearTimeout(pt); pt = setTimeout(runPreview, 350); }
   async function runPreview() {
     const cat = currentCat();
@@ -480,18 +483,30 @@ button.ibar{font-family:inherit}
     collectTyped();
     const overrides = {};
     cat.vars.forEach(v => { if (typed[v.code] !== undefined) overrides[v.code] = typed[v.code]; });
+    const payload = {category: cat.id, overrides};
+    const key = JSON.stringify(payload);
     let data;
-    try {
-      const resp = await fetch("{% url 'rate-eval' %}", {
-        method: "POST",
-        headers: {"Content-Type": "application/json", "X-CSRFToken": "{{ csrf_token }}"},
-        body: JSON.stringify({category: cat.id, overrides}),
-      });
-      data = await resp.json();
-      if (!resp.ok) throw new Error(data.error || "eval failed");
-    } catch (e) {
-      prevBody.innerHTML = `<tr><td colspan="4" style="color:var(--danger)">${esc(e.message)}</td></tr>`;
-      return;
+    if (key === lastPreviewKey && lastPreviewData) {
+      data = lastPreviewData;
+    } else {
+      try {
+        if (previewAbort) { try { previewAbort.abort(); } catch (e) {} }
+        previewAbort = new AbortController();
+        const resp = await fetch("{% url 'rate-eval' %}", {
+          method: "POST",
+          headers: {"Content-Type": "application/json", "X-CSRFToken": "{{ csrf_token }}"},
+          body: JSON.stringify(payload),
+          signal: previewAbort.signal,
+        });
+        data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || "eval failed");
+        lastPreviewKey = key;
+        lastPreviewData = data;
+      } catch (e) {
+        if (e && e.name === "AbortError") return;
+        prevBody.innerHTML = `<tr><td colspan="4" style="color:var(--danger)">${esc(e.message)}</td></tr>`;
+        return;
+      }
     }
     prevBody.innerHTML = "";
     (data.inputs || []).filter(r => r.scope !== "product").forEach(r => {

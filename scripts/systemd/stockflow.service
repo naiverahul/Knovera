@@ -1,7 +1,8 @@
 [Unit]
 Description=Orflax Stockflow (gunicorn)
-After=network-online.target postgresql.service
+After=network-online.target postgresql.service redis-server.service
 Wants=network-online.target
+# redis-server optional: rate_eval falls back to LocMem if STOCKFLOW_REDIS_URL unset.
 
 [Service]
 Type=simple

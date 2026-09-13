@@ -1074,14 +1074,34 @@ function hideRatePanel(){
   if(box) box.style.display = "";
 }
 
+function rpPayloadKey(productId, overrides){
+  return JSON.stringify({product: productId, overrides: overrides || {}});
+}
+
 async function rpEval(productId, overrides){
+  const payload = {product: productId, overrides: overrides || {}};
+  const key = rpPayloadKey(productId, overrides);
+  const samePanel = rp && String(rp.productId) === String(productId);
+  if(samePanel && rp.lastEvalKey === key && rp.lastEvalData){
+    return rp.lastEvalData;
+  }
+  if(samePanel && rp.abortCtrl){
+    try { rp.abortCtrl.abort(); } catch(e) {}
+  }
+  const ctrl = new AbortController();
+  if(samePanel) rp.abortCtrl = ctrl;
   const resp = await fetch(RATE_EVAL_URL, {
     method: "POST",
     headers: {"Content-Type": "application/json", "X-CSRFToken": CSRF},
-    body: JSON.stringify({product: productId, overrides: overrides || {}}),
+    body: JSON.stringify(payload),
+    signal: ctrl.signal,
   });
   const data = await resp.json();
   if(!resp.ok) throw new Error(data.error || "Rate engine error");
+  if(rp && String(rp.productId) === String(productId)){
+    rp.lastEvalKey = key;
+    rp.lastEvalData = data;
+  }
   return data;
 }
 
@@ -1207,7 +1227,9 @@ function renderRatePanel(){
         try {
           const data = await rpEval(rp.productId, rp.values);
           if(rp && seq === rp.seq) rpApply(data);
-        } catch(e) {}
+        } catch(e) {
+          if(e && e.name === "AbortError") return;
+        }
       }, 350);
     });
   });
@@ -1235,7 +1257,8 @@ async function loadRatePanel(productId){
   rp = {productId: p.id, category: p.category_id, values: seedValues,
         show: Object.assign({}, last.show || {}),
         showSeeded: last.show != null,
-        rows: [], rate: null, qty: null, errors: {}, seq: 0};
+        rows: [], rate: null, qty: null, errors: {}, seq: 0,
+        lastEvalKey: null, lastEvalData: null, abortCtrl: null};
   try {
     rpApply(await rpEval(p.id, seedValues), true);
   } catch(e) {

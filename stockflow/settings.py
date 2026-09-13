@@ -275,6 +275,29 @@ REST_FRAMEWORK = {
     ],
 }
 
+# Cache: Redis when STOCKFLOW_REDIS_URL is set (multi-worker + rate_eval).
+# LocMem otherwise (dev/tests). Login lockout + rate-eval live preview share this.
+_STOCKFLOW_REDIS_URL = os.environ.get("STOCKFLOW_REDIS_URL", "").strip()
+if _STOCKFLOW_REDIS_URL:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": _STOCKFLOW_REDIS_URL,
+            "KEY_PREFIX": "stockflow",
+            "TIMEOUT": 300,
+        }
+    }
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "stockflow-local",
+        }
+    }
+
+# Live /rate/eval/ result TTL (seconds). Sheet/card version bumps invalidate sooner.
+RATE_EVAL_CACHE_TTL = int(os.environ.get("STOCKFLOW_RATE_EVAL_CACHE_TTL", "120"))
+
 # Failed-login throttle (OBS-2): lock an account/IP pair out after repeated misses.
 # Counters live in the cache, so a multi-worker deploy needs a shared CACHES
 # backend (Redis / DB) for the limit to be global rather than per worker.

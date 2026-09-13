@@ -92,7 +92,7 @@ from .models import (
 )
 from . import (
     ar_reports, booking_position, booking_reports, costing, detail_reports, factory_stock,
-    purchase_reports, rate_engine, returnable, sales_reports, stock_reports, supplier_reports,
+    purchase_reports, rate_engine, rate_eval_cache, returnable, sales_reports, stock_reports, supplier_reports,
 )
 from .party_balance import ar_ap_totals
 
@@ -4973,6 +4973,7 @@ def rate_sheet_save(request, pk):
             keep.append(code)
         cat.formulas.exclude(code__in=keep).delete()
 
+    rate_eval_cache.bump_category(cat.pk)
     return JsonResponse({"ok": True})
 
 
@@ -4995,6 +4996,7 @@ def rate_card(request):
                 entry.save(update_fields=["value", "updated_by", "updated_at"])
                 changed += 1
         if changed:
+            rate_eval_cache.bump_rate_card()
             messages.success(request, f"Rate card updated — {changed} rate(s) changed.")
         return redirect("rate-card")
     entries = RateCardEntry.objects.all()
@@ -5007,6 +5009,7 @@ def rate_eval(request):
 
     POST JSON: {"category": id?, "product": id?, "overrides": {code: value}}.
     Category falls back to the product's category.
+    Results cached (Redis when configured) keyed by sheet/card version + inputs.
     """
     if request.method != "POST":
         return JsonResponse({"error": "POST required."}, status=405)
@@ -5017,13 +5020,17 @@ def rate_eval(request):
 
     product = None
     if payload.get("product"):
-        product = Product.objects.filter(pk=payload["product"]).first()
+        product = (
+            Product.objects.prefetch_related("rate_values")
+            .filter(pk=payload["product"]).first()
+        )
     category = None
     definition = payload.get("definition")
-    if isinstance(definition, dict):
+    draft_definition = definition if isinstance(definition, dict) else None
+    if draft_definition is not None:
         # Designer live test: evaluate an unsaved sheet.
-        variables = list(definition.get("variables") or [])
-        formulas = list(definition.get("formulas") or [])
+        variables = list(draft_definition.get("variables") or [])
+        formulas = list(draft_definition.get("formulas") or [])
         def_errors = rate_engine.validate_definition(variables, formulas)
         if def_errors:
             return JsonResponse({"error": "Definition invalid.", "errors": def_errors}, status=400)
@@ -5044,8 +5051,20 @@ def rate_eval(request):
     overrides = payload.get("overrides") or {}
     if not isinstance(overrides, dict):
         overrides = {}
+
+    cache_key = rate_eval_cache.make_key(
+        category_id=getattr(category, "pk", None),
+        product=product,
+        overrides=overrides,
+        definition=draft_definition,
+    )
+    cached = rate_eval_cache.get_result(cache_key)
+    if cached is not None:
+        return JsonResponse(cached)
+
     try:
         result = rate_engine.full_eval(category, product=product, overrides=overrides)
     except rate_engine.RateEngineError as exc:
         return JsonResponse({"error": str(exc)}, status=400)
+    rate_eval_cache.set_result(cache_key, result)
     return JsonResponse(result)
