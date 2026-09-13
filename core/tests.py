@@ -491,10 +491,10 @@ class RateEngineTests(TestCase):
             },
         )
         line.refresh_from_db()
-        self.assertEqual(
-            [r["code"] for r in line.rate_calc_rows],
-            ["net_weight", "reels_weight", "rate"],
-        )
+        printed = [r["code"] for r in line.rate_calc_rows]
+        self.assertEqual(set(printed), {"drawing", "rod_rate", "net_weight"})
+        sheet = [r["code"] for r in line.rate_calc["results"]]
+        self.assertEqual(printed, [c for c in sheet if c in {"drawing", "rod_rate", "net_weight"}])
 
     def test_validate_rejects_bad_codes_and_double_rate(self):
         errors = rate_engine.validate_definition(
@@ -534,12 +534,32 @@ class RateEngineTests(TestCase):
         codes = {r["code"] for r in line.rate_calc["results"]}
         self.assertIn("net_weight", codes)
         labels = [r["code"] for r in line.rate_calc_rows]
-        self.assertEqual(set(labels), {"reels_weight", "net_weight", "rate"})
-        self.assertNotIn("rod_rate", labels)
+        self.assertEqual(set(labels), {"rod_rate", "net_weight"})
+        self.assertNotIn("reels_weight", labels)
         # Rate card moves later — saved bill keeps its numbers on re-read.
         RateCardEntry.objects.filter(code="rod_rate").update(value=Decimal("9999"))
         line.refresh_from_db()
         self.assertEqual(line.rate, Decimal("1410.00"))
+
+    def test_snapshot_keeps_print_map(self):
+        party = Party.objects.create(name="Buyer keep ticks", state_code="27")
+        product = Product.objects.create(name="8.3 Wire K", category=self.cat)
+        bill = Bill.objects.create(party=party)
+        line = BillLine.objects.create(
+            bill=bill, product=product, description="8.3 Wire K",
+            units=Decimal("72.550"), rate=Decimal("0"),
+            rate_calc={
+                "category": self.cat.pk,
+                "inputs": {"gross_weight": 75.1, "reels_sr": 17},
+                "show": {"rod_rate": True, "drawing": False, "net_weight": True},
+            },
+        )
+        line.refresh_from_db()
+        self.assertEqual(
+            line.rate_calc["show"],
+            {"rod_rate": True, "drawing": False, "net_weight": True},
+        )
+        self.assertEqual(set(r["code"] for r in line.rate_calc_rows), {"rod_rate", "net_weight"})
 
     def test_snapshot_omits_print_map_and_prints_formula_rows(self):
         party = Party.objects.create(name="Buyer ticks", state_code="27")
@@ -608,12 +628,12 @@ class RateEngineTests(TestCase):
         html = render_to_string("core/_bill_body.html", {"bill": bill})
         self.assertIn('class="rp-row"', html)
         self.assertIn("Net Weight", html)
-        self.assertIn("Rate / kg", html)
-        self.assertNotIn("Rod Rate", html)
+        self.assertIn("Rod Rate", html)
+        self.assertNotIn("Rate / kg", html)
         self.assertNotIn("Drawing", html)
-        # Qty-flagged net weight in Qty; rate-flagged row in Rate.
+        # Qty-flagged net weight in Qty; ticked rod_rate in Rate.
         self.assertRegex(html, r'colq">72\.55')
-        self.assertRegex(html, r'colr">1,410\.00')
+        self.assertRegex(html, r'colr">1,382\.00')
 
     def test_purchase_line_snapshot_sets_rate_without_writing_product(self):
         supplier = Party.objects.create(name="Rod Co", party_type="supplier", state_code="27")
@@ -796,6 +816,9 @@ class RateEngineViewTests(TestCase):
         self.assertContains(r, "core/entry.css")
         self.assertContains(r, 'class="rp-name"')
         self.assertContains(r, 'class="rp-amount"')
+        self.assertContains(r, 'class="rp-print-cb"')
+        self.assertContains(r, ">Print</th>")
+        self.assertContains(r, "collectRpShow")
         self.assertContains(r, "tr.tabIndex = -1")
         self.assertContains(r, 'e.target.closest("#rpBody tr")')
         from pathlib import Path
@@ -1048,7 +1071,7 @@ class RateEngineViewTests(TestCase):
         line.refresh_from_db()
         self.assertEqual(
             [r["code"] for r in line.rate_calc_rows],
-            ["rate", "net_weight"],
+            ["drawing", "rod_rate", "rate", "net_weight"],
         )
 
     def test_rate_sheet_designer_has_drag_reorder(self):
@@ -1260,7 +1283,7 @@ class BillPartyRatesTests(TestCase):
         entry = r.json()["rates"][str(cable.pk)]
         self.assertEqual(entry["rate"], 2400.0)  # 1500 + today's copper 900
         self.assertEqual(entry["inputs"], {"rod_rate": 1500.0})  # global copper NOT pinned
-        self.assertNotIn("show", entry)
+        self.assertEqual(entry["show"], {"rod_rate": True})
 
 
 @override_settings(REQUIRE_OWNER_2FA=False)

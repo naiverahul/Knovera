@@ -75,6 +75,8 @@ button.ibar{font-family:inherit}
 .btn-mini{padding:4px 10px;font-size:12px;border:1px solid var(--border);background:var(--table-hover);border-radius:var(--radius-sm);cursor:pointer;font-weight:600;color:var(--fg)}
 .btn-mini:hover{background:var(--border)}
 .errlist{color:var(--danger);font-size:12px;margin:0 0 8px}
+#rpTable .rp-print{width:52px;text-align:center}
+#rpTable .rp-print input{width:auto;margin:0}
 @media (max-width:900px){.sal-head,.sal-lower,.details-grid,.entry-strip,.chg-entry,.comp-entry{grid-template-columns:1fr}}
 </style>
 <link rel="stylesheet" href="{% static 'core/entry.css' %}">
@@ -214,11 +216,11 @@ button.ibar{font-family:inherit}
 
       <div class="comp-box" id="ratePanel" style="display:none">
         <h4>Rate calculation — <span id="rpCatName"></span>
-          <span style="font-weight:500;color:var(--muted)">(edit values for this bill; Qty / Rate ticks on the Rate Sheet fill the line — you can still type them)</span></h4>
+          <span style="font-weight:500;color:var(--muted)">(edit values for this bill; Print tick beside a row puts it on the invoice — zero stays off)</span></h4>
         <p id="rpBookedCopper" style="margin:6px 0 8px;font-size:13px;font-weight:600;line-height:1.45"></p>
         <table id="rpTable">
           <thead><tr>
-            <th>Row</th><th style="width:140px;text-align:right">Value</th><th>Formula</th><th style="width:70px">Unit</th>
+            <th>Row</th><th style="width:140px;text-align:right">Value</th><th>Formula</th><th style="width:70px">Unit</th><th class="rp-print">Print</th>
           </tr></thead>
           <tbody id="rpBody"></tbody>
         </table>
@@ -939,6 +941,8 @@ function editLine(i){
     // Rebuild the panel from the line's snapshot — keeps this bill's overrides.
     rp = {productId: ln.product, category: rc.category,
           values: Object.assign({}, rc.inputs),
+          show: Object.assign({}, rc.show || {}),
+          showSeeded: Object.prototype.hasOwnProperty.call(rc, "show"),
           rows: rc.results.slice(), rate: null, qty: null, errors: {}, seq: 0};
     const rateRow = rp.rows.find(r => r.is_rate);
     rp.rate = rateRow ? rateRow.value : null;
@@ -1115,6 +1119,24 @@ function rpIsZero(v){
   return !Number.isFinite(n) || n === 0;
 }
 
+function rpEnsureShow(){
+  if(!rp) return;
+  if(!rp.show) rp.show = {};
+  (rp.rows || []).forEach(r => {
+    if(rp.show[r.code] === undefined){
+      rp.show[r.code] = rp.showSeeded ? false : (r.kind !== "input");
+    }
+  });
+}
+
+function collectRpShow(){
+  const show = Object.assign({}, (rp && rp.show) || {});
+  document.querySelectorAll(".rp-print-cb").forEach(cb => {
+    show[cb.dataset.code] = cb.checked;
+  });
+  return show;
+}
+
 function updateRatePanel(){
   const body = document.getElementById("rpBody");
   if(!body || !rp) return;
@@ -1132,6 +1154,7 @@ function renderRatePanel(){
   panel.style.display = "";
   const box = document.getElementById("compBox");
   if(box) box.style.display = "none";
+  rpEnsureShow();
   body.innerHTML = "";
   rp.rows.forEach(r => {
     const isInput = r.kind === "input";
@@ -1144,16 +1167,25 @@ function renderRatePanel(){
     if(r.is_rate || r.is_qty) tr.style.background = "var(--table-total-bg)";
     const formula = isInput ? "—" : (r.expression || "—");
     const tag = r.is_qty ? ' <b style="color:var(--fg)">(qty)</b>' : r.is_rate ? ' <b style="color:var(--fg)">(rate)</b>' : "";
+    const printOn = !!rp.show[r.code];
     tr.innerHTML = `
       <td class="rp-name">${esc(r.name)}${tag}</td>
       <td class="rp-amount">${valCell}</td>
       <td style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--muted)">${esc(formula)}</td>
-      <td style="color:var(--muted)">${esc(r.unit || "")}</td>`;
+      <td style="color:var(--muted)">${esc(r.unit || "")}</td>
+      <td class="rp-print"><input type="checkbox" class="rp-print-cb" data-code="${esc(r.code)}" ${printOn ? "checked" : ""}></td>`;
     body.appendChild(tr);
   });
   rpStatus();
 
   paintBookedCopperHints();
+
+  body.querySelectorAll(".rp-print-cb").forEach(cb => {
+    cb.addEventListener("change", () => {
+      if(!rp.show) rp.show = {};
+      rp.show[cb.dataset.code] = cb.checked;
+    });
+  });
 
   let t = null;
   body.querySelectorAll(".rp-val").forEach(inp => {
@@ -1199,6 +1231,8 @@ async function loadRatePanel(productId){
     if(booked != null) seedValues.rod_rate = booked;
   }
   rp = {productId: p.id, category: p.category_id, values: seedValues,
+        show: Object.assign({}, last.show || {}),
+        showSeeded: last.show != null,
         rows: [], rate: null, qty: null, errors: {}, seq: 0};
   try {
     rpApply(await rpEval(p.id, seedValues), true);
@@ -1226,6 +1260,7 @@ async function seedMissingRateCalcs(){
         category: p.category_id,
         inputs: Object.assign({}, last.inputs || {}),
         results: (data.inputs || []).concat(data.results || []),
+        ...(last.show != null ? {show: Object.assign({}, last.show)} : {}),
       };
       if(data.rate !== null && data.rate !== undefined) ln.rate = money(data.rate);
       if(data.qty !== null && data.qty !== undefined && !Number(ln.units)){
@@ -1424,6 +1459,7 @@ document.addEventListener("DOMContentLoaded", () => {
         category: rp.category,
         inputs: Object.assign({}, rp.values),
         results: rp.rows.slice(),
+        show: collectRpShow(),
       } : null,
       booking_line: (editIdx !== null && String(lines[editIdx].product) === String(product))
         ? (lines[editIdx].booking_line || "") : "",

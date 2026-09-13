@@ -34,8 +34,12 @@ margin.
 
 ## Operations
 
-- Engine install: `./.venv/bin/python -m playwright install chromium`. Needed on
-  every box that serves the app.
+- Engine install (every box, after `pip install`):
+  `./.venv/bin/python -m playwright install chromium`
+  then `sudo ./.venv/bin/python -m playwright install-deps chromium`.
+  Missing browser binary → Print falls back to HTML with
+  “Could not build the PDF.” `pip install` is not enough. Also in
+  [deploy.md](deploy.md) step C.
 - `PDF_TIMEOUT_SECONDS` (env `STOCKFLOW_PDF_TIMEOUT`, default 60) caps a single
   conversion. On timeout or engine failure the page falls back to plain HTML with
   a message, so printing never hard-fails.

@@ -166,6 +166,8 @@ set -a
 set +a
 source .venv/bin/activate
 pip install -r requirements.txt
+python -m playwright install chromium
+sudo python -m playwright install-deps chromium
 
 python manage.py check
 python manage.py migrate --noinput
