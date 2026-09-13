@@ -1,0 +1,29 @@
+[Unit]
+Description=Orflax Stockflow (gunicorn)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/orflax-stockflow
+EnvironmentFile=/etc/stockflow/app.env
+# Production posture: never inherit a missing DEBUG default of "1" from settings.
+Environment=STOCKFLOW_DEBUG=0
+ExecStart=/home/ubuntu/orflax-stockflow/.venv/bin/gunicorn stockflow.wsgi:application \
+  --bind 127.0.0.1:8000 \
+  --workers 2 \
+  --threads 2 \
+  --timeout 120 \
+  --access-logfile /var/log/stockflow/access.log \
+  --error-logfile /var/log/stockflow/error.log \
+  --capture-output
+Restart=on-failure
+RestartSec=5
+
+# Chromium for PDF lives per worker process (~350–400 MiB RSS each). Keep workers
+# low on t2.medium; raise only after measuring free RAM.
+
+[Install]
+WantedBy=multi-user.target

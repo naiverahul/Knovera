@@ -9,7 +9,8 @@ from decimal import Decimal
 
 from django.contrib.auth.models import User
 from django.db import connection
-from django.test import TestCase, TransactionTestCase
+from django.test import TestCase, TransactionTestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 
 from .models import (
     BomLine, CompanyProfile, Dispatch, DispatchLine, EntryMode, Party,
@@ -193,3 +194,44 @@ class CachedStockConcurrencyTests(_StockFixture, TransactionTestCase):
         fresh = _fresh(pid)
         self.assertEqual(fresh.cached_stock, Decimal(2 * n))
         self.assertEqual(fresh.cached_stock, fresh.stock_qty)
+
+
+@override_settings(REQUIRE_OWNER_2FA=False, TWO_FACTOR_ENABLED=False)
+class DashboardCachedStockReadTests(_StockFixture, TestCase):
+    """Dashboard stock KPIs must read cached_stock, not per-SKU ledger SUM."""
+
+    def setUp(self):
+        self.base()
+        CompanyProfile.objects.update(low_stock_threshold=Decimal("50"))
+        self.client.force_login(self.user)
+
+    def test_dashboard_stock_value_and_low_stock_use_cache(self):
+        self._buy("100")
+        self._produce("40")
+        # Extra SKUs: stock_value must stay one aggregate even as product count grows.
+        for i in range(8):
+            Product.objects.create(
+                name=f"Extra FG {i}", unit=self.nos, category=self.fg_cat,
+                sale_rate=Decimal("25"), cached_stock=Decimal("10"),
+            )
+        expected_value = sum(
+            (p.cached_stock * p.sale_rate for p in Product.objects.filter(is_active=True)),
+            Decimal("0"),
+        )
+        with CaptureQueriesContext(connection) as ctx:
+            r = self.client.get("/")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.context["stock_value"], expected_value)
+        low = r.context["low_stock"]
+        self.assertTrue(low)
+        self.assertEqual(low[0]["on_hand"], min(p.cached_stock for p in Product.objects.filter(is_active=True)))
+        # Per-SKU on_hand would emit many product_id-scoped ledger SUMs; keep that count ≤1
+        # (prod_today may SUM ledger by date, but not once per product).
+        per_sku_sums = 0
+        for q in ctx.captured_queries:
+            sql = q["sql"].lower()
+            if "core_stockledger" not in sql or "sum(" not in sql:
+                continue
+            if "product_id" in sql and ("= %s" in sql or "=%s" in sql):
+                per_sku_sums += 1
+        self.assertEqual(per_sku_sums, 0)

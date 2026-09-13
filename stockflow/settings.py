@@ -91,6 +91,8 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    # Serves /static/ in production (gunicorn). Must sit right after SecurityMiddleware.
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'core.middleware.MobileHostMiddleware',
     'django.middleware.csp.ContentSecurityPolicyMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -188,10 +190,27 @@ DECIMAL_SEPARATOR = '.'
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
 STATIC_URL = 'static/'
+STATIC_ROOT = Path(os.environ.get("STOCKFLOW_STATIC_ROOT", BASE_DIR / "staticfiles"))
+# CompressedStaticFilesStorage: gzip/brotli siblings after collectstatic; {% static %}
+# paths stay stable (no manifest) so CI tests with DEBUG=0 keep working.
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
+    },
+}
+# Local runserver: serve app static without collectstatic.
+WHITENOISE_USE_FINDERS = DEBUG
+WHITENOISE_AUTOREFRESH = DEBUG
 
 # Uploaded logos / signatures used by the bill format designer.
 MEDIA_URL = 'media/'
 MEDIA_ROOT = Path(os.environ.get("STOCKFLOW_MEDIA_ROOT", BASE_DIR / "media"))
+# Single-box nginx→app setup has no separate media vhost; serve uploads from Django
+# unless an operator turns this off after wiring nginx alias /media/.
+SERVE_MEDIA = os.environ.get("STOCKFLOW_SERVE_MEDIA", "1") == "1"
 
 
 # Email

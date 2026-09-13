@@ -305,10 +305,42 @@ def mobile_party_ledger(request, pk: int):
         return _fail("No such party.", 404)
     if not _can_party(request.user, party):
         return _fail("You do not have access to that.", 403)
-    rows = party.ledger_rows()
-    page_obj, meta = _pager(request, rows, default=40)
+
+    date_from = date_to = None
+    raw_from = (request.query_params.get("from") or "").strip()
+    raw_to = (request.query_params.get("to") or "").strip()
+    if raw_from:
+        try:
+            date_from = timezone.datetime.strptime(raw_from, "%Y-%m-%d").date()
+        except ValueError:
+            return _fail("Invalid from date (use YYYY-MM-DD).", 400)
+    if raw_to:
+        try:
+            date_to = timezone.datetime.strptime(raw_to, "%Y-%m-%d").date()
+        except ValueError:
+            return _fail("Invalid to date (use YYYY-MM-DD).", 400)
+
+    try:
+        page = max(1, int(request.query_params.get("page") or 1))
+    except (TypeError, ValueError):
+        page = 1
+    try:
+        limit = int(request.query_params.get("limit") or 40)
+    except (TypeError, ValueError):
+        limit = 40
+    limit = min(max(1, limit), 80)
+
+    count = party.ledger_row_count(date_from=date_from, date_to=date_to)
+    pages = max(1, (count + limit - 1) // limit) if count else 1
+    if page > pages:
+        page = pages
+    offset = (page - 1) * limit
+    rows = party.ledger_rows(
+        date_from=date_from, date_to=date_to, limit=limit, offset=offset,
+    )
+
     out = []
-    for r in page_obj:
+    for r in rows:
         obj = r.get("obj")
         route = ""
         if obj is not None:
@@ -330,7 +362,17 @@ def mobile_party_ledger(request, pk: int):
             "side": "Dr" if (r.get("balance") or 0) > 0 else ("Cr" if (r.get("balance") or 0) < 0 else ""),
             "route": route,
         })
-    return Response({"ok": True, "id": party.pk, "rows": out, **meta})
+    return Response({
+        "ok": True,
+        "id": party.pk,
+        "rows": out,
+        "page": page,
+        "pages": pages,
+        "count": count,
+        "has_next": page < pages,
+        "has_prev": page > 1,
+        "limit": limit,
+    })
 
 
 @api_view(["GET"])

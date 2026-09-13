@@ -133,6 +133,23 @@ class PartyCachedBalanceTests(TestCase):
         self.assertEqual(window[0]["balance"], Decimal("1125.00"))
         self.assertEqual(self.customer.balance_as_of(old), Decimal("1100.00"))
 
+    def test_ledger_rows_limit_offset_matches_full_slice(self):
+        """Paginated ledger keeps running balances; does not require full list in caller."""
+        for i in range(5):
+            Bill.objects.create(
+                party=self.customer,
+                grand_total=Decimal("10.00") + Decimal(i),
+                bill_date=self.today - timedelta(days=4 - i),
+            )
+        full = self.customer.ledger_rows()
+        self.assertEqual(self.customer.ledger_row_count(), len(full))
+        page = self.customer.ledger_rows(limit=2, offset=2)
+        self.assertEqual(len(page), 2)
+        self.assertEqual(page[0]["balance"], full[2]["balance"])
+        self.assertEqual(page[1]["balance"], full[3]["balance"])
+        self.assertEqual(page[0]["debit"], full[2]["debit"])
+        self.assertEqual(page[1]["obj"].pk, full[3]["obj"].pk)
+
     def test_ar_ap_uses_cache_not_per_party_walk(self):
         Bill.objects.create(party=self.customer, grand_total=Decimal("250.00"))
         Purchase.objects.create(party=self.supplier, grand_total=Decimal("80.00"))

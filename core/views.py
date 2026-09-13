@@ -181,8 +181,13 @@ def dashboard(request):
     ).aggregate(kg=Coalesce(Sum("delta_kg"), DEC0), units=Coalesce(Sum("delta_units"), DEC0))
     dispatches_today = Dispatch.objects.filter(gated_at__date=today).count()
 
-    finished = Product.objects.filter(is_active=True).select_related("unit")
-    stock_value = sum((p.on_hand * p.sale_rate for p in finished), Decimal("0"))
+    # Read-time stock KPIs use cached_stock (write-time projection). Avoid per-SKU
+    # ledger SUM via Product.on_hand — that path is O(products) aggregates.
+    stock_value = (
+        Product.objects.filter(is_active=True).aggregate(
+            v=Coalesce(Sum(F("cached_stock") * F("sale_rate")), DEC0),
+        )["v"]
+    )
 
     receivables, payables = _receivables_payables()
 
@@ -226,16 +231,19 @@ def dashboard(request):
         last, last_date = costing.latest_purchase(p)
         cost_rows.append({
             "p": p, "avg": avg, "last": last, "last_date": last_date,
-            "on_hand": p.on_hand,
+            "on_hand": p.cached_stock,
         })
     low_threshold = CompanyProfile.get().low_stock_threshold or Decimal("0")
     low_stock = []
     if low_threshold > 0:
-        for p in Product.objects.filter(is_active=True).select_related("unit")[:500]:
-            if p.on_hand < low_threshold:
-                low_stock.append({"p": p, "on_hand": p.on_hand})
-        low_stock.sort(key=lambda r: r["on_hand"])
-        low_stock = low_stock[:8]
+        low_stock = [
+            {"p": p, "on_hand": p.cached_stock}
+            for p in (
+                Product.objects.filter(is_active=True, cached_stock__lt=low_threshold)
+                .select_related("unit")
+                .order_by("cached_stock")[:8]
+            )
+        ]
 
     return render(request, "core/dashboard.html", {
         "prod_today": prod_today, "dispatches_today": dispatches_today,
@@ -922,23 +930,50 @@ def receipt_party_bills(request, party_id):
     """Outstanding bills/purchases JSON for bill-adjust grid (optional allocation)."""
     party = get_object_or_404(Party, pk=party_id)
     exclude_voucher = request.GET.get("voucher")
+    outstanding = party.outstanding_bills()
+    own_bill = {}
+    own_pur = {}
+    if exclude_voucher:
+        bill_ids = [
+            row["bill"].pk for row in outstanding
+            if row["kind"] == "bill" and row["bill"] is not None
+        ]
+        pur_ids = [
+            row["purchase"].pk for row in outstanding
+            if row["kind"] == "purchase" and row["purchase"] is not None
+        ]
+        if bill_ids:
+            own_bill = {
+                bid: (amt or Decimal("0"))
+                for bid, amt in (
+                    PartyVoucherBillAdjust.objects.filter(
+                        voucher_id=exclude_voucher, bill_id__in=bill_ids,
+                    )
+                    .values("bill_id")
+                    .annotate(s=Sum("adjust_amt"))
+                    .values_list("bill_id", "s")
+                )
+            }
+        if pur_ids:
+            own_pur = {
+                pid: (amt or Decimal("0"))
+                for pid, amt in (
+                    PartyVoucherBillAdjust.objects.filter(
+                        voucher_id=exclude_voucher, purchase_id__in=pur_ids,
+                    )
+                    .values("purchase_id")
+                    .annotate(s=Sum("adjust_amt"))
+                    .values_list("purchase_id", "s")
+                )
+            }
     rows = []
-    for row in party.outstanding_bills():
+    for row in outstanding:
         due = row["due_amt"]
         if exclude_voucher:
-            from django.db.models import Sum
             if row["kind"] == "bill" and row["bill"] is not None:
-                own = (
-                    row["bill"].voucher_adjusts.filter(voucher_id=exclude_voucher)
-                    .aggregate(s=Sum("adjust_amt"))["s"] or Decimal("0")
-                )
-                due = (due + own).quantize(Decimal("0.01"))
+                due = (due + own_bill.get(row["bill"].pk, Decimal("0"))).quantize(Decimal("0.01"))
             elif row["kind"] == "purchase" and row["purchase"] is not None:
-                own = (
-                    row["purchase"].voucher_adjusts.filter(voucher_id=exclude_voucher)
-                    .aggregate(s=Sum("adjust_amt"))["s"] or Decimal("0")
-                )
-                due = (due + own).quantize(Decimal("0.01"))
+                due = (due + own_pur.get(row["purchase"].pk, Decimal("0"))).quantize(Decimal("0.01"))
         rows.append({
             "kind": row["kind"],
             "bill_id": row["bill"].pk if row["bill"] is not None else "",

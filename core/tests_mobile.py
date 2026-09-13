@@ -756,6 +756,32 @@ class MobilePwaTests(TestCase):
         self.assertIn("ABC Cables", names)
         self.assertIn("has_next", r.json())
 
+    def test_party_ledger_paginates_without_full_list(self):
+        from .models import Bill
+
+        self.client.force_login(self.office)
+        today = timezone.localdate()
+        for i in range(5):
+            Bill.objects.create(
+                party=self.party,
+                grand_total=Decimal("10.00") + Decimal(i),
+                bill_date=today - timedelta(days=4 - i),
+            )
+        r = self.client.get(
+            f"/api/mobile/party/{self.party.pk}/ledger/",
+            {"limit": 2, "page": 2},
+        )
+        self.assertEqual(r.status_code, 200)
+        data = r.json()
+        self.assertEqual(data["count"], 5)
+        self.assertEqual(data["limit"], 2)
+        self.assertEqual(data["page"], 2)
+        self.assertEqual(len(data["rows"]), 2)
+        self.assertTrue(data["has_next"])
+        self.assertTrue(data["has_prev"])
+        full = self.party.ledger_rows()
+        self.assertEqual(data["rows"][0]["debit_raw"], str(full[2]["debit"]))
+
     def test_gate_forbidden_on_parties_and_bills(self):
         self.client.force_login(self.gate)
         r = self.client.get("/api/mobile/parties/?type=customer")

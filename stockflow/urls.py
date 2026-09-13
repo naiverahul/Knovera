@@ -304,5 +304,7 @@ urlpatterns = [
     path("api/booking/<int:pk>/reserve/", api.booking_reserve, name="booking-reserve"),
 ]
 
-if settings.DEBUG:
+# Dev always serves media; production may too (STOCKFLOW_SERVE_MEDIA, default on)
+# until nginx aliases /media/ to MEDIA_ROOT.
+if settings.DEBUG or getattr(settings, "SERVE_MEDIA", False):
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
