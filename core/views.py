@@ -1978,6 +1978,8 @@ def bill_party_rates(request, party_id):
             }
             if seed:
                 entry["inputs"] = seed
+        if "show" in calc and calc["show"] is not None:
+            entry["show"] = calc["show"]
         rates[str(r["product_id"])] = entry
     return JsonResponse({"rates": rates})
 

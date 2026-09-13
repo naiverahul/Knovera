@@ -4348,6 +4348,8 @@ class Bill(models.Model):
                     "category": product.category_id,
                     "inputs": seed_inputs,
                 }
+                if "show" in last_calc and last_calc["show"] is not None:
+                    rate_calc["show"] = dict(last_calc["show"])
             if line.rate:
                 rate = line.rate
             elif last.get("rate") is not None:

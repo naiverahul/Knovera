@@ -382,9 +382,8 @@ def build_snapshot(category, product=None, overrides: dict | None = None, show=N
     """Resolved inputs + formula results. Same JSON shape as BillLine.rate_calc.
 
     Does not write ProductRateValue. Booking uses this so a later sheet edit
-    cannot rewrite a historical booking rate. ``show`` is ignored — print
-    ticks are no longer stored. Old bills that already have a ``show`` map
-    still reprint with those ticks until re-saved.
+    cannot rewrite a historical booking rate. ``show`` is the per-line Print
+    map from the voucher; omit it and reprints keep the old formula-only rule.
     """
     values, meta = resolve_inputs(category, product=product, overrides=overrides or {})
     results, errors = evaluate(category, values)
@@ -393,6 +392,8 @@ def build_snapshot(category, product=None, overrides: dict | None = None, show=N
         "inputs": {m["code"]: m["value"] for m in meta},
         "results": meta + results,
     }
+    if show is not None:
+        snap["show"] = {str(k): bool(v) for k, v in dict(show).items()}
     if errors:
         snap["error"] = "; ".join(f"{k}: {v}" for k, v in errors.items())
     rate = _flagged_value(results, "is_rate")
@@ -426,6 +427,7 @@ def snapshot_bill_line(line, write_back: bool = True) -> None:
     snap, rate, meta = build_snapshot(
         category, product=line.product,
         overrides=calc.get("inputs") or {},
+        show=calc.get("show") if "show" in calc else None,
     )
     if write_back:
         _write_back_product_values(line.product, category, meta)
