@@ -1,0 +1,111 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Booking Report — Age Analysis{% endblock %}
+{% block content %}
+<h1>Booking Report — Age Analysis As On {{ as_of|date:"d/m/Y" }}</h1>
+<p style="color:var(--muted);margin:-6px 0 14px">
+  Remaining booked qty by week of leftover lot (FIFO, booking date). Columns: 1–7, 8–14, 15–21, 22–28 days, then older.
+</p>
+{% include "core/_booking_report_nav.html" %}
+{% if party %}<p><b>{{ party.name }}</b></p>{% endif %}
+
+<form class="filters no-print" method="get">
+  <div><label>As on</label><input type="date" name="as_of" value="{{ as_of|date:'Y-m-d' }}"></div>
+  <div><label>Account</label>
+    <select name="party">
+      <option value="">— All —</option>
+      {% for p in customers %}
+      <option value="{{ p.id }}" {% if party and party.id == p.id %}selected{% endif %}>{{ p.name }} ({{ p.code }})</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div><label>Product</label>
+    <select name="product">
+      <option value="">All</option>
+      {% for p in products %}
+      <option value="{{ p.id }}" {% if product_id == p.id|stringformat:'s' %}selected{% endif %}>{{ p.name }} ({{ p.code }})</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div><label>Weekly days</label>
+    <span style="display:flex;gap:6px">
+      <input type="number" name="d1" value="{{ buckets.0 }}" min="1" style="width:4.5em">
+      <input type="number" name="d2" value="{{ buckets.1 }}" min="1" style="width:4.5em">
+      <input type="number" name="d3" value="{{ buckets.2 }}" min="1" style="width:4.5em">
+      <input type="number" name="d4" value="{{ buckets.3 }}" min="1" style="width:4.5em">
+    </span>
+  </div>
+  <div>
+    <label style="display:flex;gap:6px;align-items:center;height:32px">
+      <input type="checkbox" name="print_summary" value="1" {% if print_summary %}checked{% endif %}> Print Summary
+    </label>
+  </div>
+  <button class="btn small" type="submit">Show</button>
+  <button class="btn small secondary" type="button" onclick="print()">Print</button>
+</form>
+
+{% if print_summary %}
+<table class="grid">
+<thead>
+<tr>
+  <th>Party</th>
+  <th class="num">Qty left</th>
+  {% for lab in labels %}<th class="num">{{ lab }}</th>{% endfor %}
+</tr>
+</thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  <td>{{ r.party.name }}</td>
+  <td class="num">{{ r.total }}</td>
+  {% for c in r.cells %}<td class="num">{% if c %}{{ c }}{% endif %}</td>{% endfor %}
+</tr>
+{% empty %}
+<tr><td colspan="{{ labels|length|add:2 }}">No remaining booked qty.</td></tr>
+{% endfor %}
+{% if rows %}
+<tr class="total">
+  <td>Total :</td>
+  <td class="num">{{ tot_all }}</td>
+  {% for c in tot_cells %}<td class="num">{{ c }}</td>{% endfor %}
+</tr>
+{% endif %}
+</tbody>
+</table>
+{% else %}
+<table class="grid">
+<thead>
+<tr>
+  <th>Party</th><th>Product</th>
+  <th class="num">Qty left</th>
+  {% for lab in labels %}<th class="num">{{ lab }}</th>{% endfor %}
+  <th class="num">Avg Rate ₹</th>
+  <th class="num">Last booked rate ₹</th>
+  <th class="num">Last booked qty left</th>
+</tr>
+</thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  <td>{{ r.party.name }}</td>
+  <td>{{ r.product.name }}</td>
+  <td class="num">{{ r.total }}</td>
+  {% for c in r.cells %}<td class="num">{% if c %}{{ c }}{% endif %}</td>{% endfor %}
+  <td class="num">{{ r.average_rate }}</td>
+  <td class="num">{{ r.last_rate }}</td>
+  <td class="num">{{ r.last_qty }}</td>
+</tr>
+{% empty %}
+<tr><td colspan="{{ labels|length|add:6 }}">No remaining booked qty.</td></tr>
+{% endfor %}
+{% if rows %}
+<tr class="total">
+  <td colspan="2">Total :</td>
+  <td class="num">{{ tot_all }}</td>
+  {% for c in tot_cells %}<td class="num">{{ c }}</td>{% endfor %}
+  <td colspan="3"></td>
+</tr>
+{% endif %}
+</tbody>
+</table>
+{% endif %}
+{% endblock %}

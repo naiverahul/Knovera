@@ -1,0 +1,97 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Booking Report — Product Wise{% endblock %}
+{% block content %}
+<h1>Booking Report — Product Wise {{ date_from|date:"d/m/Y" }} To {{ date_to|date:"d/m/Y" }}</h1>
+<p style="color:var(--muted);margin:-6px 0 14px">
+  Same running remaining as party wise, grouped by raw material.
+</p>
+{% include "core/_booking_report_nav.html" %}
+
+<form class="filters no-print" method="get">
+  <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
+  <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
+  <div><label>Product</label>
+    <select name="product" onchange="this.form.submit()">
+      <option value="">— All —</option>
+      {% for p in products %}
+      <option value="{{ p.id }}" {% if product and product.id == p.id %}selected{% endif %}>{{ p.name }} ({{ p.code }})</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div><label>Account</label>
+    <select name="party">
+      <option value="">All</option>
+      {% for p in customers %}
+      <option value="{{ p.id }}" {% if party and party.id == p.id %}selected{% endif %}>{{ p.name }} ({{ p.code }})</option>
+      {% endfor %}
+    </select>
+  </div>
+  <button class="btn small" type="submit">Show</button>
+  <a class="btn small secondary" href="?all=1{% if product %}&amp;product={{ product.pk }}{% endif %}{% if party %}&amp;party={{ party.pk }}{% endif %}">All</a>
+  <button class="btn small secondary" type="button" onclick="print()">Print</button>
+  <a class="btn small secondary" href="?from={{ date_from|date:'Y-m-d' }}&amp;to={{ date_to|date:'Y-m-d' }}{% if product %}&amp;product={{ product.pk }}{% endif %}{% if party %}&amp;party={{ party.pk }}{% endif %}&amp;csv=1">CSV</a>
+</form>
+
+{% for block in product_blocks %}
+<h2>{{ block.product.name }}{% if block.product.code %} · {{ block.product.code }}{% endif %}
+  <span style="font-weight:400;color:var(--muted)"> · qty left {{ block.remaining }}</span>
+</h2>
+<table class="grid">
+<thead>
+<tr>
+  <th>Date</th><th>Party</th><th>Particular</th>
+  <th class="num">Qty in</th><th class="num">Qty out</th>
+  <th class="num">Avg Rate ₹</th><th class="num">Total Qty left</th>
+  <th class="num">Last booked rate ₹</th><th class="num">Last booked qty left</th>
+</tr>
+</thead>
+<tbody>
+{% for g in block.parties %}
+<tr class="total">
+  <td colspan="9">{{ g.party.name }}{% if g.party.code %} · {{ g.party.code }}{% endif %}</td>
+</tr>
+{% if g.opening %}
+<tr>
+  <td>{{ date_from|date:"d/m/Y" }}</td>
+  <td>{{ g.party.name }}</td>
+  <td>Opening</td>
+  <td class="num"></td><td class="num"></td>
+  <td class="num">{{ g.opening.average_rate }}</td>
+  <td class="num">{{ g.opening.remaining }}</td>
+  <td class="num">{{ g.opening.last_rate }}</td>
+  <td class="num">{{ g.opening.last_qty }}</td>
+</tr>
+{% endif %}
+{% for r in g.rows %}
+<tr>
+  <td>{{ r.date|date:"d/m/Y" }}</td>
+  <td>{{ r.party.name }}</td>
+  <td>
+    {% if r.kind == "booking" and r.booking_id %}
+      <a href="{% url 'booking-detail' r.booking_id %}"><b>{{ r.doc }}</b></a>
+    {% elif r.kind == "bill" and r.bill_id %}
+      <a href="{% url 'bill-edit' r.bill_id %}">Bill {{ r.doc }}</a>
+    {% else %}{{ r.doc }}{% endif %}
+  </td>
+  <td class="num">{% if r.qty_in %}{{ r.qty_in }}{% endif %}</td>
+  <td class="num">{% if r.qty_out %}{{ r.qty_out }}{% endif %}</td>
+  <td class="num">{{ r.average_rate }}</td>
+  <td class="num">{{ r.remaining }}</td>
+  <td class="num">{{ r.last_rate }}</td>
+  <td class="num">{{ r.last_qty }}</td>
+</tr>
+{% endfor %}
+<tr class="subtotal">
+  <td colspan="5">Closing {{ g.party.name }}</td>
+  <td class="num">{{ g.closing.average_rate }}</td>
+  <td class="num">{{ g.closing.remaining }}</td>
+  <td class="num">{{ g.closing.last_rate }}</td>
+  <td class="num">{{ g.closing.last_qty }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% empty %}
+<p>No raw-material bookings in this range.</p>
+{% endfor %}
+{% endblock %}

@@ -64,8 +64,7 @@ def parse_decimal(raw, default=ZERO):
         return default
 
 
-def parse_buckets(request):
-    defaults = (30, 60, 90, 120)
+def parse_buckets(request, defaults=(30, 60, 90, 120)):
     out = []
     for i, fallback in enumerate(defaults, start=1):
         raw = (request.GET.get(f"d{i}") or "").strip()

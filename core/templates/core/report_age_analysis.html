@@ -1,10 +1,11 @@
 {% extends "core/base.html" %}
-{% block topbar_title %}Age Analysis{% endblock %}
+{% block topbar_title %}{% if weekly %}Weekly Analysis{% else %}Age Analysis{% endif %}{% endblock %}
 {% block content %}
-<h1>Age Analysis As On {{ as_of|date:"d/m/Y" }}</h1>
+<h1>{% if weekly %}Weekly Analysis{% else %}Age Analysis{% endif %} As On {{ as_of|date:"d/m/Y" }}</h1>
 {% if party %}<p style="margin:-6px 0 8px"><b>{{ party.name }}</b></p>{% endif %}
 
 <form class="filters no-print" method="get">
+  {% if weekly %}<input type="hidden" name="weekly" value="1">{% endif %}
   <div><label>As on</label><input type="date" name="as_of" value="{{ as_of|date:'Y-m-d' }}"></div>
   <div><label>Account</label>
     <select name="party" onchange="this.form.submit()">
@@ -14,7 +15,7 @@
       {% endfor %}
     </select>
   </div>
-  <div><label>Aging days</label>
+  <div><label>{% if weekly %}Weekly days{% else %}Aging days{% endif %}</label>
     <span style="display:flex;gap:6px">
       <input type="number" name="d1" value="{{ buckets.0 }}" min="1" style="width:4.5em">
       <input type="number" name="d2" value="{{ buckets.1 }}" min="1" style="width:4.5em">
@@ -38,6 +39,11 @@
     </label>
   </div>
   <button class="btn small" type="submit">OK</button>
+  {% if weekly %}
+  <a class="btn small secondary" href="?as_of={{ as_of|date:'Y-m-d' }}{% if party %}&amp;party={{ party.pk }}{% endif %}{% if only_due %}&amp;only_due=1{% endif %}{% if auto_adjust %}&amp;auto_adjust=1{% endif %}{% if print_summary %}&amp;print_summary=1{% endif %}">Age Analysis</a>
+  {% else %}
+  <a class="btn small secondary" href="?weekly=1&amp;as_of={{ as_of|date:'Y-m-d' }}{% if party %}&amp;party={{ party.pk }}{% endif %}{% if only_due %}&amp;only_due=1{% endif %}{% if auto_adjust %}&amp;auto_adjust=1{% endif %}{% if print_summary %}&amp;print_summary=1{% endif %}">Weekly Analysis</a>
+  {% endif %}
   {% if prev_url %}<a class="btn small secondary" href="{{ prev_url }}">Previous</a>{% else %}<button class="btn small secondary" type="button" disabled>Previous</button>{% endif %}
   {% if next_url %}<a class="btn small secondary" href="{{ next_url }}">Next</a>{% else %}<button class="btn small secondary" type="button" disabled>Next</button>{% endif %}
   <button class="btn small secondary" type="button" onclick="print()">Print</button>
