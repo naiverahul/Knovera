@@ -5,6 +5,7 @@ db.sqlite3
 .env
 *.dump
 *.sha256
+staticfiles/
 
 tmp/
 .gstack/

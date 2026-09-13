@@ -4769,6 +4769,28 @@ class CustomerARReportsTests(TestCase):
         self.assertEqual(rows[self.old.pk]["balance"], Decimal("600.00"))
         self.assertEqual(rows[self.fresh.pk]["balance"], Decimal("400.00"))
 
+    def test_outstanding_bills_respects_adjusts_without_n_plus_one(self):
+        for i in range(5):
+            Bill.objects.create(
+                party=self.a, bill_date=self.today - timedelta(days=i + 1),
+                grand_total=Decimal("50.00"),
+            )
+        PartyVoucherBillAdjust.objects.create(
+            voucher=PartyVoucher.objects.create(
+                party=self.a, voucher_type=PartyVoucher.Type.RECEIPT,
+                amount=Decimal("300.00"),
+            ),
+            bill=self.old, bill_no=self.old.bill_no, bill_date=self.old.bill_date,
+            bill_amt=self.old.grand_total, due_amt=Decimal("1000.00"),
+            adjust_amt=Decimal("300.00"),
+        )
+        # credit notes + bills list + grouped adjusts + debit notes + purchases list
+        with self.assertNumQueries(5):
+            due = {row["bill"].pk: row["due_amt"] for row in self.a.outstanding_bills()}
+        self.assertEqual(due[self.old.pk], Decimal("700.00"))
+        self.assertEqual(due[self.fresh.pk], Decimal("400.00"))
+        self.assertEqual(due[Bill.objects.filter(party=self.a).order_by("id").last().pk], Decimal("50.00"))
+
     def test_on_account_receipt_fifo_auto_adjust(self):
         from . import ar_reports
 

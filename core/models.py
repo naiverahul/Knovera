@@ -733,16 +733,23 @@ class Party(models.Model):
     def can_delete(self) -> bool:
         return not self.delete_blockers()
 
-    def ledger_rows(self, date_from=None, date_to=None):
-        """Unified ledger: bills/purchases/receipts/payments as Dr/Cr rows with running balance.
+    def _ledger_querysets(self, date_from=None, date_to=None):
+        """Filtered, ordered source streams for the party ledger (no Python merge)."""
+        from django.db.models import Exists, OuterRef
 
-        Date window loads only in-range docs. Running balance seeds from the
-        snapshot+delta projection, not a full-history Python walk.
-        """
-        bills = self.bills.all()
-        purchases = self.purchases.all()
-        voucher_lines = self.voucher_lines.select_related("voucher")
-        vouchers = self.vouchers.all()
+        Purchase = self.purchases.model
+        Line = self.voucher_lines.model
+        lined = Line.objects.filter(party_id=self.pk, voucher_id=OuterRef("pk"))
+
+        bills = self.bills.all().order_by("bill_date", "id")
+        # hits_ledger == not challan
+        purchases = self.purchases.exclude(
+            doc_type=Purchase.DocType.CHALLAN,
+        ).order_by("purchase_date", "id")
+        voucher_lines = self.voucher_lines.select_related("voucher").order_by(
+            "voucher__voucher_date", "id",
+        )
+        vouchers = self.vouchers.filter(~Exists(lined)).order_by("voucher_date", "id")
         if date_from:
             bills = bills.filter(bill_date__gte=date_from)
             purchases = purchases.filter(purchase_date__gte=date_from)
@@ -753,73 +760,149 @@ class Party(models.Model):
             purchases = purchases.filter(purchase_date__lte=date_to)
             voucher_lines = voucher_lines.filter(voucher__voucher_date__lte=date_to)
             vouchers = vouchers.filter(voucher_date__lte=date_to)
+        return bills, purchases, voucher_lines, vouchers
 
-        rows = []
-        for bill in bills:
-            if bill.is_credit:
-                debit, credit = Decimal("0"), bill.grand_total
-            else:
-                debit, credit = bill.grand_total, Decimal("0")
-            rows.append({
-                "date": bill.bill_date, "particular": bill.ledger_particular,
-                "lf": bill.sales_account or "Sales", "debit": debit, "credit": credit, "obj": bill,
-            })
-        for pur in purchases:
-            if not pur.hits_ledger:
-                continue
-            if pur.is_debit:
-                debit, credit = pur.grand_total, Decimal("0")
-            else:
-                debit, credit = Decimal("0"), pur.grand_total
-            rows.append({
-                "date": pur.purchase_date, "particular": pur.ledger_particular,
-                "lf": pur.ledger_account_label, "debit": debit, "credit": credit, "obj": pur,
-            })
-        # Party lines on multi-line vouchers, else header party amount (legacy / single).
-        line_voucher_ids = set()
-        for line in voucher_lines:
-            v = line.voucher
-            line_voucher_ids.add(v.id)
-            particular = (
-                f"{v.get_mode_display()} {v.reference}".strip()
-                + (f" — {line.narration}" if line.narration else "")
-                + f" Against Bill Nos. {v.against or '-'}"
-            )
-            if v.voucher_type == PartyVoucher.Type.RECEIPT:
-                rows.append({
-                    "date": v.voucher_date, "particular": particular,
-                    "lf": "CASHAC", "debit": Decimal("0"), "credit": line.amount, "obj": v,
-                })
-            else:
-                rows.append({
-                    "date": v.voucher_date, "particular": particular,
-                    "lf": "CASHAC", "debit": line.amount, "credit": Decimal("0"), "obj": v,
-                })
-        for v in vouchers:
-            if v.id in line_voucher_ids:
-                continue
-            if v.voucher_type == PartyVoucher.Type.RECEIPT:
-                rows.append({
-                    "date": v.voucher_date,
-                    "particular": f"{v.get_mode_display()} {v.reference}".strip() + f" Against Bill Nos. {v.against or '-'}",
-                    "lf": "CASHAC", "debit": Decimal("0"), "credit": v.amount, "obj": v,
-                })
-            else:
-                rows.append({
-                    "date": v.voucher_date,
-                    "particular": f"{v.get_mode_display()} {v.reference}".strip() + f" Against {v.against or '-'}",
-                    "lf": "CASHAC", "debit": v.amount, "credit": Decimal("0"), "obj": v,
-                })
-        rows.sort(key=lambda r: r["date"])
+    def ledger_row_count(self, date_from=None, date_to=None) -> int:
+        """Row count for pager meta without materializing ledger dicts."""
+        bills, purchases, voucher_lines, vouchers = self._ledger_querysets(date_from, date_to)
+        return (
+            bills.count()
+            + purchases.count()
+            + voucher_lines.count()
+            + vouchers.count()
+        )
+
+    def ledger_rows(self, date_from=None, date_to=None, *, limit=None, offset=0):
+        """Unified ledger: bills/purchases/receipts/payments as Dr/Cr rows with running balance.
+
+        Date window loads only in-range docs. Running balance seeds from the
+        snapshot+delta projection, not a full-history Python walk.
+
+        Streams are merge-sorted (no full-list sort). With limit/offset only the
+        page is retained; prefix rows are walked for balance then discarded.
+        """
+        import heapq
+
+        offset = max(0, int(offset or 0))
+        if limit is not None:
+            limit = max(0, int(limit))
+            if limit == 0:
+                return []
+
+        bills, purchases, voucher_lines, vouchers = self._ledger_querysets(date_from, date_to)
+
+        def bill_stream():
+            for bill in bills.iterator():
+                if bill.is_credit:
+                    debit, credit = Decimal("0"), bill.grand_total
+                else:
+                    debit, credit = bill.grand_total, Decimal("0")
+                yield (
+                    bill.bill_date,
+                    0,
+                    bill.pk,
+                    {
+                        "date": bill.bill_date,
+                        "particular": bill.ledger_particular,
+                        "lf": bill.sales_account or "Sales",
+                        "debit": debit,
+                        "credit": credit,
+                        "obj": bill,
+                    },
+                )
+
+        def purchase_stream():
+            for pur in purchases.iterator():
+                if pur.is_debit:
+                    debit, credit = pur.grand_total, Decimal("0")
+                else:
+                    debit, credit = Decimal("0"), pur.grand_total
+                yield (
+                    pur.purchase_date,
+                    1,
+                    pur.pk,
+                    {
+                        "date": pur.purchase_date,
+                        "particular": pur.ledger_particular,
+                        "lf": pur.ledger_account_label,
+                        "debit": debit,
+                        "credit": credit,
+                        "obj": pur,
+                    },
+                )
+
+        def line_stream():
+            for line in voucher_lines.iterator():
+                v = line.voucher
+                particular = (
+                    f"{v.get_mode_display()} {v.reference}".strip()
+                    + (f" — {line.narration}" if line.narration else "")
+                    + f" Against Bill Nos. {v.against or '-'}"
+                )
+                if v.voucher_type == PartyVoucher.Type.RECEIPT:
+                    debit, credit = Decimal("0"), line.amount
+                else:
+                    debit, credit = line.amount, Decimal("0")
+                yield (
+                    v.voucher_date,
+                    2,
+                    line.pk,
+                    {
+                        "date": v.voucher_date,
+                        "particular": particular,
+                        "lf": "CASHAC",
+                        "debit": debit,
+                        "credit": credit,
+                        "obj": v,
+                    },
+                )
+
+        def voucher_stream():
+            for v in vouchers.iterator():
+                if v.voucher_type == PartyVoucher.Type.RECEIPT:
+                    particular = (
+                        f"{v.get_mode_display()} {v.reference}".strip()
+                        + f" Against Bill Nos. {v.against or '-'}"
+                    )
+                    debit, credit = Decimal("0"), v.amount
+                else:
+                    particular = (
+                        f"{v.get_mode_display()} {v.reference}".strip()
+                        + f" Against {v.against or '-'}"
+                    )
+                    debit, credit = v.amount, Decimal("0")
+                yield (
+                    v.voucher_date,
+                    3,
+                    v.pk,
+                    {
+                        "date": v.voucher_date,
+                        "particular": particular,
+                        "lf": "CASHAC",
+                        "debit": debit,
+                        "credit": credit,
+                        "obj": v,
+                    },
+                )
+
         if date_from:
             from .party_balance import balance_as_of
             balance = balance_as_of(self.pk, date_from - timedelta(days=1))
         else:
             balance = self.opening_balance
-        for r in rows:
-            balance += r["debit"] - r["credit"]
-            r["balance"] = balance
-        return rows
+
+        out = []
+        for i, (_date, _kind, _pk, row) in enumerate(
+            heapq.merge(bill_stream(), purchase_stream(), line_stream(), voucher_stream())
+        ):
+            balance += row["debit"] - row["credit"]
+            if i < offset:
+                continue
+            row["balance"] = balance
+            out.append(row)
+            if limit is not None and len(out) >= limit:
+                break
+        return out
 
     def balance_as_of(self, as_of=None):
         from .party_balance import balance_as_of
@@ -853,10 +936,22 @@ class Party(models.Model):
             notes_against[note.against_bill_id] = (
                 notes_against.get(note.against_bill_id, Decimal("0")) + note.grand_total
             )
-        for bill in self.bills.exclude(doc_type__in=Bill.CREDIT_TYPES).order_by("bill_date", "id"):
-            adjusted = (
-                bill.voucher_adjusts.aggregate(s=Sum("adjust_amt"))["s"] or Decimal("0")
-            )
+        bills = list(
+            self.bills.exclude(doc_type__in=Bill.CREDIT_TYPES).order_by("bill_date", "id")
+        )
+        bill_adj = {}
+        if bills:
+            bill_adj = {
+                bid: (amt or Decimal("0"))
+                for bid, amt in (
+                    PartyVoucherBillAdjust.objects.filter(bill_id__in=[b.pk for b in bills])
+                    .values("bill_id")
+                    .annotate(s=Sum("adjust_amt"))
+                    .values_list("bill_id", "s")
+                )
+            }
+        for bill in bills:
+            adjusted = bill_adj.get(bill.pk, Decimal("0"))
             credited = notes_against.get(bill.pk, Decimal("0"))
             due = (bill.grand_total - adjusted - credited).quantize(Decimal("0.01"))
             if due > 0:
@@ -876,21 +971,43 @@ class Party(models.Model):
             notes_against_pur[note.against_purchase_id] = (
                 notes_against_pur.get(note.against_purchase_id, Decimal("0")) + note.grand_total
             )
-        for pur in self.purchases.exclude(
-            doc_type__in=Purchase.NON_PAYABLE_TYPES,
-        ).order_by("purchase_date", "id"):
-            if pur.doc_type in Purchase.DEBIT_TYPES:
-                continue
-            adjusted = (
-                pur.voucher_adjusts.aggregate(s=Sum("adjust_amt"))["s"] or Decimal("0")
-            )
-            # Also count legacy rows stored only by purchase_no text
-            if not adjusted:
-                adjusted = (
-                    PartyVoucherBillAdjust.objects.filter(
-                        purchase__isnull=True, bill__isnull=True, bill_no=pur.purchase_no,
-                    ).aggregate(s=Sum("adjust_amt"))["s"] or Decimal("0")
+        purchases = [
+            pur for pur in self.purchases.exclude(
+                doc_type__in=Purchase.NON_PAYABLE_TYPES,
+            ).order_by("purchase_date", "id")
+            if pur.doc_type not in Purchase.DEBIT_TYPES
+        ]
+        pur_adj = {}
+        legacy_adj = {}
+        if purchases:
+            pur_ids = [p.pk for p in purchases]
+            pur_adj = {
+                pid: (amt or Decimal("0"))
+                for pid, amt in (
+                    PartyVoucherBillAdjust.objects.filter(purchase_id__in=pur_ids)
+                    .values("purchase_id")
+                    .annotate(s=Sum("adjust_amt"))
+                    .values_list("purchase_id", "s")
                 )
+            }
+            # Legacy rows stored only by purchase_no text (no FK)
+            legacy_adj = {
+                bno: (amt or Decimal("0"))
+                for bno, amt in (
+                    PartyVoucherBillAdjust.objects.filter(
+                        purchase__isnull=True,
+                        bill__isnull=True,
+                        bill_no__in=[p.purchase_no for p in purchases],
+                    )
+                    .values("bill_no")
+                    .annotate(s=Sum("adjust_amt"))
+                    .values_list("bill_no", "s")
+                )
+            }
+        for pur in purchases:
+            adjusted = pur_adj.get(pur.pk, Decimal("0"))
+            if not adjusted:
+                adjusted = legacy_adj.get(pur.purchase_no, Decimal("0"))
             credited = notes_against_pur.get(pur.pk, Decimal("0"))
             due = (pur.grand_total - adjusted - credited).quantize(Decimal("0.01"))
             if due > 0:

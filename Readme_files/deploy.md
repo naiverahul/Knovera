@@ -98,7 +98,24 @@ First production track: `main` **on the instance** so factory code matches GitHu
 
 ## Redeploy after GitHub changes
 
-Do this every time `main` moves. **Pull + migrate + restart. Do not drop the database.** `migrate` only adds/changes schema; bills, parties, and users stay.
+Do this every time `main` moves. **Pull + migrate + collectstatic + restart. Do not drop the database.**
+
+### Everyday rules (read once)
+
+| Do | Don't |
+| -- | ----- |
+| Keep `STOCKFLOW_DEBUG=0` in `/etc/stockflow/app.env` forever | Never set `DEBUG=1` / `STOCKFLOW_DEBUG=1` on the factory box |
+| Restart with `sudo systemctl restart stockflow` after pull | Do not use `manage.py runserver` or `--insecure` in production |
+| Run `collectstatic` when static/CSS/JS or deps change | Do not `pkill` + `nohup` as the normal path (systemd owns the process) |
+| `migrate --noinput` for schema only | Do not `flush` / `dropdb` / recreate `stockflow` |
+
+Happy path after systemd is installed once:
+
+```text
+laptop:  PR dev → main (CI green) → merge
+box:     pull main → pip install → migrate → collectstatic → systemctl restart stockflow
+verify:  /login/ returns 200
+```
 
 ### Box facts (current factory instance)
 
@@ -109,10 +126,11 @@ Do this every time `main` moves. **Pull + migrate + restart. Do not drop the dat
 | App dir    | `~/orflax-stockflow`                                                                               |
 | Branch     | `main` (track `origin/main`)                                                                       |
 | Env file   | `/etc/stockflow/app.env` — Django reads this; do not type passwords in the shell                   |
-| Process    | `python manage.py runserver 0.0.0.0:8000 --insecure` (nohup, not systemd)                          |
-| Log        | `/tmp/stockflow.log`                                                                               |
-| Front door | nginx → `:8000`. Hosts: `13.233.158.116`, `app.voltxresources.com`, `stockflow.voltxresources.com` |
+| Process    | `gunicorn` via `scripts/systemd/stockflow.service` (or `scripts/start_gunicorn.sh`)                |
+| Log        | `/var/log/stockflow/access.log` + `error.log` (systemd) or stdout if using the start script        |
+| Front door | nginx → `127.0.0.1:8000`. Hosts: `13.233.158.116`, `app.voltxresources.com`, `stockflow.voltxresources.com` |
 | Live DB    | local Postgres `stockflow` on `127.0.0.1`                                                          |
+| DEBUG      | **Always** `STOCKFLOW_DEBUG=0` (systemd also forces this)                                          |
 
 
 
@@ -148,8 +166,6 @@ git status -sb
 - Dirty (local edits on the box, often leftover `settings.py`): **look at the diff**. If it is already in GitHub (CSRF/hosts now come from `STOCKFLOW_ALLOWED_HOSTS` / `app.env`), discard with `git checkout -- .` then continue. Do not discard unknown factory patches.
 
 ```bash
-pkill -f "manage.py runserver" || true
-
 git fetch origin
 git checkout main
 git pull --ff-only origin main
@@ -158,12 +174,26 @@ git log -1 --oneline    # must match origin/main from the laptop
 
 If `pull --ff-only` refuses, stop. Do not `reset --hard` unless you intend to throw away box-only commits.
 
+Only if a leftover `runserver` or orphan gunicorn is still bound to :8000 (unusual after systemd is live):
+
+```bash
+sudo systemctl stop stockflow 2>/dev/null || true
+pkill -f "manage.py runserver" || true
+pkill -f "gunicorn stockflow.wsgi" || true
+```
+
 ### C. Install, migrate, restart
 
 ```bash
 set -a
 . /etc/stockflow/app.env
 set +a
+# Must stay 0. Do not flip to 1 for deploy.
+grep -E '^STOCKFLOW_DEBUG=0$' /etc/stockflow/app.env \
+  || { grep -q '^STOCKFLOW_DEBUG=' /etc/stockflow/app.env \
+       && sudo sed -i 's/^STOCKFLOW_DEBUG=.*/STOCKFLOW_DEBUG=0/' /etc/stockflow/app.env \
+       || echo 'STOCKFLOW_DEBUG=0' | sudo tee -a /etc/stockflow/app.env; }
+
 source .venv/bin/activate
 pip install -r requirements.txt
 python -m playwright install chromium
@@ -171,10 +201,22 @@ sudo python -m playwright install-deps chromium
 
 python manage.py check
 python manage.py migrate --noinput
+python manage.py collectstatic --noinput
 
-nohup python manage.py runserver 0.0.0.0:8000 --insecure > /tmp/stockflow.log 2>&1 &
+# Normal restart (systemd installed once — see “First boot of gunicorn”).
+sudo systemctl restart stockflow
 sleep 2
-pgrep -af "manage.py runserver"
+systemctl is-active stockflow
+systemctl status stockflow --no-pager -l | head -30
+sudo tail -20 /var/log/stockflow/error.log
+```
+
+If `stockflow.service` is **not** installed yet, use the one-time install under **First boot of gunicorn**, then the restart block above. Fallback only:
+
+```bash
+nohup ./scripts/start_gunicorn.sh > /tmp/stockflow.log 2>&1 &
+sleep 2
+pgrep -af "gunicorn stockflow.wsgi"
 tail -20 /tmp/stockflow.log
 ```
 
@@ -191,17 +233,26 @@ curl -sI https://app.voltxresources.com/login/ | head -5
 
 Expect `HTTP/1.1 200`. Open `/login/` in the browser and sign in. If a new migration added columns, smoke the screen that uses them (bill, purchase, user manager).
 
+Confirm production posture on the box:
+
+```bash
+# DEBUG must be False
+python -c "import os; os.environ.setdefault('DJANGO_SETTINGS_MODULE','stockflow.settings'); import django; django.setup(); from django.conf import settings; print('DEBUG', settings.DEBUG)"
+pgrep -af "gunicorn stockflow.wsgi"   # expect gunicorn, not runserver
+```
+
 ### If something fails
 
 
 | Symptom                                  | What to do                                                                                                                     |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `DisallowedHost`                         | `STOCKFLOW_ALLOWED_HOSTS` in `/etc/stockflow/app.env` must include the hostname you typed (IP and/or `app.voltxresources.com`) |
-| Login 500 after pull                     | `tail -50 /tmp/stockflow.log`. Usually a missing `pip install` or migrate not run                                              |
+| Login 500 after pull                     | `sudo tail -50 /var/log/stockflow/error.log` (or `/tmp/stockflow.log`). Usually missing `pip install`, migrate, or `collectstatic` |
 | `pull` conflict / not ff                 | `git status`; do not force. Fix or discard box-only files, then pull again                                                     |
-| Port 8000 already in use                 | `pkill -f "manage.py runserver"` then start again                                                                              |
+| Port 8000 already in use                 | `sudo systemctl stop stockflow`; `pkill -f "gunicorn stockflow.wsgi"`; `pkill -f "manage.py runserver"` then start again       |
+| CSS/JS 404 after switch to gunicorn      | Run `python manage.py collectstatic --noinput`; confirm WhiteNoise + `STATIC_ROOT`                                             |
+| Unit not found / inactive                | Run **First boot of gunicorn** once, then `sudo systemctl restart stockflow`                                                   |
 | Empty users / missing bills after deploy | You wiped the DB. Restore `/home/ubuntu/stockflow-pre-wipe-*.dump` — this path is **not** a normal redeploy                    |
-
 
 
 
@@ -214,6 +265,28 @@ python manage.py createsuperuser
 ```
 
 Owner 2FA is required on `main` unless `STOCKFLOW_REQUIRE_OWNER_2FA=0` in `app.env`. Passwords are hashed — to reset one: `python manage.py changepassword <username>`.
+
+### First boot of gunicorn (once per instance)
+
+nginx already proxies to `:8000`. Point it at **127.0.0.1:8000** (not the public interface). Then:
+
+```bash
+sudo mkdir -p /var/log/stockflow
+sudo chown ubuntu:ubuntu /var/log/stockflow
+
+# Force DEBUG off in the live env file
+grep -E '^STOCKFLOW_DEBUG=' /etc/stockflow/app.env || echo 'STOCKFLOW_DEBUG=0' | sudo tee -a /etc/stockflow/app.env
+sudo sed -i 's/^STOCKFLOW_DEBUG=.*/STOCKFLOW_DEBUG=0/' /etc/stockflow/app.env
+
+sudo cp ~/orflax-stockflow/scripts/systemd/stockflow.service /etc/systemd/system/stockflow.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now stockflow
+systemctl status stockflow --no-pager
+```
+
+Kill any leftover `runserver` / old nohup gunicorn before enabling the unit.
+
+If nginx still proxies to `0.0.0.0:8000` and you temporarily need a public bind, set `Environment=STOCKFLOW_BIND=0.0.0.0:8000` in an override or use `scripts/start_gunicorn.sh` with that env — prefer localhost + nginx.
 
 ---
 
@@ -229,7 +302,7 @@ Optional extra check (creates a throwaway `test_*` database on the **same** loca
 python manage.py test core --verbosity 1
 ```
 
-`runserver --insecure` is the current stay-up process. systemd/gunicorn is not wired yet; if you add it, keep `/etc/stockflow/app.env` as the env source.
+`gunicorn` + WhiteNoise is the stay-up process. Unit file: `scripts/systemd/stockflow.service`. Env source remains `/etc/stockflow/app.env` with `STOCKFLOW_DEBUG=0`.
 
 ---
 
@@ -267,7 +340,8 @@ First dump: `STOCKFLOW_BACKUP_FORCE=1 ./scripts/backup.sh` after env is correct.
 - [ ] Merged; laptop `git log -1 origin/main` is the commit you want
 - [ ] Instance pulled `main` (SSH recipe above), `pip install -r requirements.txt`
 - [ ] `migrate --noinput` on the instance only (schema; **no** `dropdb`)
-- [ ] `runserver` restarted; `/login/` returns 200 on IP and `app.voltxresources.com`
+- [ ] `collectstatic --noinput`; `stockflow` systemd (or `start_gunicorn.sh`) restarted; `/login/` returns 200 on IP and `app.voltxresources.com`
+- [ ] `STOCKFLOW_DEBUG=0` in `/etc/stockflow/app.env` (no `manage.py runserver --insecure`)
 - [ ] Django env = **localhost** Postgres via `/etc/stockflow/app.env`, not Aurora
 - [ ] `STOCKFLOW_ALLOWED_HOSTS` includes public IP and the voltx hostnames
 - [ ] `backup.sh` dumps local → Aurora on schedule
