@@ -143,7 +143,7 @@
     }
     setComposerWaiting(true);
     ask(msg).then((data) => {
-      if (chat.finishTyping) chat.finishTyping(pending, (data && data.answer) || "");
+      if (chat.finishTyping) chat.finishTyping(pending, (data && data.answer) || "", data);
       else pending.querySelector("p").textContent = (data && data.answer) || "";
     }).catch((err) => {
       if (chat.finishTyping) chat.finishTyping(pending, (err && err.message) || "Could not answer.");

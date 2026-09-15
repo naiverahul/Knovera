@@ -21,7 +21,10 @@ MAX_HISTORY = 6
 
 SYSTEM = (
     "You are Stockflow's read-only report assistant for this one company. "
-    "Answer only from tool results. Never invent numbers or party names. "
+    "Answer only from tool JSON. Never invent numbers, counts, or party names. "
+    "If a name is not in the tool JSON, do not write it. "
+    "Do not add a top-supplier or top-customer table unless top_parties is in the tool result. "
+    "Do not invent pending-bill counts or overdue. ar_ap_totals is totals only. "
     "If find_party returns several matches, list them and ask which one. Do not guess. "
     "If a tool returns ok false or nothing found, say so. "
     "Refuse questions unrelated to this company's books, stock, sales, purchases, "
@@ -33,6 +36,21 @@ SYSTEM = (
     "Do not request organization ids. "
     "Short business answers only."
 )
+
+NO_TOOLS = (
+    "I only answer from this company's Stockflow reports. "
+    "Ask about a party, stock, sales, purchases, payables, or today's dashboard."
+)
+
+TOOL_LABELS = {
+    "find_party": "party search",
+    "party_ledger_summary": "party ledger",
+    "stock_snapshot": "stock",
+    "sales_summary": "sales book",
+    "purchase_summary": "purchase book",
+    "ar_ap_totals": "receivables / payables",
+    "dashboard_kpis": "dashboard",
+}
 
 
 def load_history(request) -> list:
@@ -150,7 +168,9 @@ def answer(request, question: str) -> dict:
                 })
             continue
         text = (msg.content or "").strip()
-        if not text:
+        if not used_tools:
+            text = NO_TOOLS
+        elif not text:
             text = "I could not form an answer from the available reports."
         visible = history + [
             {"role": "user", "content": question},
@@ -165,6 +185,8 @@ def answer(request, question: str) -> dict:
         return {
             "ok": True,
             "answer": text,
+            "tools": used_tools,
+            "sources": [TOOL_LABELS.get(t, t) for t in used_tools],
             "usage": {"prompt_tokens": prompt_total, "completion_tokens": completion_total},
             "request_id": str(request_id),
         }
@@ -177,6 +199,8 @@ def answer(request, question: str) -> dict:
     return {
         "ok": True,
         "answer": fallback,
+        "tools": used_tools,
+        "sources": [TOOL_LABELS.get(t, t) for t in used_tools],
         "usage": {"prompt_tokens": prompt_total, "completion_tokens": completion_total},
         "request_id": str(request_id),
     }
