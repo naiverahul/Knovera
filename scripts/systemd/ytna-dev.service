@@ -1,0 +1,25 @@
+[Unit]
+Description=YTNA DEV (gunicorn under /ytna_dev)
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/YTNA_DEV
+EnvironmentFile=/etc/ytna-dev/app.env
+Environment=STOCKFLOW_DEBUG=0
+ExecStart=/home/ubuntu/YTNA_DEV/.venv/bin/gunicorn stockflow.wsgi:application \
+  --bind 127.0.0.1:8001 \
+  --workers 2 \
+  --threads 2 \
+  --timeout 120 \
+  --access-logfile /var/log/ytna-dev/access.log \
+  --error-logfile /var/log/ytna-dev/error.log \
+  --capture-output
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

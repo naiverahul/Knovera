@@ -40,6 +40,7 @@ def branding(request):
         "app_name": getattr(settings, "APP_DISPLAY_NAME", "YTNA"),
         "company_name": name,
         "mobile_asset": _mobile_asset(),
+        "script_prefix": getattr(settings, "SCRIPT_PREFIX", "") or "",
     }
 
 

@@ -21,6 +21,11 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Shown in chrome, login, 2FA issuer label, etc. PDFs keep "YTNA AI" via branding.py.
 APP_DISPLAY_NAME = os.environ.get("STOCKFLOW_APP_NAME", "YTNA")
 
+# Optional URL mount (e.g. /ytna_dev for the YTNA_DEV box). Empty = site at /.
+_FORCE_SCRIPT_NAME = os.environ.get("STOCKFLOW_FORCE_SCRIPT_NAME", "").strip().rstrip("/")
+FORCE_SCRIPT_NAME = _FORCE_SCRIPT_NAME or None
+SCRIPT_PREFIX = _FORCE_SCRIPT_NAME  # "" or "/ytna_dev"
+
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
@@ -189,7 +194,7 @@ DECIMAL_SEPARATOR = '.'
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
-STATIC_URL = 'static/'
+STATIC_URL = f"{SCRIPT_PREFIX}/static/" if SCRIPT_PREFIX else "static/"
 STATIC_ROOT = Path(os.environ.get("STOCKFLOW_STATIC_ROOT", BASE_DIR / "staticfiles"))
 # CompressedStaticFilesStorage: gzip/brotli siblings after collectstatic; {% static %}
 # paths stay stable (no manifest) so CI tests with DEBUG=0 keep working.
@@ -206,7 +211,7 @@ WHITENOISE_USE_FINDERS = DEBUG
 WHITENOISE_AUTOREFRESH = DEBUG
 
 # Uploaded logos / signatures used by the bill format designer.
-MEDIA_URL = 'media/'
+MEDIA_URL = f"{SCRIPT_PREFIX}/media/" if SCRIPT_PREFIX else "media/"
 MEDIA_ROOT = Path(os.environ.get("STOCKFLOW_MEDIA_ROOT", BASE_DIR / "media"))
 # Single-box nginx→app setup has no separate media vhost; serve uploads from Django
 # unless an operator turns this off after wiring nginx alias /media/.
@@ -242,7 +247,11 @@ SESSION_SAVE_EVERY_REQUEST = True
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = 'Lax'
 SESSION_COOKIE_SECURE = SECURE_COOKIES
+SESSION_COOKIE_NAME = os.environ.get("STOCKFLOW_SESSION_COOKIE_NAME", "sessionid")
+SESSION_COOKIE_PATH = f"{SCRIPT_PREFIX}/" if SCRIPT_PREFIX else "/"
 CSRF_COOKIE_SECURE = SECURE_COOKIES
+CSRF_COOKIE_NAME = os.environ.get("STOCKFLOW_CSRF_COOKIE_NAME", "csrftoken")
+CSRF_COOKIE_PATH = f"{SCRIPT_PREFIX}/" if SCRIPT_PREFIX else "/"
 SECURE_SSL_REDIRECT = SECURE_COOKIES
 SECURE_HSTS_SECONDS = 31536000 if SECURE_COOKIES else 0
 SECURE_HSTS_INCLUDE_SUBDOMAINS = SECURE_COOKIES
@@ -278,12 +287,13 @@ REST_FRAMEWORK = {
 # Cache: Redis when STOCKFLOW_REDIS_URL is set (multi-worker + rate_eval).
 # LocMem otherwise (dev/tests). Login lockout + rate-eval live preview share this.
 _STOCKFLOW_REDIS_URL = os.environ.get("STOCKFLOW_REDIS_URL", "").strip()
+_CACHE_KEY_PREFIX = os.environ.get("STOCKFLOW_CACHE_KEY_PREFIX", "stockflow")
 if _STOCKFLOW_REDIS_URL:
     CACHES = {
         "default": {
             "BACKEND": "django.core.cache.backends.redis.RedisCache",
             "LOCATION": _STOCKFLOW_REDIS_URL,
-            "KEY_PREFIX": "stockflow",
+            "KEY_PREFIX": _CACHE_KEY_PREFIX,
             "TIMEOUT": 300,
         }
     }
@@ -291,7 +301,7 @@ else:
     CACHES = {
         "default": {
             "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
-            "LOCATION": "stockflow-local",
+            "LOCATION": f"{_CACHE_KEY_PREFIX}-local",
         }
     }
 
