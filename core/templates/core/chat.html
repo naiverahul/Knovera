@@ -1,0 +1,77 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block title %}Chat — {{ app_name }}{% endblock %}
+{% block topbar_title %}Chat{% endblock %}
+{% block content %}
+<h1>Chat</h1>
+{% if not configured %}
+<p class="messages"><span class="error">AI is not configured. Set AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_API_KEY, and AZURE_OPENAI_DEPLOYMENT.</span></p>
+{% endif %}
+<p class="muted" style="color:var(--muted);font-size:var(--text-sm)">Ask about parties, stock, sales, purchases, receivables, payables, or today’s dashboard. History lasts 1 hour.</p>
+<div class="ai-thread" id="aiThread" role="log" aria-live="polite" style="min-height:280px;max-height:60vh;border:1px solid var(--border);border-radius:12px;padding:16px;background:var(--surface);margin:16px 0">
+  {% for m in history %}
+  <div class="ai-msg {% if m.role == 'user' %}user{% else %}bot{% endif %}">
+    <span class="msg-meta">{% if m.role == 'user' %}You{% else %}Assistant{% endif %}</span>
+    <p>{{ m.content }}</p>
+  </div>
+  {% empty %}
+  <div class="ai-msg bot" data-empty="1">
+    <span class="msg-meta">Assistant</span>
+    <p>Ask a question about this company’s books. Example: What is the balance of ABC?</p>
+  </div>
+  {% endfor %}
+</div>
+<form class="ai-composer" id="aiComposer" style="display:flex;gap:8px;align-items:flex-end">
+  {% csrf_token %}
+  <label for="aiInput" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Question</label>
+  <textarea id="aiInput" rows="2" maxlength="{{ question_max }}" placeholder="Ask about stock, parties, or this month’s sales…" autocomplete="off" style="flex:1"></textarea>
+  <button type="submit" class="btn" id="aiSend">Send</button>
+</form>
+<p id="aiError" class="messages" hidden></p>
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'core/chat.js' %}"></script>
+<script>
+(function () {
+  const thread = document.getElementById("aiThread");
+  const form = document.getElementById("aiComposer");
+  const input = document.getElementById("aiInput");
+  const err = document.getElementById("aiError");
+  function add(role, text, pending) {
+    const empty = thread.querySelector("[data-empty]");
+    if (empty) empty.remove();
+    const div = document.createElement("div");
+    div.className = "ai-msg " + role;
+    if (pending) div.dataset.pending = "1";
+    const meta = document.createElement("span");
+    meta.className = "msg-meta";
+    meta.textContent = role === "user" ? "You" : "Assistant";
+    const p = document.createElement("p");
+    p.textContent = text;
+    div.appendChild(meta);
+    div.appendChild(p);
+    thread.appendChild(div);
+    thread.scrollTop = thread.scrollHeight;
+    return div;
+  }
+  form.addEventListener("submit", async function (e) {
+    e.preventDefault();
+    const q = (input.value || "").trim();
+    if (!q || !window.StockflowChat) return;
+    err.hidden = true;
+    input.value = "";
+    add("user", q);
+    const wait = add("bot", "…", true);
+    try {
+      const data = await window.StockflowChat.ask(q);
+      wait.querySelector("p").textContent = data.answer || "";
+      delete wait.dataset.pending;
+    } catch (ex) {
+      wait.remove();
+      err.hidden = false;
+      err.textContent = ex.message || "Could not answer.";
+    }
+  });
+})();
+</script>
+{% endblock %}

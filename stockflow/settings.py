@@ -330,6 +330,25 @@ NTFY_BASE_URL = os.environ.get("STOCKFLOW_NTFY_URL", "")  # e.g. https://ntfy.or
 NTFY_TOPIC_PREFIX = os.environ.get("STOCKFLOW_NTFY_TOPIC_PREFIX", "orflax")
 NTFY_AUTH_TOKEN = os.environ.get("STOCKFLOW_NTFY_TOKEN", "")
 
+# Azure OpenAI chat (gpt-5-mini). Empty endpoint → chat page works, API returns 503.
+AZURE_OPENAI_ENDPOINT = os.environ.get("AZURE_OPENAI_ENDPOINT", "").strip()
+AZURE_OPENAI_API_KEY = os.environ.get("AZURE_OPENAI_API_KEY", "").strip()
+AZURE_OPENAI_DEPLOYMENT = os.environ.get("AZURE_OPENAI_DEPLOYMENT", "gpt-5-mini").strip()
+AZURE_OPENAI_API_VERSION = os.environ.get("AZURE_OPENAI_API_VERSION", "2024-12-01-preview").strip()
+
+# gpt-5-mini ~₹1000/month ceiling, 5-user split, IST day.
+CHAT_QUESTION_MAX_CHARS = int(os.environ.get("STOCKFLOW_CHAT_QUESTION_MAX", "2000"))
+CHAT_OUTPUT_MAX_TOKENS = int(os.environ.get("STOCKFLOW_CHAT_OUTPUT_MAX_TOKENS", "800"))
+CHAT_MAX_MODEL_CALLS = int(os.environ.get("STOCKFLOW_CHAT_MAX_MODEL_CALLS", "4"))
+CHAT_MAX_TOOL_CALLS = int(os.environ.get("STOCKFLOW_CHAT_MAX_TOOL_CALLS", "6"))
+CHAT_TOOL_MAX_ROWS = int(os.environ.get("STOCKFLOW_CHAT_TOOL_MAX_ROWS", "50"))
+CHAT_TOOL_MAX_BYTES = int(os.environ.get("STOCKFLOW_CHAT_TOOL_MAX_BYTES", str(16 * 1024)))
+CHAT_USER_INPUT_DAILY = int(os.environ.get("STOCKFLOW_CHAT_USER_INPUT_DAILY", "193000"))
+CHAT_USER_OUTPUT_DAILY = int(os.environ.get("STOCKFLOW_CHAT_USER_OUTPUT_DAILY", "15000"))
+CHAT_COMPANY_INPUT_DAILY = int(os.environ.get("STOCKFLOW_CHAT_COMPANY_INPUT_DAILY", "970000"))
+CHAT_COMPANY_OUTPUT_DAILY = int(os.environ.get("STOCKFLOW_CHAT_COMPANY_OUTPUT_DAILY", "74000"))
+CHAT_HISTORY_SECONDS = int(os.environ.get("STOCKFLOW_CHAT_HISTORY_SECONDS", "3600"))
+
 # Scale entry rules
 MACHINE_MAX_WEIGHT_KG = 100.0   # above this, entry must be manual
 DEFAULT_UNITS_PER_PRINT = 10

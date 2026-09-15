@@ -73,6 +73,7 @@ CATALOG: tuple[AccessItem, ...] = (
     AccessItem("report.gst", "GST summary", KIND_REPORT, "tax rates"),
     AccessItem("report.backups", "Backup health", KIND_REPORT, "dump s3"),
     AccessItem("report.expenses", "Expense reports", KIND_REPORT, "ledger category summary"),
+    AccessItem("report.ai", "AI usage", KIND_REPORT, "chat token budget company totals"),
     AccessItem("notif.entry", "Production entry alerts", KIND_NOTIF, "weigh line"),
     AccessItem("notif.dispatch", "Dispatch / gate alerts", KIND_NOTIF, "publish, gate, bill"),
     AccessItem("notif.backup", "Backup alerts", KIND_NOTIF, "dump run"),
@@ -429,6 +430,10 @@ def resolve_feature(request) -> str | None:
         return "__mobile_expenses__"
     if name == "mobile-lookups":
         return "__mobile_search__"
+    if name in {"chat", "chat-api"}:
+        return "__chat__"
+    if name == "report-ai":
+        return "__chat_usage__"
     if name == "mobile-company":
         return "company"
     if name == "mobile-users":
@@ -517,6 +522,8 @@ def _allowed_for_request(user, feature: str) -> bool:
     if feature == "__mobile_expenses__":
         return has_any(user, "expenses", "electricity", "employees", "sales_persons", "report.expenses")
     if feature == "__mobile_devices__":
+        return True
+    if feature in {"__chat__", "__chat_usage__"}:
         return True
     return has_access(user, feature)
 

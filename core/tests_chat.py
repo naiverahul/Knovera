@@ -1,0 +1,247 @@
+"""Read-only chat MVP. Azure is always mocked."""
+
+from datetime import timedelta
+from decimal import Decimal
+from unittest.mock import patch
+from uuid import uuid4
+
+from django.contrib.auth.models import User
+from django.test import TestCase, override_settings
+from django.utils import timezone
+
+from core.chat import budgets, dates, serialize, tools
+from core.chat_models import ChatUsage
+from core.factory_stock import fy_start
+from core.models import Bill, CompanyProfile, Party, Product, Purchase, Unit, UserAccess
+
+
+class FakeFn:
+    def __init__(self, name, arguments):
+        self.name = name
+        self.arguments = arguments
+
+
+class FakeCall:
+    def __init__(self, name, arguments, cid="call_1"):
+        self.id = cid
+        self.function = FakeFn(name, arguments)
+
+
+class FakeMsg:
+    def __init__(self, content=None, tool_calls=None):
+        self.content = content
+        self.tool_calls = tool_calls or []
+
+
+class FakeChoice:
+    def __init__(self, message):
+        self.message = message
+
+
+class FakeUsage:
+    def __init__(self, prompt=12, completion=8):
+        self.prompt_tokens = prompt
+        self.completion_tokens = completion
+
+
+class FakeResp:
+    def __init__(self, message, prompt=12, completion=8):
+        self.choices = [FakeChoice(message)]
+        self.usage = FakeUsage(prompt, completion)
+
+
+@override_settings(
+    REQUIRE_OWNER_2FA=False,
+    TWO_FACTOR_ENABLED=False,
+    AZURE_OPENAI_ENDPOINT="https://example.openai.azure.com/",
+    AZURE_OPENAI_API_KEY="test-key",
+    AZURE_OPENAI_DEPLOYMENT="gpt-5-mini",
+)
+class ChatMvpTests(TestCase):
+    def setUp(self):
+        Unit.ensure_standards()
+        self.nos = Unit.objects.get(code="NOS")
+        CompanyProfile.objects.create(
+            name="ORFLAX", gstin="27AAAAA0000A1Z5", state_code="27", fy_start_month=4,
+        )
+        self.today = timezone.localdate()
+        self.abc1 = Party.objects.create(name="ABC Traders", party_type="customer", state_code="27")
+        self.abc2 = Party.objects.create(name="ABC Enterprises", party_type="customer", state_code="27")
+        self.supplier = Party.objects.create(name="Zinc Mills", party_type="supplier", state_code="27")
+        self.product = Product.objects.create(
+            name="1.5mm Wire", unit=self.nos, sale_rate=Decimal("100"),
+            gst_percent=Decimal("18"), cached_stock=Decimal("12"),
+        )
+        self.owner = User.objects.create_user("boss", password="x", is_superuser=True)
+        self.staff = User.objects.create_user("clerk", password="x")
+        UserAccess.objects.create(user=self.staff, keys=["customers", "dashboard"])
+
+    def test_staff_opens_chat(self):
+        self.client.force_login(self.staff)
+        r = self.client.get("/chat/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Chat")
+
+    def test_anonymous_chat_redirects(self):
+        r = self.client.get("/chat/")
+        self.assertEqual(r.status_code, 302)
+
+    def test_sales_tool_denied(self):
+        out = tools.execute(self.staff, "sales_summary", {"period": "this month"})
+        self.assertFalse(out.get("ok"))
+        self.assertIn("access", out.get("error", "").lower())
+
+    def test_sales_tool_allowed(self):
+        clerk = User.objects.create_user("sales", password="x")
+        UserAccess.objects.create(user=clerk, keys=["report.sales"])
+        Bill.objects.create(party=self.abc1, grand_total=Decimal("500.00"), bill_date=self.today)
+        out = tools.execute(clerk, "sales_summary", {"period": "this month"})
+        self.assertTrue(out.get("ok"))
+        self.assertGreaterEqual(out.get("invoice_count") or 0, 1)
+        self.assertNotIn("rows", out)
+
+    def test_supplier_id_hidden_from_customer_clerk(self):
+        out = tools.execute(self.staff, "party_ledger_summary", {"party_id": self.supplier.pk})
+        self.assertFalse(out.get("ok"))
+
+    def test_find_party_ambiguous(self):
+        out = tools.execute(self.staff, "find_party", {"query": "ABC"})
+        self.assertTrue(out.get("ok"))
+        self.assertTrue(out.get("needs_clarification"))
+        self.assertEqual(len(out["matches"]), 2)
+
+    def test_unknown_tool(self):
+        out = tools.execute(self.staff, "run_sql", {"q": "select 1"})
+        self.assertFalse(out.get("ok"))
+        self.assertEqual(out.get("error"), "Unknown tool.")
+
+    def test_invalid_args(self):
+        out = tools.execute(self.staff, "find_party", None)
+        self.assertFalse(out.get("ok"))
+
+    def test_only_seven_tools(self):
+        self.assertEqual(len(tools.HANDLERS), 7)
+        self.assertEqual(len(tools.OPENAI_TOOLS), 7)
+
+    def test_stock_row_cap(self):
+        for i in range(55):
+            Product.objects.create(
+                name=f"1.5mm extra {i}", unit=self.nos, sale_rate=Decimal("1"),
+                gst_percent=Decimal("18"), cached_stock=Decimal("1"),
+            )
+        out = tools.execute(self.staff, "stock_snapshot", {"query": "1.5mm"})
+        self.assertTrue(out.get("ok"))
+        self.assertLessEqual(len(out["items"]), serialize.max_rows())
+        self.assertTrue(out.get("truncated"))
+
+    def test_payload_cap(self):
+        huge = {"ok": True, "blob": "x" * 20000}
+        out = serialize.bounded(huge)
+        self.assertFalse(out.get("ok"))
+        self.assertTrue(out.get("truncated"))
+
+    def test_ledger_line_cap(self):
+        for i in range(25):
+            Bill.objects.create(
+                party=self.abc1, grand_total=Decimal("10.00"),
+                bill_date=self.today - timedelta(days=i),
+            )
+        out = tools.execute(self.staff, "party_ledger_summary", {"party_id": self.abc1.pk})
+        self.assertTrue(out.get("ok"))
+        self.assertLessEqual(len(out["lines"]), 20)
+        self.assertTrue(out.get("lines_capped"))
+
+    def test_this_fy_uses_april(self):
+        date_from, date_to, key = dates.resolve_period("this fy")
+        self.assertEqual(date_from, fy_start(self.today, 4))
+        self.assertEqual(date_to, self.today)
+        self.assertEqual(key, "fy")
+
+    def test_user_budget_blocks_azure(self):
+        budgets.record(self.staff, 193000, 0, uuid4())
+        self.client.force_login(self.staff)
+        with patch("core.chat.loop.azure.complete") as complete:
+            r = self.client.post(
+                "/chat/api/",
+                data='{"question": "balance of ABC"}',
+                content_type="application/json",
+            )
+        self.assertEqual(r.status_code, 429)
+        complete.assert_not_called()
+        self.assertIn("midnight IST", r.json()["error"])
+
+    def test_company_budget_blocks_azure(self):
+        other = User.objects.create_user("other", password="x")
+        UserAccess.objects.create(user=other, keys=["dashboard"])
+        budgets.record(other, 970000, 0, uuid4())
+        self.client.force_login(self.staff)
+        with patch("core.chat.loop.azure.complete") as complete:
+            r = self.client.post(
+                "/chat/api/",
+                data='{"question": "dashboard"}',
+                content_type="application/json",
+            )
+        self.assertEqual(r.status_code, 429)
+        complete.assert_not_called()
+
+    def test_api_without_azure_config(self):
+        self.client.force_login(self.staff)
+        with override_settings(AZURE_OPENAI_ENDPOINT="", AZURE_OPENAI_API_KEY=""):
+            r = self.client.post(
+                "/chat/api/",
+                data='{"question": "hello"}',
+                content_type="application/json",
+            )
+        self.assertEqual(r.status_code, 503)
+
+    def test_azure_error_is_safe(self):
+        self.client.force_login(self.staff)
+        with patch("core.chat.loop.azure.complete", side_effect=Exception("secret key leaked")):
+            r = self.client.post(
+                "/chat/api/",
+                data='{"question": "hello"}',
+                content_type="application/json",
+            )
+        self.assertEqual(r.status_code, 502)
+        self.assertNotIn("secret", r.content.decode().lower())
+        self.assertNotIn("traceback", r.content.decode().lower())
+
+    def test_tool_then_answer(self):
+        self.client.force_login(self.staff)
+        first = FakeResp(FakeMsg(tool_calls=[FakeCall("find_party", '{"query":"ABC"}')]))
+        second = FakeResp(FakeMsg(content="I found ABC Traders and ABC Enterprises. Which one?"))
+        with patch("core.chat.loop.azure.complete", side_effect=[first, second]) as complete:
+            r = self.client.post(
+                "/chat/api/",
+                data='{"question": "balance of ABC"}',
+                content_type="application/json",
+            )
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertTrue(body["ok"])
+        self.assertIn("ABC Traders", body["answer"])
+        self.assertEqual(complete.call_count, 2)
+        self.assertTrue(ChatUsage.objects.filter(user=self.staff).exists())
+
+    def test_usage_page_hides_company_without_grant(self):
+        self.client.force_login(self.staff)
+        r = self.client.get("/reports/ai/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Your usage today")
+        self.assertNotContains(r, "Company today")
+
+    def test_usage_page_company_with_grant(self):
+        UserAccess.objects.filter(user=self.staff).update(
+            keys=["customers", "dashboard", "report.ai"],
+        )
+        self.client.force_login(self.staff)
+        r = self.client.get("/reports/ai/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Company today")
+
+    def test_purchase_denied_without_key(self):
+        Purchase.objects.create(
+            party=self.supplier, grand_total=Decimal("80.00"), purchase_date=self.today,
+        )
+        out = tools.execute(self.staff, "purchase_summary", {"period": "this month"})
+        self.assertFalse(out.get("ok"))
