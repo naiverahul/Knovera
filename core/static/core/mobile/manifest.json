@@ -1,7 +1,7 @@
 {
-  "name": "Knovera",
-  "short_name": "Knovera",
-  "description": "Knovera mobile — dispatch, stock, analytics",
+  "name": "YTNA",
+  "short_name": "YTNA",
+  "description": "YTNA mobile — dispatch, stock, analytics",
   "start_url": "/app/",
   "scope": "/app/",
   "display": "standalone",

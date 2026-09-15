@@ -6,7 +6,7 @@ startup (~1.8s). The sync Playwright API refuses to run in a thread that owns
 an event loop, which the worker thread never does.
 
 Pages are converted with print media emulated, so the same @media print rules
-the browser obeys — including the Knovera watermark and credit line — end up in
+the browser obeys — including the YTNA AI watermark and credit line — end up in
 the PDF.
 """
 

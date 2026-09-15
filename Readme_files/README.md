@@ -1,8 +1,8 @@
-# Orflax Stockflow (UI name: Knovera)
+# Orflax Stockflow (UI name: YTNA)
 
 Accounting + factory system: masters, receipts/payments, purchases, GST billing, dispatch slips with gate-QR, production weigh-in, booking/reserve, stock, reports with graphs. One Django monolith. Live data = Postgres on the factory ECS/EC2 box. Aurora is backup/DR only. Push via self-hosted ntfy. Verified dumps to instance volume (+ optional pen drive / S3). Bill PDFs are not stored — Print regenerates from bill + format rows.
 
-- Chrome brand: **Knovera** (`STOCKFLOW_APP_NAME`). Clay + Intercom design: [DESIGN.md](DESIGN.md).
+- Chrome brand: **YTNA** (`STOCKFLOW_APP_NAME`). PDFs: **YTNA AI**. Clay + Intercom design: [DESIGN.md](DESIGN.md).
 - Search pane (not OS dropdowns): [SEARCH_MENU.md](SEARCH_MENU.md). Phone: [MOBILE_SEARCH.md](MOBILE_SEARCH.md)
 
 - Session / handoff: [CONTEXT.md](CONTEXT.md)
@@ -65,7 +65,7 @@ Failed passwords lock that username+IP after 8 misses for 15 minutes (`429` on `
 | `STOCKFLOW_REQUIRE_OWNER_2FA` | `0` lifts the Owner 2FA requirement | `1` |
 | `STOCKFLOW_LOGIN_MAX_ATTEMPTS` | Failed passwords before lockout | `8` |
 | `STOCKFLOW_LOGIN_LOCKOUT_MINUTES` | Lockout length | `15` |
-| `STOCKFLOW_APP_NAME` | Chrome / login / 2FA issuer label | `Knovera` |
+| `STOCKFLOW_APP_NAME` | Chrome / login / 2FA issuer label | `YTNA` |
 
 DRF APIs use **session auth only** (CSRF on mutating calls). HTTP Basic is not accepted.
 

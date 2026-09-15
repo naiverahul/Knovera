@@ -1,4 +1,4 @@
-{% load static %}{# Print-only Knovera AI mark: faint centred watermark + footer credit line. #}
+{% load static %}{# Print-only YTNA AI mark: faint centred watermark + footer credit line. #}
 <style>
 .print-watermark,.print-credit{display:none}
 @media print{
@@ -24,12 +24,12 @@
   }
 }
 </style>
-<div class="print-watermark" aria-hidden="true"><img src="{% static 'core/icons/knovera-ai-mark.svg' %}" alt=""></div>
-<div class="print-credit" aria-hidden="true"><img src="{% static 'core/icons/knovera-ai-mark.svg' %}" alt=""><span>Made Using Knovera AI{% if company_name %} for {{ company_name }}{% elif company %} for {{ company.name }}{% endif %}</span></div>
+<div class="print-watermark" aria-hidden="true"><img src="{% static 'core/icons/ytna-ai-mark.svg' %}" alt=""></div>
+<div class="print-credit" aria-hidden="true"><img src="{% static 'core/icons/ytna-ai-mark.svg' %}" alt=""><span>Made Using YTNA AI{% if company_name %} for {{ company_name }}{% elif company %} for {{ company.name }}{% endif %}</span></div>
 <script>
 // Every Print button opens the server-built PDF in a new tab, so the
 // voucher stays put and the file always carries the watermark and credit.
-window.knoveraPdfUrl = (extra) => {
+window.ytnaPdfUrl = (extra) => {
   const url = new URL(location.href);
   url.searchParams.set("format", "pdf");
   if (extra) Object.entries(extra).forEach(([k, v]) => url.searchParams.set(k, v));
@@ -39,7 +39,7 @@ document.querySelectorAll('[onclick*="print("]').forEach(el => {
   el.removeAttribute("onclick");
   el.addEventListener("click", e => {
     e.preventDefault();
-    window.open(window.knoveraPdfUrl(), "_blank", "noopener,noreferrer");
+    window.open(window.ytnaPdfUrl(), "_blank", "noopener,noreferrer");
   });
 });
 </script>

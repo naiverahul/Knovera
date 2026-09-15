@@ -2083,7 +2083,7 @@ class CustomBookingWorkflowTests(TestCase):
         self.client.force_login(self.user)
         slip = self.client.get(reverse("booking-print", args=[b.pk]))
         self.assertEqual(slip.status_code, 200)
-        self.assertContains(slip, "Made Using Knovera AI")
+        self.assertContains(slip, "Made Using YTNA AI")
         self.assertContains(slip, "Kraft Paper")
         self.assertContains(slip, "500.000")
         self.assertContains(slip, "10.00")
@@ -2207,7 +2207,7 @@ class CustomBookingWorkflowTests(TestCase):
             lines=[{"product_id": self.fg.pk, "qty": "3", "rate": "100"}],
         )
         slip = self.client.get(reverse("booking-print", args=[fg.pk]))
-        self.assertContains(slip, "Made Using Knovera AI")
+        self.assertContains(slip, "Made Using YTNA AI")
         self.assertNotContains(slip, "Raw material")
         self.assertNotContains(slip, "Processing")
 
@@ -2241,7 +2241,7 @@ class CustomBookingWorkflowTests(TestCase):
         self.assertContains(sheet, "INTERNAL BOOKING SHEET")
         self.assertContains(sheet, "Expected margin")
         self.assertContains(sheet, "Availability")
-        self.assertContains(sheet, "Made Using Knovera AI")
+        self.assertContains(sheet, "Made Using YTNA AI")
 
     def test_sale_processing_prints_on_order_and_edit_delete(self):
         from datetime import date
@@ -5261,7 +5261,7 @@ class SupplierAPReportsTests(TestCase):
 
 
 class ChromeAppIconTests(SimpleTestCase):
-    """Chrome 'Install app' needs 192/512 PNG + manifest — letter-K avatar otherwise."""
+    """Chrome 'Install app' needs 192/512 PNG + manifest — letter-Y avatar otherwise."""
 
     def test_icon_pngs_and_manifest_ship(self):
         from pathlib import Path
@@ -5274,7 +5274,7 @@ class ChromeAppIconTests(SimpleTestCase):
             "icons/icon-512-maskable.png",
             "icons/apple-touch-icon.png",
             "icons/favicon-32.png",
-            "icons/knovera.svg",
+            "icons/ytna.svg",
         ):
             self.assertTrue((static / rel).is_file(), rel)
 

@@ -1,4 +1,4 @@
-# Buy list — Orflax Stockflow / Knovera (India, first station)
+# Buy list — Orflax Stockflow / YTNA AI (India, first station)
 
 ## Buy
 

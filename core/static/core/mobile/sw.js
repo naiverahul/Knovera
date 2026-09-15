@@ -1,4 +1,4 @@
-/* Knovera mobile PWA — cache app shell only. Never cache stock POSTs. */
+/* YTNA mobile PWA — cache app shell only. Never cache stock POSTs. */
 const CACHE = "knovera-app-v12";
 const SHELL = [
   "/app/",
@@ -9,7 +9,7 @@ const SHELL = [
   "/static/core/inr.js",
   "/static/core/chart.umd.js",
   "/static/core/icons/icon-192.png",
-  "/static/core/icons/knovera.svg",
+  "/static/core/icons/ytna.svg",
 ];
 
 self.addEventListener("install", (event) => {

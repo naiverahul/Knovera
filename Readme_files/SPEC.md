@@ -2,7 +2,7 @@
 
 Web app (office desktop + gate phone browser) + PostgreSQL. Production weighing on an RS-232 heavy-duty scale. Dispatch is manual, with an A4 slip QR scanned at the gate.
 
-UI display name: **Knovera**. No native mobile app — gate is `/gate/` in the browser. Scale agent (PRINT → API) is the missing station piece; the API already exists.
+UI display name: **YTNA**. No native mobile app — gate is `/gate/` in the browser. Scale agent (PRINT → API) is the missing station piece; the API already exists.
 
 ## Two jobs
 

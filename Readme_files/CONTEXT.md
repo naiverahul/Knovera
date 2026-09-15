@@ -1,6 +1,6 @@
 # Handoff / code map
 
-UI display name **Knovera** (`STOCKFLOW_APP_NAME`). Product still Orflax Stockflow in repo docs and GST copy.
+UI display name **YTNA** (`STOCKFLOW_APP_NAME`). PDFs stamp **YTNA AI**. Product still Orflax Stockflow in repo docs and GST copy.
 
 ## What shipped (to 2 Sep 2026)
 

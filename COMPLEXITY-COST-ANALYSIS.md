@@ -55,7 +55,7 @@ AWS
   - No Docker / no RDS / no ElastiCache observed
 ```
 
-**App:** Django 6.x inventory/ERP (Knovera / Stockflow) — parties, bills, purchases, dispatch/gate, booking, production, rate engine, reports, mobile/PWA APIs, PDF print.
+**App:** Django 6.x inventory/ERP (YTNA AI / Stockflow) — parties, bills, purchases, dispatch/gate, booking, production, rate engine, reports, mobile/PWA APIs, PDF print.
 
 ---
 

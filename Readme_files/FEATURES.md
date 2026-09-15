@@ -2,7 +2,7 @@
 
 Factory accounting and inventory: masters, vouchers, billing, dispatch (challan), stock, bookings, production, expenses/payroll, and reports — on the web, with weigh-scale production entry and gate-QR dispatch built in.
 
-Chrome brand: **Knovera**. Full token contract: [DESIGN.md](DESIGN.md).
+Chrome brand: **YTNA**. Full token contract: [DESIGN.md](DESIGN.md).
 
 ## Decisions (locked with the owner)
 
@@ -158,7 +158,7 @@ Chrome brand: **Knovera**. Full token contract: [DESIGN.md](DESIGN.md).
 Live in `core/templates/core/base.html`. Tokens and do/don't: [DESIGN.md](DESIGN.md).
 
 - **Warm cream canvas** `#faf6f0`, white surfaces, ink `#111111`. **One** terracotta `#b46a46` primary CTA per viewport. Fin Orange `#ff5600` for badges, chart highlight, link hover only.
-- **Layout:** horizontal menubar (Company / Masters / Vouchers / Transactions / Expenses / Reports / Utility) plus icon quick-button toolbar below. Titlebar: brand (Knovera), company name, notification bell, user + Owner badge.
+- **Layout:** horizontal menubar (Company / Masters / Vouchers / Transactions / Expenses / Reports / Utility) plus icon quick-button toolbar below. Titlebar: brand (YTNA), company name, notification bell, user + Owner badge.
 - **Tables:** dense — charcoal header `#5a4b43` (never brand accent), oat zebra, right-aligned numbers, sticky header, totals row pinned. Instant client-side filter box above every grid.
 - **Keyboard-first:** Enter advances fields, `F2` new entry, `Ctrl+P` print / purchase invoice, `/` focuses search. All forms save with Enter from the last field.
 - **Print views:** separate minimal A4 CSS — slip, GST invoice; ledger and report print layouts.
