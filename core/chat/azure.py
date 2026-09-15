@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import urlparse, urlunparse
+
 from django.conf import settings
 
 
@@ -13,9 +15,21 @@ class AzureError(Exception):
     pass
 
 
+def normalize_endpoint(raw: str) -> str:
+    """AzureOpenAI wants the resource root, not a Foundry /openai/v1 copy-paste."""
+    url = (raw or "").strip()
+    if not url:
+        return ""
+    parsed = urlparse(url)
+    path = (parsed.path or "").rstrip("/")
+    if path in {"/openai/v1", "/openai"}:
+        path = ""
+    return urlunparse((parsed.scheme, parsed.netloc, path, "", "", "")).rstrip("/")
+
+
 def configured() -> bool:
     return bool(
-        getattr(settings, "AZURE_OPENAI_ENDPOINT", "")
+        normalize_endpoint(getattr(settings, "AZURE_OPENAI_ENDPOINT", ""))
         and getattr(settings, "AZURE_OPENAI_API_KEY", "")
         and getattr(settings, "AZURE_OPENAI_DEPLOYMENT", "")
     )
@@ -38,7 +52,7 @@ def complete(messages, tools):
     client = AzureOpenAI(
         api_key=settings.AZURE_OPENAI_API_KEY,
         api_version=getattr(settings, "AZURE_OPENAI_API_VERSION", "2024-12-01-preview"),
-        azure_endpoint=settings.AZURE_OPENAI_ENDPOINT,
+        azure_endpoint=normalize_endpoint(settings.AZURE_OPENAI_ENDPOINT),
     )
     kwargs = {
         "model": settings.AZURE_OPENAI_DEPLOYMENT,

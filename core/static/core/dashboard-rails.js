@@ -90,56 +90,6 @@
     lsSet(OPEN_KEY, next ? "1" : "0");
   }
 
-  function ctx() {
-    const el = document.getElementById("aiDashContext");
-    if (!el) return {};
-    try { return JSON.parse(el.textContent || "{}"); } catch (_) { return {}; }
-  }
-
-  function inr(n) {
-    const x = Number(n);
-    if (!Number.isFinite(x)) return "—";
-    return "₹" + x.toLocaleString("en-IN", { maximumFractionDigits: 0 });
-  }
-
-  function replyFor(text) {
-    const t = (text || "").toLowerCase();
-    const d = ctx();
-    if (t.includes("low-stock") || t.includes("threshold") || t.includes("below") || t.includes("low stock")) {
-      const rows = d.low_stock || [];
-      const thr = d.low_threshold;
-      if (!thr) return "Low-stock alerts are off. Set a threshold in Company Information.";
-      if (!rows.length) return "No SKU is below the low-stock threshold of " + thr + " right now.";
-      const list = rows.map((r) => r.code + " — " + r.on_hand + " on hand").join("; ");
-      return "Below threshold " + thr + ": " + list + ". Prefer purchase or production before the next dispatch wave.";
-    }
-    if (t.includes("receivable") || t.includes("payable")) {
-      const top = (d.top_customers || []).slice(0, 3)
-        .map((c) => (c.name || "Party") + " " + inr(c.total)).join("; ");
-      let msg = "Receivables " + inr(d.receivables) + ", payables " + inr(d.payables) + ".";
-      if (Number(d.receivables) > Number(d.payables)) msg += " Net tilts to collections.";
-      if (top) msg += " Top customers: " + top + ".";
-      return msg;
-    }
-    if (t.includes("queue") || t.includes("slip") || t.includes("gate") || t.includes("unbill") || t.includes("challan")) {
-      const gate = d.pending_slips || 0;
-      const bill = d.unbilled_slips || 0;
-      const books = d.pending_bookings || 0;
-      let order = "Clear gate first so stock movement is sealed, then bill the gated challans.";
-      if (!gate && bill) order = "Gate queue is empty. Bill the unbilled challans next.";
-      if (!gate && !bill) order = "Gate and bill queues are clear.";
-      return gate + " slip(s) awaiting gate, " + bill + " awaiting bill, " + books + " booking(s) open. " + order;
-    }
-    if (t.includes("production") || t.includes("today") || t.includes("stock value") || t.includes("backup")) {
-      const age = d.backup_age_h;
-      const backup = age == null ? "no verified backup on record" : ("last verified backup " + age + " h ago");
-      return "Today: " + (d.prod_kg || 0) + " kg production (" + (d.prod_units || 0) + " units), " +
-        (d.dispatches_today || 0) + " gated dispatches. Stock value (sale rate) " + inr(d.stock_value) +
-        ". " + backup + ".";
-    }
-    return "I can help with low stock, receivables vs payables, the gate/bill queue, or today’s production using numbers on this dashboard.";
-  }
-
   function addMsg(role, text) {
     const div = document.createElement("div");
     div.className = "ai-msg " + role;
@@ -167,7 +117,7 @@
     thread.scrollTop = thread.scrollHeight;
     const ask = window.StockflowChat && window.StockflowChat.ask;
     if (!ask) {
-      pending.querySelector("p").textContent = replyFor(msg);
+      pending.querySelector("p").textContent = "AI is not configured.";
       return;
     }
     ask(msg).then((data) => {
@@ -402,13 +352,6 @@
       if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendText(input.value); }
     });
   }
-  document.querySelectorAll(".ai-chip").forEach((chip) => {
-    chip.addEventListener("click", () => {
-      if (!aiOpen) return;
-      sendText(chip.getAttribute("data-prompt") || chip.textContent);
-    });
-  });
-
   window.addEventListener("resize", () => {
     if (activityOpen) setWidth(right.offsetWidth);
     if (aiOpen && panel) setAiWidth(panel.offsetWidth);

@@ -3641,6 +3641,8 @@ class ProductionAndLookupTests(TestCase):
         self.assertContains(r, "ai-panel")
         self.assertContains(r, "aiSplitter")
         self.assertContains(r, "Ask AI")
+        self.assertNotContains(r, "ai-chip")
+        self.assertNotContains(r, "Which products are below the low-stock threshold")
         self.assertContains(r, "Hide recent stock activity")
         self.assertContains(r, "dash-activity-heading")
         self.assertIn("ai_context", r.context)
