@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none" role="img" aria-label="YTNA AI">
-  <!-- Print watermark / credit mark: geometric Y + AI spark, currentColor -->
-  <g stroke="currentColor" stroke-width="28" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M128 96 L256 248 L384 96"/>
-    <path d="M256 248 L256 400"/>
-  </g>
-  <circle cx="384" cy="384" r="36" fill="currentColor"/>
-  <circle cx="384" cy="384" r="14" fill="none" stroke="currentColor" stroke-width="10"/>
-</svg>

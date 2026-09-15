@@ -9,7 +9,7 @@ YTNA AI watermark and the `Made Using YTNA AI for <company>` credit line.
 | Piece | File | Job |
 | --- | --- | --- |
 | Watermark + credit + default paper margin | `core/templates/core/_print_credit.html` | Print-only CSS and markup. Included once in `core/base.html`, so all templates that extend it are covered. Also rewrites Print buttons to open the PDF in a new tab. |
-| Logo mark | `core/static/core/icons/ytna-ai-mark.svg` | Geometric Y + blue-style spark, `currentColor`. |
+| Logo mark | `core/static/core/icons/knovera-ai-mark.svg` | Vector node graph (brain mark), `currentColor`, thin strokes. |
 | PDF engine | `core/pdf.py` | One Chromium (Playwright) in a worker thread for the process lifetime. Converts a rendered page with print media emulated. |
 | Request hook | `core.middleware.PdfRenderMiddleware` | Turns any HTML page into a PDF when `?format=pdf` is present; appends the credit row to CSV exports. |
 | Credit text | `core/branding.py` | Single source of the wording for non-HTML output. |
