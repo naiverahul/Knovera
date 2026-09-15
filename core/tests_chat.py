@@ -81,6 +81,20 @@ class ChatMvpTests(TestCase):
         r = self.client.get("/chat/")
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "Chat")
+        self.assertNotContains(r, "What is the balance of ABC")
+        self.assertNotContains(r, "ai-chip")
+
+    def test_normalize_endpoint_strips_foundry_path(self):
+        from core.chat.azure import normalize_endpoint
+
+        self.assertEqual(
+            normalize_endpoint("https://foo.cognitiveservices.azure.com/openai/v1"),
+            "https://foo.cognitiveservices.azure.com",
+        )
+        self.assertEqual(
+            normalize_endpoint("https://foo.openai.azure.com/"),
+            "https://foo.openai.azure.com",
+        )
 
     def test_anonymous_chat_redirects(self):
         r = self.client.get("/chat/")
