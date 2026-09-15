@@ -5,8 +5,9 @@ from django.dispatch import receiver
 from django.urls import reverse
 
 from .models import (
-    BackupRun, Bill, Dispatch, PartyVoucher, PartyVoucherLine, Product,
-    Purchase, StockLedger, UserSession, WeighLine,
+    BackupRun, Bill, Booking, BookingMaterial, CompanyProfile, CustomerMaterialUsage,
+    Dispatch, PartyVoucher, PartyVoucherLine, Product, ProductRateValue, Purchase,
+    StockLedger, UserSession, WeighLine,
 )
 from .notify import on_dispatch_billed, on_dispatch_cancelled, on_dispatch_gated, on_dispatch_published, push
 from .party_balance import (
@@ -277,7 +278,7 @@ def low_stock_notification(sender, instance: StockLedger, created, **kwargs):
     if threshold <= 0:
         return
     product = instance.product
-    on_hand = product.on_hand
+    on_hand = product.cached_stock if product.cached_stock is not None else Decimal("0")
     if on_hand >= threshold:
         return
     # Suppress duplicate while still below threshold (one open alert per product).
@@ -302,3 +303,38 @@ def low_stock_notification(sender, instance: StockLedger, created, **kwargs):
         entity_id=str(product.pk),
         action="VIEW_STOCK",
     )
+
+
+def _bump_dashboard(**kwargs):
+    from . import hot_cache
+    hot_cache.bump_dashboard()
+
+
+def _bump_booking(**kwargs):
+    from . import hot_cache
+    hot_cache.bump_booking()
+
+
+for _model in (StockLedger, Bill, Purchase, Dispatch, BackupRun, CompanyProfile, Product):
+    post_save.connect(_bump_dashboard, sender=_model, weak=False)
+    post_delete.connect(_bump_dashboard, sender=_model, weak=False)
+
+for _model in (PartyVoucher, PartyVoucherLine):
+    post_save.connect(_bump_dashboard, sender=_model, weak=False)
+    post_delete.connect(_bump_dashboard, sender=_model, weak=False)
+
+for _model in (Booking, BookingMaterial, CustomerMaterialUsage):
+    post_save.connect(_bump_booking, sender=_model, weak=False)
+    post_delete.connect(_bump_booking, sender=_model, weak=False)
+
+# Bills also change customer material usage / standing draws.
+post_save.connect(_bump_booking, sender=Bill, weak=False)
+post_delete.connect(_bump_booking, sender=Bill, weak=False)
+
+
+@receiver(post_save, sender=ProductRateValue)
+@receiver(post_delete, sender=ProductRateValue)
+def rate_eval_bump_product(sender, instance: ProductRateValue, **kwargs):
+    from . import rate_eval_cache
+    rate_eval_cache.bump_product(instance.product_id)
+

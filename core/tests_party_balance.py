@@ -157,7 +157,7 @@ class PartyCachedBalanceTests(TestCase):
             rec, pay = ar_ap_totals()
         self.assertEqual(rec, Decimal("1250.00"))
         self.assertEqual(pay, Decimal("80.00"))
-        self.assertEqual(len(ctx.captured_queries), 2)
+        self.assertEqual(len(ctx.captured_queries), 1)
         r = self.client.get("/")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.context["receivables"], Decimal("1250.00"))

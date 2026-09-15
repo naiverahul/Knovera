@@ -100,6 +100,9 @@
   --motion-fast: 150ms;
   --motion-base: 220ms;
   --ease-standard: cubic-bezier(0.28, 0, 0.22, 1);
+  --ease-morph: cubic-bezier(0.32, 0.72, 0, 1);
+  --ai-panel-w: 380px;
+  --morph-ms: 1400ms;
 
   /* Tables */
   --table-head-bg: var(--surface);
@@ -155,6 +158,25 @@ kbd{font:500 var(--text-xs) var(--font-mono);background:var(--surface);border:1p
 }
 .titlebar .btn.secondary{color:var(--accent-on);border-color:var(--accent-on)}
 .titlebar .btn.secondary:hover{background:rgba(255,255,255,.12);color:var(--accent-on)}
+.titlebar-launch{
+  appearance:none;background:transparent;border:1.5px solid var(--meta);margin:0;
+  border-radius:var(--radius-pill);height:36px;padding:0 14px 0 10px;
+  display:inline-flex;align-items:center;gap:8px;
+  cursor:pointer;color:var(--accent-on);
+  transition:border-color var(--motion-fast) var(--ease-standard),
+    background var(--motion-fast) var(--ease-standard);
+}
+.titlebar-launch:hover,
+.titlebar-launch[aria-expanded="true"],
+body.ai-open .ai-launch,
+body.ai-animating .ai-launch{
+  border-color:var(--accent-on);background:rgba(255,255,255,.12);color:var(--accent-on);
+}
+.titlebar-launch:focus-visible{box-shadow:0 0 0 4px color-mix(in srgb, var(--link-bright) 45%, transparent)}
+.titlebar-launch svg{width:18px;height:18px;display:block;flex-shrink:0}
+.titlebar-launch .titlebar-launch-lbl{
+  font:500 12px/1 var(--font-mono);letter-spacing:.04em;text-transform:uppercase;
+}
 .notif-bell-wrap{position:relative}
 .menu > button.notif-bell{
   appearance:none;background:transparent;border:1.5px solid var(--meta);margin:0;
@@ -268,14 +290,20 @@ kbd{font:500 var(--text-xs) var(--font-mono);background:var(--surface);border:1p
 
 .content{padding:12px var(--space-5) 80px;max-width:1200px}
 
-/* Dashboard two-pane shell */
+/* Dashboard workspace: activity rail + AI rail */
 body.dashboard-page{display:flex;flex-direction:column;height:100vh;overflow:hidden;background:var(--bg)}
 body.dashboard-page .app-chrome{flex-shrink:0}
 body.dashboard-page .page-title{flex-shrink:0;padding-bottom:8px}
-body.dashboard-page .content.dash-shell{
+body.dashboard-page .content.workspace{
   flex:1;min-height:0;max-width:none;width:100%;padding:0;margin:0;
-  display:flex;overflow:hidden;gap:0;
+  display:flex;overflow:hidden;
 }
+.dash-shell{
+  flex:1;min-width:0;min-height:0;
+  display:flex;overflow:hidden;gap:0;
+  transition:filter calc(var(--morph-ms) * 0.4) var(--ease-standard);
+}
+body.ai-animating.ai-opening .dash-shell{filter:saturate(0.92)}
 .dash-left{
   flex:1;min-width:0;overflow-y:auto;padding:4px var(--space-5) 48px;scroll-behavior:smooth;
 }
@@ -292,12 +320,14 @@ body.dashboard-page .content.dash-shell{
 }
 .dash-splitter:focus-visible{outline:none}
 .dash-right{
-  --dash-right-w:min(420px,38vw);
+  --dash-right-w:min(360px,34vw);
   width:var(--dash-right-w);flex-shrink:0;align-self:stretch;
   display:flex;flex-direction:column;min-height:0;
   overflow:hidden;background:var(--surface);
   border-left:1px solid var(--border-soft);
 }
+.dash-shell.activity-hidden .dash-splitter,
+.dash-shell.activity-hidden .dash-right{display:none}
 .dash-right h2{
   display:flex;align-items:center;justify-content:space-between;gap:8px;
   margin:0;padding:8px 6px 8px 14px;flex-shrink:0;
@@ -323,26 +353,144 @@ body.dashboard-page .content.dash-shell{
   background:var(--bg);border-color:var(--border);color:var(--fg);
 }
 .dash-activity-toggle:focus-visible{outline:none;box-shadow:var(--focus-ring)}
-.dash-activity-toggle svg{
-  width:12px;height:12px;display:block;
-  transition:transform var(--motion-fast) var(--ease-standard);
+.dash-activity-toggle svg{width:12px;height:12px;display:block}
+
+/* AI assistant rail */
+.ai-panel{
+  flex:0 0 0;width:0;min-width:0;max-width:min(var(--ai-panel-w),92vw);
+  align-self:stretch;display:flex;flex-direction:column;
+  background:var(--surface);border-left:0 solid var(--border-soft);
+  overflow:hidden;opacity:0;transform:translateX(0);position:relative;
+  transition:
+    flex-basis var(--morph-ms) var(--ease-morph),
+    width var(--morph-ms) var(--ease-morph),
+    opacity calc(var(--morph-ms) * 0.45) var(--ease-standard),
+    transform var(--morph-ms) var(--ease-morph),
+    border-left-width var(--morph-ms) var(--ease-standard);
+  will-change:flex-basis,width,opacity,transform;
 }
-.dash-right.is-min .dash-activity-toggle svg{transform:rotate(-90deg)}
-.dash-shell.activity-min .dash-splitter{display:none}
-.dash-right.is-min{
-  align-self:flex-start;width:max-content!important;max-width:calc(100% - 24px);
-  overflow:hidden;margin:8px 12px 0 0;padding:0;
-  border:1px solid var(--border);border-radius:var(--radius-md);
-  background:var(--bg);
+body.ai-open .ai-panel,
+body.ai-animating.ai-opening .ai-panel{
+  flex-basis:var(--ai-panel-w);width:var(--ai-panel-w);
+  border-left-width:1px;opacity:1;transform:translateX(0);
 }
-.dash-right.is-min h2{
-  border-bottom:0;padding:4px 4px 4px 12px;gap:4px;
-  font-size:var(--text-sm);line-height:1.2;
+body.ai-animating.ai-closing .ai-panel{transform:translateX(-18px);opacity:0}
+.ai-splitter{
+  display:none;position:absolute;left:0;top:0;bottom:0;width:8px;z-index:6;
+  cursor:col-resize;background:transparent;touch-action:none;padding:0;border:0;margin:0;
 }
-.dash-right.is-min .dash-activity-heading{flex:0 1 auto;white-space:nowrap}
-.dash-right.is-min .dash-activity-body{display:none}
-.dash-right.is-min .dash-activity-toggle{
-  border-color:var(--border);background:var(--surface);color:var(--fg-2);
+body.ai-open .ai-splitter,
+body.ai-animating.ai-opening .ai-splitter{display:block}
+.ai-splitter::after{
+  content:"";position:absolute;top:0;bottom:0;left:50%;transform:translateX(-50%);
+  width:1px;background:transparent;transition:width var(--motion-fast),background var(--motion-fast);
+}
+.ai-splitter:hover::after,.ai-splitter:focus-visible::after,.ai-splitter.is-dragging::after{
+  width:3px;background:var(--accent);
+}
+.ai-splitter:focus-visible{outline:none;box-shadow:none}
+body.ai-resizing .ai-panel,
+body.ai-resizing .ai-panel-inner{transition:none!important}
+.ai-panel-inner{
+  display:flex;flex-direction:column;height:100%;
+  min-width:var(--ai-panel-w);width:var(--ai-panel-w);
+  opacity:0;transition:opacity calc(var(--morph-ms) * 0.42) var(--ease-standard);
+}
+body.ai-open:not(.ai-animating) .ai-panel-inner,
+body.ai-animating.ai-opening.ai-reveal .ai-panel-inner{opacity:1}
+body.ai-animating.ai-closing .ai-panel-inner{
+  opacity:0;transition-duration:calc(var(--morph-ms) * 0.2);
+}
+.ai-header{
+  display:flex;align-items:center;gap:10px;
+  padding:10px 12px 10px 14px;border-bottom:1px solid var(--border);
+  flex-shrink:0;background:var(--surface);
+}
+.ai-avatar{
+  width:32px;height:32px;border-radius:var(--radius-sm);
+  background:var(--fg);color:var(--accent-on);
+  display:grid;place-items:center;flex-shrink:0;
+}
+.ai-avatar svg{width:16px;height:16px;display:block}
+.ai-id{min-width:0;flex:1}
+.ai-id .ai-name{
+  font:600 var(--text-sm)/1.2 var(--font-display);
+  letter-spacing:var(--tracking-display);color:var(--fg);margin:0;
+}
+.ai-id .ai-sub{
+  margin:2px 0 0;font:500 11px/1.2 var(--font-mono);
+  color:var(--muted);letter-spacing:.04em;text-transform:uppercase;
+}
+.ai-close{
+  appearance:none;flex-shrink:0;width:36px;height:36px;padding:0;
+  display:inline-flex;align-items:center;justify-content:center;
+  border:1px solid transparent;border-radius:6px;
+  background:transparent;color:var(--muted);cursor:pointer;
+}
+.ai-close:hover{background:var(--bg);border-color:var(--border);color:var(--fg)}
+.ai-close svg{width:16px;height:16px;display:block}
+.ai-thread{
+  flex:1;min-height:0;overflow-y:auto;padding:16px 14px;
+  display:flex;flex-direction:column;gap:12px;
+}
+.ai-msg{
+  max-width:100%;padding:12px 14px;border-radius:var(--radius-md);
+  font-size:var(--text-sm);line-height:1.45;
+}
+.ai-msg.bot{background:var(--bg);border:1px solid var(--border);color:var(--fg);align-self:stretch}
+.ai-msg.user{background:var(--fg);color:var(--accent-on);align-self:flex-end;max-width:92%}
+.ai-msg .msg-meta{
+  display:block;margin-bottom:6px;
+  font:500 10.5px/1 var(--font-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);
+}
+.ai-msg.user .msg-meta{color:color-mix(in srgb, var(--accent-on) 70%, transparent)}
+.ai-msg p{margin:0}
+.ai-msg p + p{margin-top:8px}
+.ai-prompts{display:flex;flex-wrap:wrap;gap:8px;padding:0 14px 12px;flex-shrink:0}
+.ai-chip{
+  appearance:none;cursor:pointer;border:1px solid var(--border);background:var(--bg);
+  color:var(--fg);border-radius:var(--radius-pill);padding:8px 12px;min-height:36px;
+  font:400 12px/1.2 var(--font-body);text-align:left;
+}
+.ai-chip:hover{background:var(--surface-2);border-color:var(--fg-2);color:var(--fg)}
+.ai-composer{
+  flex-shrink:0;padding:12px 14px 14px;border-top:1px solid var(--border);background:var(--bg);
+  display:grid;grid-template-columns:1fr auto;gap:8px;align-items:end;
+}
+.ai-composer textarea{
+  font:400 var(--text-sm)/1.4 var(--font-body);
+  padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius-md);
+  width:100%;min-height:44px;max-height:120px;resize:none;background:var(--bg);color:var(--fg);
+}
+.ai-composer textarea::placeholder{color:var(--meta)}
+.ai-composer textarea:focus{outline:none;box-shadow:var(--focus-ring);border-color:var(--accent)}
+.ai-send{
+  min-height:44px;min-width:44px;padding:0 16px;
+  background:var(--accent);color:var(--accent-on);
+  border:0;border-radius:var(--radius-pill);cursor:pointer;
+  font:500 var(--text-sm) var(--font-body);
+}
+.ai-send:hover{background:var(--accent-hover);color:var(--accent-on)}
+.ai-send:disabled{opacity:.45;pointer-events:none}
+.morph-layer{position:fixed;inset:0;pointer-events:none;z-index:90;overflow:hidden}
+.morph-clone{
+  position:fixed;margin:0;box-shadow:var(--elev-card);
+  transform-origin:center center;will-change:transform,opacity,filter;backface-visibility:hidden;
+}
+.morph-ai-orb{
+  position:fixed;margin:0;z-index:2;width:44px;height:44px;border-radius:var(--radius-sm);
+  background:var(--fg);color:var(--accent-on);display:grid;place-items:center;
+  box-shadow:var(--elev-card);transform-origin:center center;
+  will-change:transform,opacity;backface-visibility:hidden;
+}
+.morph-ai-orb svg{width:22px;height:22px;display:block}
+.morph-source-hidden{opacity:0!important;pointer-events:none!important}
+body.ai-animating{cursor:progress}
+body.ai-animating .ai-launch{pointer-events:none}
+@media (prefers-reduced-motion:reduce){
+  :root{--morph-ms:1ms}
+  .ai-panel,.ai-panel-inner{transition:none!important}
+  .morph-layer{display:none!important}
 }
 .dash-charts{
   display:grid;grid-template-columns:1fr 1fr;gap:0 24px;align-items:start;
@@ -353,16 +501,20 @@ body.dashboard-page .content.dash-shell{
   .dash-charts{grid-template-columns:1fr}
 }
 @media (max-width:900px){
-  body.dashboard-page .content.dash-shell{flex-direction:column}
+  .dash-shell{flex-direction:column}
   .dash-splitter{display:none}
   .dash-right{
     width:100%!important;--dash-right-w:100%;
-    border-left:0;border-top:1px solid var(--border-soft);max-height:45vh;
+    border-left:0;border-top:1px solid var(--border-soft);max-height:36vh;
   }
-  .dash-right.is-min{
-    width:max-content!important;max-height:none;align-self:flex-end;
-    border-top:1px solid var(--border);margin:8px var(--space-5) 12px;
+  body.ai-open .ai-panel,
+  body.ai-animating.ai-opening .ai-panel{
+    flex-basis:min(100%,320px);width:min(100%,320px);
   }
+  .ai-panel-inner{min-width:min(100%,320px);width:min(100%,320px)}
+  .ai-splitter{display:none!important}
+  .titlebar-launch .titlebar-launch-lbl{display:none}
+  .titlebar-launch{padding:0;width:36px;justify-content:center}
 }
 
 h1{
@@ -630,8 +782,8 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
 .amt-dr{color:var(--fg);background:var(--dr-bg)}
 .amt-cr{color:var(--fg);background:var(--cr-bg)}
 
-@media print{.app-chrome,.page-title,.actions,.messages,.no-print{display:none!important}.content{padding:0;max-width:none}}
-@media (max-width:760px){.tbtn{min-width:56px}.titlebar .brand small{display:none}.titlebar{padding:0 var(--space-4)}}
+@media print{.app-chrome,.page-title,.actions,.messages,.no-print,.ai-panel,.morph-layer{display:none!important}.content{padding:0;max-width:none}}
+@media (max-width:760px){.tbtn{min-width:56px}.titlebar .brand small{display:none}.titlebar{padding:0 var(--space-4)}.titlebar-launch .titlebar-launch-lbl{display:none}.titlebar-launch{padding:0;width:36px;justify-content:center}}
 </style>
 {% block head %}{% endblock %}
 </head>
@@ -650,6 +802,7 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
     </div>
     <span class="spacer"></span>
     {% if user.is_authenticated %}
+    {% block titlebar_tools %}{% endblock %}
     {% if notif_kinds %}
     <div class="menu notif-bell-wrap">
       <button type="button" class="notif-bell" aria-label="Notifications{% if notif_unread %} ({{ notif_unread }} unread){% endif %}" title="Notifications">
@@ -948,23 +1101,23 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
   </nav>
 
   <div class="toolbar" aria-label="Quick buttons">
-    {% if "customers" in access_keys or "report.customer_ledger" in access_keys %}<a class="tbtn" href="{% url 'party-list' %}?type=customer"><span class="ico">CU</span><span class="lbl">Customer</span></a>{% endif %}
-    {% if "suppliers" in access_keys or "report.supplier_ledger" in access_keys %}<a class="tbtn" href="{% url 'party-list' %}?type=supplier"><span class="ico">SU</span><span class="lbl">Supplier</span></a>{% endif %}
-    {% if "products" in access_keys %}<a class="tbtn" href="{% url 'product-list' %}"><span class="ico">PR</span><span class="lbl">Product</span></a>{% endif %}
-    {% if "purchases" in access_keys %}<a class="tbtn" href="{% url 'purchase-new' %}"><span class="ico">PU</span><span class="lbl">Purchase</span></a>{% endif %}
-    {% if "bills" in access_keys %}<a class="tbtn" href="{% url 'bill-new' %}"><span class="ico">SA</span><span class="lbl">Sales</span></a>{% endif %}
-    {% if "receipts" in access_keys %}<a class="tbtn" href="{% url 'voucher-new' 'receipt' %}"><span class="ico">RC</span><span class="lbl">Receipt</span></a>{% endif %}
-    {% if "payments" in access_keys %}<a class="tbtn" href="{% url 'voucher-new' 'payment' %}"><span class="ico">PY</span><span class="lbl">Payment</span></a>{% endif %}
-    {% if "dispatch" in access_keys %}<a class="tbtn" href="{% url 'dispatch-new' %}"><span class="ico">CH</span><span class="lbl">Challan</span></a>{% endif %}
-    {% if "bookings" in access_keys %}<a class="tbtn" href="{% url 'booking-new' %}"><span class="ico">BK</span><span class="lbl">Book</span></a>{% endif %}
-    {% if "production" in access_keys %}<a class="tbtn" href="{% url 'production-new' %}"><span class="ico">EN</span><span class="lbl">Entry</span></a>{% endif %}
-    {% if "report.stock" in access_keys %}<a class="tbtn{% if request.resolver_match.url_name == 'factory-stock' %} active{% endif %}" href="{% url 'factory-stock' %}"><span class="ico">ST</span><span class="lbl">Stock</span></a>{% endif %}
-    {% if "expenses" in access_keys or "report.expenses" in access_keys %}<a class="tbtn" href="{% url 'expense-dashboard' %}"><span class="ico">EP</span><span class="lbl">Expense</span></a>{% endif %}
-    {% if "report.sales" in access_keys %}<a class="tbtn" href="{% url 'report-sales' %}"><span class="ico">RP</span><span class="lbl">Report</span></a>{% endif %}
-    {% if "gate" in access_keys %}<a class="tbtn" href="{% url 'gate-scan-page' %}"><span class="ico">GT</span><span class="lbl">Gate</span></a>{% endif %}
+    {% if "customers" in access_keys or "report.customer_ledger" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'party-list' %}?type=customer"><span class="ico">CU</span><span class="lbl">Customer</span></a>{% endif %}
+    {% if "suppliers" in access_keys or "report.supplier_ledger" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'party-list' %}?type=supplier"><span class="ico">SU</span><span class="lbl">Supplier</span></a>{% endif %}
+    {% if "products" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'product-list' %}"><span class="ico">PR</span><span class="lbl">Product</span></a>{% endif %}
+    {% if "purchases" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'purchase-list' %}"><span class="ico">PU</span><span class="lbl">Purchase</span></a>{% endif %}
+    {% if "bills" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'bill-list' %}"><span class="ico">SA</span><span class="lbl">Sales</span></a>{% endif %}
+    {% if "receipts" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'voucher-list' 'receipt' %}"><span class="ico">RC</span><span class="lbl">Receipt</span></a>{% endif %}
+    {% if "payments" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'voucher-list' 'payment' %}"><span class="ico">PY</span><span class="lbl">Payment</span></a>{% endif %}
+    {% if "dispatch" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'dispatch-list' %}"><span class="ico">CH</span><span class="lbl">Challan</span></a>{% endif %}
+    {% if "bookings" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'booking-list' %}"><span class="ico">BK</span><span class="lbl">Book</span></a>{% endif %}
+    {% if "production" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'production-list' %}"><span class="ico">EN</span><span class="lbl">Entry</span></a>{% endif %}
+    {% if "report.stock" in access_keys %}<a class="tbtn{% if request.resolver_match.url_name == 'factory-stock' %} active{% endif %}" data-morph-src href="{% url 'factory-stock' %}"><span class="ico">ST</span><span class="lbl">Stock</span></a>{% endif %}
+    {% if "expenses" in access_keys or "report.expenses" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'expense-dashboard' %}"><span class="ico">EP</span><span class="lbl">Expense</span></a>{% endif %}
+    {% if "report.sales" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'report-sales' %}"><span class="ico">RP</span><span class="lbl">Report</span></a>{% endif %}
+    {% if "gate" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'gate-scan-page' %}"><span class="ico">GT</span><span class="lbl">Gate</span></a>{% endif %}
     {% if user.is_authenticated %}
     <form method="post" action="{% url 'logout' %}" style="margin:0">{% csrf_token %}
-      <button class="tbtn exit" type="submit"><span class="ico">EX</span><span class="lbl">Exit</span></button>
+      <button class="tbtn exit" data-morph-src type="submit"><span class="ico">EX</span><span class="lbl">Exit</span></button>
     </form>
     {% endif %}
   </div>

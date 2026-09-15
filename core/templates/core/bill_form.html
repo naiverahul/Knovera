@@ -4,7 +4,7 @@
 {% block head %}
 <link rel="stylesheet" href="{% static 'core/lookup.css' %}">
 <style>
-.content{max-width:1180px}
+.content{max-width:1320px}
 .intac-win{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-lg);overflow:hidden;}
 .intac-win-title{background:var(--graphite);color:var(--accent-on);padding:10px 16px;font:600 var(--text-sm)/1.2 var(--font-display);letter-spacing:var(--tracking-display);
   display:flex;justify-content:space-between;gap:10px}
@@ -20,6 +20,8 @@ button.ibar{font-family:inherit}
 .party-hint{font-size:11.5px;color:var(--muted);margin:-2px 0 6px 84px}
 .no-hint{font-size:11px;color:var(--muted);margin:-2px 0 6px 84px}
 .entry-strip{display:grid;grid-template-columns:1.8fr 80px 60px 90px 68px 110px auto;gap:6px;align-items:end;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px;margin-bottom:6px}
+.entry-strip.mill-mode{grid-template-columns:1fr auto}
+.entry-strip.mill-mode .strip-basic{display:none}
 .entry-strip label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}
 .entry-strip input,.entry-strip select{width:100%;padding:4px 6px}
 .entry-meta{display:grid;grid-template-columns:1fr 110px 90px;gap:8px;margin:0 0 8px;padding:0 2px}
@@ -41,6 +43,17 @@ button.ibar{font-family:inherit}
 .lines-grid td,.chg-grid td,#rpTable td{border:1px solid var(--border);padding:4px 8px;vertical-align:middle}
 #rpTable .rp-val{width:100%;border:0;background:transparent;padding:2px 4px;text-align:right;border-radius:0;box-shadow:none}
 #rpTable .rp-val:focus{outline:none;border:0;box-shadow:none;background:transparent}
+#rpTable.rp-mill{table-layout:fixed;font-size:12px}
+#rpTable.rp-mill th{font-size:11px;padding:4px 5px;white-space:nowrap;cursor:help}
+#rpTable.rp-mill th abbr{text-decoration:none;border-bottom:1px dotted currentColor;cursor:help}
+#rpTable.rp-mill td{padding:3px 4px}
+#rpTable.rp-mill .rp-prod{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#rpTable.rp-mill .rp-pack{min-width:78px}
+#rpTable.rp-mill select.rp-pack-sel{width:100%;border:0;background:transparent;font:inherit;font-weight:700;padding:2px 0}
+#rpTable.rp-mill .num{text-align:right;font-variant-numeric:tabular-nums}
+.rp-extra{display:flex;flex-wrap:wrap;gap:6px 10px;margin-top:6px;font-size:12px}
+.rp-extra .rp-chip{display:flex;align-items:center;gap:4px}
+.rp-extra .rp-chip input{width:72px;padding:2px 4px;text-align:right}
 .lines-grid .num,.chg-grid .num{text-align:right;font-variant-numeric:tabular-nums}
 .lines-grid tr:hover,.chg-grid tr:hover{background:var(--surface-warm)}
 .lines-grid .row-del,.chg-grid .row-del{color:var(--danger);cursor:pointer;border:0;background:transparent;font-weight:600}
@@ -184,11 +197,11 @@ button.ibar{font-family:inherit}
           <label>{% if kind == "service" %}Service / Charge{% else %}Product{% endif %}</label>
           <select id="eProduct"><option value="">— select product —</option></select>
         </div>
-        <div><label>Qty</label><input type="number" id="eQty" step="0.001" min="0"></div>
-        <div><label>Unit</label><input type="text" id="eUnit" placeholder="COIL"></div>
-        <div><label>Rate</label><input type="number" id="eRate" step="0.01" min="0"></div>
-        <div><label>Dis%</label><input type="number" id="eDisc" step="0.01" min="0" value="0"></div>
-        <div><label>Amount</label><input type="number" id="eAmt" step="0.01" readonly tabindex="-1"></div>
+        <div class="strip-basic"><label>Qty</label><input type="number" id="eQty" step="0.001" min="0"></div>
+        <div class="strip-basic"><label>Unit</label><input type="text" id="eUnit" placeholder="COIL"></div>
+        <div class="strip-basic"><label>Rate</label><input type="number" id="eRate" step="0.01" min="0"></div>
+        <div class="strip-basic"><label>Dis%</label><input type="number" id="eDisc" step="0.01" min="0" value="0"></div>
+        <div class="strip-basic"><label>Amount</label><input type="number" id="eAmt" step="0.01" readonly tabindex="-1"></div>
         <div><button type="button" class="btn-mini" id="btnAddLine">Add ▾</button></div>
       </div>
       <div class="entry-meta">
@@ -215,15 +228,14 @@ button.ibar{font-family:inherit}
       </div>
 
       <div class="comp-box" id="ratePanel" style="display:none">
-        <h4>Rate calculation — <span id="rpCatName"></span>
-          <span style="font-weight:500;color:var(--muted)">(edit values for this bill; Print tick beside a row puts it on the invoice — zero stays off)</span></h4>
+        <h4>Rate calc — <span id="rpCatName"></span>
+          <span style="font-weight:500;color:var(--muted)">(hover short name for full form)</span></h4>
         <p id="rpBookedCopper" style="margin:6px 0 8px;font-size:13px;font-weight:600;line-height:1.45"></p>
-        <table id="rpTable">
-          <thead><tr>
-            <th>Row</th><th style="width:140px;text-align:right">Value</th><th>Formula</th><th style="width:70px">Unit</th><th class="rp-print">Print</th>
-          </tr></thead>
+        <table id="rpTable" class="rp-mill">
+          <thead><tr id="rpHead"></tr></thead>
           <tbody id="rpBody"></tbody>
         </table>
+        <div id="rpExtra" class="rp-extra"></div>
         <div style="margin-top:6px;display:flex;gap:10px;align-items:center">
           <span id="rpRate" style="color:var(--fg);font-weight:600"></span>
           <span id="rpErr" style="color:var(--danger);font-size:12px"></span>
@@ -417,7 +429,7 @@ function fillProductSelect(){
   PRODUCTS.forEach(p => {
     const o = document.createElement("option");
     o.value = p.id;
-    o.textContent = `${p.name} (${p.code})`;
+    o.textContent = p.name;
     o.dataset.hsn = p.hsn_code || "";
     o.dataset.gst = p.gst_percent || "0";
     o.dataset.rate = p.sale_rate || "";
@@ -777,12 +789,14 @@ function attachLookups(){
 }
 
 function syncEntryAmount(){
+  const qty = document.getElementById("eQty")?.value;
+  const rate = document.getElementById("eRate")?.value;
+  const disc = document.getElementById("eDisc")?.value;
+  const amt = lineAmount(qty, rate, disc);
   const el = document.getElementById("eAmt");
-  if(el) el.value = money(lineAmount(
-    document.getElementById("eQty")?.value,
-    document.getElementById("eRate")?.value,
-    document.getElementById("eDisc")?.value,
-  ));
+  if(el) el.value = money(amt);
+  const millAmt = document.querySelector("#rpBody [data-res='_amount']");
+  if(millAmt) millAmt.textContent = rupee(amt);
   updateCostMarginHint();
 }
 
@@ -953,7 +967,8 @@ function editLine(i){
           values: Object.assign({}, rc.inputs),
           show: Object.assign({}, rc.show || {}),
           showSeeded: Object.prototype.hasOwnProperty.call(rc, "show"),
-          rows: rc.results.slice(), rate: null, qty: null, errors: {}, seq: 0};
+          rows: rc.results.slice(), rate: null, qty: null, errors: {}, seq: 0,
+          packTypeId: null, millTimer: null};
     const rateRow = rp.rows.find(r => r.is_rate);
     rp.rate = rateRow ? rateRow.value : null;
     const qtyRow = rp.rows.find(r => r.is_qty);
@@ -1072,6 +1087,7 @@ function hideRatePanel(){
   if(panel) panel.style.display = "none";
   const box = document.getElementById("compBox");
   if(box) box.style.display = "";
+  document.getElementById("entryStrip")?.classList.remove("mill-mode");
 }
 
 function rpPayloadKey(productId, overrides){
@@ -1167,6 +1183,195 @@ function collectRpShow(){
   return show;
 }
 
+const MILL_GW = ["gross_weight", "gross_wt", "gross"];
+const MILL_NW = ["net_weight", "net_wt", "net"];
+const MILL_ROD = ["rod_rate", "rod", "rb"];
+const MILL_DRAW = ["drawing", "drawing_cost", "draw", "bunching", "processing"];
+const PACK_SHORT = {white: "W.R", black: "B.R", charak: "Chk"};
+const PACK_FULL = {white: "White Reel", black: "Black Reel", charak: "Charak"};
+const PACK_QTY_ALIAS = {
+  white: ["no_of_reels", "reels_sr", "white_qty", "white_count"],
+  black: ["no_of_black_reels", "reels_br", "black_qty", "black_count"],
+  charak: ["no_of_charak", "charak_qty", "charak_count"],
+};
+const PACK_WT_ALIAS = {
+  white: ["reel_weight_white", "reel_sr_wt", "white_wt", "white_weight"],
+  black: ["reel_weight_black", "reel_br_wt", "black_wt", "black_weight"],
+  charak: ["charak_wt", "charak_weight", "reel_weight_charak"],
+};
+
+function millRowByCodes(codes){
+  const rows = rp && rp.rows || [];
+  for(const code of codes){
+    const row = rows.find(r => r.code === code);
+    if(row) return row;
+  }
+  return null;
+}
+
+function millRowCodes(){
+  return new Set((rp && rp.rows || []).map(r => r.code));
+}
+
+function millTypeById(id){
+  return PACK_TYPES.find(t => String(t.id) === String(id));
+}
+
+function packQtyCode(type){
+  if(!type) return "";
+  const flagged = (rp.rows || []).find(r => r.kind === "input" && String(r.packing_type_id) === String(type.id));
+  if(flagged) return flagged.code;
+  if(type.rate_qty_code && millRowCodes().has(type.rate_qty_code)) return type.rate_qty_code;
+  for(const code of (PACK_QTY_ALIAS[type.code] || [])){
+    if(millRowCodes().has(code)) return code;
+  }
+  return "";
+}
+
+function packWtCode(type){
+  if(!type) return "";
+  for(const code of (PACK_WT_ALIAS[type.code] || [])){
+    if(millRowCodes().has(code)) return code;
+  }
+  return "";
+}
+
+function millPackTypes(){
+  const seen = [];
+  const add = t => { if(t && !seen.some(x => String(x.id) === String(t.id))) seen.push(t); };
+  (rp.rows || []).forEach(r => {
+    if(r.kind === "input" && r.packing_type_id) add(millTypeById(r.packing_type_id));
+  });
+  PACK_TYPES.forEach(t => {
+    if(packQtyCode(t) || packWtCode(t)) add(t);
+  });
+  return seen;
+}
+
+function activePackType(){
+  const types = millPackTypes();
+  if(!types.length) return null;
+  if(rp.packTypeId){
+    const picked = types.find(t => String(t.id) === String(rp.packTypeId));
+    if(picked) return picked;
+  }
+  for(const t of types){
+    const q = packQtyCode(t);
+    if(q && Number(rp.values[q]) > 0) return t;
+  }
+  return types[0];
+}
+
+function processingCodes(){
+  const seen = [];
+  const add = code => { if(code && !seen.includes(code)) seen.push(code); };
+  (rp.rows || []).filter(r => r.kind === "input" && r.is_processing_cost).forEach(r => add(r.code));
+  MILL_DRAW.forEach(code => {
+    if((rp.rows || []).some(r => r.kind === "input" && r.code === code)) add(code);
+  });
+  return seen;
+}
+
+function processingTotal(){
+  return processingCodes().reduce((s, code) => s + (Number(rp.values[code]) || 0), 0);
+}
+
+function setProcessing(val){
+  const codes = processingCodes();
+  if(!codes.length) return;
+  rp.values[codes[0]] = val;
+  codes.slice(1).forEach(code => { rp.values[code] = 0; });
+}
+
+function millMappedCodes(){
+  const used = new Set();
+  const add = row => { if(row && row.code) used.add(row.code); };
+  add(millRowByCodes(MILL_GW));
+  add(millRowByCodes(MILL_NW));
+  add(millRowByCodes(MILL_ROD));
+  processingCodes().forEach(code => used.add(code));
+  millPackTypes().forEach(t => {
+    const q = packQtyCode(t); if(q) used.add(q);
+    const w = packWtCode(t); if(w) used.add(w);
+  });
+  (rp.rows || []).forEach(r => {
+    if(r.is_rate || r.is_qty) used.add(r.code);
+  });
+  return used;
+}
+
+function millTh(short, full, cls){
+  return `<th class="${cls || ""}" title="${esc(full)}"><abbr title="${esc(full)}">${esc(short)}</abbr></th>`;
+}
+
+function millCell(code){
+  if(!code) return `<span class="rp-empty">—</span>`;
+  const row = (rp.rows || []).find(r => r.code === code);
+  const value = rp.values[code] !== undefined ? rp.values[code] : (row ? row.value : "");
+  const editable = row && row.kind === "input" && row.editable;
+  if(editable){
+    return `<input type="number" step="any" class="rp-val" data-code="${esc(code)}" value="${value === null || value === undefined ? "" : value}">`;
+  }
+  return `<span class="rp-amount" data-res="${esc(code)}">${rpFormat(row ? row.value : value)}</span>`;
+}
+
+function millProductName(){
+  const p = PRODUCTS.find(x => String(x.id) === String(rp.productId));
+  return (p && p.name) || "";
+}
+
+function millScheduleEval(){
+  if(!rp) return;
+  clearTimeout(rp.millTimer);
+  rp.millTimer = setTimeout(async () => {
+    const seq = ++rp.seq;
+    try {
+      const data = await rpEval(rp.productId, rp.values);
+      if(rp && seq === rp.seq) rpApply(data);
+    } catch(e) {
+      if(e && e.name === "AbortError") return;
+    }
+  }, 350);
+}
+
+function bindMillInputs(root){
+  if(!root) return;
+  root.querySelectorAll(".rp-val").forEach(inp => {
+    inp.addEventListener("input", () => {
+      if(inp.dataset.mill === "disc"){
+        const disc = document.getElementById("eDisc");
+        if(disc) disc.value = inp.value;
+        syncEntryAmount();
+        return;
+      }
+      if(inp.dataset.mill === "proc"){
+        setProcessing(inp.value);
+      } else if(inp.dataset.code){
+        rp.values[inp.dataset.code] = inp.value;
+      }
+      millScheduleEval();
+    });
+  });
+}
+
+function applyPackType(typeId){
+  const types = millPackTypes();
+  const next = types.find(t => String(t.id) === String(typeId)) || types[0];
+  if(!next) return;
+  rp.packTypeId = next.id;
+  types.forEach(t => {
+    const q = packQtyCode(t);
+    if(q && String(t.id) !== String(next.id)) rp.values[q] = 0;
+  });
+  const wt = packWtCode(next);
+  const row = wt && (rp.rows || []).find(r => r.code === wt);
+  if(wt && row && row.editable && !(Number(rp.values[wt]) > 0) && Number(next.tare_kg) > 0){
+    rp.values[wt] = Number(next.tare_kg);
+  }
+  millScheduleEval();
+  renderRatePanel();
+}
+
 function updateRatePanel(){
   const body = document.getElementById("rpBody");
   if(!body || !rp) return;
@@ -1174,65 +1379,102 @@ function updateRatePanel(){
     const span = body.querySelector(`[data-res="${r.code}"]`);
     if(span) span.textContent = rpFormat(r.value);
   });
+  const proc = body.querySelector("[data-res='_proc']");
+  if(proc) proc.textContent = rpFormat(processingTotal());
+  syncEntryAmount();
   rpStatus();
 }
 
 function renderRatePanel(){
   const panel = document.getElementById("ratePanel");
   const body = document.getElementById("rpBody");
-  if(!panel || !body || !rp) return;
+  const head = document.getElementById("rpHead");
+  if(!panel || !body || !head || !rp) return;
   panel.style.display = "";
+  const millLine = !!(millRowByCodes(MILL_GW) || millRowByCodes(MILL_NW));
+  document.getElementById("entryStrip")?.classList.toggle("mill-mode", millLine);
   const box = document.getElementById("compBox");
   if(box) box.style.display = "none";
   rpEnsureShow();
+
+  const packTypes = millPackTypes();
+  const pack = activePackType();
+  const gw = millRowByCodes(MILL_GW);
+  const nw = millRowByCodes(MILL_NW) || (rp.rows || []).find(r => r.is_qty);
+  const rod = millRowByCodes(MILL_ROD);
+  const rateRow = (rp.rows || []).find(r => r.is_rate) || millRowByCodes(["net_rate", "net_price", "rate"]);
+  const procCodes = processingCodes();
+  const discVal = document.getElementById("eDisc")?.value || "0";
+  const amtVal = rupee(lineAmount(
+    document.getElementById("eQty")?.value,
+    document.getElementById("eRate")?.value,
+    discVal,
+  ));
+
+  head.innerHTML =
+    millTh("Product", "Product name", "rp-name") +
+    (packTypes.length ? millTh("Pack", "Packing material") : "") +
+    (packTypes.length ? millTh("Nos", "No of packing material", "num") : "") +
+    (packTypes.length ? millTh("P.WT", "Packing material wt", "num") : "") +
+    millTh("GW", "Gross wt", "num") +
+    millTh("Rod", "Rod rate", "num") +
+    millTh("Drw", "Drawing / Processing", "num") +
+    millTh("NW", "Net wt", "num") +
+    millTh("N.Rt", "Net rate", "num") +
+    millTh("Dis", "Discount %", "num") +
+    millTh("Amt", "Amount", "num");
+
+  let packCells = "";
+  if(packTypes.length){
+    const opts = packTypes.map(t => {
+      const full = PACK_FULL[t.code] || t.name;
+      const label = PACK_SHORT[t.code] || t.label || t.name;
+      const sel = pack && String(pack.id) === String(t.id) ? " selected" : "";
+      return `<option value="${esc(t.id)}" title="${esc(full)}"${sel}>${esc(label)}</option>`;
+    }).join("");
+    packCells =
+      `<td class="rp-pack"><select class="rp-pack-sel" title="Packing material">${opts}</select></td>` +
+      `<td class="num">${millCell(packQtyCode(pack))}</td>` +
+      `<td class="num">${millCell(packWtCode(pack))}</td>`;
+  }
+
+  const procFirst = procCodes[0] && (rp.rows || []).find(r => r.code === procCodes[0]);
+  const procEditable = procFirst && procFirst.editable;
+  const procCell = !procCodes.length
+    ? `<span class="rp-empty">—</span>`
+    : (procEditable
+      ? `<input type="number" step="any" class="rp-val" data-mill="proc" value="${processingTotal()}">`
+      : `<span class="rp-amount" data-res="_proc">${rpFormat(processingTotal())}</span>`);
+
   body.innerHTML = "";
-  rp.rows.forEach(r => {
-    const isInput = r.kind === "input";
-    const editable = isInput && r.editable;
-    const valCell = editable
-      ? `<input type="number" step="any" class="rp-val" data-code="${r.code}" value="${r.value === null ? "" : r.value}">`
-      : `<span data-res="${r.code}">${rpFormat(r.value)}</span>`;
-    const tr = document.createElement("tr");
-    tr.tabIndex = -1;
-    if(r.is_rate || r.is_qty) tr.style.background = "var(--table-total-bg)";
-    const formula = isInput ? "—" : (r.expression || "—");
-    const tag = r.is_qty ? ' <b style="color:var(--fg)">(qty)</b>' : r.is_rate ? ' <b style="color:var(--fg)">(rate)</b>' : "";
-    const printOn = !!rp.show[r.code];
-    tr.innerHTML = `
-      <td class="rp-name">${esc(r.name)}${tag}</td>
-      <td class="rp-amount">${valCell}</td>
-      <td style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--muted)">${esc(formula)}</td>
-      <td style="color:var(--muted)">${esc(r.unit || "")}</td>
-      <td class="rp-print"><input type="checkbox" class="rp-print-cb" data-code="${esc(r.code)}" ${printOn ? "checked" : ""}></td>`;
-    body.appendChild(tr);
-  });
+  const tr = document.createElement("tr");
+  tr.tabIndex = -1;
+  tr.innerHTML =
+    `<td class="rp-name rp-prod" title="${esc(millProductName())}">${esc(millProductName())}</td>` +
+    packCells +
+    `<td class="num">${millCell(gw && gw.code)}</td>` +
+    `<td class="num">${millCell(rod && rod.code)}</td>` +
+    `<td class="num">${procCell}</td>` +
+    `<td class="num">${millCell(nw && nw.code)}</td>` +
+    `<td class="num">${millCell(rateRow && rateRow.code)}</td>` +
+    `<td class="num"><input type="number" step="0.01" class="rp-val" data-mill="disc" value="${esc(discVal)}"></td>` +
+    `<td class="num rp-amount" data-res="_amount">${amtVal}</td>`;
+  body.appendChild(tr);
+
+  const extra = document.getElementById("rpExtra");
+  if(extra){
+    const used = millMappedCodes();
+    const leftovers = (rp.rows || []).filter(r => r.kind === "input" && r.editable && !used.has(r.code));
+    extra.innerHTML = leftovers.map(r =>
+      `<label class="rp-chip" title="${esc(r.name)}"><abbr title="${esc(r.name)}">${esc(r.name)}</abbr>${millCell(r.code)}</label>`
+    ).join("");
+  }
+
   rpStatus();
-
   paintBookedCopperHints();
-
-  body.querySelectorAll(".rp-print-cb").forEach(cb => {
-    cb.addEventListener("change", () => {
-      if(!rp.show) rp.show = {};
-      rp.show[cb.dataset.code] = cb.checked;
-    });
-  });
-
-  let t = null;
-  body.querySelectorAll(".rp-val").forEach(inp => {
-    inp.addEventListener("input", () => {
-      rp.values[inp.dataset.code] = inp.value;
-      clearTimeout(t);
-      t = setTimeout(async () => {
-        const seq = ++rp.seq;
-        try {
-          const data = await rpEval(rp.productId, rp.values);
-          if(rp && seq === rp.seq) rpApply(data);
-        } catch(e) {
-          if(e && e.name === "AbortError") return;
-        }
-      }, 350);
-    });
-  });
+  bindMillInputs(body);
+  bindMillInputs(document.getElementById("rpExtra"));
+  body.querySelector(".rp-pack-sel")?.addEventListener("change", e => applyPackType(e.target.value));
 }
 
 function bookedRodRate(product){
@@ -1258,6 +1500,7 @@ async function loadRatePanel(productId){
         show: Object.assign({}, last.show || {}),
         showSeeded: last.show != null,
         rows: [], rate: null, qty: null, errors: {}, seq: 0,
+        packTypeId: null, millTimer: null,
         lastEvalKey: null, lastEvalData: null, abortCtrl: null};
   try {
     rpApply(await rpEval(p.id, seedValues), true);
@@ -1438,7 +1681,10 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("eHsn").value = opt.dataset.hsn || "";
     document.getElementById("eGst").value = opt.dataset.gst || "0";
     document.getElementById("eUnit").value = opt.dataset.unit || "";
-    if(!document.getElementById("eDesc").value) document.getElementById("eDesc").value = opt.textContent.replace(/\s*\([^)]*\)\s*$/, "");
+    if(!document.getElementById("eDesc").value){
+      const picked = PRODUCTS.find(x => String(x.id) === String(opt.value));
+      document.getElementById("eDesc").value = (picked && picked.name) || opt.textContent.replace(/\s*\([^)]*\)\s*$/, "");
+    }
     await PARTY_RATES_READY;
     // Default rate: FIFO leftover booking > last billed > product master.
     const last = PARTY_RATES[opt.value];
@@ -1479,7 +1725,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const ln = {
       id: editIdx !== null ? (lines[editIdx].id || "") : "",
       product,
-      description: description || document.getElementById("eProduct").selectedOptions[0]?.textContent || "",
+      description: description || (PRODUCTS.find(x => String(x.id) === String(product)) || {}).name || document.getElementById("eProduct").selectedOptions[0]?.textContent || "",
       units,
       unit_label: document.getElementById("eUnit").value || "",
       rate: document.getElementById("eRate").value || "0",

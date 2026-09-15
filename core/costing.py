@@ -46,6 +46,50 @@ def unit_cost(product, as_of=None) -> Decimal:
     return average_raw_cost(product, as_of)
 
 
+def latest_purchase_map(product_ids) -> dict:
+    """product.pk → (rate, date). Equals ``latest_purchase`` per id.
+
+    Invoice lines first (DISTINCT ON), then purchase-source price book, then any
+    price-book row. Bounded queries, not one lookup per SKU.
+    """
+    from .models import Purchase, PurchaseLine, RawMaterialPrice
+
+    ids = list(product_ids)
+    if not ids:
+        return {}
+    out = {}
+    for pid, rate, when in (
+        PurchaseLine.objects.filter(
+            product_id__in=ids,
+            purchase__doc_type=Purchase.DocType.INVOICE,
+        )
+        .order_by("product_id", "-purchase__purchase_date", "-purchase_id", "-id")
+        .distinct("product_id")
+        .values_list("product_id", "rate", "purchase__purchase_date")
+    ):
+        out[pid] = (Decimal(rate).quantize(Q4), when)
+
+    missing = [pid for pid in ids if pid not in out]
+    if missing:
+        for price in (
+            RawMaterialPrice.objects.filter(product_id__in=missing, source="purchase")
+            .order_by("product_id", "-effective_from", "-id")
+            .distinct("product_id")
+        ):
+            out[price.product_id] = (price.rate, price.effective_from)
+        still = [pid for pid in missing if pid not in out]
+        if still:
+            for price in (
+                RawMaterialPrice.objects.filter(product_id__in=still)
+                .order_by("product_id", "-effective_from", "-id")
+                .distinct("product_id")
+            ):
+                out[price.product_id] = (price.rate, price.effective_from)
+            for pid in still:
+                out.setdefault(pid, (None, None))
+    return out
+
+
 def latest_purchase(product):
     """(rate, date) of the latest stock-in purchase invoice for this product.
 
@@ -53,30 +97,9 @@ def latest_purchase(product):
     (missing row after a migrate, or a later-dated market quote) so last-buy
     must not be ``RawMaterialPrice`` ordered by ``effective_from`` alone.
     """
-    from .models import Purchase, PurchaseLine
-
-    row = (
-        PurchaseLine.objects.filter(
-            product=product,
-            purchase__doc_type=Purchase.DocType.INVOICE,
-        )
-        .order_by("-purchase__purchase_date", "-purchase_id", "-id")
-        .values_list("rate", "purchase__purchase_date")
-        .first()
-    )
-    if row is not None:
-        rate, when = row
-        return Decimal(rate).quantize(Q4), when
-    price = (
-        product.price_history.filter(source="purchase")
-        .order_by("-effective_from", "-id")
-        .first()
-    )
-    if price is None:
-        price = product.price_history.order_by("-effective_from", "-id").first()
-    if price is None:
+    if not getattr(product, "pk", None):
         return None, None
-    return price.rate, price.effective_from
+    return latest_purchase_map([product.pk]).get(product.pk, (None, None))
 
 
 def latest_purchase_rate(product):

@@ -46,6 +46,7 @@
   <a class="btn small{% if group != 'daily' %} secondary{% endif %}" href="?from={{ date_from|date:'Y-m-d' }}&amp;to={{ date_to|date:'Y-m-d' }}&amp;group=daily&amp;salesman={{ salesman }}&amp;party={{ party_id }}&amp;q={{ q }}&amp;note={{ note }}">Daily Summary</a>
   <a class="btn small{% if group != 'monthly' %} secondary{% endif %}" href="?from={{ date_from|date:'Y-m-d' }}&amp;to={{ date_to|date:'Y-m-d' }}&amp;group=monthly&amp;salesman={{ salesman }}&amp;party={{ party_id }}&amp;q={{ q }}&amp;note={{ note }}">Monthly Summary</a>
 </p>
+{% include "core/_report_capped_note.html" %}
 <table class="grid">
 {% if group == "monthly" %}
 <thead><tr><th>Month</th><th class="num">Bills</th><th class="num">Qty</th><th class="num">Amount</th><th class="num">Tax</th><th class="num">O charges</th><th class="num">Bill Amount</th></tr></thead>

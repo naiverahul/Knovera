@@ -53,11 +53,10 @@ button.ibar{font-family:inherit}
     <button class="ibar del" type="button" id="btnProductDelete" title="Delete (F4)"><span class="ii">✕</span>Delete</button>
 
     <button class="ibar save" type="submit" title="Save"{% if readonly %} disabled{% endif %}><span class="ii">SV</span>Save</button>
-    <a class="ibar view" href="{% url 'product-list' %}" title="Back to list"><span class="ii">LS</span>View</a>
     {% if product %}
     <a class="ibar" href="{% url 'product-price-history' product.pk %}" title="Purchase price history"><span class="ii">₹</span>Prices</a>
     {% endif %}
-    <a class="ibar exit" href="{{ home_url }}" title="Exit"><span class="ii">EX</span>Exit</a>
+    <a class="ibar exit" href="{% url 'product-list' %}" title="Esc Exit"><span class="ii">EX</span>Exit</a>
   </div>
 
   <div class="intac-body">
@@ -419,6 +418,7 @@ button.ibar{font-family:inherit}
   document.addEventListener("keydown", e => {
     if (e.key === "F2") { e.preventDefault(); location.href = "{% url 'product-new' %}"; }
     if (e.key === "F4") { e.preventDefault(); tryProductDelete(); }
+    if (e.key === "Escape") { e.preventDefault(); location.href = "{% url 'product-list' %}"; }
   });
 
   // ---- Rates tab (rate engine) ----

@@ -204,6 +204,8 @@ class DashboardCachedStockReadTests(_StockFixture, TestCase):
         self.base()
         CompanyProfile.objects.update(low_stock_threshold=Decimal("50"))
         self.client.force_login(self.user)
+        from django.core.cache import cache
+        cache.clear()
 
     def test_dashboard_stock_value_and_low_stock_use_cache(self):
         self._buy("100")
@@ -214,6 +216,18 @@ class DashboardCachedStockReadTests(_StockFixture, TestCase):
                 name=f"Extra FG {i}", unit=self.nos, category=self.fg_cat,
                 sale_rate=Decimal("25"), cached_stock=Decimal("10"),
             )
+        # Extra BOM raws with price history: cost_rows must stay grouped, not 1 query/SKU.
+        for i in range(5):
+            raw = Product.objects.create(
+                name=f"Extra RM {i}", unit=self.kg, category=self.rm_cat,
+            )
+            BomLine.objects.create(
+                finished_product=self.fg, raw_material=raw, qty_per_unit=Decimal("0.1"),
+            )
+            PurchaseLine.objects.create(
+                purchase=Purchase.objects.create(party=self.supplier),
+                product=raw, qty=Decimal("10"), rate=Decimal("5"),
+            )
         expected_value = sum(
             (p.cached_stock * p.sale_rate for p in Product.objects.filter(is_active=True)),
             Decimal("0"),
@@ -222,16 +236,77 @@ class DashboardCachedStockReadTests(_StockFixture, TestCase):
             r = self.client.get("/")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.context["stock_value"], expected_value)
+        self.assertEqual(len(r.context["cost_rows"]), 6)
         low = r.context["low_stock"]
         self.assertTrue(low)
         self.assertEqual(low[0]["on_hand"], min(p.cached_stock for p in Product.objects.filter(is_active=True)))
         # Per-SKU on_hand would emit many product_id-scoped ledger SUMs; keep that count ≤1
         # (prod_today may SUM ledger by date, but not once per product).
         per_sku_sums = 0
+        per_sku_price = 0
+        per_sku_buy = 0
         for q in ctx.captured_queries:
             sql = q["sql"].lower()
-            if "core_stockledger" not in sql or "sum(" not in sql:
-                continue
-            if "product_id" in sql and ("= %s" in sql or "=%s" in sql):
+            eq = "product_id" in sql and ("= %s" in sql or "=%s" in sql)
+            if "core_stockledger" in sql and "sum(" in sql and eq:
                 per_sku_sums += 1
+            if "core_rawmaterialprice" in sql and "sum(" in sql and eq:
+                per_sku_price += 1
+            if "core_purchaseline" in sql and eq:
+                per_sku_buy += 1
         self.assertEqual(per_sku_sums, 0)
+        self.assertEqual(per_sku_price, 0)
+        self.assertEqual(per_sku_buy, 0)
+        self.assertTrue(any("cached_stock" in q["sql"].lower() and "<" in q["sql"] for q in ctx.captured_queries))
+
+
+@override_settings(REQUIRE_OWNER_2FA=False, TWO_FACTOR_ENABLED=False)
+class StockReportCachedQtyTests(_StockFixture, TestCase):
+    """Current-qty stock reports must use cached_stock, not full ledger walks."""
+
+    def setUp(self):
+        self.base()
+        self.client.force_login(self.user)
+
+    def _ledger_scans(self, ctx):
+        n = 0
+        for q in ctx.captured_queries:
+            if "core_stockledger" in q["sql"].lower():
+                n += 1
+        return n
+
+    def test_under_and_over_skip_ledger(self):
+        self._buy("80")
+        with CaptureQueriesContext(connection) as ctx:
+            under = self.client.get("/reports/stock-under/", {"below": "100"})
+        self.assertEqual(under.status_code, 200)
+        self.assertContains(under, "Copper 16 No.")
+        self.assertEqual(self._ledger_scans(ctx), 0)
+
+        with CaptureQueriesContext(connection) as ctx:
+            over = self.client.get("/reports/stock-over/", {"above": "50"})
+        self.assertEqual(over.status_code, 200)
+        self.assertContains(over, "Copper 16 No.")
+        self.assertEqual(self._ledger_scans(ctx), 0)
+
+    def test_value_analysis_today_skips_ledger(self):
+        from django.utils import timezone
+
+        self._buy("10", "70")
+        today = timezone.localdate().isoformat()
+        with CaptureQueriesContext(connection) as ctx:
+            r = self.client.get("/reports/stock-value/", {"as_of": today})
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "700.00")
+        self.assertEqual(self._ledger_scans(ctx), 0)
+
+    def test_cached_qty_map_matches_ledger_totals(self):
+        from . import stock_reports
+
+        self._buy("100")
+        self._produce("40")
+        ids = [self.raw.pk, self.fg.pk]
+        cached = stock_reports._cached_qty_map(ids)
+        ledger, _, _ = stock_reports._qty_maps(ids)
+        self.assertEqual(cached[self.raw.pk], ledger[self.raw.pk])
+        self.assertEqual(cached[self.fg.pk], ledger[self.fg.pk])

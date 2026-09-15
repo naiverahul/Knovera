@@ -56,6 +56,7 @@
   <button class="btn small" type="submit">Go</button>
   <button class="btn small secondary" type="button" onclick="print()">Print</button>
 </form>
+{% include "core/_report_capped_note.html" %}
 <table class="grid">
 {% if not summary %}
 <thead><tr>{% if bucket %}<th>Period</th>{% endif %}<th>Date</th><th>Bill No</th><th>Party Name</th><th>City</th><th class="num">Qty</th><th>Unit</th><th class="num">Amount</th><th>Sales Man</th></tr></thead>

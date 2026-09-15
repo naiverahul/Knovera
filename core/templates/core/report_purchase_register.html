@@ -38,6 +38,7 @@
   <a class="btn small secondary" href="?from={{ date_from|date:'Y-m-d' }}&amp;to={{ date_to|date:'Y-m-d' }}&amp;csv=1">CSV</a>
   <button class="btn small secondary" type="button" onclick="print()">Print</button>
 </form>
+{% include "core/_report_capped_note.html" %}
 <table class="grid">
 <thead>
 <tr>

@@ -174,6 +174,20 @@ def _is_cancelled_stock_row(row, phantom_ids=None) -> bool:
     return bool(phantom_ids) and row.pk in phantom_ids
 
 
+def _cached_qty_map(product_ids):
+    """Current on-hand from Product.cached_stock — O(P), no ledger walk.
+
+    Prefer this over ``_qty_maps`` when only live balances are needed.
+    Historical opening/period/as-of still need ``_qty_maps``.
+    """
+    totals = defaultdict(lambda: ZERO)
+    if not product_ids:
+        return totals
+    for pk, qty in Product.objects.filter(pk__in=product_ids).values_list("pk", "cached_stock"):
+        totals[pk] = qty if qty is not None else ZERO
+    return totals
+
+
 def _qty_maps(product_ids, *, before=None, date_from=None, date_to=None, cancel_index=None):
     totals = defaultdict(lambda: ZERO)
     receipts = defaultdict(lambda: ZERO)
@@ -564,12 +578,19 @@ def day_book(date_from, date_to, category_id=None, party_id=None):
 def value_analysis(as_of, category_id=None):
     products = _products(category_id)
     ids = [p.pk for p in products]
-    qty_map, _, _ = _qty_maps(ids, date_to=as_of)
+    # Live as-of = denorm column; historical still walks ledger ≤ as_of.
+    if as_of == timezone.localdate():
+        qty_map = {
+            p.pk: (p.cached_stock if p.cached_stock is not None else ZERO)
+            for p in products
+        }
+    else:
+        qty_map, _, _ = _qty_maps(ids, date_to=as_of)
     rates = _latest_rates(ids, as_of)
     rows = []
     tot_qty = tot_val = ZERO
     for p in products:
-        qty = qty_map[p.pk]
+        qty = qty_map.get(p.pk, ZERO)
         if qty == 0:
             continue
         rate = rates.get(p.pk) or p.sale_rate or ZERO
@@ -586,11 +607,9 @@ def value_analysis(as_of, category_id=None):
 
 def under_stock(below, category_id=None):
     products = _products(category_id)
-    ids = [p.pk for p in products]
-    qty_map, _, _ = _qty_maps(ids)
     rows = []
     for p in products:
-        qty = qty_map[p.pk]
+        qty = p.cached_stock if p.cached_stock is not None else ZERO
         if qty < 0 or qty >= below:
             continue
         rows.append({
@@ -604,11 +623,9 @@ def under_stock(below, category_id=None):
 
 def over_stock(above, category_id=None):
     products = _products(category_id)
-    ids = [p.pk for p in products]
-    qty_map, _, _ = _qty_maps(ids)
     rows = []
     for p in products:
-        qty = qty_map[p.pk]
+        qty = p.cached_stock if p.cached_stock is not None else ZERO
         if qty <= above:
             continue
         rows.append({
