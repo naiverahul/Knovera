@@ -2,7 +2,7 @@
 
 One monolith. One live PostgreSQL on the factory ECS/EC2 box. Aurora is backup/DR only. AWS also hosts ntfy and optional S3 dumps. No microservices.
 
-UI display name: **Knovera** (`STOCKFLOW_APP_NAME`). Repo / legal / GST flows still say Orflax Stockflow.
+UI display name: **YTNA** (`STOCKFLOW_APP_NAME`). PDFs keep **YTNA AI**. Repo / legal / GST flows still say Orflax Stockflow.
 
 ## Open-source decision
 

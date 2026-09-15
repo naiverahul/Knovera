@@ -1,6 +1,6 @@
-# Knovera screens
+# YTNA screens
 
-Every HTML page in the web app. Source of truth: `stockflow/urls.py` + `core/templates/core/`. Chrome brand **Knovera**. Feature grants live in Company → User Manager (`core/access.py`). Superusers see everything.
+Every HTML page in the web app. Source of truth: `stockflow/urls.py` + `core/templates/core/`. Chrome brand **YTNA** (PDFs stamp **YTNA AI**). Feature grants live in Company → User Manager (`core/access.py`). Superusers see everything.
 
 **Not listed as screens:** JSON/POST APIs (`/api/…`), CSRF-only actions (delete, pay, cancel, revoke), file downloads (CSV, Excel, ZIP). Those sit under the page that calls them.
 

@@ -18,8 +18,8 @@ from django.utils.csp import CSP
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# Shown in chrome, login, 2FA issuer label, etc.
-APP_DISPLAY_NAME = os.environ.get("STOCKFLOW_APP_NAME", "Knovera")
+# Shown in chrome, login, 2FA issuer label, etc. PDFs keep "YTNA AI" via branding.py.
+APP_DISPLAY_NAME = os.environ.get("STOCKFLOW_APP_NAME", "YTNA")
 
 
 # Quick-start development settings - unsuitable for production

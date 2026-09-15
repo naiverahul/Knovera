@@ -37,7 +37,7 @@ def branding(request):
     company = CompanyProfile.get()
     name = (company.name or "").strip()
     return {
-        "app_name": getattr(settings, "APP_DISPLAY_NAME", "Knovera"),
+        "app_name": getattr(settings, "APP_DISPLAY_NAME", "YTNA"),
         "company_name": name,
         "mobile_asset": _mobile_asset(),
     }

@@ -432,7 +432,7 @@ Paste this block verbatim as the first `:root` in `base.html` or shared styleshe
 | Terracotta primary, molded shadows, 34px cards, dashed panels, warm charcoal table headers, playful button tilt | Clay |
 | Dr/Cr semantics, neutral table chrome, eye-soothing hover rules | Stockflow original palette (refined) |
 
-**System name:** Stockflow Claycom (internal). UI brand: **Knovera** (`STOCKFLOW_APP_NAME`).
+**System name:** Stockflow Claycom (internal). UI brand: **YTNA** (`STOCKFLOW_APP_NAME`). PDF credit: **YTNA AI**.
 
 ---
 

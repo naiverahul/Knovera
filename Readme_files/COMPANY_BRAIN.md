@@ -1,6 +1,6 @@
 # Company Brain — Problem Statement
 
-Knovera / Orflax Stockflow. 30 Aug 2026.
+YTNA AI / Orflax Stockflow. 30 Aug 2026.
 
 This is the missing layer between the ERP and reliable AI automation. It is not a feature list and not an implementation plan.
 
@@ -18,7 +18,7 @@ Orflax is a concrete instance of that problem, with a working book of record.
 
 ## What Stockflow is (verified)
 
-Factory accounting + inventory. Django monolith, Postgres on the factory box, Aurora for DR only. UI name **Knovera**. Handoff: [CONTEXT.md](CONTEXT.md). Product rules: [SPEC.md](SPEC.md). Modules: [FEATURES.md](FEATURES.md).
+Factory accounting + inventory. Django monolith, Postgres on the factory box, Aurora for DR only. UI name **YTNA**. Handoff: [CONTEXT.md](CONTEXT.md). Product rules: [SPEC.md](SPEC.md). Modules: [FEATURES.md](FEATURES.md).
 
 Built and in-repo: parties (immutable `CUST…` / `SUP…` codes), products / BOM / customised SKUs, purchases, production batches, dispatch (slip ≠ bill, gate QR, idempotent stock-out), sales vouchers (fetch-from-slip or stub slip), FY bill numbers, rate engine, raw-material price book, booking overlay, party vouchers, reports, user grants, 2FA, notifications, backup health, bulk e-invoice JSON.
 
