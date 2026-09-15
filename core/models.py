@@ -5622,3 +5622,4 @@ from .expense_models import (  # noqa: E402, F401
     SalaryEntry,
     SalesPerson,
 )
+from .chat_models import ChatUsage  # noqa: E402, F401

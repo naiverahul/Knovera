@@ -5,6 +5,7 @@ from django.urls import path
 from django.views.generic import RedirectView
 
 from core import api, expense_views, mobile, mobile_ops, views, views_auth
+from core.chat import views as chat_views
 
 urlpatterns = [
     # Stockflow User Manager replaces Django's /admin/ screen
@@ -29,6 +30,8 @@ urlpatterns = [
 
     # App
     path("", views.dashboard, name="dashboard"),
+    path("chat/", chat_views.chat_page, name="chat"),
+    path("chat/api/", chat_views.chat_api, name="chat-api"),
     path("parties/", views.party_list, name="party-list"),
     path("parties/new/", views.party_form, name="party-new"),
     path("parties/<int:pk>/edit/", views.party_form, name="party-edit"),
@@ -225,6 +228,7 @@ urlpatterns = [
     path("reports/supplier-outstanding-days/", views.report_supplier_outstanding_days, name="report-supplier-outstanding-days"),
     path("reports/supplier-detailed/", views.report_supplier_detailed, name="report-supplier-detailed"),
     path("reports/backups/", views.report_backups, name="report-backups"),
+    path("reports/ai/", chat_views.report_ai, name="report-ai"),
 
     path("expenses/", expense_views.expense_dashboard, name="expense-dashboard"),
     path("expenses/ledger/", expense_views.expense_ledger, name="expense-ledger"),

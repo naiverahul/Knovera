@@ -1081,6 +1081,8 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
         {% if "report.expenses" in access_keys or "expenses" in access_keys %}<a href="{% url 'expense-report' %}">Expense Report</a>{% endif %}
         {% if "report.backups" in access_keys %}<a href="{% url 'report-backups' %}">Backup Health</a>{% endif %}
         {% endif %}
+        <div class="sep"></div>
+        <a href="{% url 'report-ai' %}">AI usage</a>
       </div>
     </div>
     {% endif %}
@@ -1093,6 +1095,8 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
         {% if "bill_formats" in access_keys %}<a href="{% url 'bill-format-list' %}">Bill PDF Formats</a>{% endif %}
         {% if "einvoice" in access_keys %}<a href="{% url 'einvoice-bulk-json' %}">Bulk e-invoice JSON</a>{% endif %}
         {% if "users" in access_keys %}<a href="{% url 'user-list' %}">User Manager</a>{% endif %}
+        <a href="{% url 'chat' %}">Chat</a>
+        <a href="{% url 'report-ai' %}">AI usage</a>
         <a href="{% url 'security-home' %}">My Security (2FA)</a>
         <a href="{% url 'experience-choose' %}">Mobile or Desktop</a>
         {% if "devices" in access_keys %}<a href="{% url 'device-list' %}">Signed-in Devices</a>{% endif %}
@@ -1115,6 +1119,7 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
     {% if "expenses" in access_keys or "report.expenses" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'expense-dashboard' %}"><span class="ico">EP</span><span class="lbl">Expense</span></a>{% endif %}
     {% if "report.sales" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'report-sales' %}"><span class="ico">RP</span><span class="lbl">Report</span></a>{% endif %}
     {% if "gate" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'gate-scan-page' %}"><span class="ico">GT</span><span class="lbl">Gate</span></a>{% endif %}
+    <a class="tbtn" data-morph-src href="{% url 'chat' %}"><span class="ico">AI</span><span class="lbl">Chat</span></a>
     {% if user.is_authenticated %}
     <form method="post" action="{% url 'logout' %}" style="margin:0">{% csrf_token %}
       <button class="tbtn exit" data-morph-src type="submit"><span class="ico">EX</span><span class="lbl">Exit</span></button>

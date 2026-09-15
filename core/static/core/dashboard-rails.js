@@ -159,7 +159,22 @@
     if (!msg || !thread) return;
     addMsg("user", msg);
     if (input) input.value = "";
-    window.setTimeout(() => addMsg("bot", replyFor(msg)), 280);
+    const pending = document.createElement("div");
+    pending.className = "ai-msg bot";
+    pending.dataset.pending = "1";
+    pending.innerHTML = '<span class="msg-meta">Assistant</span><p>…</p>';
+    thread.appendChild(pending);
+    thread.scrollTop = thread.scrollHeight;
+    const ask = window.StockflowChat && window.StockflowChat.ask;
+    if (!ask) {
+      pending.querySelector("p").textContent = replyFor(msg);
+      return;
+    }
+    ask(msg).then((data) => {
+      pending.querySelector("p").textContent = (data && data.answer) || "";
+    }).catch((err) => {
+      pending.querySelector("p").textContent = (err && err.message) || "Could not answer.";
+    });
   }
 
   function pickSources() {

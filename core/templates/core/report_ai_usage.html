@@ -1,0 +1,54 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}AI usage{% endblock %}
+{% block content %}
+<h1>AI usage</h1>
+<p style="color:var(--muted);font-size:var(--text-sm)">Daily token budget resets at midnight IST. Used vs limit.</p>
+
+<h2>Your usage today</h2>
+<div class="cards">
+  <div class="card">
+    <div class="label">Input tokens</div>
+    <div class="value">{{ spent.user_in }} / {{ spent.user_in_limit }}</div>
+    <div class="usage-bar" aria-label="{{ own_in_pct }} percent of daily input"><span style="width:{{ own_in_pct }}%"></span></div>
+    <div class="label">{{ own_in_pct }}%</div>
+  </div>
+  <div class="card">
+    <div class="label">Output tokens</div>
+    <div class="value">{{ spent.user_out }} / {{ spent.user_out_limit }}</div>
+    <div class="usage-bar" aria-label="{{ own_out_pct }} percent of daily output"><span style="width:{{ own_out_pct }}%"></span></div>
+    <div class="label">{{ own_out_pct }}%</div>
+  </div>
+</div>
+
+{% if show_company and company %}
+<h2>Company today</h2>
+<div class="cards">
+  <div class="card">
+    <div class="label">Input tokens</div>
+    <div class="value">{{ company.in }} / {{ company.in_limit }}</div>
+    <div class="usage-bar"><span style="width:{{ company.in_pct }}%"></span></div>
+    <div class="label">{{ company.in_pct }}%</div>
+  </div>
+  <div class="card">
+    <div class="label">Output tokens</div>
+    <div class="value">{{ company.out }} / {{ company.out_limit }}</div>
+    <div class="usage-bar"><span style="width:{{ company.out_pct }}%"></span></div>
+    <div class="label">{{ company.out_pct }}%</div>
+  </div>
+</div>
+<table class="grid" style="max-width:720px">
+<thead><tr><th>User</th><th class="num">Input</th><th class="num">Output</th></tr></thead>
+<tbody>
+{% for u in users %}
+<tr><td>{{ u.name }}</td><td class="num">{{ u.in }}</td><td class="num">{{ u.out }}</td></tr>
+{% empty %}
+<tr><td colspan="3">No AI calls today.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+<style>
+.usage-bar{height:10px;background:var(--surface-2);border-radius:99px;overflow:hidden;margin-top:10px}
+.usage-bar span{display:block;height:100%;background:var(--accent);min-width:0}
+</style>
+{% endblock %}
