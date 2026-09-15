@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Render YTNA AI Chrome-app / PWA icons.
+"""Render YTNA Chrome-app / PWA icons (Clay stacked tiles + mark).
 
-Matches live Stockflow chrome (base.html): black titlebar, Apple blue accent
-#0071e3, white/gray surfaces, continuous squircle radius.
+Excel-style stacked tiles in Clay terracotta, charcoal badge.
 Run: .venv/bin/python scripts/render_app_icons.py
 """
 
@@ -15,20 +14,17 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "core" / "static" / "core" / "icons"
 
-# Live tokens from core/templates/core/base.html
-INK = (0, 0, 0)  # --ink-canvas
-GRAPHITE = (39, 39, 41)  # --graphite
-BLUE = (0, 113, 227)  # --accent #0071e3
-BLUE_DEEP = (0, 102, 204)  # --accent-active
-BLUE_SOFT = (41, 151, 255)  # --link-bright
-WHITE = (255, 255, 255)
-SURFACE = (245, 245, 247)  # --surface
-FG = (29, 29, 31)  # --fg
+# DESIGN.md clay tokens
+CLAY = (180, 106, 70)  # #b46a46
+CLAY_LIGHT = (201, 132, 90)
+CLAY_PALE = (234, 214, 199)  # --surface-2
+CLAY_DEEP = (122, 68, 44)
+INK = (43, 33, 28)  # #2b211c
+CREAM = (250, 246, 240)  # --bg
+PAPER = (255, 248, 241)  # --surface-warm
 
 HI = 2048
 _FONT_CANDIDATES = (
-    ("/System/Library/Fonts/SFNSRounded.ttf", 0),
-    ("/System/Library/Fonts/SFNS.ttf", 0),
     ("/System/Library/Fonts/Supplemental/Arial Bold.ttf", 0),
     ("/System/Library/Fonts/Helvetica.ttc", 1),
     ("/Library/Fonts/Arial Unicode.ttf", 0),
@@ -55,90 +51,86 @@ def _capsule(draw: ImageDraw.ImageDraw, a, b, width, fill):
         draw.ellipse((x - r, y - r, x + r, y + r), fill=fill)
 
 
-def _draw_y_geo(draw: ImageDraw.ImageDraw, x, y, h, fill):
-    """Geometric Y when no TrueType font is available."""
-    cx = x + h * 0.5
-    thick = max(3, int(h * 0.14))
-    top = y + h * 0.22
-    fork = y + h * 0.48
-    bot = y + h * 0.78
-    left = x + h * 0.22
-    right = x + h * 0.78
-    _capsule(draw, (left, top), (cx, fork), thick, fill)
-    _capsule(draw, (right, top), (cx, fork), thick, fill)
-    _capsule(draw, (cx, fork), (cx, bot), thick, fill)
+def _draw_k_geo(draw: ImageDraw.ImageDraw, x, y, h, fill):
+    stem_x = x + h * 0.28
+    top, bot = y + h * 0.22, y + h * 0.78
+    mid_y = (top + bot) / 2
+    thick = max(3, int(h * 0.13))
+    right = x + h * 0.74
+    _capsule(draw, (stem_x, top), (stem_x, bot), thick, fill)
+    _capsule(draw, (stem_x, mid_y), (right, top + thick * 0.15), thick, fill)
+    _capsule(draw, (stem_x, mid_y), (right, bot - thick * 0.15), thick, fill)
 
 
-def _draw_y(im: Image.Image, x, y, h, fill):
+def _draw_k(im: Image.Image, x, y, h, fill):
     draw = ImageDraw.Draw(im)
     font = _font(int(h * 0.72))
     if isinstance(font, ImageFont.FreeTypeFont):
-        draw.text((x + h / 2, y + h / 2 - h * 0.03), "Y", font=font, fill=fill, anchor="mm")
+        draw.text((x + h / 2, y + h / 2 - h * 0.02), "K", font=font, fill=fill, anchor="mm")
         return
-    _draw_y_geo(draw, x, y, h, fill)
-
-
-def _squircle(canvas: Image.Image, fill, *, inset: float = 0.0) -> None:
-    layer = Image.new("RGBA", (HI, HI), (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
-    pad = HI * inset
-    # Continuous corner ≈ Apple app-icon proportion
-    _rr(d, (pad, pad, HI - pad, HI - pad), HI * 0.223, fill)
-    canvas.alpha_composite(layer)
+    _draw_k_geo(draw, x, y, h, fill)
 
 
 def render_mark(size: int, *, maskable: bool = False, simple: bool = False) -> Image.Image:
-    # Transparent outside for simple favicons; solid black plate for app icons.
+    bg = CLAY if (maskable or simple) else CREAM
+    canvas = Image.new("RGBA", (HI, HI), (*bg, 255))
+
     if simple:
-        canvas = Image.new("RGBA", (HI, HI), (*BLUE, 255))
-        _squircle(canvas, BLUE, inset=0.06)
-        # Rebuild on transparent then blue plate so corners are clean when resized small
-        canvas = Image.new("RGBA", (HI, HI), (0, 0, 0, 0))
-        plate = Image.new("RGBA", (HI, HI), (0, 0, 0, 0))
-        _squircle(plate, BLUE, inset=0.06)
-        canvas = Image.alpha_composite(canvas, plate)
-        _draw_y(canvas, HI * 0.16, HI * 0.14, HI * 0.68, WHITE)
+        pad = HI * 0.06
+        layer = Image.new("RGBA", (HI, HI), (0, 0, 0, 0))
+        d = ImageDraw.Draw(layer)
+        _rr(d, (pad, pad, HI - pad, HI - pad), HI * 0.22, CLAY)
+        canvas = Image.alpha_composite(canvas, layer)
+        _draw_k(canvas, HI * 0.18, HI * 0.16, HI * 0.64, PAPER)
         return canvas.resize((size, size), Image.Resampling.LANCZOS)
 
-    # Full app icon: black squircle (titlebar ink) + white Y + blue AI spark
-    canvas = Image.new("RGBA", (HI, HI), (*SURFACE, 255) if not maskable else (*INK, 255))
-    inset = 0.12 if maskable else 0.0
+    # Excel construction: overlapping squircles, glyph badge bottom-left.
+    # Maskable keeps the stack inside the centre 80%.
+    inset = HI * 0.14 if maskable else HI * 0.07
+    tile = (HI - inset * 2) * 0.78
+    radius = tile * 0.24
+    shift = tile * 0.11
 
-    if not maskable:
-        # Soft drop under the plate (border/tone elevation language)
-        shadow = Image.new("RGBA", (HI, HI), (0, 0, 0, 0))
-        sd = ImageDraw.Draw(shadow)
-        _rr(
-            sd,
-            (HI * 0.08, HI * 0.10, HI * 0.92, HI * 0.94),
-            HI * 0.20,
-            (0, 0, 0, 40),
-        )
-        canvas = Image.alpha_composite(canvas, shadow.filter(ImageFilter.GaussianBlur(int(HI * 0.04))))
+    front = (inset, inset + shift * 2, inset + tile, inset + shift * 2 + tile)
+    mid = (inset + shift, inset + shift, inset + shift + tile, inset + shift + tile)
+    back = (inset + shift * 2, inset, inset + shift * 2 + tile, inset + tile)
 
-    plate = Image.new("RGBA", (HI, HI), (0, 0, 0, 0))
-    _squircle(plate, INK, inset=inset)
-    canvas = Image.alpha_composite(canvas, plate)
-
-    # Letter Y
-    glyph_box = HI * (0.62 if maskable else 0.68)
-    gx = (HI - glyph_box) / 2
-    gy = HI * (0.14 if maskable else 0.12)
-    _draw_y(canvas, gx, gy, glyph_box, WHITE)
-
-    # Blue AI spark — bottom-right punctuation (accent budget: one blue mark)
-    spark_r = HI * (0.055 if maskable else 0.06)
-    sx = HI * (0.72 if maskable else 0.74)
-    sy = HI * (0.72 if maskable else 0.74)
-    spark = Image.new("RGBA", (HI, HI), (0, 0, 0, 0))
-    sp = ImageDraw.Draw(spark)
-    sp.ellipse((sx - spark_r, sy - spark_r, sx + spark_r, sy + spark_r), fill=(*BLUE, 255))
-    # Inner bright rim
-    sp.ellipse(
-        (sx - spark_r * 0.45, sy - spark_r * 0.45, sx + spark_r * 0.45, sy + spark_r * 0.45),
-        fill=(*BLUE_SOFT, 255),
+    shadow = Image.new("RGBA", (HI, HI), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(shadow)
+    _rr(
+        sd,
+        (front[0] + HI * 0.015, front[1] + HI * 0.03, front[2] + HI * 0.015, front[3] + HI * 0.03),
+        radius,
+        (43, 33, 28, 55),
     )
-    canvas = Image.alpha_composite(canvas, spark)
+    canvas = Image.alpha_composite(canvas, shadow.filter(ImageFilter.GaussianBlur(int(HI * 0.03))))
+
+    sheets = Image.new("RGBA", (HI, HI), (0, 0, 0, 0))
+    d = ImageDraw.Draw(sheets)
+    _rr(d, back, radius, CLAY_PALE)
+    _rr(d, mid, radius, CLAY_LIGHT)
+    _rr(d, front, radius, CLAY)
+    canvas = Image.alpha_composite(canvas, sheets)
+
+    hi = Image.new("RGBA", (HI, HI), (0, 0, 0, 0))
+    hd = ImageDraw.Draw(hi)
+    fx0, fy0, fx1, fy1 = front
+    _rr(
+        hd,
+        (fx0 + tile * 0.06, fy0 + tile * 0.05, fx1 - tile * 0.06, fy0 + tile * 0.20),
+        radius * 0.4,
+        (255, 255, 255, 32),
+    )
+    canvas = Image.alpha_composite(canvas, hi)
+
+    bs = tile * 0.46
+    bx = fx0 + tile * 0.07
+    by = fy1 - bs - tile * 0.07
+    badge = Image.new("RGBA", (HI, HI), (0, 0, 0, 0))
+    bd = ImageDraw.Draw(badge)
+    _rr(bd, (bx, by, bx + bs, by + bs), bs * 0.22, INK)
+    canvas = Image.alpha_composite(canvas, badge)
+    _draw_k(canvas, bx, by, bs, PAPER)
 
     return canvas.resize((size, size), Image.Resampling.LANCZOS)
 
@@ -155,15 +147,10 @@ def main() -> None:
     }
     for name, im in jobs.items():
         path = OUT / name
-        # Preserve alpha for favicons; solid RGB for installable icons.
-        if name.startswith("favicon"):
-            im.save(path, "PNG", optimize=True)
-        else:
-            im.convert("RGB").save(path, "PNG", optimize=True)
+        im.convert("RGB").save(path, "PNG", optimize=True)
         print(f"wrote {path.relative_to(ROOT)} {im.size}")
 
-    # ICO from solid blue simple mark
-    rgb32 = jobs["favicon-32.png"].convert("RGBA")
+    rgb32 = jobs["favicon-32.png"].convert("RGB")
     ico_path = OUT / "favicon.ico"
     rgb32.save(ico_path, format="ICO", sizes=[(16, 16), (32, 32)])
     print(f"wrote {ico_path.relative_to(ROOT)}")

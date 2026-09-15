@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="YTNA AI">
-  <!-- Live chrome: black plate + white Y + Apple-blue spark (#0071e3) -->
-  <rect width="512" height="512" rx="114" fill="#000000"/>
-  <text x="256" y="308" text-anchor="middle"
-        font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', Helvetica, Arial, sans-serif"
-        font-weight="700" font-size="290" fill="#ffffff">Y</text>
-  <circle cx="378" cy="378" r="34" fill="#0071e3"/>
-  <circle cx="378" cy="378" r="14" fill="#2997ff"/>
-</svg>
