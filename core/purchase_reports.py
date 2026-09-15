@@ -11,6 +11,17 @@ from . import stock_reports, supplier_reports
 ZERO = Decimal("0")
 DEC0 = Value(ZERO, output_field=DecimalField(max_digits=14, decimal_places=2))
 QTY0 = Value(ZERO, output_field=DecimalField(max_digits=14, decimal_places=3))
+DETAIL_CAP = 2000
+PAIR_CAP = 1200
+SUMMARY_CAP = 800
+
+
+def _capped(qs, limit):
+    items = list(qs[: limit + 1])
+    truncated = len(items) > limit
+    if truncated:
+        items = items[:limit]
+    return items, truncated
 
 PURCHASE_DOC_TYPES = (Purchase.DocType.INVOICE, Purchase.DocType.SERVICE)
 DEBIT_DOC_TYPES = Purchase.DEBIT_TYPES
@@ -210,11 +221,15 @@ def book(date_from, date_to, *, doc_types=None, party=None, salesman="", q="", n
         for r in rows:
             r["qty"] = qty_by.get(r["period"], ZERO)
         totals = _kind_totals(qs, others_expr)
-        return {"rows": rows, "totals": totals, "group": "monthly", "labels": BOOK_LABELS, "return_class": RETURN_CLASS}
+        return {
+            "rows": rows, "totals": totals, "group": "monthly",
+            "labels": BOOK_LABELS, "return_class": RETURN_CLASS, "truncated": False,
+        }
 
     rows = []
     totals = _blank_totals()
-    for pur in qs.prefetch_related("lines")[:2000]:
+    purchases, truncated = _capped(qs.prefetch_related("lines"), DETAIL_CAP)
+    for pur in purchases:
         others = money(pur.other_charges_bt + pur.other_charges_at + pur.round_off_amount)
         qty = _line_qty(pur)
         amount, tax, bill_amount = money(pur.taxable), money(pur.tax_amount), money(pur.grand_total)
@@ -238,10 +253,19 @@ def book(date_from, date_to, *, doc_types=None, party=None, salesman="", q="", n
             "row_class": "is-debit" if is_debit else "",
         }
         rows.append(row)
-        _add_money(totals, amount, tax, others, bill_amount, qty)
-        _add_money(totals[_bucket_key(pur.doc_type)], amount, tax, others, bill_amount, qty)
-    totals["has_split"] = False
-    return {"rows": rows, "totals": _mark_split(totals), "group": "daily", "labels": BOOK_LABELS, "return_class": RETURN_CLASS}
+        if not truncated:
+            _add_money(totals, amount, tax, others, bill_amount, qty)
+            _add_money(totals[_bucket_key(pur.doc_type)], amount, tax, others, bill_amount, qty)
+    if truncated:
+        totals = _kind_totals(qs, others_expr)
+    else:
+        totals["has_split"] = False
+        totals = _mark_split(totals)
+    return {
+        "rows": rows, "totals": totals, "group": "daily",
+        "labels": BOOK_LABELS, "return_class": RETURN_CLASS,
+        "truncated": truncated, "cap": DETAIL_CAP,
+    }
 
 
 def _line_qs(
@@ -276,9 +300,10 @@ def register(date_from, date_to, *, party=None, salesman="", q="", product=None)
             | Q(description__icontains=q)
         )
     rows = []
-    seen = set()
-    totals = {"bill_amount": ZERO, "tax": ZERO, "qty": ZERO}
-    for ln in qs.order_by("purchase__purchase_date", "purchase_id", "id")[:2000]:
+    lines, truncated = _capped(
+        qs.order_by("purchase__purchase_date", "purchase_id", "id"), DETAIL_CAP,
+    )
+    for ln in lines:
         pur = ln.purchase
         disc = ln.discount_percent or ZERO
         rate = money(ln.rate * (Decimal("100") - disc) / Decimal("100"))
@@ -294,12 +319,20 @@ def register(date_from, date_to, *, party=None, salesman="", q="", product=None)
             "tax": money(pur.tax_amount),
         }
         rows.append(row)
-        totals["qty"] += ln.qty or ZERO
-        if pur.pk not in seen:
-            seen.add(pur.pk)
-            totals["bill_amount"] += row["bill_amount"]
-            totals["tax"] += row["tax"]
-    return {"rows": rows, "totals": totals}
+    qty = qs.aggregate(q=Coalesce(Sum("qty"), QTY0))["q"] or ZERO
+    pur_agg = Purchase.objects.filter(pk__in=qs.values("purchase_id")).aggregate(
+        bill_amount=Coalesce(Sum("grand_total"), DEC0),
+        tax=Coalesce(Sum("tax_amount"), DEC0),
+    )
+    return {
+        "rows": rows,
+        "totals": {
+            "bill_amount": pur_agg["bill_amount"] or ZERO,
+            "tax": pur_agg["tax"] or ZERO,
+            "qty": qty,
+        },
+        "truncated": truncated, "cap": DETAIL_CAP,
+    }
 
 
 def product_wise(
@@ -311,6 +344,9 @@ def product_wise(
         category_id=category_id, goods_type=goods_type,
     )
     if not summary:
+        items, truncated = _capped(
+            qs.order_by("purchase__purchase_date", "id"), DETAIL_CAP,
+        )
         rows = [
             {
                 "date": ln.purchase.purchase_date,
@@ -321,13 +357,17 @@ def product_wise(
                 "amount": money(ln.amount),
                 "purchase": ln.purchase,
             }
-            for ln in qs.order_by("purchase__purchase_date", "id")[:2000]
+            for ln in items
         ]
-        totals = {
-            "units": sum((r["units"] or ZERO) for r in rows),
-            "amount": sum((r["amount"] or ZERO) for r in rows),
+        agg = qs.aggregate(
+            units=Coalesce(Sum("qty"), DEC0),
+            amount=Coalesce(Sum(line_amount_expr()), DEC0),
+        )
+        return {
+            "rows": rows,
+            "totals": {"units": agg["units"] or ZERO, "amount": agg["amount"] or ZERO},
+            "mode": "detail", "truncated": truncated, "cap": DETAIL_CAP,
         }
-        return {"rows": rows, "totals": totals, "mode": "detail"}
 
     values = ["product_id", "description", "product__name", "product__code"]
     trunc = None
@@ -344,8 +384,9 @@ def product_wise(
         .annotate(units=Coalesce(Sum("qty"), DEC0), amount=Coalesce(Sum(line_amount_expr()), DEC0))
         .order_by("-amount")
     )
+    items, truncated = _capped(grouped, SUMMARY_CAP)
     rows = []
-    for r in grouped[:800]:
+    for r in items:
         rows.append({
             "period": r.get("period") if trunc else None,
             "product": r["product__name"] or r["description"] or "—",
@@ -353,11 +394,15 @@ def product_wise(
             "units": r["units"] or ZERO,
             "amount": r["amount"] or ZERO,
         })
-    totals = {
-        "units": sum((r["units"] or ZERO) for r in rows),
-        "amount": sum((r["amount"] or ZERO) for r in rows),
+    agg = qs.aggregate(
+        units=Coalesce(Sum("qty"), DEC0),
+        amount=Coalesce(Sum(line_amount_expr()), DEC0),
+    )
+    return {
+        "rows": rows,
+        "totals": {"units": agg["units"] or ZERO, "amount": agg["amount"] or ZERO},
+        "mode": "summary", "bucket": bucket, "truncated": truncated, "cap": SUMMARY_CAP,
     }
-    return {"rows": rows, "totals": totals, "mode": "summary", "bucket": bucket}
 
 
 def party_wise(
@@ -382,22 +427,30 @@ def party_wise(
         .annotate(amount=Coalesce(Sum(signed), DEC0), n=Count("id"))
         .order_by("-amount")
     )
+    if min_amount:
+        grouped = grouped.filter(amount__gt=min_amount)
+    items, truncated = _capped(grouped, SUMMARY_CAP)
     rows = []
-    for r in grouped:
-        amt = r["amount"] or ZERO
-        if min_amount and amt <= min_amount:
-            continue
+    for r in items:
         rows.append({
             "period": r.get("period"),
             "party": r["party__name"],
             "city": r["party__city"] or "",
-            "amount": amt,
+            "amount": r["amount"] or ZERO,
             "n": r["n"],
         })
-        if len(rows) >= 800:
-            break
-    totals = {"amount": sum((r["amount"] or ZERO) for r in rows), "n": sum(r["n"] for r in rows)}
-    return {"rows": rows, "totals": totals, "bucket": bucket}
+    if truncated:
+        agg = qs.aggregate(amount=Coalesce(Sum(signed), DEC0), n=Count("id"))
+        totals = {"amount": agg["amount"] or ZERO, "n": agg["n"] or 0}
+    else:
+        totals = {
+            "amount": sum((r["amount"] or ZERO) for r in rows),
+            "n": sum(r["n"] for r in rows),
+        }
+    return {
+        "rows": rows, "totals": totals, "bucket": bucket,
+        "truncated": truncated, "cap": SUMMARY_CAP,
+    }
 
 
 def party_product_wise(
@@ -417,6 +470,8 @@ def party_product_wise(
             grouped = grouped.order_by("purchase__party__name", "product__name")
         else:
             grouped = grouped.order_by("product__name", "purchase__party__name")
+        items, truncated = _capped(grouped, PAIR_CAP)
+        cap = PAIR_CAP
         rows = [
             {
                 "party": r["purchase__party__name"],
@@ -424,12 +479,14 @@ def party_product_wise(
                 "units": r["units"] or ZERO,
                 "amount": r["amount"] or ZERO,
             }
-            for r in grouped[:1200]
+            for r in items
         ]
     else:
         order = ("purchase__party__name", "product__name", "purchase__purchase_date") if layout == "party_item" else (
             "product__name", "purchase__party__name", "purchase__purchase_date",
         )
+        items, truncated = _capped(qs.order_by(*order), DETAIL_CAP)
+        cap = DETAIL_CAP
         rows = [
             {
                 "date": ln.purchase.purchase_date,
@@ -439,13 +496,17 @@ def party_product_wise(
                 "units": ln.qty,
                 "amount": money(ln.amount),
             }
-            for ln in qs.order_by(*order)[:2000]
+            for ln in items
         ]
-    totals = {
-        "units": sum((r["units"] or ZERO) for r in rows),
-        "amount": sum((r["amount"] or ZERO) for r in rows),
+    agg = qs.aggregate(
+        units=Coalesce(Sum("qty"), DEC0),
+        amount=Coalesce(Sum(line_amount_expr()), DEC0),
+    )
+    return {
+        "rows": rows,
+        "totals": {"units": agg["units"] or ZERO, "amount": agg["amount"] or ZERO},
+        "truncated": truncated, "cap": cap,
     }
-    return {"rows": rows, "totals": totals}
 
 
 def states_cities():

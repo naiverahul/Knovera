@@ -46,6 +46,7 @@
   <button class="btn small" type="submit">Go</button>
   <button class="btn small secondary" type="button" onclick="print()">Print</button>
 </form>
+{% include "core/_report_capped_note.html" %}
 <table class="grid">
 {% if not summary %}
 <thead><tr><th>Date</th><th>Bill No</th><th>Party</th><th>Product</th><th class="num">Qty</th><th class="num">Amount</th></tr></thead>

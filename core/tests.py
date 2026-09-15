@@ -872,34 +872,91 @@ class RateEngineViewTests(TestCase):
         self.assertNotEqual(key_before, key_after)
         self.assertIsNone(rate_eval_cache.get_result(key_after))
 
+    def test_eval_endpoint_second_hit_skips_orm(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from django.core.cache import cache
+
+        cache.clear()
+        product = Product.objects.create(name="Eval Cache Wire", category=self.cat)
+        payload = {
+            "product": product.pk,
+            "overrides": {"gross_weight": 77.4, "reels_sr": 16},
+        }
+        body = json.dumps(payload)
+        r1 = self.client.post("/rate/eval/", body, content_type="application/json")
+        self.assertEqual(r1.status_code, 200)
+        with CaptureQueriesContext(connection) as ctx:
+            r2 = self.client.post("/rate/eval/", body, content_type="application/json")
+        self.assertEqual(r2.status_code, 200)
+        self.assertEqual(r1.json(), r2.json())
+        sql = " ".join(q["sql"].lower() for q in ctx.captured_queries)
+        self.assertNotIn("core_productcategory", sql)
+        self.assertNotIn("core_productratevalue", sql)
+        self.assertNotIn("core_ratevariable", sql)
+        self.assertNotIn("core_rateformula", sql)
+
+    def test_eval_cache_busts_after_product_rate_value_change(self):
+        from django.core.cache import cache
+        from core import rate_eval_cache
+
+        cache.clear()
+        product = Product.objects.create(name="Eval Bust Wire", category=self.cat)
+        var = self.cat.variables.get(code="drawing")
+        payload = {
+            "product": product.pk,
+            "overrides": {"gross_weight": 10, "reels_sr": 1},
+        }
+        body = json.dumps(payload)
+        self.client.post("/rate/eval/", body, content_type="application/json")
+        key_before = rate_eval_cache.make_key(
+            category_id=self.cat.pk, product_id=product.pk, overrides=payload["overrides"],
+        )
+        ProductRateValue.objects.create(product=product, variable=var, value=Decimal("26"))
+        key_after = rate_eval_cache.make_key(
+            category_id=self.cat.pk, product_id=product.pk, overrides=payload["overrides"],
+        )
+        self.assertNotEqual(key_before, key_after)
+        self.assertIsNone(rate_eval_cache.get_result(key_after))
+
     def test_product_and_bill_forms_show_formula_column(self):
         r = self.client.get("/products/new/")
         self.assertContains(r, ">Formula</th>")
         r = self.client.get("/bills/new/?source=blank")
-        self.assertContains(r, ">Formula</th>")
         html = r.content.decode()
-        row_i = html.find(">Row</th>")
-        val_i = html.find(">Value</th>", row_i)
-        form_i = html.find(">Formula</th>", val_i)
-        self.assertNotEqual(row_i, -1)
-        self.assertNotEqual(val_i, -1)
-        self.assertNotEqual(form_i, -1)
-        self.assertLess(row_i, val_i)
-        self.assertLess(val_i, form_i)
-        self.assertContains(r, "core/entry.css")
-        self.assertContains(r, 'class="rp-name"')
-        self.assertContains(r, 'class="rp-amount"')
-        self.assertContains(r, 'class="rp-print-cb"')
-        self.assertContains(r, ">Print</th>")
-        self.assertContains(r, "collectRpShow")
-        self.assertContains(r, "tr.tabIndex = -1")
-        self.assertContains(r, 'e.target.closest("#rpBody tr")')
+        self.assertIn("core/entry.css", html)
+        self.assertIn('class="rp-mill"', html)
+        self.assertIn('millTh("Product", "Product name"', html)
+        self.assertIn('millTh("Pack", "Packing material")', html)
+        self.assertIn('millTh("P.WT", "Packing material wt"', html)
+        self.assertIn('millTh("GW", "Gross wt"', html)
+        self.assertIn('millTh("Rod", "Rod rate"', html)
+        self.assertIn('millTh("Drw", "Drawing / Processing"', html)
+        self.assertIn('millTh("NW", "Net wt"', html)
+        self.assertIn('millTh("N.Rt", "Net rate"', html)
+        self.assertIn('millTh("Dis", "Discount %"', html)
+        self.assertIn('millTh("Amt", "Amount"', html)
+        self.assertIn("o.textContent = p.name;", html)
+        self.assertNotIn("${p.name} (${p.code})", html)
+        self.assertIn("rp-pack-sel", html)
+        self.assertIn("applyPackType", html)
+        self.assertIn('PACK_SHORT', html)
+        self.assertIn("White Reel", html)
+        self.assertIn("Black Reel", html)
+        self.assertIn("rp-name rp-prod", html)
+        self.assertIn("rp-amount", html)
+        self.assertIn("collectRpShow", html)
+        self.assertIn("tr.tabIndex = -1", html)
+        self.assertIn('e.target.closest("#rpBody tr")', html)
+        self.assertNotIn(">Formula</th>", html)
+        self.assertNotIn(">Print</th>", html)
         from pathlib import Path
         css = Path(__file__).resolve().parent.joinpath("static/core/entry.css").read_text()
         self.assertIn("tr:focus-within td", css)
         r = self.client.get("/purchases/new/")
         self.assertContains(r, "tr.tabIndex = -1")
         self.assertContains(r, 'e.target.closest("#rpBody tr")')
+        self.assertContains(r, ">Formula</th>")
 
     def test_bill_and_purchase_forms_update_qty_on_sheet_recalc(self):
         for url in ("/bills/new/?source=blank", "/purchases/new/"):
@@ -1444,6 +1501,24 @@ class RawMaterialPriceBookTests(TestCase):
         self._buy("1", "10")
         self._buy("1", "22")
         self.assertEqual(latest_purchase_rate(self.resin), Decimal("22.0000"))
+
+    def test_latest_purchase_map_matches_per_sku(self):
+        from .costing import latest_purchase_map
+        from .models import RawMaterialPrice
+
+        self._buy("1", "10")
+        kg = self.resin.unit
+        market_only = Product.objects.create(name="Market resin", unit=kg)
+        RawMaterialPrice.objects.create(
+            product=market_only,
+            effective_from=timezone.localdate(),
+            qty=Decimal("1"),
+            rate=Decimal("88.0000"),
+            source=RawMaterialPrice.Source.MARKET,
+        )
+        bulk = latest_purchase_map([self.resin.pk, market_only.pk])
+        self.assertEqual(bulk[self.resin.pk], (Decimal("10.0000"), timezone.localdate()))
+        self.assertEqual(bulk[market_only.pk], (Decimal("88.0000"), timezone.localdate()))
 
     def test_low_stock_notification(self):
         from .models import AppNotification, StockLedger, EntryMode
@@ -2622,6 +2697,34 @@ class UserAccessGrantTests(TestCase):
         self.assertContains(r, "Low copper")
         self.assertNotContains(r, "Weigh line")
 
+    def test_toolbar_pane_opens_lists_not_blank_forms(self):
+        self.client.force_login(self.owner)
+        r = self.client.get("/parties/?type=customer")
+        self.assertEqual(r.status_code, 200)
+        for href in (
+            "/parties/?type=customer",
+            "/parties/?type=supplier",
+            "/products/",
+            "/purchases/",
+            "/bills/",
+            "/vouchers/receipt/",
+            "/vouchers/payment/",
+            "/dispatch/",
+            "/booking/",
+            "/production/",
+        ):
+            self.assertContains(r, f'class="tbtn" data-morph-src href="{href}"')
+        for href in (
+            "/purchases/new/",
+            "/bills/new/",
+            "/vouchers/receipt/new/",
+            "/vouchers/payment/new/",
+            "/dispatch/new/",
+            "/booking/new/",
+            "/production/new/",
+        ):
+            self.assertNotContains(r, f'class="tbtn" data-morph-src href="{href}"')
+
     def test_new_user_form_has_searchable_access_pane_not_role(self):
         self.client.force_login(self.owner)
         r = self.client.get("/settings/users/new/")
@@ -2858,6 +2961,14 @@ class PartyDeleteTests(TestCase):
         self.assertContains(r, f'action="/parties/{self.party.pk}/delete/"')
         self.assertNotContains(r, f'href="/parties/{self.party.pk}/delete/"')
 
+    def test_party_form_exit_returns_to_list_without_ls_button(self):
+        r = self.client.get(f"/parties/{self.party.pk}/edit/?mode=view")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, 'href="/parties/?type=customer"')
+        self.assertContains(r, ">EX</span>Exit")
+        self.assertNotContains(r, ">LS</span>View")
+        self.assertNotContains(r, 'href="/" title="Exit"')
+
     def test_supplier_with_purchase_does_not_500(self):
         supplier = Party.objects.create(
             name="Temp Vendor", party_type=Party.Type.SUPPLIER, state_code="27",
@@ -2979,6 +3090,14 @@ class MasterDeleteTests(TestCase):
         self.assertContains(r, "btnProductDelete")
         self.assertNotContains(r, "ibar del disabled")
 
+    def test_product_form_exit_returns_to_list_without_ls_button(self):
+        r = self.client.get("/products/new/")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, 'href="/products/"')
+        self.assertContains(r, ">EX</span>Exit")
+        self.assertNotContains(r, ">LS</span>View")
+        self.assertNotContains(r, 'href="/" title="Exit"')
+
 
 @override_settings(REQUIRE_OWNER_2FA=False)
 class DispatchPublishFlowTests(TestCase):
@@ -3002,6 +3121,7 @@ class DispatchPublishFlowTests(TestCase):
     def test_form_publishes_and_notifies_without_gating(self):
         page = self.client.get("/dispatch/new/")
         self.assertContains(page, "Publish &amp; print slip")
+        self.assertContains(page, '<a class="btn secondary" href="/dispatch/">Cancel</a>')
         r = self.client.post("/dispatch/new/", {
             "party": str(self.party.pk),
             "transport_name": "Om Logistics",
@@ -3514,8 +3634,17 @@ class ProductionAndLookupTests(TestCase):
         self.assertContains(r, "Payables")
         self.assertContains(r, "Purchases — last 12 months")
         self.assertContains(r, "dashActivityToggle")
+        self.assertContains(r, "activityLaunch")
+        self.assertContains(r, "aiLaunch")
+        self.assertContains(r, "data-morph-src")
+        self.assertContains(r, "activity-hidden")
+        self.assertContains(r, "ai-panel")
+        self.assertContains(r, "aiSplitter")
+        self.assertContains(r, "Ask AI")
         self.assertContains(r, "Hide recent stock activity")
         self.assertContains(r, "dash-activity-heading")
+        self.assertIn("ai_context", r.context)
+        self.assertIn("low_stock", r.context["ai_context"])
         self.assertContains(r, "Last buy date")
         self.assertNotContains(r, "This month")
         self.assertNotContains(r, "Open production batches")
@@ -5338,6 +5467,56 @@ class SalesPurchaseBookQtyTests(TestCase):
         self.assertContains(summary, "15.000")
         self.assertContains(summary, "KG")
         self.assertNotContains(summary, ">Bills</th>")
+
+    def test_report_caps_keep_full_totals(self):
+        from unittest.mock import patch
+
+        from . import purchase_reports, sales_reports
+
+        self._sale("10")
+        self._sale("7")
+        self._sale("3")
+        self._buy("4")
+        self._buy("5")
+        self._buy("6")
+        with patch.object(sales_reports, "DETAIL_CAP", 2):
+            book = sales_reports.book(self.today, self.today)
+            product = sales_reports.product_wise(
+                self.today, self.today, summary=False,
+            )
+        self.assertEqual(len(book["rows"]), 2)
+        self.assertTrue(book["truncated"])
+        self.assertEqual(book["totals"]["qty"], Decimal("20"))
+        self.assertEqual(len(product["rows"]), 2)
+        self.assertEqual(product["totals"]["units"], Decimal("20"))
+        extra = [
+            Product.objects.create(name=f"Cap SKU {i}", unit=self.kg, sale_rate=Decimal("10"))
+            for i in range(2)
+        ]
+        for p in extra:
+            bill = Bill.objects.create(
+                party=self.customer, bill_date=self.today, apply_round_off=False,
+            )
+            BillLine.objects.create(
+                bill=bill, product=p, description=p.name, units=Decimal("1"), rate=Decimal("10"),
+            )
+            bill.recompute_totals()
+        with patch.object(sales_reports, "SUMMARY_CAP", 2):
+            summary = sales_reports.product_wise(self.today, self.today, summary=True)
+        self.assertTrue(summary["truncated"])
+        self.assertEqual(summary["totals"]["units"], Decimal("22"))
+        with patch.object(purchase_reports, "DETAIL_CAP", 2):
+            pbook = purchase_reports.book(self.today, self.today)
+            preg = purchase_reports.register(self.today, self.today)
+        self.assertEqual(len(pbook["rows"]), 2)
+        self.assertEqual(pbook["totals"]["qty"], Decimal("15"))
+        self.assertEqual(preg["totals"]["qty"], Decimal("15"))
+        page = self.client.get("/reports/sales/")
+        self.assertEqual(page.status_code, 200)
+        with patch.object(sales_reports, "DETAIL_CAP", 2):
+            capped_page = self.client.get("/reports/sales/")
+        self.assertContains(capped_page, "Showing first 2 rows")
+        self.assertContains(capped_page, "22.000")
 
 
 

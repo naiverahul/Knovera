@@ -49,7 +49,7 @@ from .expense_models import (
     PaymentStatus,
     SalaryEntry,
 )
-from .stock_reports import _qty_maps
+from .stock_reports import _cached_qty_map
 
 ZERO = Decimal("0")
 
@@ -392,7 +392,10 @@ def mobile_party_bills(request, pk: int):
 
 
 def _product_row(p: Product, totals=None, reserved=None, incoming=None, threshold=None) -> dict:
-    qty = (totals or {}).get(p.pk, p.on_hand)
+    qty = (totals or {}).get(
+        p.pk,
+        p.cached_stock if p.cached_stock is not None else ZERO,
+    )
     res = (reserved or {}).get(p.pk, ZERO)
     inc = (incoming or {}).get(p.pk, ZERO)
     avail = qty - res
@@ -451,7 +454,7 @@ def mobile_products(request):
         qs = qs.filter(is_active=True)
     page_obj, meta = _pager(request, qs)
     ids = [p.pk for p in page_obj]
-    totals, _, _ = _qty_maps(ids)
+    totals = {p.pk: (p.cached_stock if p.cached_stock is not None else ZERO) for p in page_obj}
     reserved = Booking.reserved_qty_map(ids)
     incoming = _incoming_map(ids)
     threshold = CompanyProfile.get().low_stock_threshold or ZERO
@@ -474,7 +477,11 @@ def mobile_product_detail(request, pk: int):
         return _fail("No such product.", 404)
     if not has_any(request.user, "products", "report.stock", "dashboard", "gate"):
         return _fail("You do not have access to that.", 403)
-    totals, _, _ = _qty_maps([product.pk])
+    totals = {
+        product.pk: (
+            product.cached_stock if product.cached_stock is not None else ZERO
+        ),
+    }
     reserved = Booking.reserved_qty_map([product.pk])
     incoming = _incoming_map([product.pk])
     threshold = CompanyProfile.get().low_stock_threshold or ZERO
@@ -1454,7 +1461,7 @@ def mobile_lookups(request):
         if q:
             qs = qs.filter(Q(name__icontains=q) | Q(code__icontains=q))
         ids = list(qs.values_list("id", flat=True)[:40])
-        totals, _, _ = _qty_maps(ids)
+        totals = _cached_qty_map(ids)
         reserved = Booking.reserved_qty_map(ids)
         items = []
         for p in qs[:40]:

@@ -298,6 +298,9 @@ else:
 # Live /rate/eval/ result TTL (seconds). Sheet/card version bumps invalidate sooner.
 RATE_EVAL_CACHE_TTL = int(os.environ.get("STOCKFLOW_RATE_EVAL_CACHE_TTL", "120"))
 
+# Dashboard + booking picker snapshot TTL. Write signals bump the epoch sooner.
+HOT_CACHE_TTL = int(os.environ.get("STOCKFLOW_HOT_CACHE_TTL", "60"))
+
 # Failed-login throttle (OBS-2): lock an account/IP pair out after repeated misses.
 # Counters live in the cache, so a multi-worker deploy needs a shared CACHES
 # backend (Redis / DB) for the limit to be global rather than per worker.

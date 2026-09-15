@@ -2,7 +2,11 @@
 
 Client debounce already limits traffic; this drops repeated full_eval work when
 the same category + product + overrides land again (bill typing, panel reopen).
-Version counters bump on rate-sheet save and rate-card edit so stale math dies.
+Version counters bump on rate-sheet save, rate-card edit, and product rate-value
+writes so stale math dies.
+
+Keys use product id + product version — not a DB stamp — so a cache HIT does
+not touch Postgres.
 """
 
 from __future__ import annotations
@@ -16,6 +20,8 @@ from django.core.cache import cache
 
 _CAT_VER = "rate_eval:catver:{}"
 _CARD_VER = "rate_eval:cardver"
+_PROD_VER = "rate_eval:prodver:{}"
+_PROD_CAT = "rate_eval:prodcat:{}"
 _RESULT = "rate_eval:r:{}"
 
 
@@ -23,10 +29,7 @@ def _ttl() -> int:
     return int(getattr(settings, "RATE_EVAL_CACHE_TTL", 120))
 
 
-def category_version(category_id: int | None) -> int:
-    if not category_id:
-        return 0
-    key = _CAT_VER.format(category_id)
+def _ver(key: str) -> int:
     v = cache.get(key)
     if v is None:
         cache.set(key, 0, None)
@@ -34,45 +37,74 @@ def category_version(category_id: int | None) -> int:
     return int(v)
 
 
-def bump_category(category_id: int | None) -> None:
-    if not category_id:
-        return
-    key = _CAT_VER.format(category_id)
+def _incr(key: str) -> None:
     try:
         cache.incr(key)
     except ValueError:
         cache.set(key, 1, None)
 
 
-def card_version() -> int:
-    v = cache.get(_CARD_VER)
-    if v is None:
-        cache.set(_CARD_VER, 0, None)
+def parse_id(raw) -> int | None:
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
+def category_version(category_id: int | None) -> int:
+    if not category_id:
         return 0
-    return int(v)
+    return _ver(_CAT_VER.format(category_id))
+
+
+def bump_category(category_id: int | None) -> None:
+    if not category_id:
+        return
+    _incr(_CAT_VER.format(category_id))
+
+
+def card_version() -> int:
+    return _ver(_CARD_VER)
 
 
 def bump_rate_card() -> None:
-    try:
-        cache.incr(_CARD_VER)
-    except ValueError:
-        cache.set(_CARD_VER, 1, None)
+    _incr(_CARD_VER)
+
+
+def product_version(product_id: int | None) -> int:
+    if not product_id:
+        return 0
+    return _ver(_PROD_VER.format(product_id))
+
+
+def bump_product(product_id: int | None) -> None:
+    if not product_id:
+        return
+    cache.delete(_PROD_CAT.format(product_id))
+    _incr(_PROD_VER.format(product_id))
+
+
+def remember_product_category(product_id: int | None, category_id: int | None) -> None:
+    if not product_id:
+        return
+    cache.set(_PROD_CAT.format(product_id), int(category_id or 0), None)
+
+
+def cached_category_for_product(product_id: int | None) -> int | None:
+    if not product_id:
+        return None
+    v = cache.get(_PROD_CAT.format(product_id))
+    if v is None:
+        return None
+    v = int(v)
+    return v if v > 0 else None
 
 
 def _norm_overrides(overrides: dict | None) -> str:
     ov = overrides or {}
     flat = {str(k): "" if v is None else str(v) for k, v in ov.items()}
     return json.dumps(flat, sort_keys=True, separators=(",", ":"))
-
-
-def _product_stamp(product) -> str:
-    if product is None or not getattr(product, "pk", None):
-        return "p0"
-    rows = []
-    for pv in product.rate_values.all():
-        rows.append(f"{pv.variable_id}:{pv.value}")
-    rows.sort()
-    return "p{}:{}".format(product.pk, ",".join(rows))
 
 
 def _draft_stamp(variables: list, formulas: list) -> str:
@@ -84,11 +116,13 @@ def _draft_stamp(variables: list, formulas: list) -> str:
 def make_key(
     *,
     category_id: int | None,
-    product,
     overrides: dict | None,
+    product=None,
+    product_id: int | None = None,
     definition: dict | None = None,
 ) -> str:
-    """Stable cache key for a live-preview eval payload."""
+    """Stable cache key for a live-preview eval payload. No ORM reads."""
+    pid = product_id if product_id is not None else getattr(product, "pk", None)
     if isinstance(definition, dict):
         body = "draft:{}:{}:c{}".format(
             _draft_stamp(definition.get("variables") or [], definition.get("formulas") or []),
@@ -96,11 +130,12 @@ def make_key(
             card_version(),
         )
     else:
-        body = "cat{}:v{}:card{}:{}:{}".format(
+        body = "cat{}:v{}:card{}:p{}:pv{}:{}".format(
             category_id or 0,
             category_version(category_id),
             card_version(),
-            _product_stamp(product),
+            pid or 0,
+            product_version(pid),
             _norm_overrides(overrides),
         )
     digest = hashlib.sha256(body.encode()).hexdigest()

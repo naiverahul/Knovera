@@ -1,11 +1,32 @@
 {% extends "core/base.html" %}
 {% load static %}
 {% block body_class %}dashboard-page{% endblock %}
-{% block content_wrap_class %}content dash-shell{% endblock %}
+{% block content_wrap_class %}content workspace{% endblock %}
 {% block topbar_title %}Dashboard{% endblock %}
 {% block flash_messages %}{% endblock %}
+{% block titlebar_tools %}
+<button type="button" class="titlebar-launch activity-launch" id="activityLaunch"
+        aria-expanded="false" aria-controls="dashActivity"
+        title="Recent stock activity">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M4 6h16M4 12h10M4 18h13"/>
+    <path d="M18 10v8M15 15h6"/>
+  </svg>
+  <span class="titlebar-launch-lbl">Activity</span>
+</button>
+<button type="button" class="titlebar-launch ai-launch" id="aiLaunch"
+        aria-expanded="false" aria-controls="aiPanel"
+        title="Open AI assistant">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M12 3l1.5 4.5L18 9l-4.5 1.5L12 15l-1.5-4.5L6 9l4.5-1.5L12 3z"/>
+    <path d="M5 16l.8 2.2L8 19l-2.2.8L5 22l-.8-2.2L2 19l2.2-.8L5 16z"/>
+  </svg>
+  <span class="titlebar-launch-lbl">Ask AI</span>
+</button>
+{% endblock %}
 {% block content %}
-<div class="dash-left">
+<div class="dash-shell activity-hidden" id="dashShell">
+<div class="dash-left" id="dashLeft">
   {% if messages %}
   <ul class="messages">{% for m in messages %}<li class="{{ m.tags }}">{{ m }}</li>{% endfor %}</ul>
   {% endif %}
@@ -97,11 +118,11 @@
 <div class="dash-splitter" role="separator" aria-orientation="vertical"
      aria-label="Resize activity panel" aria-valuemin="280" tabindex="0"></div>
 
-<aside class="dash-right" id="dashActivity" aria-label="Recent stock activity">
+<aside class="dash-right" id="dashActivity" aria-label="Recent stock activity" aria-hidden="true" hidden>
   <h2>
     <span class="dash-activity-heading">Recent stock activity</span>
     <button type="button" class="dash-activity-toggle" id="dashActivityToggle"
-            aria-expanded="true" aria-controls="dashActivityBody"
+            aria-expanded="false" aria-controls="dashActivityBody"
             aria-label="Hide recent stock activity" title="Hide">
       <svg class="dash-activity-chevron" viewBox="0 0 16 16" fill="none"
            stroke="currentColor" stroke-width="1.75" stroke-linecap="round"
@@ -123,6 +144,49 @@
     </table>
   </div>
 </aside>
+</div>
+
+<aside class="ai-panel" id="aiPanel" aria-hidden="true" aria-label="{{ app_name }} AI assistant">
+  <button type="button" class="ai-splitter" id="aiSplitter" aria-orientation="vertical"
+          aria-label="Resize assistant" aria-valuemin="280" tabindex="0"></button>
+  <div class="ai-panel-inner">
+    <header class="ai-header">
+      <div class="ai-avatar" id="aiAvatar" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3l1.5 4.5L18 9l-4.5 1.5L12 15l-1.5-4.5L6 9l4.5-1.5L12 3z"/>
+          <path d="M5 16l.8 2.2L8 19l-2.2.8L5 22l-.8-2.2L2 19l2.2-.8L5 16z"/>
+        </svg>
+      </div>
+      <div class="ai-id">
+        <h2 class="ai-name">{{ app_name }} Assistant</h2>
+        <p class="ai-sub">Factory ops · grounded in this dashboard</p>
+      </div>
+      <button type="button" class="ai-close" id="aiClose" aria-label="Close AI assistant" title="Close">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+          <path d="M4 4l8 8M12 4l-8 8"/>
+        </svg>
+      </button>
+    </header>
+    <div class="ai-thread" id="aiThread" role="log" aria-live="polite">
+      <div class="ai-msg bot">
+        <span class="msg-meta">Assistant</span>
+        <p>Ask about stock, receivables, pending slips, or today’s production. Dashboard stays on this screen.</p>
+      </div>
+    </div>
+    <div class="ai-prompts">
+      <button type="button" class="ai-chip" data-prompt="Which products are below the low-stock threshold?">Low-stock items</button>
+      <button type="button" class="ai-chip" data-prompt="Summarise receivables vs payables from the dashboard cards.">Receivables vs payables</button>
+      <button type="button" class="ai-chip" data-prompt="What should I clear first: ungated slips or unbilled challans?">Clear the queue</button>
+    </div>
+    <form class="ai-composer" id="aiComposer">
+      <label for="aiInput" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Message</label>
+      <textarea id="aiInput" rows="1" placeholder="Ask about stock, parties, or today’s numbers…" autocomplete="off"></textarea>
+      <button type="submit" class="ai-send">Send</button>
+    </form>
+  </div>
+</aside>
+{{ ai_context|json_script:"aiDashContext" }}
+<div class="morph-layer" id="morphLayer" aria-hidden="true"></div>
 {% endblock %}
 {% block scripts %}
 <script src="{% static 'core/chart.umd.js' %}"></script>
@@ -149,91 +213,5 @@
   barChart("purchaseChart", '{{ purchase_chart|escapejs }}', "Purchases ₹");
 })();
 </script>
-<script>
-(function () {
-  const shell = document.querySelector(".dash-shell");
-  const right = document.querySelector(".dash-right");
-  const splitter = document.querySelector(".dash-splitter");
-  const toggle = document.getElementById("dashActivityToggle");
-  if (!shell || !right || !splitter || !toggle) return;
-
-  const KEY = "stockflow-dash-right-w";
-  const MIN_KEY = "stockflow-dash-activity-min";
-  const MIN = 280;
-  const MAX_RATIO = 0.72;
-  let dragging = false;
-
-  function clamp(w) {
-    const max = Math.max(MIN, shell.clientWidth * MAX_RATIO);
-    return Math.min(max, Math.max(MIN, w));
-  }
-
-  function setWidth(px) {
-    if (right.classList.contains("is-min")) return;
-    const w = clamp(px);
-    right.style.width = w + "px";
-    right.style.setProperty("--dash-right-w", w + "px");
-    splitter.setAttribute("aria-valuenow", String(Math.round(w)));
-    splitter.setAttribute("aria-valuemax", String(Math.round(shell.clientWidth * MAX_RATIO)));
-    try { localStorage.setItem(KEY, String(w)); } catch (_) {}
-  }
-
-  function setMin(on) {
-    right.classList.toggle("is-min", on);
-    shell.classList.toggle("activity-min", on);
-    toggle.setAttribute("aria-expanded", on ? "false" : "true");
-    toggle.setAttribute("aria-label", on ? "Show recent stock activity" : "Hide recent stock activity");
-    toggle.setAttribute("title", on ? "Show" : "Hide");
-    try { localStorage.setItem(MIN_KEY, on ? "1" : "0"); } catch (_) {}
-    if (on) {
-      right.style.width = "";
-    } else {
-      const savedW = (() => { try { return localStorage.getItem(KEY); } catch (_) { return null; } })();
-      setWidth(savedW ? Number(savedW) : 420);
-    }
-  }
-
-  const savedMin = (() => { try { return localStorage.getItem(MIN_KEY); } catch (_) { return null; } })();
-  const saved = (() => { try { return localStorage.getItem(KEY); } catch (_) { return null; } })();
-  if (savedMin === "1") setMin(true);
-  else if (saved) setWidth(Number(saved));
-  else setWidth(right.offsetWidth || 420);
-
-  window.addEventListener("resize", () => {
-    if (!right.classList.contains("is-min")) setWidth(right.offsetWidth);
-  });
-
-  toggle.addEventListener("click", () => setMin(!right.classList.contains("is-min")));
-
-  splitter.addEventListener("mousedown", (e) => {
-    if (e.button !== 0 || right.classList.contains("is-min")) return;
-    e.preventDefault();
-    dragging = true;
-    splitter.classList.add("is-dragging");
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-  });
-
-  document.addEventListener("mousemove", (e) => {
-    if (!dragging) return;
-    setWidth(shell.getBoundingClientRect().right - e.clientX);
-  });
-
-  document.addEventListener("mouseup", () => {
-    if (!dragging) return;
-    dragging = false;
-    splitter.classList.remove("is-dragging");
-    document.body.style.cursor = "";
-    document.body.style.userSelect = "";
-  });
-
-  splitter.addEventListener("keydown", (e) => {
-    if (right.classList.contains("is-min")) return;
-    const step = e.shiftKey ? 48 : 12;
-    const w = right.offsetWidth;
-    if (e.key === "ArrowLeft") { e.preventDefault(); setWidth(w + step); }
-    if (e.key === "ArrowRight") { e.preventDefault(); setWidth(w - step); }
-  });
-})();
-</script>
+<script src="{% static 'core/dashboard-rails.js' %}"></script>
 {% endblock %}

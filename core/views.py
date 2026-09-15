@@ -92,7 +92,8 @@ from .models import (
 )
 from . import (
     ar_reports, booking_position, booking_reports, costing, detail_reports, factory_stock,
-    purchase_reports, rate_engine, rate_eval_cache, returnable, sales_reports, stock_reports, supplier_reports,
+    hot_cache, purchase_reports, rate_engine, rate_eval_cache, returnable, sales_reports,
+    stock_reports, supplier_reports,
 )
 from .party_balance import ar_ap_totals
 
@@ -173,8 +174,8 @@ def _receivables_payables():
     return ar_ap_totals()
 
 
-@office
-def dashboard(request):
+def _dashboard_snapshot() -> dict:
+    """Build a pickle-safe dashboard payload. Miss path only — hits skip Postgres."""
     today = timezone.localdate()
     prod_today = StockLedger.objects.filter(
         reason=StockLedger.Reason.PRODUCTION, created_at__date=today
@@ -196,14 +197,16 @@ def dashboard(request):
         Purchase.objects.all(), "purchase_date", Purchase.signed_expr("grand_total"),
     )
 
-    top_customers = (
+    top_customers = list(
         Bill.objects.filter(bill_date__gte=today - timedelta(days=365))
         .values("party__name")
         .annotate(total=Sum(Bill.signed_total_expr()))
         .order_by("-total")[:5]
     )
+    for row in top_customers:
+        row["total"] = float(row["total"] or 0)
 
-    recent = (
+    recent_rows = (
         StockLedger.objects.select_related("product", "product__unit")
         .exclude(stock_reports.cancelled_dispatch_q())[:6]
     )
@@ -214,30 +217,31 @@ def dashboard(request):
 
     pending_slips = Dispatch.pending_gate().count()
     unbilled_slips = Dispatch.pending_bill().count()
+    pending_bookings = Booking.objects.filter(
+        status__in=Booking.COMMITTED_STATUSES,
+    ).count()
 
-    # Raw-material cost snapshot: products used as BOM inputs with price history.
-    raw_ids = set(
-        Product.objects.filter(used_in_boms__isnull=False, is_active=True)
-        .values_list("id", flat=True)
-    )
-    cost_rows = []
-    for p in (
-        Product.objects.filter(id__in=raw_ids, price_history__isnull=False)
+    cost_products = list(
+        Product.objects.filter(
+            used_in_boms__isnull=False, is_active=True, price_history__isnull=False,
+        )
         .distinct()
-        .select_related("unit")
-        .prefetch_related("price_history")[:8]
-    ):
-        avg = costing.average_raw_cost(p)
-        last, last_date = costing.latest_purchase(p)
-        cost_rows.append({
-            "p": p, "avg": avg, "last": last, "last_date": last_date,
-            "on_hand": p.cached_stock,
-        })
+        .select_related("unit")[:8]
+    )
+    cost_ids = [p.pk for p in cost_products]
+    avg_map = costing.average_raw_cost_map(cost_ids)
+    last_map = costing.latest_purchase_map(cost_ids)
+    cost_rows = []
+    for p in cost_products:
+        last, last_date = last_map.get(p.pk, (None, None))
+        cost_rows.append(hot_cache.snapshot_cost_row(
+            p, avg_map.get(p.pk, Decimal("0")), last, last_date, p.cached_stock,
+        ))
     low_threshold = CompanyProfile.get().low_stock_threshold or Decimal("0")
     low_stock = []
     if low_threshold > 0:
         low_stock = [
-            {"p": p, "on_hand": p.cached_stock}
+            hot_cache.snapshot_low_row(p, p.cached_stock)
             for p in (
                 Product.objects.filter(is_active=True, cached_stock__lt=low_threshold)
                 .select_related("unit")
@@ -245,20 +249,56 @@ def dashboard(request):
             )
         ]
 
-    return render(request, "core/dashboard.html", {
-        "prod_today": prod_today, "dispatches_today": dispatches_today,
-        "stock_value": stock_value, "receivables": receivables, "payables": payables,
+    return {
+        "prod_today": {
+            "kg": str(prod_today["kg"] or 0),
+            "units": str(prod_today["units"] or 0),
+        },
+        "dispatches_today": dispatches_today,
+        "stock_value": str(stock_value or 0),
+        "receivables": str(receivables or 0),
+        "payables": str(payables or 0),
         "sales_chart": json.dumps(sales_chart),
         "purchase_chart": json.dumps(purchase_chart),
         "top_customers": top_customers,
-        "recent": recent, "backup_age_h": backup_age_h,
+        "recent": [hot_cache.snapshot_recent(r) for r in recent_rows],
+        "backup_age_h": backup_age_h,
         "pending_slips": pending_slips,
         "unbilled_slips": unbilled_slips,
-        "cost_rows": cost_rows, "low_stock": low_stock, "low_threshold": low_threshold,
-        "pending_bookings": Booking.objects.filter(
-            status__in=Booking.COMMITTED_STATUSES,
-        ).count(),
-    })
+        "cost_rows": cost_rows,
+        "low_stock": low_stock,
+        "low_threshold": str(low_threshold),
+        "pending_bookings": pending_bookings,
+        "ai_context": {
+            "prod_kg": float(prod_today["kg"] or 0),
+            "prod_units": float(prod_today["units"] or 0),
+            "dispatches_today": dispatches_today,
+            "stock_value": float(stock_value or 0),
+            "receivables": float(receivables or 0),
+            "payables": float(payables or 0),
+            "pending_slips": pending_slips,
+            "unbilled_slips": unbilled_slips,
+            "pending_bookings": pending_bookings,
+            "backup_age_h": backup_age_h,
+            "low_threshold": float(low_threshold),
+            "low_stock": [
+                {"code": r["code"], "on_hand": float(r["on_hand"] or 0)}
+                for r in low_stock
+            ],
+            "top_customers": [
+                {"name": c["party__name"], "total": float(c["total"] or 0)}
+                for c in top_customers
+            ],
+        },
+    }
+
+
+@office
+def dashboard(request):
+    return render(
+        request, "core/dashboard.html",
+        hot_cache.hydrate_dashboard(hot_cache.get_dashboard(_dashboard_snapshot)),
+    )
 
 
 # ---------------------------------------------------------------- masters
@@ -1937,6 +1977,7 @@ def bill_form(request, pk=None):
             "id": t.pk, "code": t.code, "name": t.name,
             "label": t.short_label or t.name,
             "tare_kg": str(t.tare_kg),
+            "rate_qty_code": t.rate_qty_code or "",
         }
         for t in PackagingType.objects.filter(is_active=True)
     ]
@@ -2757,12 +2798,12 @@ def report_booking_product(request):
     party = _get_customer(request)
     product = _booking_product(request)
     customers, _prev, _next = _ar_nav(request, party)
-    groups = booking_reports.party_groups(
-        date_from, date_to,
-        party_id=party.pk if party else None,
-        product_id=product.pk if product else None,
-    )
     if request.GET.get("csv") == "1":
+        groups = booking_reports.party_groups(
+            date_from, date_to,
+            party_id=party.pk if party else None,
+            product_id=product.pk if product else None,
+        )
         resp = HttpResponse(
             _booking_csv_rows(groups), content_type="text/csv",
         )
@@ -5009,7 +5050,8 @@ def rate_eval(request):
 
     POST JSON: {"category": id?, "product": id?, "overrides": {code: value}}.
     Category falls back to the product's category.
-    Results cached (Redis when configured) keyed by sheet/card version + inputs.
+    Results cached (Redis when configured) keyed by sheet/card/product version + inputs.
+    Cache HIT skips product/category ORM entirely.
     """
     if request.method != "POST":
         return JsonResponse({"error": "POST required."}, status=405)
@@ -5018,49 +5060,63 @@ def rate_eval(request):
     except ValueError:
         return JsonResponse({"error": "Bad JSON."}, status=400)
 
-    product = None
-    if payload.get("product"):
-        product = (
-            Product.objects.prefetch_related("rate_values")
-            .filter(pk=payload["product"]).first()
-        )
-    category = None
+    product_id = rate_eval_cache.parse_id(payload.get("product"))
+    category_id = rate_eval_cache.parse_id(payload.get("category"))
     definition = payload.get("definition")
     draft_definition = definition if isinstance(definition, dict) else None
-    if draft_definition is not None:
-        # Designer live test: evaluate an unsaved sheet.
-        variables = list(draft_definition.get("variables") or [])
-        formulas = list(draft_definition.get("formulas") or [])
-        def_errors = rate_engine.validate_definition(variables, formulas)
-        if def_errors:
-            return JsonResponse({"error": "Definition invalid.", "errors": def_errors}, status=400)
-        category = rate_engine.draft_category(variables, formulas)
-    elif payload.get("category"):
-        category = (
-            ProductCategory.objects.prefetch_related("variables__packaging_type", "formulas")
-            .filter(pk=payload["category"]).first()
-        )
-    if category is None and product is not None and product.category_id:
-        category = (
-            ProductCategory.objects.prefetch_related("variables__packaging_type", "formulas")
-            .get(pk=product.category_id)
-        )
-    if category is None:
-        return JsonResponse({"error": "No category."}, status=400)
-
     overrides = payload.get("overrides") or {}
     if not isinstance(overrides, dict):
         overrides = {}
 
+    if draft_definition is None and category_id is None and product_id:
+        category_id = rate_eval_cache.cached_category_for_product(product_id)
+
     cache_key = rate_eval_cache.make_key(
-        category_id=getattr(category, "pk", None),
-        product=product,
+        category_id=category_id,
+        product_id=product_id,
         overrides=overrides,
         definition=draft_definition,
     )
     cached = rate_eval_cache.get_result(cache_key)
     if cached is not None:
         return JsonResponse(cached)
+
+    product = None
+    if product_id:
+        product = (
+            Product.objects.prefetch_related("rate_values")
+            .filter(pk=product_id).first()
+        )
+    category = None
+    if draft_definition is not None:
+        variables = list(draft_definition.get("variables") or [])
+        formulas = list(draft_definition.get("formulas") or [])
+        def_errors = rate_engine.validate_definition(variables, formulas)
+        if def_errors:
+            return JsonResponse({"error": "Definition invalid.", "errors": def_errors}, status=400)
+        category = rate_engine.draft_category(variables, formulas)
+    elif category_id:
+        category = (
+            ProductCategory.objects.prefetch_related("variables__packaging_type", "formulas")
+            .filter(pk=category_id).first()
+        )
+    if category is None and product is not None and product.category_id:
+        category = (
+            ProductCategory.objects.prefetch_related("variables__packaging_type", "formulas")
+            .get(pk=product.category_id)
+        )
+        category_id = product.category_id
+    if product is not None:
+        rate_eval_cache.remember_product_category(product.pk, product.category_id)
+    if category is None:
+        return JsonResponse({"error": "No category."}, status=400)
+
+    if draft_definition is None and rate_eval_cache.parse_id(payload.get("category")) is None:
+        cache_key = rate_eval_cache.make_key(
+            category_id=category_id,
+            product_id=product_id,
+            overrides=overrides,
+        )
 
     try:
         result = rate_engine.full_eval(category, product=product, overrides=overrides)

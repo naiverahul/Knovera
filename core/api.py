@@ -13,7 +13,7 @@ from django.db import IntegrityError, transaction
 from django.utils.dateparse import parse_datetime
 
 from .models import BackupRun, Bill, Booking, Dispatch, EntryBatch, EntryMode, GateScanEvent, Party, Product, WeighLine
-from . import costing
+from . import costing, hot_cache
 from .gate_cache import build_snapshot
 from .qr import normalize_qr_token
 
@@ -536,33 +536,41 @@ def booking_material_balances(request):
     }
     exclude_bill = request.query_params.get("exclude_bill") or ""
     exclude_booking = request.query_params.get("exclude_booking") or ""
-    balances = Booking.customer_material_balances(
-        party_id,
-        product_ids or None,
-        exclude_bill_id=int(exclude_bill) if exclude_bill.isdigit() else None,
-        exclude_booking_id=int(exclude_booking) if exclude_booking.isdigit() else None,
-    )
-    if product_ids:
-        products = Product.objects.filter(pk__in=product_ids).select_related("unit")
-        for product in products:
-            row = balances[product.pk]
-            row["name"] = product.name
-            row["code"] = product.code
-            row["unit"] = product.unit.code if product.unit_id else ""
-    return Response({
-        "ok": True,
-        "materials": [
-            {
-                **row,
-                "remaining": _dec(row["remaining"]),
-                "average_rate": _dec(row["average_rate"]),
-                "last_rate": _dec(row["last_rate"]),
-                "fifo_rate": _dec(row.get("fifo_rate") or 0),
-                "fifo_qty": _dec(row.get("fifo_qty") or 0),
-            }
-            for row in balances.values()
-        ],
-    })
+    exclude_bill_id = int(exclude_bill) if exclude_bill.isdigit() else None
+    exclude_booking_id = int(exclude_booking) if exclude_booking.isdigit() else None
+
+    def _build():
+        balances = Booking.customer_material_balances(
+            party_id,
+            product_ids or None,
+            exclude_bill_id=exclude_bill_id,
+            exclude_booking_id=exclude_booking_id,
+        )
+        if product_ids:
+            products = Product.objects.filter(pk__in=product_ids).select_related("unit")
+            for product in products:
+                row = balances[product.pk]
+                row["name"] = product.name
+                row["code"] = product.code
+                row["unit"] = product.unit.code if product.unit_id else ""
+        return {
+            "ok": True,
+            "materials": [
+                {
+                    **row,
+                    "remaining": _dec(row["remaining"]),
+                    "average_rate": _dec(row["average_rate"]),
+                    "last_rate": _dec(row["last_rate"]),
+                    "fifo_rate": _dec(row.get("fifo_rate") or 0),
+                    "fifo_qty": _dec(row.get("fifo_qty") or 0),
+                }
+                for row in balances.values()
+            ],
+        }
+
+    return Response(hot_cache.get_material_balances(
+        party_id, product_ids, exclude_bill_id, exclude_booking_id, _build,
+    ))
 
 
 @api_view(["POST"])
@@ -667,31 +675,39 @@ def booking_standing(request):
         return Response({"ok": False, "error": "kind must be sale or purchase."}, status=status.HTTP_400_BAD_REQUEST)
     exclude_bill = request.query_params.get("exclude_bill") or ""
     exclude_purchase = request.query_params.get("exclude_purchase") or ""
-    rows = Booking.standing_for(
-        party_id, kind,
-        exclude_bill_id=int(exclude_bill) if exclude_bill.isdigit() else None,
-        exclude_purchase_id=int(exclude_purchase) if exclude_purchase.isdigit() else None,
-    )
-    bookings = []
-    for row in rows:
-        bookings.append({
-            "id": row["id"],
-            "booking_no": row["booking_no"],
-            "booking_date": row["booking_date"].isoformat(),
-            "notes": row["notes"],
-            "lines": [
-                {
-                    "id": ln["id"],
-                    "product_id": ln["product_id"],
-                    "code": ln["code"],
-                    "name": ln["name"],
-                    "qty": _dec(ln["qty"]),
-                    "drawn": _dec(ln["drawn"]),
-                    "remaining": _dec(ln["remaining"]),
-                    "booked_rate": _dec(ln["booked_rate"]),
-                }
-                for ln in row["lines"]
-            ],
-        })
-    return Response({"ok": True, "bookings": bookings})
+    exclude_bill_id = int(exclude_bill) if exclude_bill.isdigit() else None
+    exclude_purchase_id = int(exclude_purchase) if exclude_purchase.isdigit() else None
+
+    def _build():
+        rows = Booking.standing_for(
+            party_id, kind,
+            exclude_bill_id=exclude_bill_id,
+            exclude_purchase_id=exclude_purchase_id,
+        )
+        bookings = []
+        for row in rows:
+            bookings.append({
+                "id": row["id"],
+                "booking_no": row["booking_no"],
+                "booking_date": row["booking_date"].isoformat(),
+                "notes": row["notes"],
+                "lines": [
+                    {
+                        "id": ln["id"],
+                        "product_id": ln["product_id"],
+                        "code": ln["code"],
+                        "name": ln["name"],
+                        "qty": _dec(ln["qty"]),
+                        "drawn": _dec(ln["drawn"]),
+                        "remaining": _dec(ln["remaining"]),
+                        "booked_rate": _dec(ln["booked_rate"]),
+                    }
+                    for ln in row["lines"]
+                ],
+            })
+        return {"ok": True, "bookings": bookings}
+
+    return Response(hot_cache.get_standing(
+        party_id, kind, exclude_bill_id, exclude_purchase_id, _build,
+    ))
 

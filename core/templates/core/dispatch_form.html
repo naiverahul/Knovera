@@ -71,7 +71,7 @@
 
   <div style="margin-top:14px">
     <button class="btn" type="submit">{% if dispatch %}Save &amp; print{% else %}Publish &amp; print slip{% endif %}</button>
-    <a class="btn secondary" href="{% url 'report-dispatch' %}">Cancel</a>
+    <a class="btn secondary" href="{% url 'dispatch-list' %}">Cancel</a>
     {% if dispatch %}
     <a class="btn secondary" href="{% url 'dispatch-print' dispatch.pk %}">Print only</a>
     {% endif %}

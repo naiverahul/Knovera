@@ -63,8 +63,7 @@ button.ibar{font-family:inherit}
     <span class="ibar print disabled"><span class="ii">PR</span>Print</span>
     {% endif %}
 
-    <a class="ibar view" href="{% url 'party-list' %}?type={{ kind }}" title="Back to list"><span class="ii">LS</span>View</a>
-    <a class="ibar exit" href="{{ home_url }}" title="Exit"><span class="ii">EX</span>Exit</a>
+    <a class="ibar exit" href="{% url 'party-list' %}?type={{ kind }}" title="Esc Exit"><span class="ii">EX</span>Exit</a>
 
     <div class="opening-box">
       <label for="id_opening_amount">Opening</label>
@@ -143,7 +142,7 @@ button.ibar{font-family:inherit}
 
   <div class="hint-bar no-print">
     Toolbar: <b>New</b> blank form · <b>Edit</b> modify · <b>Delete</b> only if no linked bills, purchases, slips, or other records ·
-    <b>Save</b> · <b>Print</b> · <b>View</b> search list · <b>Exit</b>
+    <b>Save</b> · <b>Print</b> · <b>Exit</b> back to list
     {% if blockers %}<br><span style="color:var(--danger)">Cannot delete yet: {{ blockers|join:" " }}</span>{% endif %}
   </div>
 </div>
@@ -178,6 +177,7 @@ if (partyDel) partyDel.addEventListener("click", tryPartyDelete);
 document.addEventListener("keydown", e => {
   if (e.key === "F2") { e.preventDefault(); location.href = "{% url 'party-new' %}?type={{ kind }}"; }
   if (e.key === "F4") { e.preventDefault(); tryPartyDelete(); }
+  if (e.key === "Escape") { e.preventDefault(); location.href = "{% url 'party-list' %}?type={{ kind }}"; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
     e.preventDefault();
     const f = document.getElementById("partyForm");

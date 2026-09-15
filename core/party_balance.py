@@ -187,19 +187,40 @@ def has_docs_through(party_id, as_of) -> bool:
 
 
 def ar_ap_totals():
-    """Active parties: customer Dr → AR, supplier Cr → AP. Two aggregates, no Python walk."""
+    """Active parties: customer Dr → AR, supplier Cr → AP. One scan, no Python walk."""
     from .models import Party
 
-    qs = Party.objects.filter(is_active=True)
-    receivables = qs.filter(
-        party_type__in=(Party.Type.CUSTOMER, Party.Type.BOTH),
-        cached_balance__gt=0,
-    ).aggregate(s=Coalesce(Sum("cached_balance"), DEC0))["s"]
-    payables = qs.filter(
-        party_type__in=(Party.Type.SUPPLIER, Party.Type.BOTH),
-        cached_balance__lt=0,
-    ).aggregate(s=Coalesce(Sum("cached_balance"), DEC0))["s"]
-    return money(receivables), money(-payables)
+    totals = Party.objects.filter(is_active=True).aggregate(
+        rec=Coalesce(
+            Sum(
+                Case(
+                    When(
+                        party_type__in=(Party.Type.CUSTOMER, Party.Type.BOTH),
+                        cached_balance__gt=0,
+                        then=F("cached_balance"),
+                    ),
+                    default=Value(Decimal("0")),
+                    output_field=DEC,
+                )
+            ),
+            DEC0,
+        ),
+        pay=Coalesce(
+            Sum(
+                Case(
+                    When(
+                        party_type__in=(Party.Type.SUPPLIER, Party.Type.BOTH),
+                        cached_balance__lt=0,
+                        then=F("cached_balance"),
+                    ),
+                    default=Value(Decimal("0")),
+                    output_field=DEC,
+                )
+            ),
+            DEC0,
+        ),
+    )
+    return money(totals["rec"]), money(-totals["pay"])
 
 
 def rebuild_all():

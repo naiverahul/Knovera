@@ -143,7 +143,7 @@ def _reason_totals(product_ids, day) -> dict:
 def _factory_block(goods_type: str, day) -> dict:
     ids = _product_ids(goods_type)
     opening_map, _, _ = stock_reports._qty_maps(ids, before=day)
-    closing_map, _, _ = stock_reports._qty_maps(ids)
+    closing_map = stock_reports._cached_qty_map(ids)
     opening = sum(opening_map.values(), ZERO)
     closing = sum(closing_map.values(), ZERO)
     reasons = _reason_totals(ids, day)
@@ -506,7 +506,7 @@ def mobile_home(request):
         threshold = CompanyProfile.get().low_stock_threshold or ZERO
         if threshold > 0:
             ids = list(Product.objects.filter(is_active=True).values_list("id", flat=True)[:500])
-            totals, _, _ = stock_reports._qty_maps(ids)
+            totals = stock_reports._cached_qty_map(ids)
             low_n = sum(1 for q in totals.values() if q < threshold)
             if low_n:
                 payload["attention"].append({
@@ -570,7 +570,9 @@ def mobile_stock(request):
         Product.objects.filter(is_active=True).select_related("unit", "category").order_by("name")[:400]
     )
     ids = [p.pk for p in products]
-    totals, _, _ = stock_reports._qty_maps(ids)
+    totals = {
+        p.pk: (p.cached_stock if p.cached_stock is not None else ZERO) for p in products
+    }
     reserved_map = Booking.reserved_qty_map(ids)
     incoming = {
         r["product_id"]: r["q"] or ZERO
@@ -866,7 +868,7 @@ def mobile_analytics(request):
         data["suppliers"] = [{"name": r["party__name"], "total": _inr(r["total"])} for r in suppliers]
     elif section == "inventory" and has_any(request.user, "dashboard", "report.stock", "products"):
         ids = list(Product.objects.filter(is_active=True).values_list("id", flat=True)[:400])
-        totals, _, _ = stock_reports._qty_maps(ids)
+        totals = stock_reports._cached_qty_map(ids)
         raw_ids = set(_product_ids(ProductCategory.GoodsType.RAW_MATERIAL))
         fg_ids = set(_product_ids(ProductCategory.GoodsType.FINISHED_GOODS))
         data["raw_qty"] = _dec(sum((totals.get(i, ZERO) for i in raw_ids), ZERO))
