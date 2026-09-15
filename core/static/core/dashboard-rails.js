@@ -104,26 +104,53 @@
     thread.scrollTop = thread.scrollHeight;
   }
 
+  function setComposerWaiting(on) {
+    const sendBtn = composer && composer.querySelector(".ai-send, button[type=submit]");
+    if (input) input.disabled = !!on;
+    if (sendBtn) sendBtn.disabled = !!on;
+  }
+
   function sendText(text) {
     const msg = (text || "").trim();
     if (!msg || !thread) return;
+    if (thread.querySelector("[data-pending]")) return;
     addMsg("user", msg);
     if (input) input.value = "";
     const pending = document.createElement("div");
     pending.className = "ai-msg bot";
-    pending.dataset.pending = "1";
-    pending.innerHTML = '<span class="msg-meta">Assistant</span><p>…</p>';
+    pending.innerHTML = '<span class="msg-meta">Assistant</span>';
     thread.appendChild(pending);
     thread.scrollTop = thread.scrollHeight;
-    const ask = window.StockflowChat && window.StockflowChat.ask;
+    const chat = window.StockflowChat;
+    if (chat && chat.mountTyping) chat.mountTyping(pending);
+    else {
+      pending.dataset.pending = "1";
+      pending.setAttribute("aria-busy", "true");
+      pending.insertAdjacentHTML(
+        "beforeend",
+        '<div class="ai-typing" role="status" aria-label="Thinking">' +
+          '<div class="ai-typing-live"><span class="ai-typing-dots" aria-hidden="true">' +
+          '<span class="ai-typing-dot"></span><span class="ai-typing-dot"></span><span class="ai-typing-dot"></span>' +
+          '</span><span class="ai-typing-label">Thinking</span></div>' +
+          '<div class="ai-typing-bars" aria-hidden="true"><i></i><i></i></div></div>'
+      );
+    }
+    const ask = chat && chat.ask;
     if (!ask) {
-      pending.querySelector("p").textContent = "AI is not configured.";
+      if (chat && chat.finishTyping) chat.finishTyping(pending, "AI is not configured.");
+      else pending.querySelector("p").textContent = "AI is not configured.";
       return;
     }
+    setComposerWaiting(true);
     ask(msg).then((data) => {
-      pending.querySelector("p").textContent = (data && data.answer) || "";
+      if (chat.finishTyping) chat.finishTyping(pending, (data && data.answer) || "");
+      else pending.querySelector("p").textContent = (data && data.answer) || "";
     }).catch((err) => {
-      pending.querySelector("p").textContent = (err && err.message) || "Could not answer.";
+      if (chat.finishTyping) chat.finishTyping(pending, (err && err.message) || "Could not answer.");
+      else pending.querySelector("p").textContent = (err && err.message) || "Could not answer.";
+    }).finally(() => {
+      setComposerWaiting(false);
+      thread.scrollTop = thread.scrollHeight;
     });
   }
 
