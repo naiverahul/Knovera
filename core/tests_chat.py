@@ -81,6 +81,9 @@ class ChatMvpTests(TestCase):
         r = self.client.get("/chat/")
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "Chat")
+        self.assertContains(r, "ai-typing")
+        self.assertContains(r, "ai-typing-dot")
+        self.assertContains(r, "Thinking")
         self.assertNotContains(r, "What is the balance of ABC")
         self.assertNotContains(r, "ai-chip")
 
