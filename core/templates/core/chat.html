@@ -85,7 +85,7 @@
     setWaiting(true);
     try {
       const data = await window.StockflowChat.ask(q);
-      window.StockflowChat.finishTyping(wait, data.answer || "");
+      window.StockflowChat.finishTyping(wait, data.answer || "", data);
     } catch (ex) {
       wait.remove();
       err.hidden = false;

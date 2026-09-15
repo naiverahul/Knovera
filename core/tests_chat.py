@@ -116,6 +116,9 @@ class ChatMvpTests(TestCase):
         self.assertTrue(out.get("ok"))
         self.assertGreaterEqual(out.get("invoice_count") or 0, 1)
         self.assertNotIn("rows", out)
+        names = [p["name"] for p in out.get("top_parties") or []]
+        self.assertIn("ABC Traders", names)
+        self.assertNotIn("Gupta Steel", names)
 
     def test_supplier_id_hidden_from_customer_clerk(self):
         out = tools.execute(self.staff, "party_ledger_summary", {"party_id": self.supplier.pk})
@@ -239,6 +242,23 @@ class ChatMvpTests(TestCase):
         self.assertIn("ABC Traders", body["answer"])
         self.assertEqual(complete.call_count, 2)
         self.assertTrue(ChatUsage.objects.filter(user=self.staff).exists())
+        self.assertIn("find_party", body.get("tools") or [])
+        self.assertIn("party search", body.get("sources") or [])
+
+    def test_answer_without_tools_is_not_a_report(self):
+        self.client.force_login(self.staff)
+        fake = FakeResp(FakeMsg(content="# Purchase Report\nGupta Steel ₹1"))
+        with patch("core.chat.loop.azure.complete", return_value=fake):
+            r = self.client.post(
+                "/chat/api/",
+                data='{"question": "purchase last month"}',
+                content_type="application/json",
+            )
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertNotIn("Gupta Steel", body["answer"])
+        self.assertIn("Stockflow reports", body["answer"])
+        self.assertEqual(body.get("tools"), [])
 
     def test_usage_page_hides_company_without_grant(self):
         self.client.force_login(self.staff)
@@ -262,3 +282,18 @@ class ChatMvpTests(TestCase):
         )
         out = tools.execute(self.staff, "purchase_summary", {"period": "this month"})
         self.assertFalse(out.get("ok"))
+
+    def test_purchase_summary_top_parties_from_books(self):
+        clerk = User.objects.create_user("buyer", password="x")
+        UserAccess.objects.create(user=clerk, keys=["report.purchase"])
+        Purchase.objects.create(
+            party=self.supplier, grand_total=Decimal("80.00"), purchase_date=self.today,
+        )
+        out = tools.execute(clerk, "purchase_summary", {"period": "this month"})
+        self.assertTrue(out.get("ok"))
+        self.assertEqual(out.get("kind"), "purchase")
+        self.assertEqual(out.get("source"), "purchase book")
+        names = [p["name"] for p in out.get("top_parties") or []]
+        self.assertEqual(names, ["Zinc Mills"])
+        self.assertNotIn("Gupta Steel", names)
+        self.assertNotIn("Sarthak Sales Corporation", names)

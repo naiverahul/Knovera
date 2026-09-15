@@ -133,6 +133,17 @@ def _pack_totals(totals: dict) -> dict:
     return out
 
 
+def _top_parties(party_rows, limit=8) -> list:
+    rows = []
+    for r in (party_rows or [])[:limit]:
+        rows.append({
+            "name": r.get("party") or "",
+            "amount": serialize.money(r.get("amount")),
+            "bills": int(r.get("n") or 0),
+        })
+    return rows
+
+
 def sales_summary(user, args: dict) -> dict:
     date_from, date_to, key = dates.resolve_period(
         args.get("period"), args.get("date_from"), args.get("date_to"), default="month",
@@ -143,12 +154,18 @@ def sales_summary(user, args: dict) -> dict:
         if party is None:
             return {**NOT_FOUND, "error": "Party not found."}
     data = sales_reports.book(date_from, date_to, party=party, group="monthly")
+    parties = sales_reports.party_wise(date_from, date_to, party=party, summary=True)
+    party_rows = parties.get("rows") or []
     count = sum(int(r.get("n") or 0) for r in data.get("rows") or [])
     return serialize.bounded({
         "ok": True,
+        "kind": "sales",
+        "source": "sales book",
         "period": {"from": date_from.isoformat(), "to": date_to.isoformat(), "key": key},
         "invoice_count": count,
         "totals": _pack_totals(data.get("totals") or {}),
+        "top_parties": _top_parties(party_rows),
+        "parties_truncated": bool(parties.get("truncated")) or len(party_rows) > 8,
     })
 
 
@@ -162,12 +179,18 @@ def purchase_summary(user, args: dict) -> dict:
         if party is None:
             return {**NOT_FOUND, "error": "Party not found."}
     data = purchase_reports.book(date_from, date_to, party=party, group="monthly")
+    parties = purchase_reports.party_wise(date_from, date_to, party=party)
+    party_rows = parties.get("rows") or []
     count = sum(int(r.get("n") or 0) for r in data.get("rows") or [])
     return serialize.bounded({
         "ok": True,
+        "kind": "purchase",
+        "source": "purchase book",
         "period": {"from": date_from.isoformat(), "to": date_to.isoformat(), "key": key},
         "invoice_count": count,
         "totals": _pack_totals(data.get("totals") or {}),
+        "top_parties": _top_parties(party_rows),
+        "parties_truncated": bool(parties.get("truncated")) or len(party_rows) > 8,
     })
 
 
@@ -308,7 +331,7 @@ OPENAI_TOOLS = [
         "type": "function",
         "function": {
             "name": "sales_summary",
-            "description": "Aggregated sales totals for a date range. No invoice list.",
+            "description": "Sales book totals and top customers for a date range. Use these names only. No invoice list.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -324,7 +347,7 @@ OPENAI_TOOLS = [
         "type": "function",
         "function": {
             "name": "purchase_summary",
-            "description": "Aggregated purchase totals for a date range. No bill list.",
+            "description": "Purchase book totals and top suppliers for a date range. Use these names only. No bill list.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -340,7 +363,7 @@ OPENAI_TOOLS = [
         "type": "function",
         "function": {
             "name": "ar_ap_totals",
-            "description": "Company receivables (AR) and/or payables (AP) totals.",
+            "description": "Company receivables (AR) and/or payables (AP) totals only. No party names and no overdue counts.",
             "parameters": {
                 "type": "object",
                 "properties": {

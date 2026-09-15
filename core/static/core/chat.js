@@ -283,7 +283,7 @@
     actions.appendChild(btn);
   }
 
-  function setBotContent(div, text) {
+  function setBotContent(div, text, meta) {
     if (!div) return;
     const raw = String(text || "");
     div.querySelectorAll("p, .ai-typing, .ai-md, .ai-msg-actions").forEach((n) => n.remove());
@@ -291,17 +291,24 @@
     body.className = "ai-md";
     body.innerHTML = renderMarkdown(raw);
     div.appendChild(body);
+    const sources = (meta && meta.sources) || [];
+    if (sources.length) {
+      const src = document.createElement("p");
+      src.className = "ai-source";
+      src.textContent = "Source: Stockflow · " + sources.join(" · ");
+      div.appendChild(src);
+    }
     const actions = document.createElement("div");
     actions.className = "ai-msg-actions";
     attachCopy(actions, raw);
     div.appendChild(actions);
   }
 
-  function finishTyping(div, text) {
+  function finishTyping(div, text, meta) {
     if (!div) return;
     delete div.dataset.pending;
     div.removeAttribute("aria-busy");
-    setBotContent(div, text);
+    setBotContent(div, text, meta);
   }
 
   function enhanceThread(root) {
