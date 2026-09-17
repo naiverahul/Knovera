@@ -44,6 +44,7 @@ ZERO = Decimal("0")
 Q2 = Decimal("0.01")
 Q3 = Decimal("0.001")
 KG_PER_MT = Decimal("1000")
+LEDGER_ROW_CAP = 300
 RANGE_KEYS = ("today", "7d", "month", "last-month", "quarter", "fy")
 RANGE_LABELS = {
     "today": "Today",
@@ -336,7 +337,7 @@ def _collect(products, date_from: date, date_to: date):
     period = defaultdict(_empty_reason)
     wastage = defaultdict(lambda: ZERO)
     if not ids:
-        return opening, period, wastage, {}
+        return opening, period, wastage, {}, False
     qs = annotate_stock_doc_date(
         filter_stock_dates(
             StockLedger.objects.filter(product_id__in=ids),
@@ -344,10 +345,14 @@ def _collect(products, date_from: date, date_to: date):
         )
     ).select_related(
         "product", "product__unit", "dispatch", "production_line__entry", "bill",
-    ).order_by("doc_date", "id")[:300]
+    ).order_by("-doc_date", "-id")[: LEDGER_ROW_CAP + 1]
+    rows = list(qs)
+    truncated = len(rows) > LEDGER_ROW_CAP
+    if truncated:
+        rows = rows[:LEDGER_ROW_CAP]
     phantom_ids = _production_cancel_index(ids)
     period_net = defaultdict(lambda: ZERO)
-    for row in qs:
+    for row in rows:
         q = StockQty.from_deltas(row.product, row.delta_units, row.delta_kg)
         if q == 0:
             continue
@@ -369,7 +374,7 @@ def _collect(products, date_from: date, date_to: date):
     closing = {}
     for p in products:
         closing[p.pk] = opening[p.pk] + period_net[p.pk]
-    return opening, period, wastage, closing
+    return opening, period, wastage, closing, truncated
 
 
 def _pos(n: Decimal) -> Decimal:
@@ -585,7 +590,7 @@ def build(
     for p in products:
         by_bucket[buckets[p.pk]].append(p)
 
-    opening, period, wastage, closing = _collect(products, date_from, date_to)
+    opening, period, wastage, closing, truncated = _collect(products, date_from, date_to)
     latest = _latest_rates([p.pk for p in products], date_to)
     rates = {p.pk: _unit_rate(p, date_to, latest, buckets[p.pk]) for p in products}
     period_days = max((date_to - date_from).days + 1, 1)
@@ -1006,6 +1011,7 @@ def build(
         "date_from": date_from,
         "date_to": date_to,
         "updated": updated,
+        "truncated": truncated or bool(prev and prev.get("truncated")),
         "kpis": kpis,
         "flow": {
             "inward_mt": fmt_mt(rm_recv_kg),

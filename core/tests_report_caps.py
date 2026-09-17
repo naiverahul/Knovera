@@ -1,5 +1,6 @@
-"""Emergency [:300] row caps (Tier 0). Truncation is silent — no truncated flag."""
+"""Emergency [:300] row caps (Tier 0). Most reports silent; factory_stock sets truncated."""
 
+from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth.models import User
@@ -8,7 +9,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from .expense_models import CommissionEntry, SalesPerson
-from .factory_stock import _collect
+from .factory_stock import _collect, build
 from .models import (
     Bill,
     CompanyProfile,
@@ -60,8 +61,62 @@ class EmergencyRowCapTests(TestCase):
             )
             for _ in range(301)
         ])
-        _opening, _period, _wastage, closing = _collect([product], self.today, self.today)
+        _opening, _period, _wastage, closing, truncated = _collect(
+            [product], self.today, self.today,
+        )
+        self.assertTrue(truncated)
         self.assertEqual(closing[product.pk], Decimal("300"))
+
+    def test_factory_stock_collect_keeps_newest_rows(self):
+        product = Product.objects.create(name="Cap RM New", code="ZCAPRM0002", unit=self.nos)
+        old = StockLedger.objects.create(
+            product=product, delta_units=Decimal("1000"),
+            reason=StockLedger.Reason.ADJUSTMENT, entry_mode=EntryMode.MANUAL,
+        )
+        StockLedger.objects.filter(pk=old.pk).update(
+            created_at=timezone.now() - timedelta(days=10),
+        )
+        StockLedger.objects.bulk_create([
+            StockLedger(
+                product=product, delta_units=Decimal("1"),
+                reason=StockLedger.Reason.ADJUSTMENT, entry_mode=EntryMode.MANUAL,
+            )
+            for _ in range(301)
+        ])
+        opening, _period, _wastage, closing, truncated = _collect(
+            [product], self.today, self.today,
+        )
+        self.assertTrue(truncated)
+        self.assertEqual(opening[product.pk], Decimal("0"))
+        self.assertEqual(closing[product.pk], Decimal("300"))
+
+    def test_factory_stock_collect_truncated_false_under_cap(self):
+        product = Product.objects.create(name="Cap RM Few", code="ZCAPRM0003", unit=self.nos)
+        StockLedger.objects.create(
+            product=product, delta_units=Decimal("5"),
+            reason=StockLedger.Reason.ADJUSTMENT, entry_mode=EntryMode.MANUAL,
+        )
+        _opening, _period, _wastage, closing, truncated = _collect(
+            [product], self.today, self.today,
+        )
+        self.assertFalse(truncated)
+        self.assertEqual(closing[product.pk], Decimal("5"))
+
+    def test_factory_stock_build_exposes_truncated(self):
+        product = Product.objects.create(name="Cap RM Dash", code="ZCAPRM0004", unit=self.nos)
+        StockLedger.objects.bulk_create([
+            StockLedger(
+                product=product, delta_units=Decimal("1"),
+                reason=StockLedger.Reason.ADJUSTMENT, entry_mode=EntryMode.MANUAL,
+            )
+            for _ in range(301)
+        ])
+        dash = build(self.today, self.today, include_previous=False)
+        self.assertTrue(dash["truncated"])
+        r = self.client.get(reverse("factory-stock"), {"range": "today"})
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.context["dash"]["truncated"])
+        self.assertContains(r, "most recent 300 ledger rows")
 
     def test_ar_customer_ledger_rows_capped_at_300(self):
         Bill.objects.bulk_create([
