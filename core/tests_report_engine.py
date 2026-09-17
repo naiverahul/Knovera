@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.contrib.auth.models import User
@@ -11,7 +11,7 @@ from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
 from core.chat import tools
-from core.models import Bill, Party, ProductionEntry, Unit
+from core.models import Bill, EntryMode, Party, ProductionEntry, Product, StockLedger, Unit
 from core.report_engine.engine import ROWS_CHAR_CAP, SUMMARY_CHAR_CAP, run_report
 from core.report_engine.manifest import build_manifest, list_reports_summary, write_manifest
 from core.report_engine.registry import REPORTS
@@ -78,6 +78,77 @@ class ReportEngineTests(TestCase):
         self.assertIsInstance(out, str)
         self.assertIn("report_id", out)
         self.assertIn("production_entries", out)
+        self.assertIn("stock_day_book", out)
+        self.assertIn("stock_ledger", out)
+        self.assertIn("desktop_paths", out)
+        self.assertIn("/reports/stock-ledger/", out)
+
+    def test_stock_ledger_requires_product_and_dates(self):
+        text = run_report("stock_ledger", {}, mode="summary", user=self.owner)
+        compact = text.replace(" ", "")
+        self.assertIn("ok:false", compact)
+        self.assertIn("product_id", text)
+
+    def test_stock_day_book_requires_dates(self):
+        text = run_report("stock_day_book", {}, mode="summary", user=self.owner)
+        compact = text.replace(" ", "")
+        self.assertIn("ok:false", compact)
+        self.assertIn("from", text)
+
+    def test_stock_day_book_rejects_wide_window(self):
+        text = run_report(
+            "stock_day_book",
+            {"from": "2026-01-01", "to": "2026-09-01"},
+            mode="summary",
+            user=self.owner,
+        )
+        compact = text.replace(" ", "")
+        self.assertIn("ok:false", compact)
+        self.assertIn("14", text)
+
+    def test_stock_day_book_summary_last_three_days(self):
+        product = Product.objects.create(
+            name="Day Book Wire", unit=self.nos, sale_rate=Decimal("10"),
+            gst_percent=Decimal("18"),
+        )
+        StockLedger.objects.create(
+            product=product, delta_units=Decimal("5"),
+            reason=StockLedger.Reason.ADJUSTMENT, entry_mode=EntryMode.MANUAL,
+        )
+        start = self.today - timedelta(days=2)
+        text = run_report(
+            "stock_day_book",
+            {"from": start.isoformat(), "to": self.today.isoformat()},
+            mode="summary",
+            user=self.owner,
+        )
+        self.assertIn("stock_day_book", text)
+        self.assertIn("mode: summary", text)
+        self.assertNotIn("ok: false", text)
+        self.assertIn("move_count", text)
+
+    def test_stock_ledger_summary_one_product(self):
+        product = Product.objects.create(
+            name="Ledger Coil", unit=self.nos, sale_rate=Decimal("10"),
+            gst_percent=Decimal("18"),
+        )
+        StockLedger.objects.create(
+            product=product, delta_units=Decimal("8"),
+            reason=StockLedger.Reason.ADJUSTMENT, entry_mode=EntryMode.MANUAL,
+        )
+        text = run_report(
+            "stock_ledger",
+            {
+                "pk": product.pk,
+                "from": self.today.isoformat(),
+                "to": self.today.isoformat(),
+            },
+            mode="summary",
+            user=self.owner,
+        )
+        self.assertIn("stock_ledger", text)
+        self.assertIn("Ledger Coil", text)
+        self.assertNotIn("ok: false", text)
 
     def test_mobile_production_json_unchanged_shape(self):
         ProductionEntry.objects.create(entry_date=self.today, remarks="mobile json")

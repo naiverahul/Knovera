@@ -48,6 +48,11 @@ def validate_filters(schema: dict, filters: dict | None, *, report_id: str) -> d
     Unknown keys are dropped. Type/enum/required errors raise FilterError.
     """
     raw = dict(filters or {})
+    if "product_id" in (schema or {}) and raw.get("product_id") in (None, ""):
+        for alias in ("pk", "product"):
+            if raw.get(alias) not in (None, ""):
+                raw["product_id"] = raw[alias]
+                break
     out: dict[str, Any] = {}
 
     for name, spec in (schema or {}).items():
@@ -89,6 +94,12 @@ def validate_filters(schema: dict, filters: dict | None, *, report_id: str) -> d
         for alias in ("party", "customer", "supplier"):
             if alias in raw and raw[alias] not in (None, ""):
                 out["party_id"] = _parse_int(raw[alias], "party_id")
+                break
+
+    if "product_id" in schema and "product_id" not in out:
+        for alias in ("pk", "product"):
+            if alias in raw and raw[alias] not in (None, ""):
+                out["product_id"] = _parse_int(raw[alias], "product_id")
                 break
 
     # Single-day date expands to from=to when both fields exist in schema
