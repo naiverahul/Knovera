@@ -1,8 +1,8 @@
 """Returnable packing material — optional stock, separate from copper kg.
 
-Plant balance: Sum(delta) where party is null.
-Customer packing account: Sum(delta) where party is that customer.
-Issue at gate / bill writes both sides; empty return reverses them.
+Empty store starts at 0 and may go negative. Production consumes empties.
+Dispatch posts packing to the customer account only (finished kg is StockLedger).
+Empty return restores empties at plant and clears the customer account.
 """
 
 from __future__ import annotations
@@ -408,12 +408,6 @@ def post_dispatch_issue(dispatch, user=None) -> bool:
     totals = _totals_from_dispatch(dispatch)
     for ptype, qty in totals.items():
         ReturnableLedger.objects.create(
-            packaging_type=ptype, party=None, delta_qty=-qty,
-            location=ReturnableLedger.Location.LOADED,
-            reason=ReturnableLedger.Reason.ISSUE, dispatch=dispatch,
-            created_by=user, note=f"Issue {dispatch.slip_no}",
-        )
-        ReturnableLedger.objects.create(
             packaging_type=ptype, party=dispatch.party, delta_qty=qty,
             reason=ReturnableLedger.Reason.ISSUE, dispatch=dispatch,
             created_by=user, note=f"Issue {dispatch.slip_no}",
@@ -479,11 +473,6 @@ def sync_dispatch_issue(dispatch, user=None) -> bool:
             else f"Adjust {dispatch.slip_no} packing"
         )
         ReturnableLedger.objects.create(
-            packaging_type=ptype, party=None, delta_qty=-delta,
-            location=ReturnableLedger.Location.LOADED,
-            reason=reason, dispatch=dispatch, created_by=user, note=note,
-        )
-        ReturnableLedger.objects.create(
             packaging_type=ptype, party=dispatch.party, delta_qty=delta,
             reason=reason, dispatch=dispatch, created_by=user, note=note,
         )
@@ -493,9 +482,10 @@ def sync_dispatch_issue(dispatch, user=None) -> bool:
 
 @transaction.atomic
 def sync_production_packing(entry, user=None, desired_override=None) -> bool:
-    """Match ledger to this voucher's packing lines: empty store → loaded on stock.
+    """Match empty-store consumption to this voucher's packing counts.
 
     Pass desired_override={} to reverse everything (delete path).
+    Empty store may go negative. Finished qty lives on StockLedger, not here.
     """
     Loc = ReturnableLedger.Location
     types_by_code = {t.code: t for t in PackagingType.objects.filter(is_active=True)}
@@ -510,7 +500,7 @@ def sync_production_packing(entry, user=None, desired_override=None) -> bool:
         desired = dict(desired_override)
     posted = defaultdict(lambda: ZERO)
     for row in ReturnableLedger.objects.filter(
-        production=entry, party__isnull=True, location=Loc.LOADED,
+        production=entry, party__isnull=True, location=Loc.EMPTY,
     ):
         posted[row.packaging_type_id] += row.delta_qty
     types = {t.pk: t for t in PackagingType.objects.all()}
@@ -519,17 +509,14 @@ def sync_production_packing(entry, user=None, desired_override=None) -> bool:
         ptype = types.get(pid)
         if ptype is None:
             continue
-        delta = desired.get(pid, ZERO) - posted.get(pid, ZERO)
+        want = -desired.get(pid, ZERO)
+        have = posted.get(pid, ZERO)
+        delta = want - have
         if delta == 0:
             continue
         note = f"Production #{entry.doc_no}"
         ReturnableLedger.objects.create(
-            packaging_type=ptype, party=None, delta_qty=-delta, location=Loc.EMPTY,
-            reason=ReturnableLedger.Reason.PRODUCTION, production=entry,
-            created_by=user, note=note,
-        )
-        ReturnableLedger.objects.create(
-            packaging_type=ptype, party=None, delta_qty=delta, location=Loc.LOADED,
+            packaging_type=ptype, party=None, delta_qty=delta, location=Loc.EMPTY,
             reason=ReturnableLedger.Reason.PRODUCTION, production=entry,
             created_by=user, note=note,
         )
@@ -554,7 +541,8 @@ def post_empty_return(empty_return, user=None) -> bool:
         )
         ReturnableLedger.objects.create(
             packaging_type=line.packaging_type, party=None,
-            delta_qty=qty, reason=ReturnableLedger.Reason.EMPTY_RETURN,
+            delta_qty=qty, location=ReturnableLedger.Location.EMPTY,
+            reason=ReturnableLedger.Reason.EMPTY_RETURN,
             empty_return=empty_return, created_by=user,
             note=f"Return {empty_return.slip_no}",
         )

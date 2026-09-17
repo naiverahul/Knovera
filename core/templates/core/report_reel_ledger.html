@@ -4,8 +4,8 @@
 {% block content %}
 <h1>Packing material ledger</h1>
 <p style="color:var(--muted)">
-  Every movement: bought / received → loaded in production → issued with billing → empty return.
-  Pick one type and one account to get a running balance.
+  Every movement: received → used in production (empty store, may go negative) → issued to party → empty return.
+  Pick one type and one account to get a running balance. Opening is 0 until a movement exists.
 </p>
 
 <form method="get" class="actions" style="gap:10px;align-items:end;flex-wrap:wrap">
