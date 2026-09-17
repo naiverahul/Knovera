@@ -3759,6 +3759,8 @@ class ProductionAndLookupTests(TestCase):
         self.assertContains(r, "Copper 16 No.")
         self.assertContains(r, "Copy from")
         self.assertContains(r, "Add product")
+        self.assertContains(r, 'id="btnClearLine"')
+        self.assertContains(r, "Remove product entry")
         self.assertContains(r, "function editLine")
         self.assertContains(r, "Edit this line")
         self.assertContains(r, "Update line")

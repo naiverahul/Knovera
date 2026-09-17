@@ -17,7 +17,15 @@ button.ibar{font-family:inherit}
 .en-row input,.en-row select{padding:4px 6px;font-size:13px}
 .en-row #id_doc_no{width:90px}
 .en-box{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px;margin-bottom:8px}
-.entry-strip{display:grid;grid-template-columns:1.6fr 1.2fr 140px 1.4fr auto;gap:8px;align-items:end}
+.entry-strip{display:flex;align-items:end;gap:8px;flex-wrap:wrap}
+.entry-strip > .strip-prod{flex:1.6 1 180px;min-width:0}
+.entry-strip > .strip-copy{flex:1.2 1 140px;min-width:0}
+.entry-strip > .strip-qty{flex:0 0 140px}
+.entry-strip > #ePackWrap{flex:0 1 auto}
+.entry-strip > .strip-rmk{flex:1.4 1 140px;min-width:0}
+.entry-strip > .strip-clear{flex:0 0 36px}
+.strip-x{width:32px;height:32px;padding:0;border:1px solid var(--danger);background:var(--danger-bg, color-mix(in srgb, var(--danger) 12%, var(--bg)));color:var(--danger);border-radius:var(--radius-sm);font:700 16px/1 var(--font-display);cursor:pointer}
+.strip-x:hover{background:color-mix(in srgb, var(--danger) 22%, var(--bg))}
 .entry-remarks{margin:0 0 10px}
 .entry-remarks label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}
 .entry-remarks input{width:100%;padding:6px 8px;font-size:13px}
@@ -71,7 +79,7 @@ button.ibar{font-family:inherit}
 .profile-party{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;font-size:12.5px}
 .profile-party label{display:block;color:var(--muted);font-size:11px;margin-bottom:2px}
 .profile-party .val{border:1px solid var(--border);padding:4px 6px;min-height:22px;background:var(--surface-warm)}
-@media (max-width:900px){.entry-strip,.profile-party{grid-template-columns:1fr}}
+@media (max-width:900px){.entry-strip > div:not(.strip-clear){flex:1 1 100%}.entry-strip > .strip-clear{margin-left:auto}.profile-party{grid-template-columns:1fr}}
 </style>
 <link rel="stylesheet" href="{% static 'core/entry.css' %}">
 {% endblock %}
@@ -133,7 +141,7 @@ button.ibar{font-family:inherit}
 
       <div class="en-box">
         <div class="entry-strip" id="entryStrip">
-          <div>
+          <div class="strip-prod">
             <label>Product</label>
             <div class="prod-pick">
               <select id="eProduct"{% if readonly %} disabled{% endif %}><option value="">— select product —</option></select>
@@ -141,12 +149,12 @@ button.ibar{font-family:inherit}
             </div>
           </div>
           {% if not readonly %}
-          <div>
+          <div class="strip-copy">
             <label>Copy from</label>
             <select id="copyFrom"><option value="">— previous entry —</option></select>
           </div>
           {% endif %}
-          <div>
+          <div class="strip-qty">
             <label>Quantity</label>
             <div class="qty-wrap">
               <input type="number" id="eQty" step="0.001" min="0"{% if readonly %} disabled{% endif %}>
@@ -158,19 +166,20 @@ button.ibar{font-family:inherit}
             <div id="ePacking" style="display:flex;gap:8px;align-items:center"></div>
           </div>
           {% if not readonly %}
-          <div>
+          <div class="strip-rmk">
             <label>Line remarks</label>
             <input type="text" id="eLineRemarks" maxlength="200">
           </div>
-          <div>
+          <div class="strip-clear">
             <label>&nbsp;</label>
-            <button type="button" class="btn-mini" id="btnAddLine">Add product</button>
+            <button type="button" class="strip-x" id="btnClearLine" title="Remove product entry" aria-label="Remove product entry">✕</button>
           </div>
           {% endif %}
         </div>
       </div>
       {% if not readonly %}
       <div class="en-actions">
+        <button type="button" class="btn-mini" id="btnAddLine">Add product</button>
         <a class="btn-mini" href="{% url 'product-new' %}" target="_blank" rel="noopener">Add New Product</a>
       </div>
       {% endif %}
@@ -482,6 +491,14 @@ function clearStrip(){
   setQtyUnit();
 }
 
+function resetStrip(){
+  editIdx = null;
+  updateAddBtn();
+  clearStrip();
+  renderStockLines();
+  renderBom();
+}
+
 function addStripLine(){
   const product = document.getElementById("eProduct")?.value || "";
   const qty = document.getElementById("eQty")?.value || "";
@@ -540,6 +557,7 @@ document.addEventListener("DOMContentLoaded", () => {
   renderStockLines();
   renderBom();
   document.getElementById("btnAddLine")?.addEventListener("click", addStripLine);
+  document.getElementById("btnClearLine")?.addEventListener("click", resetStrip);
 
   document.getElementById("eProduct")?.addEventListener("change", () => {
     setQtyUnit();
