@@ -28,6 +28,8 @@ _PAGE = {
 _DATE_RANGE = {
     "from": "ISO date YYYY-MM-DD (alias date_from)",
     "to": "ISO date YYYY-MM-DD (alias date_to)",
+    "date": "Single ISO day; same as from=to. Invalid dates ignored (not 400).",
+    "range": "today | yesterday | week | month | custom",
 }
 _PERIOD = {
     "range": "today | yesterday | week | month | custom",
@@ -92,7 +94,8 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         "api_mobile_materials",
         "/api/mobile/materials/",
         ("GET",),
-        "Raw-material / factory material dashboard snapshot.",
+        "Raw-material / factory material dashboard snapshot for a day (document date).",
+        query={"date": "ISO day YYYY-MM-DD (alias from). Default today. Invalid dates ignored."},
     ),
     # —— Stock ——
     Endpoint(
@@ -106,8 +109,9 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         "api_mobile_stock_detail",
         "/api/mobile/stock/{pk}/",
         ("GET",),
-        "One product stock detail with recent ledger moves.",
+        "One product stock detail with recent ledger moves. Optional date filters the day totals (document date, not insert time).",
         path_params=("pk",),
+        query={"date": "ISO day YYYY-MM-DD for received/produced/dispatched totals (default today)"},
     ),
     # —— Parties ——
     Endpoint(
@@ -234,6 +238,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
             "kind": "all | invoice | export | credit_note | …",
             "party": "Customer id",
             "customer": "Alias of party",
+            **_DATE_RANGE,
             **_PAGE,
         },
     ),
@@ -257,7 +262,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         "/api/mobile/purchases/",
         ("GET",),
         "Purchase bill list.",
-        query={"q": "Purchase no / party", "supplier": "Supplier id", "party": "Alias of supplier", **_PAGE},
+        query={"q": "Purchase no / party", "supplier": "Supplier id", "party": "Alias of supplier", **_DATE_RANGE, **_PAGE},
     ),
     Endpoint(
         "api_mobile_purchase_detail",
@@ -279,7 +284,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         "/api/mobile/bookings/",
         ("GET",),
         "Booking list.",
-        query={"q": "Booking no / party", "status": "Booking status filter", **_PAGE},
+        query={"q": "Booking no / party", "status": "Booking status filter", **_DATE_RANGE, **_PAGE},
     ),
     Endpoint(
         "api_mobile_booking_detail",
@@ -309,7 +314,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         "/api/mobile/vouchers/",
         ("GET", "POST"),
         "Receipt/payment vouchers list or create.",
-        query={"vtype": "receipt | payment", **_PAGE},
+        query={"vtype": "receipt | payment", **_DATE_RANGE, **_PAGE},
         body="POST: vtype, party_id, amount, voucher_date, mode, bank_id?, remarks",
     ),
     Endpoint(

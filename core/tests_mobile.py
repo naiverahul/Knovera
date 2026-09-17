@@ -331,6 +331,47 @@ class MobilePwaTests(TestCase):
         self.assertFalse(ProductionEntry.objects.filter(pk=newer.pk).exists())
         self.assertTrue(ProductionEntry.objects.filter(pk=older.pk).exists())
 
+    def test_mobile_production_date_filter_uses_entry_date(self):
+        self.client.force_login(self.owner)
+        today = timezone.localdate()
+        yesterday = today - timedelta(days=1)
+        backdated = ProductionEntry.objects.create(
+            doc_no=77, entry_date=yesterday, created_by=self.owner, remarks="yesterday batch",
+        )
+        ProductionEntryLine.objects.create(entry=backdated, product=self.wire, qty=Decimal("3"))
+        same_day = ProductionEntry.objects.create(
+            doc_no=78, entry_date=today, created_by=self.owner, remarks="today batch",
+        )
+        ProductionEntryLine.objects.create(entry=same_day, product=self.wire, qty=Decimal("1"))
+
+        y = self.client.get("/api/mobile/production/", {"date": yesterday.isoformat()})
+        self.assertEqual(y.status_code, 200, y.content)
+        remarks = [row["remarks"] for row in y.json()["entries"]]
+        self.assertEqual(remarks, ["yesterday batch"])
+
+        t = self.client.get("/api/mobile/production/", {"from": today.isoformat(), "to": today.isoformat()})
+        self.assertEqual(t.status_code, 200, t.content)
+        remarks = [row["remarks"] for row in t.json()["entries"]]
+        self.assertEqual(remarks, ["today batch"])
+
+        junk = self.client.get("/api/mobile/production/", {"from": "not-a-date", "date": "also-bad"})
+        self.assertEqual(junk.status_code, 200, junk.content)
+        self.assertTrue(junk.json().get("ok"))
+
+        future = today + timedelta(days=3)
+        ahead = ProductionEntry.objects.create(
+            doc_no=79, entry_date=future, created_by=self.owner, remarks="future batch",
+        )
+        ProductionEntryLine.objects.create(entry=ahead, product=self.wire, qty=Decimal("1"))
+        f = self.client.get("/api/mobile/production/", {"from": future.isoformat(), "to": future.isoformat()})
+        self.assertEqual(f.status_code, 200, f.content)
+        self.assertEqual([row["remarks"] for row in f.json()["entries"]], ["future batch"])
+
+        stock = self.client.get(f"/api/mobile/stock/{self.wire.pk}/", {"date": yesterday.isoformat()})
+        self.assertEqual(stock.status_code, 200, stock.content)
+        self.assertTrue(stock.json().get("ok"))
+        self.assertEqual(stock.json()["today"]["produced"], "3")
+
     def test_booking_line_payload_includes_unit(self):
         self.client.force_login(self.owner)
         booking = Booking.create_reserved(

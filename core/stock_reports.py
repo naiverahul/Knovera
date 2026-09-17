@@ -5,7 +5,8 @@ from collections import defaultdict, deque
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
-from django.db.models import Q
+from django.db.models import DateField, F, Q
+from django.db.models.functions import Coalesce, TruncDate
 from django.utils import timezone
 
 from .models import (
@@ -23,6 +24,63 @@ from .returnable import normalize_packing_qty
 from .stock import StockQty
 
 ZERO = Decimal("0")
+
+
+def stock_doc_date_expr():
+    """Business date: production voucher / credit bill, else ledger stamp."""
+    return Coalesce(
+        F("production_line__entry__entry_date"),
+        F("bill__bill_date"),
+        TruncDate("created_at"),
+        output_field=DateField(),
+    )
+
+
+def annotate_stock_doc_date(qs):
+    return qs.annotate(doc_date=stock_doc_date_expr())
+
+
+def _doc_date_q(lookup, value):
+    """Match related document date; fall back to created_at only when no voucher/bill."""
+    prod = {f"production_line__entry__entry_date__{lookup}": value}
+    bill = {f"bill__bill_date__{lookup}": value}
+    stamp = {f"created_at__date__{lookup}": value}
+    return (
+        Q(production_line__isnull=False, **prod)
+        | Q(production_line__isnull=True, bill__isnull=False, **bill)
+        | Q(production_line__isnull=True, bill__isnull=True, **stamp)
+    )
+
+
+def filter_stock_dates(qs, *, before=None, date_from=None, date_to=None):
+    if before is not None:
+        qs = qs.filter(_doc_date_q("lt", before))
+    if date_from is not None and date_to is not None:
+        qs = qs.filter(_doc_date_q("range", (date_from, date_to)))
+    else:
+        if date_from is not None:
+            qs = qs.filter(_doc_date_q("gte", date_from))
+        if date_to is not None:
+            qs = qs.filter(_doc_date_q("lte", date_to))
+    return qs
+
+
+def stock_row_day(row) -> date:
+    day = getattr(row, "doc_date", None)
+    if day:
+        return day
+    entry = getattr(getattr(row, "production_line", None), "entry", None)
+    if entry is not None and getattr(entry, "entry_date", None):
+        return entry.entry_date
+    bill = getattr(row, "bill", None)
+    if bill is not None and getattr(bill, "bill_date", None):
+        return bill.bill_date
+    when = row.created_at
+    if when is None:
+        return timezone.localdate()
+    if timezone.is_aware(when):
+        return timezone.localdate(when)
+    return when.date() if hasattr(when, "date") else when
 
 
 def _positive_packing(raw):
@@ -208,14 +266,9 @@ def _qty_maps(product_ids, *, before=None, date_from=None, date_to=None, cancel_
         cancel_index = _production_cancel_index(product_ids)
     phantom_ids = cancel_index
     qs = StockLedger.objects.filter(product_id__in=product_ids).select_related(
-        "product", "product__unit", "dispatch",
+        "product", "product__unit", "dispatch", "production_line__entry", "bill",
     )
-    if before is not None:
-        qs = qs.filter(created_at__date__lt=before)
-    if date_from is not None and date_to is not None:
-        qs = qs.filter(created_at__date__range=(date_from, date_to))
-    elif date_to is not None:
-        qs = qs.filter(created_at__date__lte=date_to)
+    qs = filter_stock_dates(qs, before=before, date_from=date_from, date_to=date_to)
     for row in qs.iterator(chunk_size=2000):
         if _is_cancelled_stock_row(row, phantom_ids):
             continue
@@ -470,7 +523,7 @@ def _ledger_from_rows(
             total_out += iss
             total_returned += ret
         doc, party, rate = _ref(row, purchases, dispatch_rates)
-        when = timezone.localdate(row.created_at) if timezone.is_aware(row.created_at) else row.created_at.date()
+        when = stock_row_day(row)
         token = _debit_note_no(row.note)
         meta = purchases.get(token) or {}
         return_lines = list(meta.get("lines") or []) if is_return else []
@@ -513,11 +566,14 @@ def ledger_for_product(product, date_from, date_to):
     opening_map, _, _ = _qty_maps([product.pk], before=date_from, cancel_index=cancel_index)
     opening = opening_map[product.pk]
     rows = list(
-        StockLedger.objects.filter(
-            product=product, created_at__date__range=(date_from, date_to),
+        annotate_stock_doc_date(
+            filter_stock_dates(
+                StockLedger.objects.filter(product=product),
+                date_from=date_from, date_to=date_to,
+            )
         )
         .select_related(*_LEDGER_SELECT)
-        .order_by("created_at", "id")
+        .order_by("doc_date", "id")
     )
     purchases = _purchase_index(r.note for r in rows)
     dispatch_ids = {r.dispatch_id for r in rows if r.dispatch_id}
@@ -542,11 +598,14 @@ def ledgers_for_period(date_from, date_to):
     opening_map, _, _ = _qty_maps(ids, before=date_from, cancel_index=cancel_index)
     by_pid = defaultdict(list)
     period_rows = list(
-        StockLedger.objects.filter(
-            product_id__in=ids, created_at__date__range=(date_from, date_to),
+        annotate_stock_doc_date(
+            filter_stock_dates(
+                StockLedger.objects.filter(product_id__in=ids),
+                date_from=date_from, date_to=date_to,
+            )
         )
         .select_related(*_LEDGER_SELECT)
-        .order_by("created_at", "id")
+        .order_by("doc_date", "id")
     )
     for row in period_rows:
         by_pid[row.product_id].append(row)
@@ -604,14 +663,17 @@ def stock_summary(date_from, date_to, category_id=None):
 
 def day_book(date_from, date_to, category_id=None, party_id=None):
     qs = (
-        StockLedger.objects.filter(created_at__date__range=(date_from, date_to))
+        annotate_stock_doc_date(
+            filter_stock_dates(StockLedger.objects.all(), date_from=date_from, date_to=date_to)
+        )
         .select_related(
             "product", "product__unit", "product__category",
             "dispatch", "dispatch__party",
             "production_line", "production_line__entry",
             "weigh_line", "weigh_line__batch",
+            "bill", "bill__party",
         )
-        .order_by("created_at", "id")
+        .order_by("doc_date", "id")
     )
     if category_id:
         qs = qs.filter(product__category_id=category_id)
@@ -650,9 +712,9 @@ def day_book(date_from, date_to, category_id=None, party_id=None):
         if not cancelled:
             total_in += rec
             total_out += iss
-        when = row.created_at
+        when = stock_row_day(row)
         out.append({
-            "date": timezone.localdate(when) if timezone.is_aware(when) else when.date(),
+            "date": when,
             "doc_no": doc,
             "product": row.product,
             "receipt": rec,
@@ -735,17 +797,20 @@ def aging_report(as_of, buckets, category_id=None, value_wise=False):
     rates = _latest_rates(ids, as_of) if value_wise else {}
     phantom_ids = _production_cancel_index(ids)
     qs = (
-        StockLedger.objects.filter(product_id__in=ids, created_at__date__lte=as_of)
-        .select_related("product", "product__unit", "dispatch")
-        .order_by("product_id", "created_at", "id")
+        annotate_stock_doc_date(
+            filter_stock_dates(
+                StockLedger.objects.filter(product_id__in=ids),
+                date_to=as_of,
+            )
+        )
+        .select_related("product", "product__unit", "dispatch", "production_line__entry", "bill")
+        .order_by("product_id", "doc_date", "id")
     )
     by_product = defaultdict(list)
     for row in qs.iterator(chunk_size=2000):
         if _is_cancelled_stock_row(row, phantom_ids):
             continue
-        when = row.created_at
-        day = timezone.localdate(when) if timezone.is_aware(when) else when.date()
-        by_product[row.product_id].append((day, _qty(row)))
+        by_product[row.product_id].append((stock_row_day(row), _qty(row)))
     product_map = {p.pk: p for p in products}
     labels = _aging_labels(buckets)
     n = len(labels)

@@ -16,8 +16,8 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.db.models.deletion import ProtectedError
-from django.db.models import Count, DecimalField, F, Q, Sum, Value
-from django.db.models.functions import Coalesce, TruncMonth
+from django.db.models import Count, DateField, DecimalField, F, Q, Sum, Value
+from django.db.models.functions import Coalesce, TruncDate, TruncMonth
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -177,8 +177,9 @@ def _receivables_payables():
 def _dashboard_snapshot() -> dict:
     """Build a pickle-safe dashboard payload. Miss path only — hits skip Postgres."""
     today = timezone.localdate()
-    prod_today = StockLedger.objects.filter(
-        reason=StockLedger.Reason.PRODUCTION, created_at__date=today
+    prod_today = stock_reports.filter_stock_dates(
+        StockLedger.objects.filter(reason=StockLedger.Reason.PRODUCTION),
+        date_from=today, date_to=today,
     ).aggregate(kg=Coalesce(Sum("delta_kg"), DEC0), units=Coalesce(Sum("delta_units"), DEC0))
     dispatches_today = Dispatch.objects.filter(gated_at__date=today).count()
 
@@ -2229,18 +2230,28 @@ def report_reel_ledger(request):
     if date_from and date_to and date_from > date_to:
         date_from, date_to = date_to, date_from
 
+    qs = qs.annotate(
+        doc_date=Coalesce(
+            F("production__entry_date"),
+            F("empty_return__return_date"),
+            TruncDate("dispatch__created_at"),
+            TruncDate("created_at"),
+            output_field=DateField(),
+        )
+    )
+
     # running total only means something on a single type + single account
     with_balance = bool(type_id.isdigit() and party_id)
     opening = Decimal("0")
     if with_balance and date_from:
-        opening = qs.filter(created_at__date__lt=date_from).aggregate(
+        opening = qs.filter(doc_date__lt=date_from).aggregate(
             s=Sum("delta_qty"))["s"] or Decimal("0")
     if date_from:
-        qs = qs.filter(created_at__date__gte=date_from)
+        qs = qs.filter(doc_date__gte=date_from)
     if date_to:
-        qs = qs.filter(created_at__date__lte=date_to)
+        qs = qs.filter(doc_date__lte=date_to)
 
-    rows = list(qs.order_by("created_at", "id")[:1000])
+    rows = list(qs.order_by("doc_date", "id")[:1000])
     balance = opening
     total_in = Decimal("0")
     total_out = Decimal("0")
@@ -4346,10 +4357,16 @@ def report_stock_aging(request):
 def factory_stock_dashboard(request):
     """Factory material & stock control — live ledger KPIs, not a static mock."""
     profile = CompanyProfile.get()
-    range_key = (request.GET.get("range") or "month").strip()
-    date_from, date_to, range_key = factory_stock.parse_range(
-        range_key, fy_month=profile.fy_start_month or 4,
-    )
+    raw_from = (request.GET.get("from") or "").strip()
+    raw_to = (request.GET.get("to") or "").strip()
+    if raw_from or raw_to:
+        date_from, date_to = stock_reports.parse_period(request, fy=False)
+        range_key = "custom"
+    else:
+        range_key = (request.GET.get("range") or "month").strip()
+        date_from, date_to, range_key = factory_stock.parse_range(
+            range_key, fy_month=profile.fy_start_month or 4,
+        )
     category_id = (request.GET.get("category") or "").strip()
     product_id = (request.GET.get("product") or "").strip()
     cat = int(category_id) if category_id.isdigit() else None
@@ -4423,10 +4440,12 @@ def report_loss(request):
     """BOM-expected raw consumption vs weight actually produced, per finished product."""
     date_from, date_to = _date_range(request, default_days=90)
     prod = (
-        StockLedger.objects.filter(
-            product__is_active=True,
-            reason=StockLedger.Reason.PRODUCTION,
-            created_at__date__range=(date_from, date_to),
+        stock_reports.filter_stock_dates(
+            StockLedger.objects.filter(
+                product__is_active=True,
+                reason=StockLedger.Reason.PRODUCTION,
+            ),
+            date_from=date_from, date_to=date_to,
         )
         .values("product_id")
         .annotate(u=Coalesce(Sum("delta_units"), DEC0), kg=Coalesce(Sum("delta_kg"), DEC0))

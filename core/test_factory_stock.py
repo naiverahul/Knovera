@@ -1,6 +1,6 @@
 """Factory material & stock control dashboard — live ledger KPIs."""
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.contrib.auth.models import User
@@ -180,6 +180,19 @@ class FactoryStockDashboardTests(TestCase):
         r = self.client.get(reverse("factory-stock"), {"range": "today"})
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, 'aria-pressed="true">Today')
+
+    def test_from_to_query_uses_document_date(self):
+        yesterday = timezone.localdate() - timedelta(days=1)
+        entry = self._produce("20")
+        entry.entry_date = yesterday
+        entry.save()
+        entry.align_stock_to_date()
+        r = self.client.get(reverse("factory-stock"), {
+            "from": yesterday.isoformat(), "to": yesterday.isoformat(),
+        })
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.context["date_from"], yesterday)
+        self.assertEqual(r.context["dash"]["raw"]["fg_prod_kg"], Decimal("20"))
 
     def test_category_filter_hides_other_goods(self):
         self._buy("100")

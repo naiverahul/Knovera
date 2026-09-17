@@ -31,7 +31,14 @@ from .models import (
     StockLedger,
 )
 from .stock import StockQty
-from .stock_reports import _is_cancelled_stock_row, _latest_rates, _production_cancel_index
+from .stock_reports import (
+    _is_cancelled_stock_row,
+    _latest_rates,
+    _production_cancel_index,
+    annotate_stock_doc_date,
+    filter_stock_dates,
+    stock_row_day,
+)
 
 ZERO = Decimal("0")
 Q2 = Decimal("0.01")
@@ -257,10 +264,7 @@ def classify_products(products: Iterable[Product]) -> dict[int, str]:
 
 
 def _row_day(row) -> date:
-    when = row.created_at
-    if timezone.is_aware(when):
-        return timezone.localdate(when)
-    return when.date() if hasattr(when, "date") else when
+    return stock_row_day(row)
 
 
 def _avg_cost(product, as_of: date) -> Decimal:
@@ -333,11 +337,14 @@ def _collect(products, date_from: date, date_to: date):
     wastage = defaultdict(lambda: ZERO)
     if not ids:
         return opening, period, wastage, {}
-    qs = (
-        StockLedger.objects.filter(product_id__in=ids, created_at__date__lte=date_to)
-        .select_related("product", "product__unit", "dispatch")
-        .order_by("created_at", "id")
-    )
+    qs = annotate_stock_doc_date(
+        filter_stock_dates(
+            StockLedger.objects.filter(product_id__in=ids),
+            date_to=date_to,
+        )
+    ).select_related(
+        "product", "product__unit", "dispatch", "production_line__entry", "bill",
+    ).order_by("doc_date", "id")
     phantom_ids = _production_cancel_index(ids)
     period_net = defaultdict(lambda: ZERO)
     for row in qs.iterator(chunk_size=2000):
@@ -441,11 +448,11 @@ def _monthly_series(products, buckets, end: date, n=12):
             "rm": rm, "fg": fg,
             "yield": [None] * n,
         }
-    qs = (
-        StockLedger.objects.filter(
-            product_id__in=ids, created_at__date__range=(start, end),
-        )
-        .select_related("product", "product__unit", "dispatch")
+    qs = filter_stock_dates(
+        StockLedger.objects.filter(product_id__in=ids),
+        date_from=start, date_to=end,
+    ).select_related(
+        "product", "product__unit", "dispatch", "production_line__entry", "bill",
     )
     pmap = {p.pk: p for p in products}
     phantom_ids = _production_cancel_index(ids)

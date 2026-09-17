@@ -132,7 +132,10 @@ def _reason_totals(product_ids, day) -> dict:
     if not product_ids:
         return {}
     rows = (
-        StockLedger.objects.filter(product_id__in=product_ids, created_at__date=day)
+        stock_reports.filter_stock_dates(
+            StockLedger.objects.filter(product_id__in=product_ids),
+            date_from=day, date_to=day,
+        )
         .exclude(stock_reports.cancelled_dispatch_q())
         .values("reason")
         .annotate(qty=Sum(StockQty.row_qty_expr()))
@@ -459,8 +462,9 @@ def mobile_home(request):
         today_exp = expense.dashboard_kpis(today)["total_today"]
         payload["kpis"].append({"key": "expenses", "label": "Today's Expenses", "value": _inr(today_exp), "raw": str(today_exp), "route": "/expenses"})
     if has_any(user, "dashboard", "production"):
-        prod = StockLedger.objects.filter(
-            reason=StockLedger.Reason.PRODUCTION, created_at__date=today,
+        prod = stock_reports.filter_stock_dates(
+            StockLedger.objects.filter(reason=StockLedger.Reason.PRODUCTION),
+            date_from=today, date_to=today,
         ).aggregate(kg=Sum("delta_kg"), units=Sum("delta_units"))
         kg = prod.get("kg") or ZERO
         units = prod.get("units") or ZERO
@@ -640,7 +644,12 @@ def mobile_stock_detail(request, pk: int):
     if product is None:
         return Response({"ok": False, "error": "No such product."}, status=404)
     today = timezone.localdate()
-    reasons = _reason_totals([product.pk], today)
+    raw_day = request.query_params.get("date") or request.query_params.get("from") or ""
+    try:
+        day = timezone.datetime.strptime(str(raw_day)[:10], "%Y-%m-%d").date() if raw_day else today
+    except ValueError:
+        day = today
+    reasons = _reason_totals([product.pk], day)
     recent = (
         StockLedger.objects.filter(product=product)
         .exclude(stock_reports.cancelled_dispatch_q())
