@@ -191,7 +191,7 @@ def _walk(party_id=None, product_id=None, date_from=None, date_to=None):
             "lots": list(lots),
         })
     out.sort(key=lambda g: (g["party"].name.lower(), g["product"].name.lower()))
-    return out
+    return out[:300]
 
 
 def party_groups(date_from, date_to, *, party_id=None, product_id=None):

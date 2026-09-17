@@ -344,10 +344,10 @@ def _collect(products, date_from: date, date_to: date):
         )
     ).select_related(
         "product", "product__unit", "dispatch", "production_line__entry", "bill",
-    ).order_by("doc_date", "id")
+    ).order_by("doc_date", "id")[:300]
     phantom_ids = _production_cancel_index(ids)
     period_net = defaultdict(lambda: ZERO)
-    for row in qs.iterator(chunk_size=2000):
+    for row in qs:
         q = StockQty.from_deltas(row.product, row.delta_units, row.delta_kg)
         if q == 0:
             continue

@@ -236,6 +236,7 @@ def customer_rows(date_from, date_to, party=None):
     )
     if party is not None:
         qs = qs.filter(bill__party=party)
+    qs = qs[:300]
     rows = []
     for line in qs:
         bill = line.bill
@@ -258,6 +259,7 @@ def supplier_rows(date_from, date_to, party=None):
     )
     if party is not None:
         qs = qs.filter(purchase__party=party)
+    qs = qs[:300]
     rows = []
     for line in qs:
         purchase = line.purchase

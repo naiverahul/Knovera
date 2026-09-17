@@ -278,7 +278,7 @@ def booking_pnl_rows(date_from, date_to) -> list:
         )
         .exclude(booking__status=Booking.Status.CANCELLED)
         .select_related("product__unit", "booking__party", "booking__dispatch")
-        .order_by("booking__booking_date", "booking__booking_no", "id")
+        .order_by("booking__booking_date", "booking__booking_no", "id")[:300]
     )
     dispatch_ids = [ln.booking.dispatch_id for ln in lines if ln.booking.dispatch_id]
     bills = {
