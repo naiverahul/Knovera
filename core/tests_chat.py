@@ -157,6 +157,32 @@ class ChatMvpTests(TestCase):
         names = {t["function"]["name"] for t in tools.OPENAI_TOOLS}
         self.assertNotIn("api_mobile_users", names)
         self.assertNotIn("api_mobile_devices", names)
+        self.assertNotIn("api_backup_report", names)
+
+    def test_catalog_params_match_views(self):
+        from core.chat import api_catalog
+
+        by = {ep.name: ep for ep in api_catalog.ENDPOINTS}
+        self.assertNotIn("api_backup_report", by)
+        self.assertEqual(set(by["api_gate_lookup"].query), {"qr_token", "slip_no"})
+        self.assertIn("factory", by["api_mobile_analytics"].query["section"])
+        self.assertIn("profit", by["api_mobile_analytics"].query["section"])
+        self.assertNotIn("page", by["api_mobile_notifications"].query)
+        self.assertNotIn("limit", by["api_mobile_notifications"].query)
+        self.assertIn("goods", by["api_mobile_products"].query)
+        self.assertIn("active", by["api_mobile_products"].query)
+        self.assertIn("date", by["api_mobile_stock_detail"].query)
+        self.assertIn("from", by["api_mobile_stock_detail"].query)
+        openai = {t["function"]["name"]: t["function"]["parameters"]["properties"] for t in api_catalog.openai_endpoint_tools()}
+        self.assertIn("qr_token", openai["api_gate_lookup"])
+        self.assertIn("slip_no", openai["api_gate_lookup"])
+        self.assertNotIn("token", openai["api_gate_lookup"])
+        self.assertNotIn("page", openai["api_mobile_notifications"])
+
+    def test_call_app_blocks_backup_report_write(self):
+        out = tools.execute(self.owner, "call_app", {"path": "/api/backup/report/", "method": "POST"})
+        self.assertFalse(out.get("ok"))
+        self.assertIn("blocked", (out.get("error") or "").lower())
 
     def test_api_mobile_production_tool(self):
         from datetime import date
