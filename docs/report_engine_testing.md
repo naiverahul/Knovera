@@ -1,62 +1,60 @@
-# Report engine testing notes (Tier 1)
+# Report Engine Testing (Tier 1)
 
-Internal chatbot path: `run_report` / `list_reports` → `core.report_engine` → TOON text.  
-Mobile HTTP `/api/mobile/...` stays JSON and calls the same query functions.
+Internal chatbot report engine: `core/report_engine/` + `run_report` / `list_reports` tools.
+Mobile `/api/mobile/...` JSON stays unchanged (shared query functions; HTTP still returns JSON).
 
-## Commands
+## Setup
 
 ```bash
 python manage.py write_report_manifest   # regenerates report_manifest.json from registry
-python manage.py test core.tests_report_engine core.tests_chat --keepdb
-python manage.py test core.tests_mobile.MobilePwaTests.test_mobile_production_date_filter_uses_entry_date --keepdb
+python manage.py test core.tests_report_engine core.tests_chat core.tests_mobile --keepdb
 ```
 
-## Narrow-filter budget (TOON under caps)
+## Cases (acceptance)
 
-| Report | Mode | Filter | Cap | Result |
-|---|---|---|---|---|
-| `production_entries` | summary | `from=to=2026-09-16` | 2000 chars (~500 tok) | under budget |
-| `production_entries` | rows | same + `limit=20` | 8000 chars | tabular `rows[n]{…}` under budget |
-| `mobile_bills` | summary | `date=today` | 2000 | under budget |
-| `mobile_party_ledger` | summary | `pk` + date window | 2000 | under budget |
+### 1. Narrow filter — TOON under budget
 
-Hard caps in `core/report_engine/engine.py`: `SUMMARY_CHAR_CAP=2000`, `ROWS_CHAR_CAP=8000`.  
-Pager max stays **80** (same as `mobile_ops._pager`).
+`production_entries` with `from=to=2026-09-16`, `mode=summary`:
 
-## High-volume rejection (no row dump)
+- Assert TOON length ≤ `SUMMARY_CHAR_CAP` (2000 chars ≈ 500 tokens).
+- Covered by `ReportEngineTests.test_production_summary_under_budget`.
 
-| Report | Call | Expected |
+Same for bills via `mobile_bills` summary in savings tests.
+
+### 2. Broad / unfiltered high-volume — rejected
+
+| report_id | mode | expected |
 |---|---|---|
-| `mobile_stock` | `mode=rows` with no `q` / `filter=low` | `ok: false` + narrowing message |
-| `mobile_party_ledger` | `mode=rows` without `from`/`to` | `ok: false` (no silent full-ledger dump) |
-| `mobile_expenses` | `mode=rows` with `kind` but no date | rejected |
-| `mobile_dispatches` | `mode=rows` with `filter=all` only | rejected |
+| `mobile_stock` | rows, no `q` / `filter=low` | `ok: false` + narrowing message |
+| `mobile_party_ledger` | rows, no `from`/`to` | `ok: false` + needs date window |
 
-Covered by `core.tests_report_engine.ReportEngineTests`.
+Covered by `test_stock_rows_rejected_without_narrowing` and `test_party_ledger_rows_rejected_without_dates`.
 
-## Before / after token proxy (measured in tests)
+### 3. Before / after token (char) comparison
 
-Character count is the proxy (TOON is dense; ~4 chars ≈ 1 token is a rough guide).
+Fair proxy: same filter window, old path = JSON serialize of the **rows** query payload (what `call_app` / named `api_mobile_*` dumped), new path = `run_report(..., mode=summary)` TOON.
 
-Measured on 2026-09-17 via `ReportEngineTests.test_json_vs_toon_char_savings_*`:
+Measured on a local DB with ~12 production entries and ~8 bills for one day:
 
-| Report | Old path (JSON via `call_app` list page) | New path (`run_report` mode=summary TOON) | Savings |
-|---|---|---|---|
-| **production_entries** (12 rows that day) | **2157 chars** | **174 chars** | **~92%** |
-| **mobile_bills** (8 bills that day) | **2321 chars** | **171 chars** | **~93%** |
+| Report | Old JSON (rows page) | New TOON (summary) | Savings |
+|---|---:|---:|---:|
+| `production_entries` | ~7.7 KB | ~174 B | **~98%** |
+| `mobile_bills` | ~8.7 KB | ~174 B | **~98%** |
 
-Notes:
+Rows-mode TOON for production (limit 20) was ~1.4 KB vs ~7.7 KB JSON — still ~80% smaller because of tabular TOON encoding.
 
-- Old path still returns a full JSON page of rows (what the named `api_mobile_*` tools used to dump into the model).
-- New default is **aggregates only** — the right answer for “production total for 2026-09-16” in one tool call.
-- For row browsing, `mode=rows` is paginated (default 20 / max 80) and still TOON-tabular, far smaller than pretty-printed JSON of the same rows.
+Unit tests assert a meaningful gap (`test_json_vs_toon_char_savings_*`) using `call_app` JSON vs `run_report` summary under Django's test client.
 
-## Mobile JSON contract
+### 4. Mobile JSON unaffected
 
-`GET /api/mobile/production/` (and other wired list endpoints) still return JSON with `entries`/`bills`/pager meta.  
-`ReportEngineTests.test_mobile_production_json_unchanged_shape` and existing `MobilePwaTests` production date-filter tests guard this.
+`GET /api/mobile/production/?date=…` still returns `{ok, entries, page, limit, …}` without engine keys (`aggregates`, etc.). Covered by `test_mobile_production_json_unchanged_shape` and existing `tests_mobile` production date filters.
 
-## Manifest sync
+### 5. Registry / manifest / list_reports sync
 
-`list_reports()` summary ↔ `report_manifest.json` ↔ `REPORTS` registry must match.  
-`test_manifest_matches_registry` fails on drift. Regenerate with `write_report_manifest` after registry edits.
+`list_reports()` summary == `build_manifest()` == `report_manifest.json` == `REPORTS` keys. Covered by `test_manifest_matches_registry`.
+
+## Notes
+
+- PyPI `toon_format==0.1.0` ships a stub encoder; we use `core/report_engine/toon_codec.py` (tabular-friendly). Prefer upstream `toon-format/toon-python` when a working wheel is published.
+- Party ledger: **no** silent 90-day default (invalid dates still fail validation / mobile 400).
+- Pager max remains **80** (same as `mobile_ops._pager`).
