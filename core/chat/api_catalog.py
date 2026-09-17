@@ -26,10 +26,10 @@ _PAGE = {
     "limit": "Page size (default 30, max 80)",
 }
 _DATE_RANGE = {
-    "from": "ISO date YYYY-MM-DD (alias date_from)",
-    "to": "ISO date YYYY-MM-DD (alias date_to)",
-    "date": "Single ISO day; same as from=to. Invalid dates ignored (not 400).",
-    "range": "today | yesterday | week | month | custom",
+    "from": "ISO date YYYY-MM-DD (alias date_from). Omit with to/date/range → last 90 days, not all history.",
+    "to": "ISO date YYYY-MM-DD (alias date_to). Omit with from/date/range → last 90 days, not all history.",
+    "date": "Single ISO day; same as from=to. Invalid dates ignored (not 400) and fall back to last 90 days.",
+    "range": "today | yesterday | week | month | custom. Omit → last 90 days, not all history.",
 }
 _PERIOD = {
     "range": "today | yesterday | week | month | custom",
@@ -332,6 +332,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         "Expense KPIs (no kind) or list by kind.",
         query={
             "kind": "omit for KPIs; or electricity | salary | dihadi | commission | other",
+            **_DATE_RANGE,
             **_PAGE,
         },
     ),
@@ -580,7 +581,7 @@ def system_api_knowledge() -> str:
     lines = [
         "Named api_* tools wrap JSON endpoints. Prefer them over call_app when one matches.",
         "call_app is the generic fallback for any allowed path (especially /reports/... HTML).",
-        "Dates: pass ISO YYYY-MM-DD. Production GET uses from/to; bad dates ignored; empty day is ok with entries=[].",
+        "Dates: pass ISO YYYY-MM-DD. Mobile list GET uses from/to/date/range; omit → last 90 days (not all history); bad dates ignored, never 400; empty day is ok with entries=[].",
         "Never invent HTTP 400 for future dates — only report status/error from tool JSON.",
         "Blocked forever: " + ", ".join(EXCLUDED_SECURITY),
         "JSON APIs:",
