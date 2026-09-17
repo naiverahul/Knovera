@@ -58,7 +58,7 @@
 {% for ledger in ledgers %}
 {% if not product %}<h2>{{ ledger.product.name }}</h2>{% endif %}
 <p class="ledger-bal"><b>Balance = {{ ledger.closing|floatformat:2 }}</b>
- · {{ ledger.product.code }} · {{ ledger.product.unit.code|default:"NOS" }}</p>
+ · {{ ledger.product.name }} · {{ ledger.product.unit.code|default:"NOS" }}</p>
 <table class="grid">
 <thead><tr>
   <th>Date</th><th>Doc No</th>

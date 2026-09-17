@@ -26,7 +26,7 @@
   <td>{{ r.booking.booking_date|date:"d/m/Y" }}</td>
   <td>{{ r.booking.party.name }}</td>
   <td><span class="pill {{ r.status }}">{{ r.booking.get_status_display }}</span></td>
-  <td>{{ r.product.code }}</td>
+  <td>{{ r.product.name }}</td>
   <td class="num">{{ r.qty }}</td>
   <td class="num">{{ r.booked_rate }}</td>
   <td class="num">{% if r.sold_rate != None %}{{ r.sold_rate }}{% else %}—{% endif %}</td>
