@@ -26,10 +26,10 @@ _PAGE = {
     "limit": "Page size (default 30, max 80)",
 }
 _DATE_RANGE = {
-    "from": "ISO date YYYY-MM-DD (alias date_from)",
-    "to": "ISO date YYYY-MM-DD (alias date_to)",
-    "date": "Single ISO day; same as from=to. Invalid dates ignored (not 400).",
-    "range": "today | yesterday | week | month | custom",
+    "from": "ISO date YYYY-MM-DD (alias date_from). Omit with to/date/range → last 90 days, not all history.",
+    "to": "ISO date YYYY-MM-DD (alias date_to). Omit with from/date/range → last 90 days, not all history.",
+    "date": "Single ISO day; same as from=to. Invalid dates ignored (not 400) and fall back to last 90 days.",
+    "range": "today | yesterday | week | month | custom. Omit → last 90 days, not all history.",
 }
 _PERIOD = {
     "range": "today | yesterday | week | month | custom",
@@ -63,8 +63,8 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         "api_mobile_analytics",
         "/api/mobile/analytics/",
         ("GET",),
-        "Analytics section: sales, purchase, or inventory trends and top parties/products.",
-        query={"section": "sales | purchase | inventory"},
+        "Analytics section: sales, purchase, inventory, factory, or profit trends.",
+        query={"section": "sales | purchase | inventory | factory | profit"},
     ),
     Endpoint(
         "api_mobile_reports",
@@ -111,7 +111,10 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         ("GET",),
         "One product stock detail with recent ledger moves. Optional date filters the day totals (document date, not insert time).",
         path_params=("pk",),
-        query={"date": "ISO day YYYY-MM-DD for received/produced/dispatched totals (default today)"},
+        query={
+            "date": "ISO day YYYY-MM-DD for received/produced/dispatched totals (default today)",
+            "from": "Alias of date",
+        },
     ),
     # —— Parties ——
     Endpoint(
@@ -163,7 +166,12 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         "/api/mobile/products/",
         ("GET", "POST"),
         "Product list or create.",
-        query={"q": "Name/code search", **_PAGE},
+        query={
+            "q": "Name/code search",
+            "goods": "raw | finished (optional category goods_type filter)",
+            "active": "1 to restrict to is_active products",
+            **_PAGE,
+        },
         body="POST: name, unit_id, sale_rate, gst_percent, category_id, …",
     ),
     Endpoint(
@@ -332,6 +340,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         "Expense KPIs (no kind) or list by kind.",
         query={
             "kind": "omit for KPIs; or electricity | salary | dihadi | commission | other",
+            **_DATE_RANGE,
             **_PAGE,
         },
     ),
@@ -348,7 +357,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         "/api/mobile/notifications/",
         ("GET",),
         "In-app notification list.",
-        query={**_PAGE},
+        query={"tab": "all | unread | critical | action (hard-capped at 80 rows; no page/limit)"},
     ),
     Endpoint(
         "api_mobile_notification_read",
@@ -376,8 +385,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         "/api/gate/lookup/",
         ("GET",),
         "Look up a dispatch by gate QR token or slip.",
-        # Query key is the real API param name "token" (gate QR payload).
-        query={"token": "Gate QR payload", "slip": "Slip number"},  # nosec B105
+        query={"qr_token": "Gate QR payload", "slip_no": "Slip number"},  # nosec B105
     ),
     Endpoint(
         "api_gate_scan",
@@ -404,12 +412,6 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         ("POST",),
         "Create sales bill from a gated dispatch.",
         path_params=("dispatch_id",),
-    ),
-    Endpoint(
-        "api_backup_report",
-        "/api/backup/report/",
-        ("GET",),
-        "Backup status report JSON.",
     ),
     Endpoint(
         "api_raw_material_price_history",
@@ -580,7 +582,7 @@ def system_api_knowledge() -> str:
     lines = [
         "Named api_* tools wrap JSON endpoints. Prefer them over call_app when one matches.",
         "call_app is the generic fallback for any allowed path (especially /reports/... HTML).",
-        "Dates: pass ISO YYYY-MM-DD. Production GET uses from/to; bad dates ignored; empty day is ok with entries=[].",
+        "Dates: pass ISO YYYY-MM-DD. Mobile list GET uses from/to/date/range; omit → last 90 days (not all history); bad dates ignored, never 400; empty day is ok with entries=[].",
         "Never invent HTTP 400 for future dates — only report status/error from tool JSON.",
         "Blocked forever: " + ", ".join(EXCLUDED_SECURITY),
         "JSON APIs:",

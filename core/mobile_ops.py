@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
 from django.contrib.auth.models import User
@@ -168,14 +169,31 @@ def _parse_date(raw):
         return None
 
 
+# Last 90 days when the request omits (or ignores-invalid) from/to/date/range.
+# Unbounded (None, None) used to dump ALL history, paginated — token burn on
+# every mobile list. Do not revert to unbounded. See docs/report_catalog_audit.md
+# (Tier 0 stopgap: kill "omitted date = ALL history").
+_DOC_DATE_DEFAULT_DAYS = 90
+
+
+def _default_doc_window():
+    today = timezone.localdate()
+    return today - timedelta(days=_DOC_DATE_DEFAULT_DAYS), today
+
+
 def _doc_date_window(request):
-    """(from, to) from date / from / to / date_from / date_to / range. None if unset. Never 400."""
+    """(from, to) from date / from / to / date_from / date_to / range.
+
+    Omitted dates default to last 90 days. Invalid dates are still ignored
+    (never 400) and fall through to that same bounded window — not ALL rows.
+    Partial from-only / to-only windows stay as given.
+    """
     raw_date = request.query_params.get("date")
     if raw_date:
         d = _parse_date(raw_date)
         if d:
             return d, d
-        return None, None
+        return _default_doc_window()
     range_key = (request.query_params.get("range") or "").strip().lower()
     if range_key and range_key not in {"custom", ""}:
         from .mobile import _period
@@ -189,10 +207,13 @@ def _doc_date_window(request):
     )
     if date_from and date_to and date_from > date_to:
         date_from, date_to = date_to, date_from
+    if date_from is None and date_to is None:
+        return _default_doc_window()
     return date_from, date_to
 
 
 def _apply_date_filter(qs, request, field):
+    # Always a bounded window from _doc_date_window (90-day default if omitted).
     date_from, date_to = _doc_date_window(request)
     if date_from:
         qs = qs.filter(**{f"{field}__gte": date_from})
@@ -1396,7 +1417,7 @@ def mobile_expenses(request):
     if kind == "electricity":
         if not has_access(request.user, "electricity"):
             return _fail("You do not have access to that.", 403)
-        qs = ElectricityBill.objects.all()
+        qs = _apply_date_filter(ElectricityBill.objects.all(), request, "bill_date")
         page_obj, meta = _pager(request, qs)
         rows = [{
             "id": r.pk, "no": r.bill_no, "period": r.provider or "",
@@ -1413,6 +1434,7 @@ def mobile_expenses(request):
             qs = qs.filter(kind=SalaryEntry.Kind.DIHADI)
         else:
             qs = qs.filter(kind=SalaryEntry.Kind.MONTHLY)
+        qs = _apply_date_filter(qs, request, "period_start")
         page_obj, meta = _pager(request, qs)
         rows = [{
             "id": r.pk,
@@ -1426,7 +1448,9 @@ def mobile_expenses(request):
     if kind == "commission":
         if not has_access(request.user, "sales_persons"):
             return _fail("You do not have access to that.", 403)
-        qs = CommissionEntry.objects.select_related("salesperson")
+        qs = _apply_date_filter(
+            CommissionEntry.objects.select_related("salesperson"), request, "sale_date",
+        )
         page_obj, meta = _pager(request, qs)
         rows = [{
             "id": r.pk,
@@ -1439,7 +1463,7 @@ def mobile_expenses(request):
     if kind == "other":
         if not has_access(request.user, "expenses"):
             return _fail("You do not have access to that.", 403)
-        qs = OtherExpense.objects.all()
+        qs = _apply_date_filter(OtherExpense.objects.all(), request, "expense_date")
         page_obj, meta = _pager(request, qs)
         rows = [{
             "id": r.pk,

@@ -24,6 +24,8 @@ from .returnable import normalize_packing_qty
 from .stock import StockQty
 
 ZERO = Decimal("0")
+# Emergency output ceiling (chat/HTML token burn). See docs/report_catalog_audit.md Tier 0.
+EMERGENCY_ROW_CAP = 300
 
 
 def stock_doc_date_expr():
@@ -591,7 +593,7 @@ def ledger_for_product(product, date_from, date_to):
 def ledgers_for_period(date_from, date_to):
     """One running ledger per active product that has opening stock or movement."""
     products = list(
-        Product.objects.filter(is_active=True).select_related("unit").order_by("name")
+        Product.objects.filter(is_active=True).select_related("unit").order_by("name")[:EMERGENCY_ROW_CAP]
     )
     ids = [p.pk for p in products]
     cancel_index = _production_cancel_index(ids)
@@ -630,7 +632,7 @@ def ledgers_for_period(date_from, date_to):
 
 
 def stock_summary(date_from, date_to, category_id=None):
-    products = _products(category_id)
+    products = _products(category_id)[:EMERGENCY_ROW_CAP]
     ids = [p.pk for p in products]
     cancel_index = _production_cancel_index(ids)
     op_map, _, _ = _qty_maps(ids, before=date_from, cancel_index=cancel_index)
@@ -790,7 +792,7 @@ def over_stock(above, category_id=None):
 
 
 def aging_report(as_of, buckets, category_id=None, value_wise=False):
-    products = _products(category_id)
+    products = _products(category_id)[:EMERGENCY_ROW_CAP]
     ids = [p.pk for p in products]
     if not ids:
         return {"rows": [], "labels": _aging_labels(buckets), "tot": [], "tot_all": ZERO}
