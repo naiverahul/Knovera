@@ -12,15 +12,25 @@ from .models import (
     CompanyProfile,
     Dispatch,
     DispatchLine,
+    PackagingType,
     Product,
     ProductCategory,
     Purchase,
     RawMaterialPrice,
     StockLedger,
 )
+from .returnable import normalize_packing_qty
 from .stock import StockQty
 
 ZERO = Decimal("0")
+
+
+def _positive_packing(raw):
+    """code → Decimal qty for positive packing counts only."""
+    out = {}
+    for code, value in normalize_packing_qty(raw).items():
+        out[code] = Decimal(value)
+    return out
 
 
 def parse_period(request, *, fy=True, default_days=30):
@@ -294,6 +304,68 @@ def _dispatch_rates(dispatch_ids):
     return out
 
 
+def _dispatch_packing(dispatch_ids):
+    """(dispatch_id, product_id) → packing_qty dict for ledger rows."""
+    if not dispatch_ids:
+        return {}
+    out = {}
+    for ln in DispatchLine.objects.filter(dispatch_id__in=dispatch_ids).only(
+        "dispatch_id", "product_id", "packing_qty",
+    ):
+        out[(ln.dispatch_id, ln.product_id)] = ln.packing_qty or {}
+    return out
+
+
+def _packaging_type_index():
+    return {t.code: t for t in PackagingType.objects.all()}
+
+
+def _sorted_packing_items(raw, types):
+    items = list(_positive_packing(raw).items())
+    items.sort(key=lambda pair: (
+        types[pair[0]].sort_order if pair[0] in types else 999,
+        types[pair[0]].name if pair[0] in types else pair[0],
+    ))
+    return items
+
+
+def _fmt_pack_qty(qty):
+    return str(int(qty)) if qty == qty.to_integral_value() else format(qty, "f")
+
+
+def _packing_abbrev(ptype, code):
+    """3–4 letter label; hover uses the full packing name."""
+    name = (ptype.name if ptype else "") or str(code or "")
+    letters = "".join(c for c in name if c.isalnum())
+    if len(letters) >= 4:
+        return letters[:4].upper()
+    if len(letters) == 3:
+        return letters.upper()
+    extra = "".join(c for c in str(code or "") if c.isalnum())
+    return (letters + extra)[:4].upper()
+
+
+def _packing_rows(raw, types):
+    rows = []
+    for code, qty in _sorted_packing_items(raw, types):
+        t = types.get(code)
+        rows.append({
+            "qty": _fmt_pack_qty(qty),
+            "abbrev": _packing_abbrev(t, code),
+            "name": t.name if t else str(code),
+        })
+    return rows
+
+
+def _row_packing_qty(row, dispatch_packing):
+    if row.dispatch_id:
+        return dispatch_packing.get((row.dispatch_id, row.product_id)) or {}
+    pline = getattr(row, "production_line", None) if row.production_line_id else None
+    if pline is not None:
+        return pline.packing_qty or {}
+    return {}
+
+
 def _latest_rates(product_ids, as_of):
     if not product_ids:
         return {}
@@ -363,10 +435,17 @@ _LEDGER_SELECT = (
 )
 
 
-def _ledger_from_rows(product, opening, rows, purchases, dispatch_rates, cancel_index=None):
+def _ledger_from_rows(
+    product, opening, rows, purchases, dispatch_rates,
+    cancel_index=None, dispatch_packing=None, packing_types=None,
+):
     if cancel_index is None:
         cancel_index = _production_cancel_index([product.pk])
     phantom_ids = cancel_index
+    if dispatch_packing is None:
+        dispatch_packing = {}
+    if packing_types is None:
+        packing_types = _packaging_type_index()
     balance = opening
     out = []
     total_in = ZERO
@@ -403,6 +482,7 @@ def _ledger_from_rows(product, opening, rows, purchases, dispatch_rates, cancel_
                 "rate": rate or ZERO,
                 "amount": (ret * (rate or ZERO)).quantize(Decimal("0.01")),
             }]
+        pack_qty = _row_packing_qty(row, dispatch_packing)
         out.append({
             "date": when,
             "doc_no": doc,
@@ -412,6 +492,7 @@ def _ledger_from_rows(product, opening, rows, purchases, dispatch_rates, cancel_
             "return_lines": return_lines,
             "balance": balance,
             "rate": ZERO if cancelled else (rate or ZERO),
+            "packing": _packing_rows(pack_qty, packing_types),
             "party": party,
             "reason": row.get_reason_display(),
             "cancelled": cancelled,
@@ -439,9 +520,15 @@ def ledger_for_product(product, date_from, date_to):
         .order_by("created_at", "id")
     )
     purchases = _purchase_index(r.note for r in rows)
-    dispatch_rates = _dispatch_rates({r.dispatch_id for r in rows if r.dispatch_id})
+    dispatch_ids = {r.dispatch_id for r in rows if r.dispatch_id}
+    dispatch_rates = _dispatch_rates(dispatch_ids)
+    dispatch_packing = _dispatch_packing(dispatch_ids)
+    packing_types = _packaging_type_index()
     return _ledger_from_rows(
-        product, opening, rows, purchases, dispatch_rates, cancel_index=cancel_index,
+        product, opening, rows, purchases, dispatch_rates,
+        cancel_index=cancel_index,
+        dispatch_packing=dispatch_packing,
+        packing_types=packing_types,
     )
 
 
@@ -464,7 +551,10 @@ def ledgers_for_period(date_from, date_to):
     for row in period_rows:
         by_pid[row.product_id].append(row)
     purchases = _purchase_index(r.note for r in period_rows)
-    dispatch_rates = _dispatch_rates({r.dispatch_id for r in period_rows if r.dispatch_id})
+    dispatch_ids = {r.dispatch_id for r in period_rows if r.dispatch_id}
+    dispatch_rates = _dispatch_rates(dispatch_ids)
+    dispatch_packing = _dispatch_packing(dispatch_ids)
+    packing_types = _packaging_type_index()
     out = []
     for product in products:
         rows = by_pid.get(product.pk, [])
@@ -472,7 +562,10 @@ def ledgers_for_period(date_from, date_to):
         if opening == 0 and not rows:
             continue
         out.append(_ledger_from_rows(
-            product, opening, rows, purchases, dispatch_rates, cancel_index=cancel_index,
+            product, opening, rows, purchases, dispatch_rates,
+            cancel_index=cancel_index,
+            dispatch_packing=dispatch_packing,
+            packing_types=packing_types,
         ))
     return out
 
