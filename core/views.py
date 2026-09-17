@@ -2229,7 +2229,7 @@ def report_reel_ledger(request):
     if date_from and date_to and date_from > date_to:
         date_from, date_to = date_to, date_from
 
-    # running balance only means something on a single type + single account
+    # running total only means something on a single type + single account
     with_balance = bool(type_id.isdigit() and party_id)
     opening = Decimal("0")
     if with_balance and date_from:
@@ -2242,9 +2242,16 @@ def report_reel_ledger(request):
 
     rows = list(qs.order_by("created_at", "id")[:1000])
     balance = opening
+    total_in = Decimal("0")
+    total_out = Decimal("0")
     for row in rows:
+        row.shown_at = returnable.ledger_when(row)
         balance += row.delta_qty
         row.running = balance
+        if row.delta_qty >= 0:
+            total_in += row.delta_qty
+        else:
+            total_out += row.delta_qty
 
     return render(request, "core/report_reel_ledger.html", {
         "rows": rows,
@@ -2259,6 +2266,8 @@ def report_reel_ledger(request):
         "with_balance": with_balance,
         "opening": opening,
         "closing": balance,
+        "total_in": total_in,
+        "total_out": total_out,
     })
 
 

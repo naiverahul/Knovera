@@ -14,7 +14,7 @@ from decimal import Decimal, InvalidOperation
 from django.db import transaction
 from django.db.models import Sum
 
-from .models import Bill, BillLine, BillPackingLine, PackagingType, ReturnableLedger
+from .models import Bill, BillLine, BillPackingLine, PackagingType, ReturnableLedger, local_noon
 
 ZERO = Decimal("0")
 
@@ -399,6 +399,42 @@ def _totals_from_dispatch(dispatch) -> dict:
     return {t: q for t, q in totals.items() if q > 0}
 
 
+def dispatch_ledger_when(dispatch):
+    """Slip date, not the later packing-adjust / gate clock."""
+    return getattr(dispatch, "created_at", None)
+
+
+def production_ledger_when(entry):
+    return local_noon(getattr(entry, "entry_date", None))
+
+
+def empty_return_ledger_when(empty_return):
+    return local_noon(getattr(empty_return, "return_date", None))
+
+
+def ledger_when(row):
+    """Date shown on packing ledger: related document date, else row stamp."""
+    if row.dispatch_id and getattr(row, "dispatch", None):
+        when = dispatch_ledger_when(row.dispatch)
+        if when is not None:
+            return when
+    if row.production_id and getattr(row, "production", None):
+        when = production_ledger_when(row.production)
+        if when is not None:
+            return when
+    if row.empty_return_id and getattr(row, "empty_return", None):
+        when = empty_return_ledger_when(row.empty_return)
+        if when is not None:
+            return when
+    return row.created_at
+
+
+def _stamp_created(pks, when):
+    if when is None or not pks:
+        return
+    ReturnableLedger.objects.filter(pk__in=list(pks)).update(created_at=when)
+
+
 @transaction.atomic
 def post_dispatch_issue(dispatch, user=None) -> bool:
     if ReturnableLedger.objects.filter(
@@ -406,12 +442,15 @@ def post_dispatch_issue(dispatch, user=None) -> bool:
     ).exists():
         return False
     totals = _totals_from_dispatch(dispatch)
+    created = []
     for ptype, qty in totals.items():
-        ReturnableLedger.objects.create(
+        row = ReturnableLedger.objects.create(
             packaging_type=ptype, party=dispatch.party, delta_qty=qty,
             reason=ReturnableLedger.Reason.ISSUE, dispatch=dispatch,
             created_by=user, note=f"Issue {dispatch.slip_no}",
         )
+        created.append(row.pk)
+    _stamp_created(created, dispatch_ledger_when(dispatch))
     return bool(totals)
 
 
@@ -427,13 +466,16 @@ def reverse_dispatch_issue(dispatch, user=None) -> bool:
     ))
     if not rows:
         return False
+    created = []
     for row in rows:
-        ReturnableLedger.objects.create(
+        adj = ReturnableLedger.objects.create(
             packaging_type=row.packaging_type, party=row.party,
             delta_qty=-row.delta_qty, location=row.location,
             reason=ReturnableLedger.Reason.ADJUSTMENT,
             dispatch=dispatch, created_by=user, note=note,
         )
+        created.append(adj.pk)
+    _stamp_created(created, dispatch_ledger_when(dispatch))
     return True
 
 
@@ -477,6 +519,8 @@ def sync_dispatch_issue(dispatch, user=None) -> bool:
             reason=reason, dispatch=dispatch, created_by=user, note=note,
         )
         changed = True
+    if changed:
+        align_dispatch_ledger(dispatch, dispatch_ledger_when(dispatch))
     return changed
 
 
@@ -515,11 +559,12 @@ def sync_production_packing(entry, user=None, desired_override=None) -> bool:
         if delta == 0:
             continue
         note = f"Production #{entry.doc_no}"
-        ReturnableLedger.objects.create(
+        row = ReturnableLedger.objects.create(
             packaging_type=ptype, party=None, delta_qty=delta, location=Loc.EMPTY,
             reason=ReturnableLedger.Reason.PRODUCTION, production=entry,
             created_by=user, note=note,
         )
+        _stamp_created([row.pk], production_ledger_when(entry))
         changed = True
     return changed
 
@@ -529,22 +574,24 @@ def post_empty_return(empty_return, user=None) -> bool:
     if ReturnableLedger.objects.filter(empty_return=empty_return).exists():
         return False
     posted = False
+    created = []
     for line in empty_return.lines.select_related("packaging_type"):
         qty = _qty(line.qty)
         if qty <= 0:
             continue
-        ReturnableLedger.objects.create(
+        created.append(ReturnableLedger.objects.create(
             packaging_type=line.packaging_type, party=empty_return.party,
             delta_qty=-qty, reason=ReturnableLedger.Reason.EMPTY_RETURN,
             empty_return=empty_return, created_by=user,
             note=f"Return {empty_return.slip_no}",
-        )
-        ReturnableLedger.objects.create(
+        ).pk)
+        created.append(ReturnableLedger.objects.create(
             packaging_type=line.packaging_type, party=None,
             delta_qty=qty, location=ReturnableLedger.Location.EMPTY,
             reason=ReturnableLedger.Reason.EMPTY_RETURN,
             empty_return=empty_return, created_by=user,
             note=f"Return {empty_return.slip_no}",
-        )
+        ).pk)
         posted = True
+    _stamp_created(created, empty_return_ledger_when(empty_return))
     return posted
