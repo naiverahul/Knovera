@@ -1,1 +1,1 @@
-# Stockflow chat (Azure gpt-5-mini + report tools and app API proxy).
+# Stockflow chat (Azure + report tools, per-endpoint APIs, call_app).

@@ -1,4 +1,4 @@
-"""Report tools plus call_app proxy. Permission checked before any report call."""
+"""Report tools, per-endpoint API tools, and generic call_app proxy."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from django.test import Client
 
 from core import expense, purchase_reports, sales_reports
 from core.ar_reports import ledger_period
-from core.chat import dates, permissions, serialize
+from core.chat import api_catalog, dates, permissions, serialize
 from core.hot_cache import get_dashboard
 from core.models import Party, Product
 from core.party_balance import ar_ap_totals, balance_as_of
@@ -282,7 +282,18 @@ def dashboard_kpis(user, args: dict) -> dict:
 
 
 _WRITE = {"POST", "PUT", "PATCH", "DELETE"}
-_ALWAYS_BLOCK = ("/chat/", "/login", "/logout", "/admin")
+_ALWAYS_BLOCK = (
+    "/chat/",
+    "/login",
+    "/logout",
+    "/admin",
+    "/choose",
+    "/security",
+    "/settings/users",
+    "/settings/devices",
+    "/api/mobile/users",
+    "/api/mobile/devices",
+)
 _USER_WRITE_PREFIX = (
     "/settings/users",
     "/api/mobile/users",
@@ -401,7 +412,30 @@ def call_app(user, args: dict) -> dict:
     return serialize.bounded(out)
 
 
-HANDLERS = {
+def _run_endpoint(ep: api_catalog.Endpoint, user, args: dict) -> dict:
+    path = api_catalog.fill_path(ep, args)
+    if not path:
+        need = ", ".join(ep.path_params) or "path params"
+        return {"ok": False, "error": f"Need {need}."}
+    method = str(args.get("method") or ep.methods[0]).strip().upper()
+    if method not in ep.methods:
+        return {"ok": False, "error": f"Method must be one of {', '.join(ep.methods)}."}
+    return call_app(user, {
+        "path": path,
+        "method": method,
+        "query": api_catalog.collect_query(ep, args),
+        "body": args.get("body"),
+    })
+
+
+def _endpoint_handler(ep: api_catalog.Endpoint):
+    def handler(user, args: dict) -> dict:
+        return _run_endpoint(ep, user, args)
+
+    return handler
+
+
+_REPORT_HANDLERS = {
     "find_party": (permissions.find_party_allowed, find_party),
     "party_ledger_summary": (permissions.find_party_allowed, party_ledger_summary),
     "stock_snapshot": (permissions.can_stock, stock_snapshot),
@@ -409,10 +443,9 @@ HANDLERS = {
     "purchase_summary": (permissions.can_purchase, purchase_summary),
     "ar_ap_totals": (permissions.ar_ap_allowed, ar_ap),
     "dashboard_kpis": (permissions.dashboard_tool_allowed, dashboard_kpis),
-    "call_app": (lambda user: True, call_app),
 }
 
-OPENAI_TOOLS = [
+_REPORT_OPENAI = [
     {
         "type": "function",
         "function": {
@@ -507,46 +540,60 @@ OPENAI_TOOLS = [
             "parameters": {"type": "object", "properties": {}},
         },
     },
-    {
-        "type": "function",
-        "function": {
-            "name": "call_app",
-            "description": (
-                "Call any Stockflow app path as the signed-in user. "
-                "Prefer JSON /api/mobile/... endpoints. Examples: "
-                "GET /api/mobile/production/?from=2026-09-16&to=2026-09-16, "
-                "/api/mobile/dispatches/, /api/mobile/stock/, /api/mobile/bills/, "
-                "/api/mobile/purchases/, /api/mobile/bookings/, /api/mobile/parties/, "
-                "/api/mobile/party/<id>/ledger/, /api/mobile/expenses/, "
-                "/api/mobile/reports/, /api/mobile/home/, /api/mobile/search/?q=. "
-                "Desktop reports live under /reports/.... "
-                "Blocked: user create/edit/delete, passwords, 2FA, security sessions, chat."
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "path": {
-                        "type": "string",
-                        "description": "Relative path, e.g. /api/mobile/production/",
-                    },
-                    "method": {
-                        "type": "string",
-                        "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"],
-                    },
-                    "query": {
-                        "type": "object",
-                        "description": "Query string keys such as from, to, q, page, limit",
-                    },
-                    "body": {
-                        "type": "object",
-                        "description": "JSON body for POST/PUT/PATCH",
-                    },
+]
+
+_CALL_APP_OPENAI = {
+    "type": "function",
+    "function": {
+        "name": "call_app",
+        "description": (
+            "Generic Stockflow path caller (signed-in user). "
+            "Use when no named api_* tool fits — especially desktop HTML under /reports/..., "
+            "/production/, /dispatch/, /bills/, /purchases/, /expenses/, /parties/. "
+            "Prefer named api_* tools for /api/mobile/... and /api/gate/.... "
+            "Blocked: login, 2FA, security sessions, user admin, devices, chat."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Relative path, e.g. /reports/sales/?from=2026-09-01&to=2026-09-16",
                 },
-                "required": ["path"],
+                "method": {
+                    "type": "string",
+                    "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"],
+                },
+                "query": {
+                    "type": "object",
+                    "description": "Query string keys such as from, to, q, page, limit",
+                },
+                "body": {
+                    "type": "object",
+                    "description": "JSON body for POST/PUT/PATCH",
+                },
             },
+            "required": ["path"],
         },
     },
+}
+
+HANDLERS = {
+    **_REPORT_HANDLERS,
+    "call_app": (lambda user: True, call_app),
+}
+for _ep in api_catalog.ENDPOINTS:
+    HANDLERS[_ep.name] = (lambda user: True, _endpoint_handler(_ep))
+
+# call_app stays the dedicated generic tool after the 7 report tools.
+OPENAI_TOOLS = [
+    *_REPORT_OPENAI,
+    _CALL_APP_OPENAI,
+    *api_catalog.openai_endpoint_tools(),
 ]
+
+REPORT_TOOL_COUNT = len(_REPORT_HANDLERS)
+GENERIC_TOOL_NAME = "call_app"
 
 
 def execute(user, name: str, args: dict | None) -> dict:
