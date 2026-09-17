@@ -185,7 +185,10 @@ class Command(BaseCommand):
         if tables:
             quoted = ", ".join(self._quote(t) for t in tables)
             with connection.cursor() as cur:
-                cur.execute(f"TRUNCATE TABLE {quoted} RESTART IDENTITY CASCADE")
+                # identifiers from Django meta only, passed through quote_name
+                cur.execute(
+                    f"TRUNCATE TABLE {quoted} RESTART IDENTITY CASCADE"  # nosec B608
+                )
         User.objects.all().delete()
         self.stdout.write(f"Wiped {len(tables)} tables + users.")
 
@@ -195,7 +198,10 @@ class Command(BaseCommand):
                 (BillFormat._meta.db_table, "updated_by_id"),
                 (RateCardEntry._meta.db_table, "updated_by_id"),
             ):
-                cur.execute(f"UPDATE {self._quote(table)} SET {self._quote(col)} = NULL")
+                # table/col from model meta; quote_name escapes identifiers
+                cur.execute(
+                    f"UPDATE {self._quote(table)} SET {self._quote(col)} = NULL"  # nosec B608
+                )
 
     def _quote(self, ident: str) -> str:
         return connection.ops.quote_name(ident)
