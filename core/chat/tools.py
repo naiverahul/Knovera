@@ -551,7 +551,9 @@ _CALL_APP_OPENAI = {
             "Generic Stockflow path caller (signed-in user). "
             "Use when no named api_* tool fits — especially desktop HTML under /reports/..., "
             "/production/, /dispatch/, /bills/, /purchases/, /expenses/, /parties/. "
-            "Prefer named api_* tools for /api/mobile/... and /api/gate/.... "
+            "Prefer run_report for production/bills/purchases/stock/parties/bookings/"
+            "vouchers/dispatches/expenses/products lists. Prefer remaining named api_* "
+            "tools for writes and other /api/mobile/... or /api/gate/.... "
             "Blocked: login, 2FA, security sessions, user admin, devices, chat."
         ),
         "parameters": {
@@ -579,25 +581,119 @@ _CALL_APP_OPENAI = {
     },
 }
 
+
+def run_report_tool(user, args: dict):
+    """Chat tool: engine-backed report. Returns TOON text (not a JSON dict)."""
+    from core.report_engine.engine import run_report
+    from core.report_engine.registry import CHATBOT_TO_REPORT
+
+    report_id = str(args.get("report_id") or "").strip()
+    if not report_id and args.get("name"):
+        # Allow legacy api_mobile_* names
+        report_id = CHATBOT_TO_REPORT.get(str(args.get("name")).strip(), "") or str(args.get("name")).strip()
+    filters = args.get("filters") if isinstance(args.get("filters"), dict) else {}
+    # Flatten top-level filter keys for convenience
+    for key, val in args.items():
+        if key in {"report_id", "name", "filters", "mode"}:
+            continue
+        if val is not None and val != "" and key not in filters:
+            filters[key] = val
+    mode = str(args.get("mode") or "summary").strip().lower() or "summary"
+    return run_report(report_id, filters, mode=mode, user=user)
+
+
+def list_reports_tool(user, args: dict):
+    """Chat tool: registry summary as TOON so the model picks report_id."""
+    from core.report_engine.manifest import list_reports_summary
+    from core.report_engine.toon_codec import encode as toon_encode
+
+    rows = list_reports_summary()
+    return toon_encode({
+        "ok": True,
+        "report_count": len(rows),
+        "reports": rows,
+        "note": "Use run_report(report_id, filters, mode). Default mode=summary.",
+    })
+
+
+_ENGINE_OPENAI = [
+    {
+        "type": "function",
+        "function": {
+            "name": "list_reports",
+            "description": (
+                "List chatbot report_ids from the internal report engine. "
+                "Returns data in TOON format — a compact key:value / tabular text "
+                "encoding of JSON, not JSON directly."
+            ),
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_report",
+            "description": (
+                "Run a named internal report (production, bills, purchases, stock, "
+                "parties, ledger, bookings, vouchers, dispatches, expenses, products). "
+                "Default mode=summary returns aggregates only. mode=rows returns a "
+                "paginated page (default limit 20, max 80) and may require narrowing "
+                "filters on high-volume reports. "
+                "Returns data in TOON format — a compact key:value / tabular text "
+                "encoding of JSON, not JSON directly. Do not json.loads the result."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "report_id": {
+                        "type": "string",
+                        "description": "From list_reports, e.g. production_entries, mobile_bills",
+                    },
+                    "filters": {
+                        "type": "object",
+                        "description": "Report filters (from, to, date, q, pk, party_id, …)",
+                    },
+                    "mode": {
+                        "type": "string",
+                        "enum": ["summary", "rows"],
+                        "description": "summary (default) or rows",
+                    },
+                },
+                "required": ["report_id"],
+            },
+        },
+    },
+]
+
+_ENGINE_HANDLERS = {
+    "list_reports": (lambda user: True, list_reports_tool),
+    "run_report": (lambda user: True, run_report_tool),
+}
+
 HANDLERS = {
     **_REPORT_HANDLERS,
+    **_ENGINE_HANDLERS,
     "call_app": (lambda user: True, call_app),
 }
 for _ep in api_catalog.ENDPOINTS:
+    if api_catalog.endpoint_uses_report_engine(_ep.name):
+        continue
     HANDLERS[_ep.name] = (lambda user: True, _endpoint_handler(_ep))
 
-# call_app stays the dedicated generic tool after the 7 report tools.
+# call_app stays the dedicated generic tool after the 7 report tools + engine tools.
 OPENAI_TOOLS = [
     *_REPORT_OPENAI,
+    *_ENGINE_OPENAI,
     _CALL_APP_OPENAI,
     *api_catalog.openai_endpoint_tools(),
 ]
 
 REPORT_TOOL_COUNT = len(_REPORT_HANDLERS)
+ENGINE_TOOL_COUNT = len(_ENGINE_HANDLERS)
 GENERIC_TOOL_NAME = "call_app"
 
 
-def execute(user, name: str, args: dict | None) -> dict:
+def execute(user, name: str, args: dict | None):
     spec = HANDLERS.get(name)
     if spec is None:
         return {"ok": False, "error": "Unknown tool."}

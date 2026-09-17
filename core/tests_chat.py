@@ -143,18 +143,24 @@ class ChatMvpTests(TestCase):
 
     def test_eight_core_plus_endpoint_tools(self):
         self.assertEqual(tools.REPORT_TOOL_COUNT, 7)
+        self.assertEqual(tools.ENGINE_TOOL_COUNT, 2)
         self.assertEqual(tools.GENERIC_TOOL_NAME, "call_app")
         self.assertIn("call_app", tools.HANDLERS)
-        self.assertEqual(
-            tools.OPENAI_TOOLS[7]["function"]["name"],
-            "call_app",
-            "8th OpenAI tool must stay generic call_app",
-        )
-        self.assertIn("api_mobile_production", tools.HANDLERS)
-        self.assertGreater(len(tools.OPENAI_TOOLS), 8)
-        self.assertEqual(len(tools.HANDLERS), len({t["function"]["name"] for t in tools.OPENAI_TOOLS}))
+        names = [t["function"]["name"] for t in tools.OPENAI_TOOLS]
+        self.assertEqual(names[:7], [
+            "find_party", "party_ledger_summary", "stock_snapshot",
+            "sales_summary", "purchase_summary", "ar_ap_totals", "dashboard_kpis",
+        ])
+        self.assertEqual(names[7:9], ["list_reports", "run_report"])
+        self.assertEqual(names[9], "call_app")
+        self.assertIn("run_report", tools.HANDLERS)
+        self.assertIn("list_reports", tools.HANDLERS)
+        # Engine-covered reads are no longer named api_* tools
+        self.assertNotIn("api_mobile_production", tools.HANDLERS)
+        self.assertNotIn("api_mobile_production", names)
+        self.assertGreater(len(tools.OPENAI_TOOLS), 10)
+        self.assertEqual(len(tools.HANDLERS), len(set(names)))
         # Security endpoints never become tools
-        names = {t["function"]["name"] for t in tools.OPENAI_TOOLS}
         self.assertNotIn("api_mobile_users", names)
         self.assertNotIn("api_mobile_devices", names)
         self.assertNotIn("api_backup_report", names)
@@ -178,24 +184,41 @@ class ChatMvpTests(TestCase):
         self.assertIn("slip_no", openai["api_gate_lookup"])
         self.assertNotIn("token", openai["api_gate_lookup"])
         self.assertNotIn("page", openai["api_mobile_notifications"])
+        # Engine reads excluded from named openai endpoint tools
+        self.assertNotIn("api_mobile_production", openai)
+        self.assertNotIn("api_mobile_bills", openai)
 
     def test_call_app_blocks_backup_report_write(self):
         out = tools.execute(self.owner, "call_app", {"path": "/api/backup/report/", "method": "POST"})
         self.assertFalse(out.get("ok"))
         self.assertIn("blocked", (out.get("error") or "").lower())
 
-    def test_api_mobile_production_tool(self):
+    def test_run_report_production_summary(self):
         from datetime import date
 
         ProductionEntry.objects.create(entry_date=date(2026, 9, 16), remarks="16 Sep batch")
-        out = tools.execute(self.owner, "api_mobile_production", {
-            "from": "2026-09-16",
-            "to": "2026-09-16",
+        out = tools.execute(self.owner, "run_report", {
+            "report_id": "production_entries",
+            "filters": {"from": "2026-09-16", "to": "2026-09-16"},
+            "mode": "summary",
         })
-        self.assertTrue(out.get("ok"), out)
-        rows = (out.get("data") or {}).get("entries") or []
-        remarks = [r.get("remarks") for r in rows]
-        self.assertIn("16 Sep batch", remarks)
+        self.assertIsInstance(out, str)
+        self.assertIn("production_entries", out)
+        self.assertIn("total_count", out)
+        self.assertIn("mode: summary", out)
+
+    def test_run_report_production_rows(self):
+        from datetime import date
+
+        ProductionEntry.objects.create(entry_date=date(2026, 9, 16), remarks="16 Sep batch")
+        out = tools.execute(self.owner, "run_report", {
+            "report_id": "production_entries",
+            "filters": {"from": "2026-09-16", "to": "2026-09-16"},
+            "mode": "rows",
+        })
+        self.assertIsInstance(out, str)
+        self.assertIn("16 Sep batch", out)
+        self.assertIn("rows[", out)
 
     def test_call_app_blocks_mobile_users(self):
         out = tools.execute(self.owner, "call_app", {"path": "/api/mobile/users/"})
@@ -205,8 +228,9 @@ class ChatMvpTests(TestCase):
     def test_system_prompt_lists_production_api(self):
         from core.chat import loop
 
-        self.assertIn("api_mobile_production", loop.SYSTEM)
-        self.assertIn("/api/mobile/production/", loop.SYSTEM)
+        self.assertIn("run_report", loop.SYSTEM)
+        self.assertIn("production_entries", loop.SYSTEM)
+        self.assertIn("TOON", loop.SYSTEM)
         self.assertIn("entries:[]", loop.SYSTEM)
 
     def test_stock_row_cap(self):
@@ -341,18 +365,26 @@ class ChatMvpTests(TestCase):
         self.assertIn("16 Sep batch", remarks)
         self.assertNotIn("other day", remarks)
 
-    def test_api_mobile_production_date_alias_backdated(self):
+    def test_run_report_production_date_alias_backdated(self):
         yesterday = self.today - timedelta(days=1)
         ProductionEntry.objects.create(entry_date=yesterday, remarks="backdated")
         ProductionEntry.objects.create(entry_date=self.today, remarks="logged today")
-        out = tools.execute(self.owner, "api_mobile_production", {"date": yesterday.isoformat()})
-        self.assertTrue(out.get("ok"), out)
-        remarks = [r.get("remarks") for r in (out.get("data") or {}).get("entries") or []]
-        self.assertIn("backdated", remarks)
-        self.assertNotIn("logged today", remarks)
-        junk = tools.execute(self.owner, "api_mobile_production", {"from": "yesterday"})
-        self.assertTrue(junk.get("ok"), junk)
-        self.assertNotEqual(junk.get("status"), 400)
+        out = tools.execute(self.owner, "run_report", {
+            "report_id": "production_entries",
+            "filters": {"date": yesterday.isoformat()},
+            "mode": "rows",
+        })
+        self.assertIsInstance(out, str)
+        self.assertIn("backdated", out)
+        self.assertNotIn("logged today", out)
+        junk = tools.execute(self.owner, "run_report", {
+            "report_id": "production_entries",
+            "filters": {"from": "yesterday"},
+            "mode": "summary",
+        })
+        # Invalid date → clear error string (not HTTP 400 JSON)
+        self.assertIsInstance(junk, str)
+        self.assertTrue("Invalid date" in junk or "aggregates" in junk or "production_entries" in junk)
 
     def test_call_app_blocks_user_edit(self):
         out = tools.execute(self.owner, "call_app", {

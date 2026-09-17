@@ -354,11 +354,7 @@ def mobile_party_save(request, pk: int):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def mobile_party_ledger(request, pk: int):
-    party = Party.objects.filter(pk=pk).first()
-    if party is None:
-        return _fail("No such party.", 404)
-    if not _can_party(request.user, party):
-        return _fail("You do not have access to that.", 403)
+    from core.report_engine import queries as report_queries
 
     date_from = date_to = None
     raw_from = (request.query_params.get("from") or "").strip()
@@ -373,60 +369,18 @@ def mobile_party_ledger(request, pk: int):
             date_to = timezone.datetime.strptime(raw_to, "%Y-%m-%d").date()
         except ValueError:
             return _fail("Invalid to date (use YYYY-MM-DD).", 400)
-
+    filters = {
+        "pk": pk,
+        "from": date_from,
+        "to": date_to,
+        "page": request.query_params.get("page"),
+        "limit": request.query_params.get("limit"),
+    }
     try:
-        page = max(1, int(request.query_params.get("page") or 1))
-    except (TypeError, ValueError):
-        page = 1
-    try:
-        limit = int(request.query_params.get("limit") or 40)
-    except (TypeError, ValueError):
-        limit = 40
-    limit = min(max(1, limit), 80)
-
-    count = party.ledger_row_count(date_from=date_from, date_to=date_to)
-    pages = max(1, (count + limit - 1) // limit) if count else 1
-    if page > pages:
-        page = pages
-    offset = (page - 1) * limit
-    rows = party.ledger_rows(
-        date_from=date_from, date_to=date_to, limit=limit, offset=offset,
-    )
-
-    out = []
-    for r in rows:
-        obj = r.get("obj")
-        route = ""
-        if obj is not None:
-            name = obj.__class__.__name__
-            if name == "Bill":
-                route = f"/sales/{obj.pk}"
-            elif name == "Purchase":
-                route = f"/purchases/{obj.pk}"
-            elif name == "PartyVoucher":
-                route = f"/receipts/{obj.pk}" if obj.voucher_type == PartyVoucher.Type.RECEIPT else f"/payments/{obj.pk}"
-        out.append({
-            "date": r["date"].strftime("%d %b %Y") if r.get("date") else "",
-            "particular": r.get("particular") or "",
-            "debit": _inr(r.get("debit") or 0) if r.get("debit") else "",
-            "credit": _inr(r.get("credit") or 0) if r.get("credit") else "",
-            "debit_raw": str(r.get("debit") or 0),
-            "credit_raw": str(r.get("credit") or 0),
-            "balance": _inr(abs(r.get("balance") or 0)),
-            "side": "Dr" if (r.get("balance") or 0) > 0 else ("Cr" if (r.get("balance") or 0) < 0 else ""),
-            "route": route,
-        })
-    return Response({
-        "ok": True,
-        "id": party.pk,
-        "rows": out,
-        "page": page,
-        "pages": pages,
-        "count": count,
-        "has_next": page < pages,
-        "has_prev": page > 1,
-        "limit": limit,
-    })
+        payload = report_queries.mobile_party_ledger(request.user, filters, mode="rows")
+        return Response(_mobile_json(payload, list_key="rows"))
+    except report_queries.QueryError as exc:
+        return _fail(exc.message, exc.status)
 
 
 @api_view(["GET"])
@@ -671,25 +625,22 @@ def _bill_row(b: Bill) -> dict:
 def mobile_bills(request):
     if not has_any(request.user, "bills", "report.sales"):
         return _fail("You do not have access to that.", 403)
-    qs = Bill.objects.select_related("party").prefetch_related("lines__product__unit")
-    qs = _apply_date_filter(qs, request, "bill_date")
-    q = (request.query_params.get("q") or "").strip()
-    if q:
-        qs = qs.filter(Q(bill_no__icontains=q) | Q(party__name__icontains=q))
-    kind = (request.query_params.get("kind") or request.query_params.get("filter") or "all").strip()
-    if kind and kind != "all":
-        if kind == "export":
-            qs = qs.filter(supply_type__in=Bill.EXPORT_SUPPLY)
-        else:
-            dt = Bill.kind_to_doc_type(kind)
-            qs = qs.filter(doc_type=dt)
-            if kind == "invoice":
-                qs = qs.exclude(supply_type__in=Bill.EXPORT_SUPPLY)
-    party_id = request.query_params.get("party") or request.query_params.get("customer")
-    if party_id and str(party_id).isdigit():
-        qs = qs.filter(party_id=int(party_id))
-    page_obj, meta = _pager(request, qs)
-    return Response({"ok": True, "bills": [_bill_row(b) for b in page_obj], **meta})
+    from core.report_engine import queries as report_queries
+    from core.report_engine.request_filters import filters_from_request
+
+    filters = filters_from_request(request)
+    date_from, date_to = _doc_date_window(request)
+    if date_from:
+        filters["from"] = date_from
+    if date_to:
+        filters["to"] = date_to
+    if "party" in filters or "customer" in filters:
+        filters["party_id"] = filters.get("party") or filters.get("customer")
+    try:
+        payload = report_queries.mobile_bills(request.user, filters, mode="rows")
+        return Response(_mobile_json(payload, list_key="bills"))
+    except report_queries.QueryError as exc:
+        return _fail(exc.message, exc.status)
 
 
 @api_view(["GET"])
@@ -1151,6 +1102,18 @@ def _load_production(pk):
     ).first()
 
 
+def _mobile_json(payload: dict, *, list_key: str | None = None) -> dict:
+    """Strip engine-only keys so /api/mobile JSON stays app-compatible."""
+    skip = {"aggregates", "row_count", "total_count", "truncated", "detail"}
+    body = {k: v for k, v in payload.items() if k not in skip}
+    if list_key and list_key not in body and "rows" in payload:
+        body[list_key] = payload["rows"]
+    # Prefer domain list key over generic rows when both present
+    if list_key and list_key in body and "rows" in body and list_key != "rows":
+        body.pop("rows", None)
+    return body
+
+
 @api_view(["GET", "POST"])
 @permission_classes([IsAuthenticated])
 def mobile_production(request):
@@ -1171,24 +1134,20 @@ def mobile_production(request):
 
     if not has_access(request.user, "production"):
         return _fail("You do not have access to that.", 403)
-    qs = (
-        ProductionEntry.objects.prefetch_related("lines__product__unit")
-        .order_by("-entry_date", "-doc_no", "-pk")
-    )
+    from core.report_engine import queries as report_queries
+    from core.report_engine.request_filters import filters_from_request
+
+    filters = filters_from_request(request)
     date_from, date_to = _doc_date_window(request)
     if date_from:
-        qs = qs.filter(entry_date__gte=date_from)
+        filters["from"] = date_from
     if date_to:
-        qs = qs.filter(entry_date__lte=date_to)
-    q = (request.query_params.get("q") or "").strip()
-    if q:
-        qf = Q(remarks__icontains=q) | Q(lines__product__name__icontains=q)
-        if q.isdigit():
-            qf |= Q(doc_no=int(q))
-        qs = qs.filter(qf).distinct()
-    page_obj, meta = _pager(request, qs)
-    rows = [_production_list_row(e) for e in page_obj]
-    return Response({"ok": True, "entries": rows, "next_doc_no": ProductionEntry.next_doc_no(), **meta})
+        filters["to"] = date_to
+    try:
+        payload = report_queries.production_entries(request.user, filters, mode="rows")
+        return Response(_mobile_json(payload, list_key="entries"))
+    except report_queries.QueryError as exc:
+        return _fail(exc.message, exc.status)
 
 
 @api_view(["GET", "POST", "DELETE"])

@@ -1,0 +1,1409 @@
+[
+  {
+    "report_id": "mobile_bill_detail",
+    "domain": "sales",
+    "url": "/api/mobile/bill/{pk}/",
+    "chatbot": "api_mobile_bill_detail",
+    "description": "One sales bill with lines.",
+    "output_kind": "row-level",
+    "current_filters_enforced": [
+      "pk"
+    ],
+    "current_output": "bill row + gstin,salesman,transporter,vehicle,notes,sub_total,taxable,cgst,sgst,igst,round_off,grand_total,lines[{id,product_id,name,qty,unit,rate,disc,gst,taxable,total}]",
+    "file_paths": [
+      "core/mobile_ops.py"
+    ],
+    "row_volume_estimate": "one bill",
+    "issues": [],
+    "proposed_filter_schema": {
+      "pk": {
+        "type": "int",
+        "required": true
+      }
+    },
+    "filter_schema": {
+      "pk": {
+        "type": "int",
+        "required": true
+      }
+    },
+    "default_days": null,
+    "silent_date_default": true,
+    "high_volume": false,
+    "rows_require_any": [],
+    "rows_require_message": "",
+    "example_toon": "ok: true\nreport_id: mobile_bill_detail\nmode: summary\nrow_count: 0\ntotal_count: 3\ntruncated: false\naggregates:\n  count: 3\n  note: example"
+  },
+  {
+    "report_id": "mobile_bills",
+    "domain": "sales",
+    "url": "/api/mobile/bills/",
+    "chatbot": "api_mobile_bills",
+    "description": "Sales invoice list.",
+    "output_kind": "row-level",
+    "current_filters_enforced": [
+      "bill_date from/to/date/range (omitted=ALL)",
+      "q bill_no|party__name",
+      "kind/filter including export supply_type",
+      "party/customer id",
+      "page/limit"
+    ],
+    "current_output": "id,no,date,date_iso,party,party_id,kind,kind_label,total,total_raw,tax,qty,dispatch_id + pager",
+    "file_paths": [
+      "core/mobile_ops.py"
+    ],
+    "row_volume_estimate": "30–80 fat invoice rows per page; unfiltered count = all bills ever",
+    "issues": [
+      "empty dates → ALL history paged 30/80"
+    ],
+    "proposed_filter_schema": {
+      "from": {
+        "type": "date",
+        "required": false,
+        "field": "bill_date"
+      },
+      "to": {
+        "type": "date",
+        "required": false,
+        "field": "bill_date"
+      },
+      "q": {
+        "type": "string",
+        "required": false
+      },
+      "kind": {
+        "type": "string",
+        "required": false,
+        "field": "doc_type / supply_type"
+      },
+      "party_id": {
+        "type": "int",
+        "required": false,
+        "field": "party_id"
+      },
+      "page": {
+        "type": "int",
+        "required": false,
+        "field": "offset/limit",
+        "notes": "mobile_ops._pager default 30 max 80"
+      },
+      "limit": {
+        "type": "int",
+        "required": false,
+        "notes": "max 80"
+      }
+    },
+    "filter_schema": {
+      "from": {
+        "type": "date",
+        "required": false,
+        "field": "bill_date"
+      },
+      "to": {
+        "type": "date",
+        "required": false,
+        "field": "bill_date"
+      },
+      "date": {
+        "type": "date",
+        "required": false,
+        "field": "bill_date"
+      },
+      "q": {
+        "type": "string",
+        "required": false
+      },
+      "kind": {
+        "type": "string",
+        "required": false,
+        "field": "doc_type / supply_type"
+      },
+      "party_id": {
+        "type": "int",
+        "required": false,
+        "field": "party_id"
+      },
+      "page": {
+        "type": "int",
+        "required": false
+      },
+      "limit": {
+        "type": "int",
+        "required": false
+      }
+    },
+    "default_days": 90,
+    "silent_date_default": true,
+    "high_volume": false,
+    "rows_require_any": [],
+    "rows_require_message": "",
+    "example_toon": "ok: true\nreport_id: mobile_bills\nmode: summary\nrow_count: 0\ntotal_count: 3\ntruncated: false\naggregates:\n  count: 3\n  note: example"
+  },
+  {
+    "report_id": "mobile_booking_detail",
+    "domain": "bookings",
+    "url": "/api/mobile/booking/{pk}/",
+    "chatbot": "api_mobile_booking_detail",
+    "description": "One booking with lines.",
+    "output_kind": "row-level",
+    "current_filters_enforced": [
+      "pk"
+    ],
+    "current_output": "full _booking_payload: id,booking_no,status,party_*,dates,notes,dispatch_id,kind,mode,print_total,processing,materials[],lines[] qty,drawn,remaining,rates,on_hand,available,rate_calc",
+    "file_paths": [
+      "core/mobile_ops.py",
+      "core/api.py"
+    ],
+    "row_volume_estimate": "one booking",
+    "issues": [
+      "fat JSON for one booking"
+    ],
+    "proposed_filter_schema": {
+      "pk": {
+        "type": "int",
+        "required": true
+      }
+    },
+    "filter_schema": {
+      "pk": {
+        "type": "int",
+        "required": true
+      }
+    },
+    "default_days": null,
+    "silent_date_default": true,
+    "high_volume": false,
+    "rows_require_any": [],
+    "rows_require_message": "",
+    "example_toon": "ok: true\nreport_id: mobile_booking_detail\nmode: summary\nrow_count: 0\ntotal_count: 3\ntruncated: false\naggregates:\n  count: 3\n  note: example"
+  },
+  {
+    "report_id": "mobile_bookings",
+    "domain": "bookings",
+    "url": "/api/mobile/bookings/",
+    "chatbot": "api_mobile_bookings",
+    "description": "Booking list.",
+    "output_kind": "row-level",
+    "current_filters_enforced": [
+      "booking_date from/to omitted=ALL",
+      "q booking_no|party__name",
+      "status",
+      "page/limit"
+    ],
+    "current_output": "id,no,party,party_id,status,kind,date,product,qty,rate,dispatch_id (first line only) + pager",
+    "file_paths": [
+      "core/mobile_ops.py"
+    ],
+    "row_volume_estimate": "30–80/page; unfiltered = all bookings",
+    "issues": [
+      "empty dates → ALL paged",
+      "first line only on list row"
+    ],
+    "proposed_filter_schema": {
+      "from": {
+        "type": "date",
+        "required": false,
+        "field": "booking_date"
+      },
+      "to": {
+        "type": "date",
+        "required": false,
+        "field": "booking_date"
+      },
+      "q": {
+        "type": "string",
+        "required": false
+      },
+      "status": {
+        "type": "string",
+        "required": false,
+        "field": "status"
+      },
+      "page": {
+        "type": "int",
+        "required": false,
+        "field": "offset/limit",
+        "notes": "mobile_ops._pager default 30 max 80"
+      },
+      "limit": {
+        "type": "int",
+        "required": false,
+        "notes": "max 80"
+      }
+    },
+    "filter_schema": {
+      "from": {
+        "type": "date",
+        "required": false,
+        "field": "booking_date"
+      },
+      "to": {
+        "type": "date",
+        "required": false,
+        "field": "booking_date"
+      },
+      "date": {
+        "type": "date",
+        "required": false,
+        "field": "booking_date"
+      },
+      "q": {
+        "type": "string",
+        "required": false
+      },
+      "status": {
+        "type": "string",
+        "required": false
+      },
+      "page": {
+        "type": "int",
+        "required": false
+      },
+      "limit": {
+        "type": "int",
+        "required": false
+      }
+    },
+    "default_days": 90,
+    "silent_date_default": true,
+    "high_volume": false,
+    "rows_require_any": [],
+    "rows_require_message": "",
+    "example_toon": "ok: true\nreport_id: mobile_bookings\nmode: summary\nrow_count: 0\ntotal_count: 3\ntruncated: false\naggregates:\n  count: 3\n  note: example"
+  },
+  {
+    "report_id": "mobile_dispatch_detail",
+    "domain": "dispatch",
+    "url": "/api/mobile/dispatch/{pk}/",
+    "chatbot": "api_mobile_dispatch_detail",
+    "description": "One dispatch slip.",
+    "output_kind": "row-level",
+    "current_filters_enforced": [
+      "pk"
+    ],
+    "current_output": "slip + lines + gate + dispatch_date from created_at.date + stock_impact + mobile_status",
+    "file_paths": [
+      "core/mobile.py",
+      "core/api.py"
+    ],
+    "row_volume_estimate": "one slip",
+    "issues": [
+      "dispatch_date is created_at not gated_at"
+    ],
+    "proposed_filter_schema": {
+      "pk": {
+        "type": "int",
+        "required": true
+      }
+    },
+    "filter_schema": {
+      "pk": {
+        "type": "int",
+        "required": true
+      }
+    },
+    "default_days": null,
+    "silent_date_default": true,
+    "high_volume": false,
+    "rows_require_any": [],
+    "rows_require_message": "",
+    "example_toon": "ok: true\nreport_id: mobile_dispatch_detail\nmode: summary\nrow_count: 0\ntotal_count: 3\ntruncated: false\naggregates:\n  count: 3\n  note: example"
+  },
+  {
+    "report_id": "mobile_dispatches",
+    "domain": "dispatch",
+    "url": "/api/mobile/dispatches/",
+    "chatbot": "api_mobile_dispatches",
+    "description": "Dispatch slip list (hard-capped 80).",
+    "output_kind": "row-level",
+    "current_filters_enforced": [
+      "filter all|pending|unbilled|today",
+      "q slip_no|party__name|vehicle_number",
+      "today = gated_at__date OR created_at__date OR ungated published",
+      "default exclude cancelled"
+    ],
+    "current_output": "id,slip_no,party,product,quantity,vehicle,status,time,gated,party_id,billed,billing,transport; hard [:80]",
+    "file_paths": [
+      "core/mobile.py"
+    ],
+    "row_volume_estimate": "≤80",
+    "issues": [
+      "no date window",
+      "mixed gate/created for today",
+      "not _pager"
+    ],
+    "proposed_filter_schema": {
+      "filter": {
+        "type": "string",
+        "required": false,
+        "enum": [
+          "all",
+          "pending",
+          "unbilled",
+          "today"
+        ]
+      },
+      "q": {
+        "type": "string",
+        "required": false
+      },
+      "from": {
+        "type": "date",
+        "required": false,
+        "notes": "NOT implemented"
+      },
+      "to": {
+        "type": "date",
+        "required": false,
+        "notes": "NOT implemented"
+      }
+    },
+    "filter_schema": {
+      "filter": {
+        "type": "string",
+        "required": false,
+        "enum": [
+          "all",
+          "pending",
+          "unbilled",
+          "today"
+        ]
+      },
+      "q": {
+        "type": "string",
+        "required": false
+      },
+      "from": {
+        "type": "date",
+        "required": false
+      },
+      "to": {
+        "type": "date",
+        "required": false
+      }
+    },
+    "default_days": null,
+    "silent_date_default": true,
+    "high_volume": true,
+    "rows_require_any": [
+      "q",
+      "filter",
+      "from",
+      "to"
+    ],
+    "rows_require_message": "mobile_dispatches rows mode needs q, filter (pending|unbilled|today), or from/to. filter=all without other narrowing is rejected.",
+    "example_toon": "ok: true\nreport_id: mobile_dispatches\nmode: summary\nrow_count: 0\ntotal_count: 3\ntruncated: false\naggregates:\n  count: 3\n  note: example"
+  },
+  {
+    "report_id": "mobile_expenses",
+    "domain": "expenses",
+    "url": "/api/mobile/expenses/",
+    "chatbot": "api_mobile_expenses",
+    "description": "Expense KPIs (no kind) or kind list.",
+    "output_kind": "both",
+    "current_filters_enforced": [
+      "kind omitted → KPIs",
+      "kind lists _pager 30/80 NO date filter"
+    ],
+    "current_output": "no kind → KPI today/month/pending/overdue + category money + can{}. kind electricity|salary|dihadi|commission|other → paged rows (no date)",
+    "file_paths": [
+      "core/mobile_ops.py",
+      "core/expense.py"
+    ],
+    "row_volume_estimate": "KPI compact; lists 30/80 of full history",
+    "issues": [
+      "kind lists ignore date window",
+      "can page through full history"
+    ],
+    "proposed_filter_schema": {
+      "kind": {
+        "type": "string",
+        "required": false,
+        "enum": [
+          "",
+          "electricity",
+          "salary",
+          "dihadi",
+          "commission",
+          "other"
+        ]
+      },
+      "page": {
+        "type": "int",
+        "required": false,
+        "field": "offset/limit",
+        "notes": "mobile_ops._pager default 30 max 80"
+      },
+      "limit": {
+        "type": "int",
+        "required": false,
+        "notes": "max 80"
+      },
+      "from": {
+        "type": "date",
+        "required": false,
+        "notes": "NOT applied on kind lists"
+      }
+    },
+    "filter_schema": {
+      "kind": {
+        "type": "string",
+        "required": false,
+        "enum": [
+          "",
+          "electricity",
+          "salary",
+          "dihadi",
+          "commission",
+          "other"
+        ]
+      },
+      "page": {
+        "type": "int",
+        "required": false
+      },
+      "limit": {
+        "type": "int",
+        "required": false
+      },
+      "from": {
+        "type": "date",
+        "required": false
+      },
+      "to": {
+        "type": "date",
+        "required": false
+      },
+      "date": {
+        "type": "date",
+        "required": false
+      }
+    },
+    "default_days": 90,
+    "silent_date_default": true,
+    "high_volume": true,
+    "rows_require_any": [
+      "kind",
+      "from",
+      "to",
+      "date"
+    ],
+    "rows_require_message": "mobile_expenses rows mode needs kind=electricity|salary|dihadi|commission|other AND a date window (from/to/date). Omit kind and use mode=summary for KPIs.",
+    "example_toon": "ok: true\nreport_id: mobile_expenses\nmode: summary\nrow_count: 0\ntotal_count: 3\ntruncated: false\naggregates:\n  count: 3\n  note: example"
+  },
+  {
+    "report_id": "mobile_parties",
+    "domain": "parties",
+    "url": "/api/mobile/parties/",
+    "chatbot": "api_mobile_parties",
+    "description": "Customer/supplier list.",
+    "output_kind": "row-level",
+    "current_filters_enforced": [
+      "type customer|supplier",
+      "q name|code|city|phone|mobile|gstin",
+      "filter all|active|inactive|outstanding on is_active / cached_balance"
+    ],
+    "current_output": "_party_row: id,name,code,city,phone,gstin,type,type_label,is_customer,is_supplier,is_active,balance,balance_raw,side,outstanding,status + pager. outstanding mode [:300] not paged",
+    "file_paths": [
+      "core/mobile_ops.py"
+    ],
+    "row_volume_estimate": "30–80/page or 300 outstanding",
+    "issues": [
+      "outstanding mode [:300] skips pager",
+      "POST create on same route"
+    ],
+    "proposed_filter_schema": {
+      "type": {
+        "type": "string",
+        "required": false,
+        "field": "party_type",
+        "enum": [
+          "customer",
+          "supplier"
+        ]
+      },
+      "q": {
+        "type": "string",
+        "required": false
+      },
+      "filter": {
+        "type": "string",
+        "required": false,
+        "field": "is_active / cached_balance",
+        "enum": [
+          "all",
+          "active",
+          "inactive",
+          "outstanding"
+        ]
+      },
+      "page": {
+        "type": "int",
+        "required": false,
+        "field": "offset/limit",
+        "notes": "mobile_ops._pager default 30 max 80"
+      },
+      "limit": {
+        "type": "int",
+        "required": false,
+        "notes": "max 80"
+      }
+    },
+    "filter_schema": {
+      "type": {
+        "type": "string",
+        "required": false,
+        "enum": [
+          "customer",
+          "supplier"
+        ]
+      },
+      "q": {
+        "type": "string",
+        "required": false
+      },
+      "filter": {
+        "type": "string",
+        "required": false,
+        "enum": [
+          "all",
+          "active",
+          "inactive",
+          "outstanding"
+        ]
+      },
+      "page": {
+        "type": "int",
+        "required": false
+      },
+      "limit": {
+        "type": "int",
+        "required": false
+      }
+    },
+    "default_days": null,
+    "silent_date_default": true,
+    "high_volume": true,
+    "rows_require_any": [
+      "q",
+      "filter"
+    ],
+    "rows_require_message": "mobile_parties rows mode needs q or filter (active|inactive|outstanding). Use mode=summary for counts, or find_party for name lookup.",
+    "example_toon": "ok: true\nreport_id: mobile_parties\nmode: summary\nrow_count: 0\ntotal_count: 3\ntruncated: false\naggregates:\n  count: 3\n  note: example"
+  },
+  {
+    "report_id": "mobile_party",
+    "domain": "parties",
+    "url": "/api/mobile/party/{pk}/",
+    "chatbot": "api_mobile_party",
+    "description": "Party profile + balance.",
+    "output_kind": "row-level",
+    "current_filters_enforced": [
+      "pk"
+    ],
+    "current_output": "full master + balance,balance_raw,side,outstanding from cached_balance",
+    "file_paths": [
+      "core/mobile.py"
+    ],
+    "row_volume_estimate": "one party",
+    "issues": [],
+    "proposed_filter_schema": {
+      "pk": {
+        "type": "int",
+        "required": true
+      }
+    },
+    "filter_schema": {
+      "pk": {
+        "type": "int",
+        "required": true
+      }
+    },
+    "default_days": null,
+    "silent_date_default": true,
+    "high_volume": false,
+    "rows_require_any": [],
+    "rows_require_message": "",
+    "example_toon": "ok: true\nreport_id: mobile_party\nmode: summary\nrow_count: 0\ntotal_count: 3\ntruncated: false\naggregates:\n  count: 3\n  note: example"
+  },
+  {
+    "report_id": "mobile_party_bills",
+    "domain": "parties",
+    "url": "/api/mobile/party/{pk}/bills/",
+    "chatbot": "api_mobile_party_bills",
+    "description": "Bills for one party.",
+    "output_kind": "row-level",
+    "current_filters_enforced": [
+      "pk",
+      "Bill.filter(party=party) only — no date, not outstanding-only, no purchases"
+    ],
+    "current_output": "Bill rows for party via pager default 20",
+    "file_paths": [
+      "core/mobile_ops.py"
+    ],
+    "row_volume_estimate": "20/page of all bills for party",
+    "issues": [
+      "not outstanding-only",
+      "sales bills only",
+      "no date"
+    ],
+    "proposed_filter_schema": {
+      "pk": {
+        "type": "int",
+        "required": true
+      },
+      "page": {
+        "type": "int",
+        "required": false,
+        "field": "offset/limit",
+        "notes": "mobile_ops._pager default 30 max 80"
+      },
+      "limit": {
+        "type": "int",
+        "required": false,
+        "notes": "max 80"
+      }
+    },
+    "filter_schema": {
+      "pk": {
+        "type": "int",
+        "required": true
+      },
+      "page": {
+        "type": "int",
+        "required": false
+      },
+      "limit": {
+        "type": "int",
+        "required": false
+      }
+    },
+    "default_days": null,
+    "silent_date_default": true,
+    "high_volume": false,
+    "rows_require_any": [],
+    "rows_require_message": "",
+    "example_toon": "ok: true\nreport_id: mobile_party_bills\nmode: summary\nrow_count: 0\ntotal_count: 3\ntruncated: false\naggregates:\n  count: 3\n  note: example"
+  },
+  {
+    "report_id": "mobile_party_ledger",
+    "domain": "parties",
+    "url": "/api/mobile/party/{pk}/ledger/",
+    "chatbot": "api_mobile_party_ledger",
+    "description": "Party ledger lines. Invalid dates error (no silent default).",
+    "output_kind": "row-level",
+    "current_filters_enforced": [
+      "pk",
+      "optional from/to — 400 if invalid",
+      "page/limit default 40 max 80"
+    ],
+    "current_output": "paginated lines date,particular,debit,credit,*_raw,balance,side,route + opening/closing",
+    "file_paths": [
+      "core/mobile_ops.py",
+      "core/models.py"
+    ],
+    "row_volume_estimate": "40–80 lines/page; count = full period",
+    "issues": [
+      "omitted dates → full ledger but paged",
+      "prefix walk for running balance still happens",
+      "unlike other mobile dates, invalid date is 400"
+    ],
+    "proposed_filter_schema": {
+      "pk": {
+        "type": "int",
+        "required": true
+      },
+      "from": {
+        "type": "date",
+        "required": false
+      },
+      "to": {
+        "type": "date",
+        "required": false
+      },
+      "page": {
+        "type": "int",
+        "required": false,
+        "field": "offset/limit",
+        "notes": "mobile_ops._pager default 30 max 80"
+      },
+      "limit": {
+        "type": "int",
+        "required": false,
+        "notes": "max 80"
+      }
+    },
+    "filter_schema": {
+      "pk": {
+        "type": "int",
+        "required": true
+      },
+      "from": {
+        "type": "date",
+        "required": false
+      },
+      "to": {
+        "type": "date",
+        "required": false
+      },
+      "page": {
+        "type": "int",
+        "required": false
+      },
+      "limit": {
+        "type": "int",
+        "required": false
+      }
+    },
+    "default_days": null,
+    "silent_date_default": false,
+    "high_volume": true,
+    "rows_require_any": [
+      "from",
+      "to"
+    ],
+    "rows_require_message": "mobile_party_ledger rows mode needs from and/or to (YYYY-MM-DD). Omitted dates dump the full ledger. Prefer party_ledger_summary for totals.",
+    "example_toon": "ok: true\nreport_id: mobile_party_ledger\nmode: summary\nrow_count: 0\ntotal_count: 3\ntruncated: false\naggregates:\n  count: 3\n  note: example"
+  },
+  {
+    "report_id": "mobile_product_detail",
+    "domain": "stock",
+    "url": "/api/mobile/product/{pk}/",
+    "chatbot": "api_mobile_product_detail",
+    "description": "One product.",
+    "output_kind": "row-level",
+    "current_filters_enforced": [
+      "pk"
+    ],
+    "current_output": "same as list row + bom[{id,raw_id,name,code,qty_per_unit,unit}] + prices[:12]{date,qty,rate,source} + party_id,product_type,unit_id,unit_weight_kg",
+    "file_paths": [
+      "core/mobile_ops.py"
+    ],
+    "row_volume_estimate": "one SKU",
+    "issues": [
+      "POST update on same route"
+    ],
+    "proposed_filter_schema": {
+      "pk": {
+        "type": "int",
+        "required": true
+      }
+    },
+    "filter_schema": {
+      "pk": {
+        "type": "int",
+        "required": true
+      }
+    },
+    "default_days": null,
+    "silent_date_default": true,
+    "high_volume": false,
+    "rows_require_any": [],
+    "rows_require_message": "",
+    "example_toon": "ok: true\nreport_id: mobile_product_detail\nmode: summary\nrow_count: 0\ntotal_count: 3\ntruncated: false\naggregates:\n  count: 3\n  note: example"
+  },
+  {
+    "report_id": "mobile_products",
+    "domain": "stock",
+    "url": "/api/mobile/products/",
+    "chatbot": "api_mobile_products",
+    "description": "Product catalog list.",
+    "output_kind": "row-level",
+    "current_filters_enforced": [
+      "q",
+      "goods=raw|finished",
+      "active=1",
+      "page",
+      "limit"
+    ],
+    "current_output": "row: id,name,code,category,category_id,unit,gst,hsn,sale_rate,sale_rate_raw,avg_cost,avg_cost_raw,qty (cached),reserved,available,incoming,value,status,goods,is_active + pager",
+    "file_paths": [
+      "core/mobile_ops.py"
+    ],
+    "row_volume_estimate": "30–80 products",
+    "issues": [
+      "catalog omits goods/active but code enforces",
+      "costing per row"
+    ],
+    "proposed_filter_schema": {
+      "q": {
+        "type": "string",
+        "required": false
+      },
+      "goods": {
+        "type": "string",
+        "required": false,
+        "field": "category.goods_type / BOM",
+        "enum": [
+          "raw",
+          "finished"
+        ]
+      },
+      "active": {
+        "type": "string",
+        "required": false,
+        "field": "is_active"
+      },
+      "page": {
+        "type": "int",
+        "required": false,
+        "field": "offset/limit",
+        "notes": "mobile_ops._pager default 30 max 80"
+      },
+      "limit": {
+        "type": "int",
+        "required": false,
+        "notes": "max 80"
+      }
+    },
+    "filter_schema": {
+      "q": {
+        "type": "string",
+        "required": false
+      },
+      "goods": {
+        "type": "string",
+        "required": false,
+        "enum": [
+          "raw",
+          "finished"
+        ]
+      },
+      "active": {
+        "type": "string",
+        "required": false
+      },
+      "page": {
+        "type": "int",
+        "required": false
+      },
+      "limit": {
+        "type": "int",
+        "required": false
+      }
+    },
+    "default_days": null,
+    "silent_date_default": true,
+    "high_volume": false,
+    "rows_require_any": [],
+    "rows_require_message": "",
+    "example_toon": "ok: true\nreport_id: mobile_products\nmode: summary\nrow_count: 0\ntotal_count: 3\ntruncated: false\naggregates:\n  count: 3\n  note: example"
+  },
+  {
+    "report_id": "mobile_purchase_detail",
+    "domain": "purchase",
+    "url": "/api/mobile/purchase/{pk}/",
+    "chatbot": "api_mobile_purchase_detail",
+    "description": "One purchase with lines.",
+    "output_kind": "row-level",
+    "current_filters_enforced": [
+      "pk"
+    ],
+    "current_output": "one purchase + lines",
+    "file_paths": [
+      "core/mobile_ops.py"
+    ],
+    "row_volume_estimate": "one purchase",
+    "issues": [],
+    "proposed_filter_schema": {
+      "pk": {
+        "type": "int",
+        "required": true
+      }
+    },
+    "filter_schema": {
+      "pk": {
+        "type": "int",
+        "required": true
+      }
+    },
+    "default_days": null,
+    "silent_date_default": true,
+    "high_volume": false,
+    "rows_require_any": [],
+    "rows_require_message": "",
+    "example_toon": "ok: true\nreport_id: mobile_purchase_detail\nmode: summary\nrow_count: 0\ntotal_count: 3\ntruncated: false\naggregates:\n  count: 3\n  note: example"
+  },
+  {
+    "report_id": "mobile_purchases",
+    "domain": "purchase",
+    "url": "/api/mobile/purchases/",
+    "chatbot": "api_mobile_purchases",
+    "description": "Purchase bill list.",
+    "output_kind": "row-level",
+    "current_filters_enforced": [
+      "purchase_date from/to (omitted=ALL)",
+      "q",
+      "supplier/party id",
+      "page/limit"
+    ],
+    "current_output": "id,no,date,party,party_id,kind,kind_label,total,total_raw + pager",
+    "file_paths": [
+      "core/mobile_ops.py"
+    ],
+    "row_volume_estimate": "30–80/page; unfiltered = all purchases ever",
+    "issues": [
+      "empty dates → ALL paged"
+    ],
+    "proposed_filter_schema": {
+      "from": {
+        "type": "date",
+        "required": false,
+        "field": "purchase_date"
+      },
+      "to": {
+        "type": "date",
+        "required": false,
+        "field": "purchase_date"
+      },
+      "q": {
+        "type": "string",
+        "required": false
+      },
+      "party_id": {
+        "type": "int",
+        "required": false,
+        "field": "party_id"
+      },
+      "page": {
+        "type": "int",
+        "required": false,
+        "field": "offset/limit",
+        "notes": "mobile_ops._pager default 30 max 80"
+      },
+      "limit": {
+        "type": "int",
+        "required": false,
+        "notes": "max 80"
+      }
+    },
+    "filter_schema": {
+      "from": {
+        "type": "date",
+        "required": false,
+        "field": "purchase_date"
+      },
+      "to": {
+        "type": "date",
+        "required": false,
+        "field": "purchase_date"
+      },
+      "date": {
+        "type": "date",
+        "required": false,
+        "field": "purchase_date"
+      },
+      "q": {
+        "type": "string",
+        "required": false
+      },
+      "party_id": {
+        "type": "int",
+        "required": false,
+        "field": "party_id"
+      },
+      "page": {
+        "type": "int",
+        "required": false
+      },
+      "limit": {
+        "type": "int",
+        "required": false
+      }
+    },
+    "default_days": 90,
+    "silent_date_default": true,
+    "high_volume": false,
+    "rows_require_any": [],
+    "rows_require_message": "",
+    "example_toon": "ok: true\nreport_id: mobile_purchases\nmode: summary\nrow_count: 0\ntotal_count: 3\ntruncated: false\naggregates:\n  count: 3\n  note: example"
+  },
+  {
+    "report_id": "mobile_stock",
+    "domain": "stock",
+    "url": "/api/mobile/stock/",
+    "chatbot": "api_mobile_stock",
+    "description": "On-hand stock (raw + finished). High volume without q/filter.",
+    "output_kind": "row-level",
+    "current_filters_enforced": [
+      "products [:400] THEN Python q name/code and filter=low vs threshold"
+    ],
+    "current_output": "raw[]/finished[]: id,name,code,qty (cached_stock),reserved,available,incoming,avg_cost,unit,value,value_raw,status,min + threshold",
+    "file_paths": [
+      "core/mobile.py"
+    ],
+    "row_volume_estimate": "up to 400 products across two lists",
+    "issues": [
+      "cap-then-filter can hide matches",
+      "N+1 average_raw_cost/unit_cost per row",
+      "cached ≠ live detail",
+      "easy to blow 16 KiB"
+    ],
+    "proposed_filter_schema": {
+      "q": {
+        "type": "string",
+        "required": false
+      },
+      "filter": {
+        "type": "string",
+        "required": false,
+        "field": "cached_stock vs low_stock_threshold",
+        "enum": [
+          "low",
+          ""
+        ]
+      }
+    },
+    "filter_schema": {
+      "q": {
+        "type": "string",
+        "required": false
+      },
+      "filter": {
+        "type": "string",
+        "required": false,
+        "enum": [
+          "low",
+          ""
+        ]
+      }
+    },
+    "default_days": null,
+    "silent_date_default": true,
+    "high_volume": true,
+    "rows_require_any": [
+      "q",
+      "filter"
+    ],
+    "rows_require_message": "mobile_stock rows mode needs a narrowing filter: q (name/code) or filter=low. Use mode=summary for catalog totals, or stock_snapshot for one product.",
+    "example_toon": "ok: true\nreport_id: mobile_stock\nmode: summary\nrow_count: 0\ntotal_count: 3\ntruncated: false\naggregates:\n  count: 3\n  note: example"
+  },
+  {
+    "report_id": "mobile_stock_detail",
+    "domain": "stock",
+    "url": "/api/mobile/stock/{pk}/",
+    "chatbot": "api_mobile_stock_detail",
+    "description": "One product stock detail + recent moves.",
+    "output_kind": "both",
+    "current_filters_enforced": [
+      "pk",
+      "date|from default today for day totals"
+    ],
+    "current_output": "one product live on_hand; day totals received/consumed/produced/dispatched/returned (doc date); wastage hard 0; last 12 ledger rows at,reason,qty,note",
+    "file_paths": [
+      "core/mobile.py",
+      "core/stock_reports.py"
+    ],
+    "row_volume_estimate": "one SKU + 12 moves",
+    "issues": [
+      "list vs detail qty source mismatch cached vs live"
+    ],
+    "proposed_filter_schema": {
+      "pk": {
+        "type": "int",
+        "required": true
+      },
+      "date": {
+        "type": "date",
+        "required": false,
+        "field": "stock doc date"
+      }
+    },
+    "filter_schema": {
+      "pk": {
+        "type": "int",
+        "required": true
+      },
+      "date": {
+        "type": "date",
+        "required": false,
+        "field": "stock doc date"
+      }
+    },
+    "default_days": null,
+    "silent_date_default": true,
+    "high_volume": false,
+    "rows_require_any": [],
+    "rows_require_message": "",
+    "example_toon": "ok: true\nreport_id: mobile_stock_detail\nmode: summary\nrow_count: 0\ntotal_count: 3\ntruncated: false\naggregates:\n  count: 3\n  note: example"
+  },
+  {
+    "report_id": "mobile_voucher_detail",
+    "domain": "vouchers",
+    "url": "/api/mobile/voucher/{pk}/",
+    "chatbot": "api_mobile_voucher_detail",
+    "description": "One voucher.",
+    "output_kind": "row-level",
+    "current_filters_enforced": [
+      "pk"
+    ],
+    "current_output": "id,no,vtype,date,party,party_id,amount,amount_raw,deposit,mode,reference,against,note,print_url,list_route",
+    "file_paths": [
+      "core/mobile_ops.py"
+    ],
+    "row_volume_estimate": "one voucher",
+    "issues": [],
+    "proposed_filter_schema": {
+      "pk": {
+        "type": "int",
+        "required": true
+      }
+    },
+    "filter_schema": {
+      "pk": {
+        "type": "int",
+        "required": true
+      }
+    },
+    "default_days": null,
+    "silent_date_default": true,
+    "high_volume": false,
+    "rows_require_any": [],
+    "rows_require_message": "",
+    "example_toon": "ok: true\nreport_id: mobile_voucher_detail\nmode: summary\nrow_count: 0\ntotal_count: 3\ntruncated: false\naggregates:\n  count: 3\n  note: example"
+  },
+  {
+    "report_id": "mobile_vouchers",
+    "domain": "vouchers",
+    "url": "/api/mobile/vouchers/",
+    "chatbot": "api_mobile_vouchers",
+    "description": "Receipt/payment voucher list.",
+    "output_kind": "row-level",
+    "current_filters_enforced": [
+      "vtype receipt|payment",
+      "voucher_date from/to omitted=ALL",
+      "q voucher_no|party__name",
+      "page/limit"
+    ],
+    "current_output": "id,no,date,party,party_id,amount,mode,against + pager",
+    "file_paths": [
+      "core/mobile_ops.py"
+    ],
+    "row_volume_estimate": "30–80/page; unfiltered = all of vtype",
+    "issues": [
+      "empty dates → ALL paged",
+      "POST create on same route"
+    ],
+    "proposed_filter_schema": {
+      "vtype": {
+        "type": "string",
+        "required": false,
+        "field": "voucher_type",
+        "enum": [
+          "receipt",
+          "payment"
+        ]
+      },
+      "from": {
+        "type": "date",
+        "required": false,
+        "field": "voucher_date"
+      },
+      "to": {
+        "type": "date",
+        "required": false,
+        "field": "voucher_date"
+      },
+      "q": {
+        "type": "string",
+        "required": false
+      },
+      "page": {
+        "type": "int",
+        "required": false,
+        "field": "offset/limit",
+        "notes": "mobile_ops._pager default 30 max 80"
+      },
+      "limit": {
+        "type": "int",
+        "required": false,
+        "notes": "max 80"
+      }
+    },
+    "filter_schema": {
+      "vtype": {
+        "type": "string",
+        "required": false,
+        "enum": [
+          "receipt",
+          "payment"
+        ]
+      },
+      "from": {
+        "type": "date",
+        "required": false,
+        "field": "voucher_date"
+      },
+      "to": {
+        "type": "date",
+        "required": false,
+        "field": "voucher_date"
+      },
+      "date": {
+        "type": "date",
+        "required": false,
+        "field": "voucher_date"
+      },
+      "q": {
+        "type": "string",
+        "required": false
+      },
+      "page": {
+        "type": "int",
+        "required": false
+      },
+      "limit": {
+        "type": "int",
+        "required": false
+      }
+    },
+    "default_days": 90,
+    "silent_date_default": true,
+    "high_volume": false,
+    "rows_require_any": [],
+    "rows_require_message": "",
+    "example_toon": "ok: true\nreport_id: mobile_vouchers\nmode: summary\nrow_count: 0\ntotal_count: 3\ntruncated: false\naggregates:\n  count: 3\n  note: example"
+  },
+  {
+    "report_id": "production_entries",
+    "domain": "production",
+    "url": "/api/mobile/production/",
+    "chatbot": "api_mobile_production",
+    "description": "Production entry list (document date = entry_date).",
+    "output_kind": "row-level",
+    "current_filters_enforced": [
+      "entry_date from/to/date/range (omitted=ALL)",
+      "q on remarks|lines__product__name|doc_no",
+      "page",
+      "limit"
+    ],
+    "current_output": "row-level: id, doc_no, date, entry_date, product (first line only), qty (sum lines), remarks, status=POSTED; plus next_doc_no and pager meta",
+    "file_paths": [
+      "core/mobile_ops.py"
+    ],
+    "row_volume_estimate": "tens–hundreds/day; unfiltered = all production vouchers ever",
+    "issues": [
+      "omitted/invalid dates return ALL history paged",
+      "list row hides extra products",
+      "POST on same route is a write"
+    ],
+    "proposed_filter_schema": {
+      "from": {
+        "type": "date",
+        "required": false,
+        "field": "entry_date"
+      },
+      "to": {
+        "type": "date",
+        "required": false,
+        "field": "entry_date"
+      },
+      "date": {
+        "type": "date",
+        "required": false,
+        "field": "entry_date"
+      },
+      "q": {
+        "type": "string",
+        "required": false
+      },
+      "page": {
+        "type": "int",
+        "required": false,
+        "field": "offset/limit",
+        "notes": "mobile_ops._pager default 30 max 80"
+      },
+      "limit": {
+        "type": "int",
+        "required": false,
+        "notes": "max 80"
+      },
+      "product_id": {
+        "type": "int",
+        "required": false,
+        "field": "lines__product_id"
+      }
+    },
+    "filter_schema": {
+      "from": {
+        "type": "date",
+        "required": false,
+        "field": "entry_date"
+      },
+      "to": {
+        "type": "date",
+        "required": false,
+        "field": "entry_date"
+      },
+      "date": {
+        "type": "date",
+        "required": false,
+        "field": "entry_date"
+      },
+      "q": {
+        "type": "string",
+        "required": false
+      },
+      "page": {
+        "type": "int",
+        "required": false,
+        "notes": "default 30 max 80"
+      },
+      "limit": {
+        "type": "int",
+        "required": false,
+        "notes": "max 80"
+      },
+      "product_id": {
+        "type": "int",
+        "required": false,
+        "field": "lines__product_id"
+      }
+    },
+    "default_days": 90,
+    "silent_date_default": true,
+    "high_volume": false,
+    "rows_require_any": [],
+    "rows_require_message": "",
+    "example_toon": "ok: true\nreport_id: production_entries\nmode: summary\nrow_count: 0\ntotal_count: 3\ntruncated: false\naggregates:\n  count: 3\n  note: example"
+  },
+  {
+    "report_id": "production_entry_detail",
+    "domain": "production",
+    "url": "/api/mobile/production/{pk}/",
+    "chatbot": "api_mobile_production_detail",
+    "description": "One production voucher with lines and BOM.",
+    "output_kind": "row-level",
+    "current_filters_enforced": [
+      "pk"
+    ],
+    "current_output": "one voucher: id, doc_no, date, entry_date, remarks, print_url, lines[{id,product_id,name,qty,remarks,unit,posted,bom[{name,qty,per,unit}]}]",
+    "file_paths": [
+      "core/mobile_ops.py"
+    ],
+    "row_volume_estimate": "one header + few lines",
+    "issues": [
+      "GET/POST/DELETE on same route"
+    ],
+    "proposed_filter_schema": {
+      "pk": {
+        "type": "int",
+        "required": true,
+        "field": "ProductionEntry.id"
+      }
+    },
+    "filter_schema": {
+      "pk": {
+        "type": "int",
+        "required": true,
+        "field": "ProductionEntry.id"
+      }
+    },
+    "default_days": null,
+    "silent_date_default": true,
+    "high_volume": false,
+    "rows_require_any": [],
+    "rows_require_message": "",
+    "example_toon": "ok: true\nreport_id: production_entry_detail\nmode: summary\nrow_count: 0\ntotal_count: 3\ntruncated: false\naggregates:\n  count: 3\n  note: example"
+  }
+]

@@ -21,12 +21,16 @@ MAX_HISTORY = 6
 
 SYSTEM = (
     "You are Stockflow's assistant for the signed-in user at this one company. "
-    "Use tools for live data. Prefer named api_* tools for JSON APIs. "
+    "Use tools for live data. Prefer run_report / list_reports for production, bills, "
+    "purchases, stock, parties, bookings, vouchers, dispatches, expenses, and products. "
+    "Those tools return TOON text (compact key:value / tabular encoding), not JSON — "
+    "read the text directly; do not try to json.loads it. "
+    "Prefer remaining named api_* tools for writes and other JSON APIs. "
     "Use call_app only when no named tool fits (desktop HTML /reports/... and list pages). "
     "Cover production, dispatch, stock, sales, purchases, bookings, parties, "
     "expenses, packing, vouchers, reports, gate, and the dashboard. "
-    "Answer from tool JSON. Never invent numbers, counts, or party names. "
-    "If a name is not in the tool JSON, do not write it. "
+    "Answer from tool results. Never invent numbers, counts, or party names. "
+    "If a name is not in the tool result, do not write it. "
     "If find_party returns several matches, list them and ask which one. Do not guess. "
     "If a tool returns ok false or nothing found, say so. "
     "Never invent HTTP errors — only repeat status/error from the tool result. "
@@ -49,9 +53,13 @@ TOOL_LABELS = {
     "purchase_summary": "purchase book",
     "ar_ap_totals": "receivables / payables",
     "dashboard_kpis": "dashboard",
+    "list_reports": "report catalog",
+    "run_report": "report engine",
     "call_app": "app API",
 }
 for _ep in api_catalog.ENDPOINTS:
+    if api_catalog.endpoint_uses_report_engine(_ep.name):
+        continue
     TOOL_LABELS[_ep.name] = _ep.name.replace("api_", "").replace("_", " ")
 
 
@@ -163,10 +171,15 @@ def answer(request, question: str) -> dict:
                     "chat tool request=%s user=%s tool=%s ms=%s",
                     request_id, user.pk, name, int((time.monotonic() - t_tool) * 1000),
                 )
+                # run_report / list_reports return TOON strings — pass through raw.
+                if isinstance(result, str):
+                    content = result
+                else:
+                    content = json.dumps(result, default=str)
                 messages.append({
                     "role": "tool",
                     "tool_call_id": call.id,
-                    "content": json.dumps(result, default=str),
+                    "content": content,
                 })
             continue
         text = (msg.content or "").strip()

@@ -577,23 +577,70 @@ EXCLUDED_SECURITY = (
 )
 
 
+# Read reports served by report_engine.run_report (not as named api_* tools).
+ENGINE_READ_TOOLS = frozenset({
+    "api_mobile_production",
+    "api_mobile_production_detail",
+    "api_mobile_bills",
+    "api_mobile_bill_detail",
+    "api_mobile_purchases",
+    "api_mobile_purchase_detail",
+    "api_mobile_stock",
+    "api_mobile_stock_detail",
+    "api_mobile_parties",
+    "api_mobile_party",
+    "api_mobile_party_ledger",
+    "api_mobile_party_bills",
+    "api_mobile_bookings",
+    "api_mobile_booking_detail",
+    "api_mobile_vouchers",
+    "api_mobile_voucher_detail",
+    "api_mobile_dispatches",
+    "api_mobile_dispatch_detail",
+    "api_mobile_expenses",
+    "api_mobile_products",
+    "api_mobile_product_detail",
+})
+
+
+def endpoint_uses_report_engine(name: str) -> bool:
+    return name in ENGINE_READ_TOOLS
+
+
 def system_api_knowledge() -> str:
     """Compact endpoint map injected into the chat SYSTEM prompt."""
     lines = [
-        "Named api_* tools wrap JSON endpoints. Prefer them over call_app when one matches.",
+        "Prefer run_report + list_reports for production/bills/purchases/stock/parties/"
+        "bookings/vouchers/dispatches/expenses/products reads. Those return TOON text "
+        "(compact key:value / tabular encoding), not JSON — read the text directly.",
+        "Default run_report mode=summary (aggregates). Use mode=rows only when you need "
+        "individual rows; high-volume reports require narrowing filters.",
+        "Named api_* tools remain for writes and other JSON endpoints. Prefer them over call_app when one matches.",
         "call_app is the generic fallback for any allowed path (especially /reports/... HTML).",
-        "Dates: pass ISO YYYY-MM-DD. Mobile list GET uses from/to/date/range; omit → last 90 days (not all history); bad dates ignored, never 400; empty day is ok with entries=[].",
-        "Never invent HTTP 400 for future dates — only report status/error from tool JSON.",
+        "Dates: pass ISO YYYY-MM-DD. Mobile list GET / run_report list filters use from/to/date; "
+        "omit → last 90 days (not all history) except party ledger (no silent default). "
+        "Empty day is ok with entries=[].",
+        "Never invent HTTP 400 for future dates — only report status/error from the tool result.",
         "Blocked forever: " + ", ".join(EXCLUDED_SECURITY),
-        "JSON APIs:",
+        "JSON APIs (non-engine):",
     ]
     for ep in ENDPOINTS:
+        if endpoint_uses_report_engine(ep.name):
+            continue
         q = ",".join(ep.query.keys()) if ep.query else "-"
         pp = ",".join(ep.path_params) if ep.path_params else "-"
         lines.append(
             f"- {ep.name}: {'|'.join(ep.methods)} {ep.path} "
             f"(path={pp}; query={q}) — {ep.description}"
         )
+    lines.append("Engine report_ids via run_report (TOON):")
+    try:
+        from core.report_engine.registry import REPORTS
+
+        for rid, spec in sorted(REPORTS.items()):
+            lines.append(f"- {rid} (was {spec.chatbot_name}): {spec.description}")
+    except Exception:
+        lines.append("- (registry unavailable)")
     lines.append("Desktop / report paths via call_app (HTML text OK):")
     for method, path, label in DESKTOP_PATHS:
         lines.append(f"- {method} {path} — {label}")
@@ -637,6 +684,8 @@ def _openai_params(ep: Endpoint) -> dict:
 def openai_endpoint_tools() -> list[dict]:
     tools = []
     for ep in ENDPOINTS:
+        if endpoint_uses_report_engine(ep.name):
+            continue
         tools.append({
             "type": "function",
             "function": {
