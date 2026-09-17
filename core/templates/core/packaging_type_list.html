@@ -51,8 +51,8 @@
   <button class="btn" type="submit">Add to empty store</button>
 </form>
 <p style="color:var(--muted);font-size:12.5px">
-  Empty store fills here (received) and from empty returns. Production moves empties onto stock;
-  dispatch/billing moves loaded packing to the customer account.
+  Empty store starts at 0, fills here and from empty returns, and goes down (including negative)
+  when production uses packing. Dispatch puts packing on the customer account; finished kg is stock ledger.
   Full trail: <a href="{% url 'report-reel-ledger' %}">packing material ledger</a>.
 </p>
 {% endblock %}

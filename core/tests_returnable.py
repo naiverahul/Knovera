@@ -83,7 +83,7 @@ class ReturnablePackingTests(TestCase):
     def test_finished_issues_white_black_at_gate(self):
         slip = _slip(self.party, self.fin, "166.100", {"white": "0", "black": "30"})
         self.assertTrue(slip.gate_scan(user=self.user))
-        self.assertEqual(returnable.plant_qty(self.black), Decimal("-30"))
+        self.assertEqual(returnable.plant_qty(self.black), Decimal("0"))
         self.assertEqual(returnable.customer_qty(self.party, self.black), Decimal("30"))
         self.assertEqual(returnable.plant_qty(self.white), Decimal("0"))
         self.assertEqual(self.fin.on_hand, Decimal("-166.100"))
@@ -115,7 +115,7 @@ class ReturnablePackingTests(TestCase):
         EmptyReturnLine.objects.create(empty_return=er, packaging_type=self.white, qty=Decimal("5"))
         self.assertTrue(er.post(user=self.user))
         self.assertEqual(returnable.customer_qty(self.party, self.white), Decimal("3"))
-        self.assertEqual(returnable.plant_qty(self.white), Decimal("-3"))
+        self.assertEqual(returnable.plant_qty(self.white), Decimal("5"))
 
     def test_cancel_dispatch_reverses_packing(self):
         slip = _slip(self.party, self.fin, "10", {"white": "4", "black": "1"})
@@ -188,7 +188,7 @@ class ReturnablePackingTests(TestCase):
         slip = _slip(self.party, self.fin, "10", {"white": "3"})
         slip.gate_scan(user=self.user)
         slip.gate_scan(user=self.user)
-        self.assertEqual(ReturnableLedger.objects.filter(dispatch=slip).count(), 2)
+        self.assertEqual(ReturnableLedger.objects.filter(dispatch=slip).count(), 1)
 
     def test_known_live_codes_map(self):
         self.raw_cat.code = "copper"
@@ -427,7 +427,7 @@ class PackingFullCycleTests(TestCase):
 
     def test_full_cycle_ledger(self):
         returnable.sync_production_packing(self.entry, user=self.user)
-        self.assertEqual(self._bal(), (Decimal("60"), Decimal("40"), Decimal("0")))
+        self.assertEqual(self._bal(), (Decimal("60"), Decimal("0"), Decimal("0")))
 
         slip = _slip(self.party, self.fin, "10", {"white": "40"})
         slip.gate_scan(user=self.user)
@@ -441,12 +441,12 @@ class PackingFullCycleTests(TestCase):
     def test_production_sync_is_incremental_and_reversible(self):
         returnable.sync_production_packing(self.entry, user=self.user)
         returnable.sync_production_packing(self.entry, user=self.user)  # idempotent
-        self.assertEqual(self._bal(), (Decimal("60"), Decimal("40"), Decimal("0")))
+        self.assertEqual(self._bal(), (Decimal("60"), Decimal("0"), Decimal("0")))
 
         self.line.packing_qty = {"white": "25"}
         self.line.save()
         returnable.sync_production_packing(self.entry, user=self.user)
-        self.assertEqual(self._bal(), (Decimal("75"), Decimal("25"), Decimal("0")))
+        self.assertEqual(self._bal(), (Decimal("75"), Decimal("0"), Decimal("0")))
 
         self.entry.delete()
         self.assertEqual(self._bal(), (Decimal("100"), Decimal("0"), Decimal("0")))
@@ -471,7 +471,22 @@ class PackingFullCycleTests(TestCase):
         entry = ProductionEntry.objects.get(doc_no=9001)
         self.assertEqual(entry.lines.get().packing_qty, {"white": "22"})
         Loc = ReturnableLedger.Location
-        self.assertEqual(returnable.plant_qty(self.white, Loc.LOADED), Decimal("22"))
+        self.assertEqual(returnable.plant_qty(self.white, Loc.LOADED), Decimal("0"))
+        self.assertEqual(returnable.plant_qty(self.white, Loc.EMPTY), Decimal("78"))
+
+    def test_production_empty_may_go_negative(self):
+        from .models import ProductionEntry, ProductionEntryLine
+
+        ReturnableLedger.objects.filter(reason=ReturnableLedger.Reason.PURCHASE).delete()
+        entry = ProductionEntry.objects.create(created_by=self.user)
+        ProductionEntryLine.objects.create(
+            entry=entry, product=self.fin, qty=Decimal("210"),
+            packing_qty={"white": "100"},
+        )
+        returnable.sync_production_packing(entry, user=self.user)
+        Loc = ReturnableLedger.Location
+        self.assertEqual(returnable.plant_qty(self.white, Loc.EMPTY), Decimal("-100"))
+        self.assertEqual(returnable.plant_qty(self.white, Loc.LOADED), Decimal("0"))
 
     def test_packing_ledger_page_running_balance(self):
         returnable.sync_production_packing(self.entry, user=self.user)
@@ -486,7 +501,7 @@ class PackingFullCycleTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertTrue(r.context["with_balance"])
         self.assertEqual(r.context["closing"], Decimal("100"))
-        self.assertContains(r, "Loaded in production")
+        self.assertContains(r, "Used in production")
         # customer account view balances to zero after the return
         r = self.client.get(f"/reports/reels/ledger/?type={self.white.pk}&party={self.party.pk}")
         self.assertEqual(r.context["closing"], Decimal("0"))

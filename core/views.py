@@ -2200,7 +2200,7 @@ def packaging_receive(request):
 
 @office
 def report_reel_ledger(request):
-    """Packing material ledger: bought → loaded in production → issued with bill → returned.
+    """Packing material ledger: received → used in production → issued to party → returned.
 
     With one type + one account selected it shows opening and a running balance,
     like a bank statement. Otherwise it is a plain movement list.

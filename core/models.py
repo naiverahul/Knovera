@@ -1771,7 +1771,7 @@ class ReturnableLedger(models.Model):
     class Reason(models.TextChoices):
         OPENING = "opening", "Opening"
         PURCHASE = "purchase", "Packaging received"
-        PRODUCTION = "production", "Loaded in production"
+        PRODUCTION = "production", "Used in production"
         ISSUE = "issue", "Issued with dispatch"
         EMPTY_RETURN = "empty_return", "Empty return"
         ADJUSTMENT = "adjustment", "Adjustment"
