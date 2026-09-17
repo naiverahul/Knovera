@@ -371,7 +371,8 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         "/api/gate/lookup/",
         ("GET",),
         "Look up a dispatch by gate QR token or slip.",
-        query={"token": "QR token", "slip": "Slip number"},
+        # Query key is the real API param name "token" (gate QR payload).
+        query={"token": "Gate QR payload", "slip": "Slip number"},  # nosec B105
     ),
     Endpoint(
         "api_gate_scan",
