@@ -74,10 +74,11 @@ cd ~/YTNA_DEV
 git remote -v
 git rev-parse HEAD > /tmp/ytna-dev-pre-retarget.sha
 
-# Point at Knovera; drop the old YTNA_DEV remote
+# Point at Knovera; drop the old YTNA_DEV remote.
+# On the EC2 box use SSH — HTTPS has no interactive creds / deploy key is SSH-only.
 git remote remove origin 2>/dev/null || true
 git remote remove ytna-dev 2>/dev/null || true
-git remote add origin https://github.com/naiverahul/Knovera.git
+git remote add origin git@github.com:naiverahul/Knovera.git
 git fetch origin
 git checkout -B dev origin/dev
 git branch -u origin/dev
