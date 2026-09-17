@@ -1213,6 +1213,7 @@ def purchase_form(request, pk=None):
         "pur_accounts_json": json.dumps(pur_accounts, default=str),
         "suppliers_json": json.dumps(suppliers, default=str),
         "standing_url": reverse("booking-standing"),
+        "material_balances_url": reverse("booking-material-balances"),
         "kind": kind,
         "voucher_title": title,
         "amount_only": amount_only,

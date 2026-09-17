@@ -2345,6 +2345,89 @@ class Booking(models.Model):
             }
         return out
 
+    @classmethod
+    def supplier_material_balances(
+        cls, party_id, product_ids=None, *,
+        exclude_booking_id=None, exclude_purchase_id=None,
+    ) -> dict:
+        """Pooled supplier PO qty/rate for the purchase-order form.
+
+        Remaining + average stay weighted on open committed lines.
+        ``last_rate`` is the newest PO line rate (incl. cancelled).
+        ``fifo_rate`` / ``fifo_qty`` are the oldest remaining layer.
+        """
+        from collections import deque
+
+        wanted = set(product_ids or [])
+        lines = BookingLine.objects.filter(
+            booking__party_id=party_id,
+            booking__kind=cls.Kind.PURCHASE,
+        ).exclude(
+            booking__status=cls.Status.DRAFT,
+        ).select_related("booking", "product", "product__unit").prefetch_related(
+            "purchase_draws", "bill_draws",
+        ).order_by(
+            "booking__booking_date", "booking__created_at", "pk",
+        )
+        if wanted:
+            lines = lines.filter(product_id__in=wanted)
+        if exclude_booking_id:
+            lines = lines.exclude(booking_id=exclude_booking_id)
+
+        last_rates = {}
+        names = {}
+        state = {}
+        lots = {}
+        for row in lines:
+            last_rates[row.product_id] = row.booked_rate
+            names[row.product_id] = row.product
+            if row.booking.status not in cls.COMMITTED_STATUSES:
+                continue
+            rem = row.remaining_qty(exclude_purchase_id=exclude_purchase_id)
+            if rem <= 0:
+                continue
+            rate = row.booked_rate
+            rec = state.setdefault(
+                row.product_id, {"qty": Decimal("0"), "value": Decimal("0")},
+            )
+            rec["qty"] += rem
+            rec["value"] += rem * rate
+            dq = lots.setdefault(row.product_id, deque())
+            if dq and dq[-1][1] == rate:
+                dq[-1][0] += rem
+            else:
+                dq.append([rem, rate])
+
+        zero = Decimal("0")
+        out = {}
+        for pid in set(state) | wanted | set(last_rates):
+            rec = state.get(pid, {"qty": zero, "value": zero})
+            if rec["qty"]:
+                avg = rec["value"] / rec["qty"]
+            elif pid in last_rates:
+                avg = last_rates[pid]
+            else:
+                avg = zero
+            product = names.get(pid)
+            head = lots.get(pid) or ()
+            fifo_qty = head[0][0] if head else zero
+            fifo_rate = head[0][1] if head else zero
+            out[pid] = {
+                "product_id": pid,
+                "name": product.name if product else "",
+                "code": product.code if product else "",
+                "unit": product.unit.code if product and product.unit_id else "",
+                "remaining": rec["qty"].quantize(Decimal("0.001")),
+                "average_rate": avg.quantize(Decimal("0.01")),
+                "last_rate": (
+                    last_rates[pid].quantize(Decimal("0.01"))
+                    if pid in last_rates else zero
+                ),
+                "fifo_rate": fifo_rate.quantize(Decimal("0.01")),
+                "fifo_qty": fifo_qty.quantize(Decimal("0.001")),
+            }
+        return out
+
     def save(self, *args, **kwargs):
         if not self.booking_no:
             self.booking_no = self.next_booking_no(self.kind, self.booking_date)

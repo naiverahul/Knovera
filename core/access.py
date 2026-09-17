@@ -476,7 +476,7 @@ def _allowed_for_request(user, feature: str) -> bool:
     if feature == "__rate_eval__":
         return has_any(user, *RATE_EVAL_KEYS)
     if feature == "__booking_balances__":
-        return has_any(user, "bookings", "bills")
+        return has_any(user, "bookings", "bills", "purchases")
     if feature in {"customers", "report.customer_ledger"}:
         return has_any(user, "customers", "report.customer_ledger")
     if feature in {"suppliers", "report.supplier_ledger"}:

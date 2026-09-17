@@ -77,6 +77,12 @@ button.ibar{font-family:inherit}
 .supplier-hint{font-size:11.5px;color:var(--muted);margin-top:-2px;margin-bottom:6px}
 .comp-box{background:var(--bg);border:1px dashed var(--border);border-radius:var(--radius-sm);padding:7px 8px;margin-bottom:8px}
 .comp-box h4{margin:0 0 5px;font-size:11.5px;color:var(--fg);font-weight:600}
+#materialBalanceBox{margin:0 0 10px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-warm)}
+#materialBalanceBox h2{margin:0 0 6px;font-size:14px}
+#materialBalanceBox .grid{width:100%;border-collapse:collapse;margin:0;font-size:12.5px}
+#materialBalanceBox .grid th,#materialBalanceBox .grid td{border:1px solid var(--border);padding:4px 8px}
+#materialBalanceBox .grid th{background:var(--table-head-bg);color:var(--table-head-text);font-weight:400;text-align:left;white-space:nowrap}
+#materialBalanceBox .grid td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .comp-list{margin-top:5px;font-size:11.5px;color:var(--fg-2)}
 .comp-list .crow{display:flex;gap:8px;align-items:center;padding:1px 0;flex-wrap:wrap}
 .comp-list .crow b{font-variant-numeric:tabular-nums}
@@ -129,6 +135,22 @@ button.ibar{font-family:inherit}
           <div class="comp-box" id="standingBox" style="display:none;margin:6px 0 8px">
             <h4>Standing bookings — remaining = booked − purchased. Apply fills the line.</h4>
             <div class="comp-list" id="standingList"></div>
+          </div>
+          <div id="materialBalanceBox">
+            <h2>This supplier's ordered copper</h2>
+            <p id="materialBalanceEmpty" style="margin:0;color:var(--muted);font-size:13px">Pick a supplier. Quantity left, FIFO ordered rate and average load here.</p>
+            <table class="grid" id="materialBalanceTable" style="display:none;margin:0">
+              <thead>
+                <tr>
+                  <th>Material</th>
+                  <th class="num">Average ₹</th>
+                  <th class="num">Qty left</th>
+                  <th class="num">Last ordered ₹</th>
+                  <th class="num">Last ordered qty</th>
+                </tr>
+              </thead>
+              <tbody id="materialBalanceBody"></tbody>
+            </table>
           </div>
           <div class="pur-row"><label>PUR A/c</label>{{ form.purchase_account }}
             <a href="{% url 'purchase-accounts' %}" title="Manage PUR A/c" style="font-size:11px;white-space:nowrap">+ add</a>
@@ -197,9 +219,12 @@ button.ibar{font-family:inherit}
         <div><label>Description</label><input type="text" id="eDesc"></div>
         <div><label>HSNCODE</label><input type="text" id="eHsn"></div>
       </div>
+      <div id="lastRateHint" style="font-size:12px;font-weight:600;margin:3px 0 8px"></div>
+      <div id="bookedCopperHint" class="comp-box" style="display:none;margin:6px 0 8px;font-size:13px;font-weight:600;line-height:1.45"></div>
       <div class="comp-box" id="ratePanel" style="display:none">
         <h4>Rate calculation — <span id="rpCatName"></span>
           <span style="font-weight:500;color:var(--muted)">(Vendor = type from this invoice; rest come from product / rate card)</span></h4>
+        <p id="rpBookedCopper" style="margin:6px 0 8px;font-size:13px;font-weight:600;line-height:1.45"></p>
         <table id="rpTable">
           <thead><tr>
             <th style="width:88px">From</th><th>Row</th><th style="width:140px;text-align:right">Value</th>
@@ -360,11 +385,14 @@ const SUPPLIERS = {{ suppliers_json|safe }};
 const READONLY = {{ readonly|yesno:"true,false" }};
 const PURCHASE_ID = "{{ purchase.pk|default_if_none:'' }}";
 const STANDING_URL = "{{ standing_url }}";
+const MATERIAL_BALANCES_URL = "{{ material_balances_url }}";
 const AMOUNT_ONLY = {{ amount_only|yesno:"true,false" }};
 const IS_CHALLAN = {{ is_challan|yesno:"true,false" }};
 const SHOW_LINES = {{ show_lines|yesno:"true,false" }};
 const NEW_HREF = "{{ new_href }}";
 let STANDING = [];
+let MATERIAL_BALANCES = {};
+let materialBalanceError = "";
 const RATE_EVAL_URL = "{% url 'rate-eval' %}";
 const CSRF = "{{ csrf_token }}";
 
@@ -449,6 +477,154 @@ async function loadStanding(){
     }
   } catch(e) { STANDING = []; }
   renderStanding();
+}
+
+function fifoOrderedRate(balance){
+  if(Number(balance?.remaining) > 0 && Number(balance?.fifo_rate) > 0){
+    return Number(balance.fifo_rate);
+  }
+  return null;
+}
+
+function orderedCopperRows(product){
+  const usedIds = [];
+  const bom = product?.bom || [];
+  bom.forEach(raw => usedIds.push(String(raw.product_id)));
+  if(product?.id) usedIds.push(String(product.id));
+  const ids = new Set([...Object.keys(MATERIAL_BALANCES), ...usedIds]);
+  return [...ids].map(pid => {
+    const balance = MATERIAL_BALANCES[pid] || {};
+    const raw = bom.find(r => String(r.product_id) === pid)
+      || PRODUCTS.find(p => String(p.id) === pid)
+      || {};
+    return {
+      product_id: pid,
+      name: balance.name || raw.name || pid,
+      unit: balance.unit || raw.unit__code || raw.unit || "",
+      remaining: Number(balance.remaining || 0),
+      fifo_rate: Number(balance.fifo_rate || 0),
+      fifo_qty: Number(balance.fifo_qty || 0),
+      last_rate: Number(balance.last_rate || 0),
+      average_rate: Number(balance.average_rate || 0),
+    };
+  }).filter(row => row.remaining > 0 || Number(MATERIAL_BALANCES[row.product_id]?.last_rate) > 0);
+}
+
+function orderedCopperLine(row){
+  return `${row.name}: qty left ${row.remaining.toFixed(3)} ${row.unit} · last ordered ₹${money(row.fifo_rate)} × ${row.fifo_qty.toFixed(3)} · average ₹${money(row.average_rate)}`;
+}
+
+function selectedProduct(){
+  const pid = document.getElementById("eProduct")?.value;
+  return PRODUCTS.find(p => String(p.id) === String(pid)) || null;
+}
+
+function paintOrderedCopperHints(){
+  const product = selectedProduct();
+  const rows = orderedCopperRows(product);
+  const html = materialBalanceError
+    ? materialBalanceError
+    : (!currentPartyId()
+      ? "Pick a supplier to load qty left, FIFO ordered rate and average."
+      : (rows.length
+        ? rows.map(orderedCopperLine).join("<br>")
+        : "No ordered copper for this supplier."));
+  const hint = document.getElementById("bookedCopperHint");
+  if(hint){
+    hint.style.display = currentPartyId() || materialBalanceError ? "block" : "none";
+    hint.innerHTML = html;
+  }
+  const rpHint = document.getElementById("rpBookedCopper");
+  if(rpHint){
+    rpHint.innerHTML = (!currentPartyId() && !materialBalanceError) ? "" : html;
+  }
+}
+
+function renderMaterialBalances(){
+  const box = document.getElementById("materialBalanceBox");
+  const empty = document.getElementById("materialBalanceEmpty");
+  const table = document.getElementById("materialBalanceTable");
+  const bodyEl = document.getElementById("materialBalanceBody");
+  if(!box || !empty || !table || !bodyEl) return;
+  if(!currentPartyId() && !materialBalanceError){
+    empty.style.display = "";
+    table.style.display = "none";
+    empty.textContent = "Pick a supplier. Quantity left, FIFO ordered rate and average load here.";
+    paintOrderedCopperHints();
+    return;
+  }
+  if(materialBalanceError){
+    empty.style.display = "";
+    table.style.display = "none";
+    empty.textContent = materialBalanceError;
+    paintOrderedCopperHints();
+    return;
+  }
+  const rows = Object.values(MATERIAL_BALANCES).filter(d => d && d.product_id);
+  if(!rows.length){
+    empty.style.display = "";
+    table.style.display = "none";
+    empty.textContent = "No previous purchase order for this supplier.";
+    paintOrderedCopperHints();
+    return;
+  }
+  empty.style.display = "none";
+  table.style.display = "";
+  bodyEl.innerHTML = rows.map(d => {
+    const rem = Number(d.remaining || 0);
+    const fifo = Number(d.fifo_rate || 0);
+    const fifoQty = Number(d.fifo_qty || 0);
+    const avg = Number(d.average_rate || 0);
+    return `<tr>
+      <td>${esc(d.name || "")} <span style="color:var(--muted)">${esc(d.code || "")}</span></td>
+      <td class="num">${avg.toFixed(2)}</td>
+      <td class="num">${rem.toFixed(3)} ${esc(d.unit || "")}</td>
+      <td class="num">${fifo.toFixed(2)}</td>
+      <td class="num">${fifoQty.toFixed(3)} ${esc(d.unit || "")}</td>
+    </tr>`;
+  }).join("");
+  paintOrderedCopperHints();
+}
+
+async function loadMaterialBalances(){
+  MATERIAL_BALANCES = {};
+  materialBalanceError = "";
+  const pid = currentPartyId();
+  if(!pid){ renderMaterialBalances(); return; }
+  const qs = new URLSearchParams({party_id: pid, kind: "purchase"});
+  if(PURCHASE_ID) qs.set("exclude_purchase", PURCHASE_ID);
+  try {
+    const resp = await fetch(`${MATERIAL_BALANCES_URL}?${qs}`, {credentials:"same-origin"});
+    if(resp.ok){
+      const data = await resp.json();
+      (data.materials || []).forEach(row => {
+        MATERIAL_BALANCES[String(row.product_id)] = row;
+      });
+    } else {
+      materialBalanceError = "Could not load ordered copper.";
+    }
+  } catch(e) {
+    MATERIAL_BALANCES = {};
+    materialBalanceError = "Could not load ordered copper.";
+  }
+  renderMaterialBalances();
+  if(rp && rp.productId && !Number(rp.values?.rod_rate)){
+    loadRatePanel(rp.productId);
+  } else {
+    paintOrderedCopperHints();
+  }
+}
+
+function bookedRodRate(product){
+  const bom = product?.bom || [];
+  for(const raw of bom){
+    const rate = fifoOrderedRate(MATERIAL_BALANCES[String(raw.product_id)]);
+    if(rate != null) return rate;
+  }
+  const direct = fifoOrderedRate(MATERIAL_BALANCES[String(product?.id)]);
+  if(direct != null) return direct;
+  const leftover = Object.values(MATERIAL_BALANCES).find(b => fifoOrderedRate(b) != null);
+  return leftover ? fifoOrderedRate(leftover) : null;
 }
 
 function regionLabel(r){
@@ -957,14 +1133,19 @@ async function loadRatePanel(productId){
   const cat = CATEGORIES.find(c => String(c.id) === String(p.category_id));
   const catEl = document.getElementById("rpCatName");
   if(catEl) catEl.textContent = (cat && cat.name) || p.category__name || "";
-  rp = {productId: p.id, category: p.category_id, values: {},
+  // FIFO ordered copper seeds rod_rate when present (same path as sale entry).
+  const seedValues = {};
+  const booked = bookedRodRate(p);
+  if(booked != null) seedValues.rod_rate = booked;
+  rp = {productId: p.id, category: p.category_id, values: seedValues,
         rows: [], rate: null, qty: null, errors: {}, seq: 0,
         lastEvalKey: null, lastEvalData: null, abortCtrl: null};
   try {
-    rpApply(await rpEval(p.id, {}), true);
+    rpApply(await rpEval(p.id, seedValues), true);
   } catch(e) {
     hideRatePanel();
   }
+  paintOrderedCopperHints();
 }
 
 function loadFromHidden(){
@@ -1053,6 +1234,7 @@ document.addEventListener("DOMContentLoaded", () => {
   renderCharges();
   recompute();
   loadStanding();
+  loadMaterialBalances();
   document.getElementById("rpBody")?.addEventListener("mousedown", e => {
     const tr = e.target.closest("#rpBody tr");
     if(!tr || e.target.closest("input,button,select,textarea,label")) return;
@@ -1061,11 +1243,20 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   ["eQty","eRate","eDisc"].forEach(id => {
-    document.getElementById(id)?.addEventListener("input", syncEntryAmount);
+    document.getElementById(id)?.addEventListener("input", () => {
+      syncEntryAmount();
+      if(id === "eQty") renderMaterialBalances();
+    });
   });
   document.getElementById("eProduct")?.addEventListener("change", e => {
     const opt = e.target.selectedOptions[0];
-    if(!opt || !opt.value){ hideRatePanel(); return; }
+    const hintEl = document.getElementById("lastRateHint");
+    if(!opt || !opt.value){
+      hideRatePanel();
+      if(hintEl) hintEl.textContent = "";
+      renderMaterialBalances();
+      return;
+    }
     document.getElementById("eHsn").value = opt.dataset.hsn || "";
     const p = PRODUCTS.find(x => String(x.id) === String(opt.value));
     if(p && p.category_id){
@@ -1075,7 +1266,15 @@ document.addEventListener("DOMContentLoaded", () => {
         if(window.Lookup) Lookup.sync(catSel);
       }
     }
+    // Default rate: FIFO open PO leftover, else leave blank for vendor typing.
+    const booked = fifoOrderedRate(MATERIAL_BALANCES[opt.value]);
+    if(booked != null) document.getElementById("eRate").value = money(booked);
+    if(hintEl) hintEl.textContent = booked != null
+      ? `FIFO ordered leftover: ₹${money(booked)}`
+      : "";
+    syncEntryAmount();
     loadRatePanel(opt.value);
+    renderMaterialBalances();
   });
   document.getElementById("eCategory")?.addEventListener("change", () => {
     const sel = document.getElementById("eProduct");
@@ -1132,8 +1331,10 @@ document.addEventListener("DOMContentLoaded", () => {
     if(document.getElementById("eDisc")) document.getElementById("eDisc").value = "0";
     document.getElementById("eAmt").value = "";
     document.getElementById("eDesc").value = "";
+    const hintEl = document.getElementById("lastRateHint");
+    if(hintEl) hintEl.textContent = "";
     hideRatePanel();
-    renderLines(); recompute(); renderStanding();
+    renderLines(); recompute(); renderStanding(); renderMaterialBalances();
     Lookup.focus(document.getElementById("eProduct"));
   });
 
@@ -1211,6 +1412,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const s = SUPPLIERS.find(x => String(x.id) === String(e.target.value));
     const hint = document.getElementById("supplierHint");
     loadStanding();
+    loadMaterialBalances();
     if(!s){ hint.textContent = ""; return; }
     hint.textContent = [s.code, s.address_line1, s.city, s.gstin].filter(Boolean).join(" · ");
   });

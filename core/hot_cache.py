@@ -19,7 +19,7 @@ from django.utils import timezone
 _VER_DASH = "hot:ver:dash"
 _VER_BOOK = "hot:ver:book"
 _DASH = "hot:dash:{date}:v{ver}"
-_BAL = "hot:bb:{party}:{pids}:{exb}:{exk}:v{ver}"
+_BAL = "hot:bb:{party}:{kind}:{pids}:{exb}:{exk}:v{ver}"
 _STAND = "hot:bs:{party}:{kind}:{exb}:{exp}:v{ver}"
 
 
@@ -76,9 +76,12 @@ def get_dashboard(builder: Callable[[], dict]) -> dict:
     return data
 
 
-def get_material_balances(party_id: int, product_ids, exclude_bill, exclude_booking, builder):
+def get_material_balances(
+    party_id: int, product_ids, exclude_bill, exclude_booking, builder, *, kind="sale",
+):
     key = _BAL.format(
         party=party_id,
+        kind=kind or "sale",
         pids=_ids_token(product_ids),
         exb=exclude_bill or 0,
         exk=exclude_booking or 0,
