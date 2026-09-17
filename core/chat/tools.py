@@ -1,8 +1,14 @@
-"""Seven allowlisted read tools. Permission checked before any report call."""
+"""Report tools plus call_app proxy. Permission checked before any report call."""
 
 from __future__ import annotations
 
+import html as html_lib
+import json
+import re
+from urllib.parse import parse_qsl, urlencode, urlparse
+
 from django.db.models import Q
+from django.test import Client
 
 from core import expense, purchase_reports, sales_reports
 from core.ar_reports import ledger_period
@@ -275,6 +281,126 @@ def dashboard_kpis(user, args: dict) -> dict:
     return serialize.bounded(out)
 
 
+_WRITE = {"POST", "PUT", "PATCH", "DELETE"}
+_ALWAYS_BLOCK = ("/chat/", "/login", "/logout", "/admin")
+_USER_WRITE_PREFIX = (
+    "/settings/users",
+    "/api/mobile/users",
+    "/security",
+    "/settings/devices",
+)
+_USER_CHANGE_RE = re.compile(
+    r"(?i)(/settings/users/.+|/reset-2fa|/2fa/|recovery-codes|password)",
+)
+
+
+def _call_path_blocked(method: str, path: str) -> bool:
+    p = (path or "/").lower()
+    if not p.startswith("/"):
+        p = "/" + p
+    if not p.endswith("/"):
+        p = p + "/"
+    for prefix in _ALWAYS_BLOCK:
+        if p.startswith(prefix if prefix.endswith("/") else prefix + "/"):
+            return True
+        if p.rstrip("/") == prefix.rstrip("/"):
+            return True
+    if _USER_CHANGE_RE.search(p):
+        return True
+    if method in _WRITE:
+        for prefix in _USER_WRITE_PREFIX:
+            if p.startswith(prefix.rstrip("/") + "/") or p.rstrip("/") == prefix.rstrip("/"):
+                return True
+    return False
+
+
+def _split_app_path(raw: str) -> tuple[str, dict] | tuple[None, None]:
+    raw = str(raw or "").strip()
+    if not raw:
+        return None, None
+    parsed = urlparse(raw)
+    if parsed.scheme or parsed.netloc:
+        if parsed.scheme in {"http", "https"} and parsed.path:
+            path, query = parsed.path, dict(parse_qsl(parsed.query, keep_blank_values=True))
+        else:
+            return None, None
+    else:
+        path = parsed.path or "/"
+        query = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    if not path.startswith("/") or ".." in path.split("/"):
+        return None, None
+    return path, query
+
+
+def _html_to_text(raw: str) -> str:
+    text = re.sub(r"(?is)<script[^>]*>.*?</script>", " ", raw)
+    text = re.sub(r"(?is)<style[^>]*>.*?</style>", " ", text)
+    text = re.sub(r"(?is)<[^>]+>", " ", text)
+    text = html_lib.unescape(text)
+    return " ".join(text.split())
+
+
+def call_app(user, args: dict) -> dict:
+    path, q_from_url = _split_app_path(args.get("path") or "")
+    if not path:
+        return {"ok": False, "error": "Need a relative app path such as /api/mobile/production/."}
+    method = str(args.get("method") or "GET").strip().upper()
+    if method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
+        return {"ok": False, "error": "Method must be GET, POST, PUT, PATCH, or DELETE."}
+    if _call_path_blocked(method, path):
+        return {"ok": False, "error": "That path is blocked (user account, security, or chat)."}
+    query = dict(q_from_url or {})
+    extra = args.get("query")
+    if isinstance(extra, dict):
+        for key, val in extra.items():
+            if val is None:
+                continue
+            query[str(key)] = val if isinstance(val, str) else json.dumps(val) if isinstance(val, (dict, list)) else str(val)
+    body = args.get("body")
+    if body is not None and not isinstance(body, (dict, list, str)):
+        return {"ok": False, "error": "body must be an object, list, or string."}
+    qs = ("?" + urlencode(query, doseq=True)) if query else ""
+    url = path + qs
+    client = Client()
+    client.force_login(user)
+    payload = ""
+    content_type = "application/json"
+    if isinstance(body, str):
+        payload = body
+    elif body is not None:
+        payload = json.dumps(body)
+    try:
+        if method == "GET" and body is None:
+            resp = client.get(url, HTTP_ACCEPT="application/json")
+        else:
+            resp = client.generic(
+                method, url, data=payload, content_type=content_type,
+                HTTP_ACCEPT="application/json",
+            )
+    except Exception:
+        return {"ok": False, "error": "App request failed."}
+    ctype = (resp.get("Content-Type") or "").split(";")[0].strip().lower()
+    raw = resp.content.decode("utf-8", errors="replace")
+    out = {
+        "ok": 200 <= resp.status_code < 400,
+        "status": resp.status_code,
+        "path": path,
+        "method": method,
+    }
+    if "json" in ctype:
+        try:
+            out["data"] = json.loads(raw) if raw else {}
+        except json.JSONDecodeError:
+            out["data"] = raw[: serialize.max_bytes()]
+    elif "html" in ctype:
+        out["text"] = _html_to_text(raw)[: serialize.max_bytes()]
+    else:
+        out["data"] = raw[: serialize.max_bytes()]
+    if resp.status_code >= 400:
+        out["error"] = f"HTTP {resp.status_code}"
+    return serialize.bounded(out)
+
+
 HANDLERS = {
     "find_party": (permissions.find_party_allowed, find_party),
     "party_ledger_summary": (permissions.find_party_allowed, party_ledger_summary),
@@ -283,6 +409,7 @@ HANDLERS = {
     "purchase_summary": (permissions.can_purchase, purchase_summary),
     "ar_ap_totals": (permissions.ar_ap_allowed, ar_ap),
     "dashboard_kpis": (permissions.dashboard_tool_allowed, dashboard_kpis),
+    "call_app": (lambda user: True, call_app),
 }
 
 OPENAI_TOOLS = [
@@ -378,6 +505,45 @@ OPENAI_TOOLS = [
             "name": "dashboard_kpis",
             "description": "Today's home dashboard KPIs, plus expense KPIs when the user may see expenses.",
             "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "call_app",
+            "description": (
+                "Call any Stockflow app path as the signed-in user. "
+                "Prefer JSON /api/mobile/... endpoints. Examples: "
+                "GET /api/mobile/production/?from=2026-09-16&to=2026-09-16, "
+                "/api/mobile/dispatches/, /api/mobile/stock/, /api/mobile/bills/, "
+                "/api/mobile/purchases/, /api/mobile/bookings/, /api/mobile/parties/, "
+                "/api/mobile/party/<id>/ledger/, /api/mobile/expenses/, "
+                "/api/mobile/reports/, /api/mobile/home/, /api/mobile/search/?q=. "
+                "Desktop reports live under /reports/.... "
+                "Blocked: user create/edit/delete, passwords, 2FA, security sessions, chat."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Relative path, e.g. /api/mobile/production/",
+                    },
+                    "method": {
+                        "type": "string",
+                        "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"],
+                    },
+                    "query": {
+                        "type": "object",
+                        "description": "Query string keys such as from, to, q, page, limit",
+                    },
+                    "body": {
+                        "type": "object",
+                        "description": "JSON body for POST/PUT/PATCH",
+                    },
+                },
+                "required": ["path"],
+            },
         },
     },
 ]

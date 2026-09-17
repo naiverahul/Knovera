@@ -1,11 +1,15 @@
 (function () {
   function csrf() {
-    const m = document.cookie.match(/(?:^|; )csrftoken=([^;]+)/);
+    const inp = document.querySelector("input[name=csrfmiddlewaretoken]");
+    if (inp && inp.value) return inp.value;
+    const name = window.__CSRF_COOKIE_NAME__ || "csrftoken";
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const m = document.cookie.match(new RegExp("(?:^|; )" + escaped + "=([^;]+)"));
     return m ? decodeURIComponent(m[1]) : "";
   }
 
   async function ask(question) {
-    const r = await fetch("/chat/api/", {
+    const r = await fetch(window.__CHAT_API_URL__ || "/chat/api/", {
       method: "POST",
       credentials: "same-origin",
       headers: {

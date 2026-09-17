@@ -1,4 +1,4 @@
-"""Read-only chat MVP. Azure is always mocked."""
+"""Chat: report tools plus app API proxy. Azure is always mocked."""
 
 from datetime import timedelta
 from decimal import Decimal
@@ -12,7 +12,7 @@ from django.utils import timezone
 from core.chat import budgets, dates, serialize, tools
 from core.chat_models import ChatUsage
 from core.factory_stock import fy_start
-from core.models import Bill, CompanyProfile, Party, Product, Purchase, Unit, UserAccess
+from core.models import Bill, CompanyProfile, Party, Product, ProductionEntry, Purchase, Unit, UserAccess
 
 
 class FakeFn:
@@ -86,6 +86,8 @@ class ChatMvpTests(TestCase):
         self.assertContains(r, "Thinking")
         self.assertNotContains(r, "What is the balance of ABC")
         self.assertNotContains(r, "ai-chip")
+        self.assertContains(r, 'window.__CHAT_API_URL__ = "/chat/api/"')
+        self.assertContains(r, "csrfmiddlewaretoken")
 
     def test_normalize_endpoint_strips_foundry_path(self):
         from core.chat.azure import normalize_endpoint
@@ -139,9 +141,10 @@ class ChatMvpTests(TestCase):
         out = tools.execute(self.staff, "find_party", None)
         self.assertFalse(out.get("ok"))
 
-    def test_only_seven_tools(self):
-        self.assertEqual(len(tools.HANDLERS), 7)
-        self.assertEqual(len(tools.OPENAI_TOOLS), 7)
+    def test_eight_tools_including_call_app(self):
+        self.assertEqual(len(tools.HANDLERS), 8)
+        self.assertEqual(len(tools.OPENAI_TOOLS), 8)
+        self.assertIn("call_app", tools.HANDLERS)
 
     def test_stock_row_cap(self):
         for i in range(55):
@@ -245,20 +248,50 @@ class ChatMvpTests(TestCase):
         self.assertIn("find_party", body.get("tools") or [])
         self.assertIn("party search", body.get("sources") or [])
 
-    def test_answer_without_tools_is_not_a_report(self):
+    def test_answer_without_tools_keeps_model_text(self):
         self.client.force_login(self.staff)
-        fake = FakeResp(FakeMsg(content="# Purchase Report\nGupta Steel ₹1"))
+        fake = FakeResp(FakeMsg(content="Ask me about production on a date."))
         with patch("core.chat.loop.azure.complete", return_value=fake):
             r = self.client.post(
                 "/chat/api/",
-                data='{"question": "purchase last month"}',
+                data='{"question": "what can you do"}',
                 content_type="application/json",
             )
         self.assertEqual(r.status_code, 200)
         body = r.json()
-        self.assertNotIn("Gupta Steel", body["answer"])
-        self.assertIn("Stockflow reports", body["answer"])
+        self.assertIn("production", body["answer"])
+        self.assertNotIn("Stockflow reports", body["answer"])
         self.assertEqual(body.get("tools"), [])
+
+    def test_call_app_production_by_date(self):
+        from datetime import date
+
+        ProductionEntry.objects.create(entry_date=date(2026, 9, 16), remarks="16 Sep batch")
+        ProductionEntry.objects.create(entry_date=date(2026, 9, 15), remarks="other day")
+        out = tools.execute(self.owner, "call_app", {
+            "path": "/api/mobile/production/",
+            "query": {"from": "2026-09-16", "to": "2026-09-16"},
+        })
+        self.assertTrue(out.get("ok"), out)
+        rows = (out.get("data") or {}).get("entries") or []
+        remarks = [r.get("remarks") for r in rows]
+        self.assertIn("16 Sep batch", remarks)
+        self.assertNotIn("other day", remarks)
+
+    def test_call_app_blocks_user_edit(self):
+        out = tools.execute(self.owner, "call_app", {
+            "path": f"/settings/users/{self.staff.pk}/edit/",
+            "method": "POST",
+            "body": {"username": "hacked"},
+        })
+        self.assertFalse(out.get("ok"))
+        self.assertIn("blocked", (out.get("error") or "").lower())
+        self.staff.refresh_from_db()
+        self.assertEqual(self.staff.username, "clerk")
+
+    def test_call_app_blocks_chat_loop(self):
+        out = tools.execute(self.staff, "call_app", {"path": "/chat/api/", "method": "POST"})
+        self.assertFalse(out.get("ok"))
 
     def test_usage_page_hides_company_without_grant(self):
         self.client.force_login(self.staff)
