@@ -103,6 +103,8 @@ DEC0 = Value(Decimal("0"), output_field=DecimalField())
 # Login gate only — feature keys are enforced in AccessControlMiddleware.
 office = login_required
 owner = login_required
+# Emergency HTML/chat row ceiling. See docs/report_catalog_audit.md Tier 0.
+REPORT_ROW_CAP = 300
 
 
 def _date_range(request, default_days=30):
@@ -337,7 +339,7 @@ def party_list(request):
         Party.objects.exclude(city="")
         .values_list("city", flat=True).distinct().order_by("city")
     )
-    parties = [(p, p.cached_balance) for p in qs]
+    parties = [(p, p.cached_balance) for p in qs[:REPORT_ROW_CAP]]
     return render(request, "core/party_list.html", {
         "parties": parties, "kind": kind, "cities": cities,
         "name_q": name_q, "city_q": city_q, "code_q": code_q, "search_q": search_q,
@@ -455,6 +457,7 @@ def product_list(request):
     type_filter = request.GET.get("type", "")
     if type_filter in ("standard", "customised"):
         products = products.filter(product_type=type_filter)
+    products = products[:REPORT_ROW_CAP]
     return render(request, "core/product_list.html", {
         "products": products, "type_filter": type_filter,
     })
@@ -689,6 +692,7 @@ def product_print_list(request):
     type_filter = request.GET.get("type", "")
     if type_filter in ("standard", "customised"):
         products = products.filter(product_type=type_filter)
+    products = products[:REPORT_ROW_CAP]
     return render(request, "core/product_print_list.html", {
         "products": products, "type_filter": type_filter,
         "company": CompanyProfile.get(),
@@ -709,6 +713,8 @@ def voucher_list(request, vtype):
         qs = qs.filter(voucher_date__gte=date_from)
     if date_to:
         qs = qs.filter(voucher_date__lte=date_to)
+    if not date_from and not date_to:
+        qs = qs[:REPORT_ROW_CAP]
     return render(request, "core/voucher_list.html", {
         "vouchers": qs,
         "vtype": vtype,
@@ -1057,6 +1063,7 @@ def purchase_list(request):
         purchases = purchases.filter(doc_type=Purchase.kind_to_doc_type(kind))
     if kind == "debit":
         purchases = purchases.prefetch_related("lines__product", "lines__product__unit")
+    purchases = purchases[:REPORT_ROW_CAP]
     return render(request, "core/purchase_list.html", {
         "purchases": purchases,
         "kind": kind,
@@ -2930,7 +2937,7 @@ def report_customer_ledger(request):
         index_rows = [
             {"party": p, "balance": outstanding.get(p.pk, ar_reports.ZERO)}
             for p in customers
-        ]
+        ][:REPORT_ROW_CAP]
         return render(request, "core/report_customer_ledger.html", {
             "party": None, "ledger": None, "index_rows": index_rows,
             "customers": customers, "date_from": date_from, "date_to": date_to,
@@ -3001,6 +3008,7 @@ def report_receivable_summary(request):
         labels, rows = ar_reports.aging_summary(inv, buckets)
         if min_balance:
             rows = [r for r in rows if r["total"] >= min_balance]
+        rows = rows[:REPORT_ROW_CAP]
         tot_cells = [sum((r["cells"][i] for r in rows), ar_reports.ZERO) for i in range(len(buckets) + 1)]
         tot_all = sum((r["total"] for r in rows), ar_reports.ZERO)
         if request.GET.get("csv") == "1":
@@ -3019,6 +3027,7 @@ def report_receivable_summary(request):
     rows = ar_reports.party_summary(inv)
     if min_balance:
         rows = [r for r in rows if r["balance"] >= min_balance]
+    rows = rows[:REPORT_ROW_CAP]
     totals = ar_reports.totals_of(rows, "amount", "received", "balance")
     if request.GET.get("csv") == "1":
         return _ar_csv(
@@ -3245,7 +3254,7 @@ def report_supplier_ledger(request):
         index_rows = [
             {"party": p, "balance": outstanding.get(p.pk, ar_reports.ZERO)}
             for p in suppliers
-        ]
+        ][:REPORT_ROW_CAP]
         return render(request, "core/report_customer_ledger.html", {
             **_ap_meta(),
             "party": None, "ledger": None, "index_rows": index_rows,
@@ -3326,6 +3335,7 @@ def report_payable_summary(request):
         labels, rows = ar_reports.aging_summary(inv, buckets)
         if min_balance:
             rows = [r for r in rows if r["total"] >= min_balance]
+        rows = rows[:REPORT_ROW_CAP]
         tot_cells = [sum((r["cells"][i] for r in rows), ar_reports.ZERO) for i in range(len(buckets) + 1)]
         tot_all = sum((r["total"] for r in rows), ar_reports.ZERO)
         if request.GET.get("csv") == "1":
@@ -3344,6 +3354,7 @@ def report_payable_summary(request):
     rows = ar_reports.party_summary(inv)
     if min_balance:
         rows = [r for r in rows if r["balance"] >= min_balance]
+    rows = rows[:REPORT_ROW_CAP]
     totals = ar_reports.totals_of(rows, "amount", "received", "balance")
     if request.GET.get("csv") == "1":
         return _ar_csv(
@@ -3892,7 +3903,7 @@ def report_sales_party_product(request):
 def report_sales_forms_due(request):
     as_of = stock_reports.parse_as_of(request)
     party = sales_reports.party_from_request(request)
-    rows = ar_reports.load_invoice_rows(as_of=as_of, party=party, only_due=True)
+    rows = ar_reports.load_invoice_rows(as_of=as_of, party=party, only_due=True)[:REPORT_ROW_CAP]
     totals = ar_reports.totals_of(rows, "amount", "received", "balance")
     customers = list(sales_reports.customers().only("id", "name", "code", "city", "gstin"))
     return render(request, "core/report_sales_forms_due.html", {
@@ -3939,7 +3950,7 @@ def report_salesman_commission(request):
 
     entries = list(sales_reports.commission_entries(
         ctx["date_from"], ctx["date_to"], sp=ctx["sp"], party=ctx["party"],
-    ))
+    ))[:REPORT_ROW_CAP]
     for e in entries:
         e.ui_status = e.display_status()
     summary = sales_reports.commission_summary(entries)
@@ -4124,6 +4135,7 @@ def report_purchase_st2(request):
         rows = [r for r in rows if r["balance"] > min_amount]
     if rtype == "summary":
         rows = ar_reports.party_summary(rows)
+    rows = rows[:REPORT_ROW_CAP]
     totals = ar_reports.totals_of(rows, "amount", "received", "balance")
     suppliers = list(purchase_reports.suppliers().only("id", "name", "code", "city", "gstin"))
     return render(request, "core/report_purchase_st2.html", {
@@ -4152,7 +4164,7 @@ def report_purchase_journal_credit(request):
 def report_stock(request):
     from .stock import StockQty
 
-    products = list(Product.objects.filter(is_active=True).select_related("unit"))
+    products = list(Product.objects.filter(is_active=True).select_related("unit")[:REPORT_ROW_CAP])
     ids = [p.pk for p in products]
     qty_map = StockQty.qty_map(ids)
     prod = (
@@ -4190,7 +4202,7 @@ def report_negative_stock(request):
     """Products whose ledger balance is below zero (dispatch may overdraw — allowed)."""
     from .stock import StockQty
 
-    products = list(Product.objects.filter(is_active=True).select_related("unit"))
+    products = list(Product.objects.filter(is_active=True).select_related("unit")[:REPORT_ROW_CAP])
     qty_map = StockQty.qty_map([p.pk for p in products])
     rows = []
     for p in products:
@@ -4204,6 +4216,7 @@ def report_negative_stock(request):
             "unit_name": p.unit.name if p.unit_id else "Numbers",
         })
     rows.sort(key=lambda r: r["qty"])
+    rows = rows[:REPORT_ROW_CAP]
     return render(request, "core/report_negative_stock.html", {"rows": rows})
 
 
@@ -4479,7 +4492,7 @@ def report_cost_margin(request):
     from .stock import StockQty
 
     products = list(
-        Product.objects.filter(is_active=True).select_related("unit").order_by("code")
+        Product.objects.filter(is_active=True).select_related("unit").order_by("code")[:REPORT_ROW_CAP]
     )
     ids = [p.pk for p in products]
     avg_map = costing.average_raw_cost_map(ids)

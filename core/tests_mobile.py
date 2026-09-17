@@ -7,16 +7,27 @@ from django.contrib.auth.models import User
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
+from .expense_models import (
+    CommissionEntry,
+    ElectricityBill,
+    Employee,
+    OtherExpense,
+    SalaryEntry,
+    SalesPerson,
+)
 from .models import (
     AppNotification,
+    Bill,
     Booking,
     Dispatch,
     DispatchLine,
     Party,
+    PartyVoucher,
     Product,
     ProductCategory,
     ProductionEntry,
     ProductionEntryLine,
+    Purchase,
     StockLedger,
     Unit,
     UserAccess,
@@ -357,6 +368,8 @@ class MobilePwaTests(TestCase):
         junk = self.client.get("/api/mobile/production/", {"from": "not-a-date", "date": "also-bad"})
         self.assertEqual(junk.status_code, 200, junk.content)
         self.assertTrue(junk.json().get("ok"))
+        # Invalid dates are ignored (not 400) and fall back to last 90 days.
+        self.assertIn("today batch", [row["remarks"] for row in junk.json()["entries"]])
 
         future = today + timedelta(days=3)
         ahead = ProductionEntry.objects.create(
@@ -889,6 +902,139 @@ class MobilePwaTests(TestCase):
         r = self.client.get("/api/mobile/product/%s/" % self.wire.pk)
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["name"], "PVC Copper Wire 2.5mm")
+
+    def _assert_default_window_excludes_old(self, url, params, key, recent_id, old_id):
+        r = self.client.get(url, params)
+        self.assertEqual(r.status_code, 200, r.content)
+        data = r.json()
+        self.assertTrue(data.get("ok"))
+        ids = [row["id"] for row in data[key]]
+        self.assertIn(recent_id, ids)
+        self.assertNotIn(old_id, ids)
+
+    def test_mobile_production_omitted_date_is_last_90_days(self):
+        self.client.force_login(self.owner)
+        today = timezone.localdate()
+        old = ProductionEntry.objects.create(
+            doc_no=201, entry_date=today - timedelta(days=91), created_by=self.owner,
+        )
+        recent = ProductionEntry.objects.create(
+            doc_no=202, entry_date=today - timedelta(days=1), created_by=self.owner,
+        )
+        ProductionEntryLine.objects.create(entry=old, product=self.wire, qty=Decimal("1"))
+        ProductionEntryLine.objects.create(entry=recent, product=self.wire, qty=Decimal("1"))
+        self._assert_default_window_excludes_old(
+            "/api/mobile/production/", {}, "entries", recent.pk, old.pk,
+        )
+
+    def test_mobile_bills_omitted_date_is_last_90_days(self):
+        self.client.force_login(self.owner)
+        today = timezone.localdate()
+        old = Bill.objects.create(
+            party=self.party, bill_date=today - timedelta(days=91), grand_total=Decimal("10"),
+        )
+        recent = Bill.objects.create(
+            party=self.party, bill_date=today - timedelta(days=1), grand_total=Decimal("10"),
+        )
+        self._assert_default_window_excludes_old(
+            "/api/mobile/bills/", {}, "bills", recent.pk, old.pk,
+        )
+
+    def test_mobile_purchases_omitted_date_is_last_90_days(self):
+        self.client.force_login(self.owner)
+        today = timezone.localdate()
+        supplier = Party.objects.create(
+            name="Cap Supplier", party_type=Party.Type.SUPPLIER, state_code="27",
+        )
+        old = Purchase.objects.create(
+            party=supplier, purchase_date=today - timedelta(days=91),
+        )
+        recent = Purchase.objects.create(
+            party=supplier, purchase_date=today - timedelta(days=1),
+        )
+        self._assert_default_window_excludes_old(
+            "/api/mobile/purchases/", {}, "purchases", recent.pk, old.pk,
+        )
+
+    def test_mobile_vouchers_omitted_date_is_last_90_days(self):
+        self.client.force_login(self.owner)
+        today = timezone.localdate()
+        old = PartyVoucher.objects.create(
+            party=self.party, voucher_type=PartyVoucher.Type.RECEIPT,
+            amount=Decimal("10"), voucher_date=today - timedelta(days=91),
+        )
+        recent = PartyVoucher.objects.create(
+            party=self.party, voucher_type=PartyVoucher.Type.RECEIPT,
+            amount=Decimal("10"), voucher_date=today - timedelta(days=1),
+        )
+        self._assert_default_window_excludes_old(
+            "/api/mobile/vouchers/", {"vtype": "receipt"}, "vouchers", recent.pk, old.pk,
+        )
+
+    def test_mobile_bookings_omitted_date_is_last_90_days(self):
+        self.client.force_login(self.owner)
+        today = timezone.localdate()
+        old = Booking.create_reserved(
+            party=self.party,
+            lines=[{"product_id": self.wire.pk, "qty": "1", "rate": "10"}],
+            booking_date=today - timedelta(days=91),
+        )
+        recent = Booking.create_reserved(
+            party=self.party,
+            lines=[{"product_id": self.wire.pk, "qty": "1", "rate": "10"}],
+            booking_date=today - timedelta(days=1),
+        )
+        self._assert_default_window_excludes_old(
+            "/api/mobile/bookings/", {}, "bookings", recent.pk, old.pk,
+        )
+
+    def test_mobile_expenses_omitted_date_is_last_90_days(self):
+        self.client.force_login(self.owner)
+        today = timezone.localdate()
+        old_day = today - timedelta(days=91)
+        recent_day = today - timedelta(days=1)
+        emp = Employee.objects.create(name="Cap Emp", joining_date=today - timedelta(days=400))
+        sp = SalesPerson.objects.create(name="Cap SP", commission_rate=Decimal("1"))
+
+        old_el = ElectricityBill.objects.create(
+            bill_amount=Decimal("10"), due_date=old_day, bill_date=old_day,
+        )
+        recent_el = ElectricityBill.objects.create(
+            bill_amount=Decimal("10"), due_date=recent_day, bill_date=recent_day,
+        )
+        old_sal = SalaryEntry.objects.create(
+            employee=emp, period_start=old_day, period_end=old_day, due_date=old_day,
+            gross_salary=Decimal("10"),
+        )
+        recent_sal = SalaryEntry.objects.create(
+            employee=emp, period_start=recent_day, period_end=recent_day, due_date=recent_day,
+            gross_salary=Decimal("10"),
+        )
+        old_com = CommissionEntry.objects.create(
+            salesperson=sp, sale_date=old_day, sale_amount=Decimal("10"),
+            commission_amount=Decimal("1"),
+        )
+        recent_com = CommissionEntry.objects.create(
+            salesperson=sp, sale_date=recent_day, sale_amount=Decimal("10"),
+            commission_amount=Decimal("1"),
+        )
+        old_ox = OtherExpense.objects.create(
+            detail="old tea", amount=Decimal("10"), expense_date=old_day,
+        )
+        recent_ox = OtherExpense.objects.create(
+            detail="recent tea", amount=Decimal("10"), expense_date=recent_day,
+        )
+        cases = [
+            ("electricity", old_el.pk, recent_el.pk),
+            ("salary", old_sal.pk, recent_sal.pk),
+            ("commission", old_com.pk, recent_com.pk),
+            ("other", old_ox.pk, recent_ox.pk),
+        ]
+        for kind, old_id, recent_id in cases:
+            with self.subTest(kind=kind):
+                self._assert_default_window_excludes_old(
+                    "/api/mobile/expenses/", {"kind": kind}, "rows", recent_id, old_id,
+                )
 
 
 @override_settings(

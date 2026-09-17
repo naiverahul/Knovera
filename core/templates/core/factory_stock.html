@@ -131,6 +131,11 @@ a.flow-node:hover,.flow-node:hover{border-color:var(--fg);background:var(--surfa
   <h1>Factory Material &amp; Stock Control</h1>
   <div class="updated">{{ dash.updated }}</div>
 </div>
+{% if dash.truncated %}
+<p class="updated no-print" style="margin:-8px 0 16px">
+  KPIs use the most recent 300 ledger rows. Older activity is omitted, so totals can undercount.
+</p>
+{% endif %}
 
 <form method="get" class="filter-bar" id="dashFilters" aria-label="Dashboard filters">
   <div class="field">

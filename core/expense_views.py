@@ -314,6 +314,7 @@ def employee_list(request):
         qs = qs.filter(
             Q(name__icontains=q) | Q(employee_no__icontains=q) | Q(mobile__icontains=q)
         )
+    qs = qs[:300]
     return render(request, "core/employee_list.html", {
         "employees": qs, "status": status, "q": q,
     })

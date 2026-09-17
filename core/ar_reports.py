@@ -304,7 +304,7 @@ def ledger_period(party, date_from, date_to):
     """Running-balance ledger. Opening is brought forward, not the master OB."""
     from .party_balance import has_docs_through
 
-    rows = party.ledger_rows(date_from=date_from, date_to=date_to)
+    rows = party.ledger_rows(date_from=date_from, date_to=date_to, limit=300)
     opening = party.balance_as_of(date_from - timedelta(days=1))
     closing = rows[-1]["balance"] if rows else opening
     before = has_docs_through(party.pk, date_from - timedelta(days=1))

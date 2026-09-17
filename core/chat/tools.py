@@ -293,6 +293,7 @@ _ALWAYS_BLOCK = (
     "/settings/devices",
     "/api/mobile/users",
     "/api/mobile/devices",
+    "/api/backup/report",
 )
 _USER_WRITE_PREFIX = (
     "/settings/users",
