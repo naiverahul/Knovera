@@ -396,13 +396,10 @@ def _ledger_from_rows(product, opening, rows, purchases, dispatch_rates, cancel_
         meta = purchases.get(token) or {}
         return_lines = list(meta.get("lines") or []) if is_return else []
         if is_return and not return_lines:
-            item = product.name
-            if product.code:
-                item = f"{product.code} · {product.name}"
             return_lines = [{
                 "date": when,
                 "qty": ret,
-                "item": item,
+                "item": product.name,
                 "rate": rate or ZERO,
                 "amount": (ret * (rate or ZERO)).quantize(Decimal("0.01")),
             }]

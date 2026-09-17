@@ -10,6 +10,8 @@
 <meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
 {% include "core/mobile/_theme.html" %}
+<script>window.__SCRIPT_PREFIX__ = "{{ script_prefix|escapejs }}";</script>
+{% if script_prefix %}<script src="{% static 'core/subpath-shim.js' %}"></script>{% endif %}
 </head>
 <body>
 <div class="login-wrap">
@@ -19,7 +21,7 @@
   {% if lockout_message %}<p class="err">{{ lockout_message }}</p>
   {% elif form.errors %}<p class="err">Wrong username or password.</p>{% endif %}
   <form method="post">{% csrf_token %}
-    <input type="hidden" name="next" value="{{ next|default:'/app/' }}">
+    <input type="hidden" name="next" value="{% if next %}{{ next }}{% else %}{{ script_prefix }}/app/{% endif %}">
     <div class="field"><label>Username</label>{{ form.username }}</div>
     <div class="field"><label>Password</label>
       <div class="password-wrap">

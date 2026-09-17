@@ -3371,6 +3371,8 @@ class StockQtyUnitConsistencyTests(TestCase):
         self.assertContains(r, "Op Bal")
         self.assertContains(r, "10.000")
         self.assertContains(r, "Balance =")
+        self.assertContains(r, self.raw.name)
+        self.assertNotContains(r, f" · {self.raw.code} · ")
 
     def test_stock_ledger_puts_debit_note_in_returned_column(self):
         from django.urls import reverse

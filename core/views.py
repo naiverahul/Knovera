@@ -3509,7 +3509,7 @@ def report_booking_pnl(request):
         for r in rows:
             writer.writerow([
                 r["booking"].booking_no, r["booking"].booking_date, r["booking"].party.name,
-                r["status"], r["product"].code, r["qty"], r["booked_rate"],
+                r["status"], r["product"].name, r["qty"], r["booked_rate"],
                 r["sold_rate"] if r["sold_rate"] is not None else "",
                 r["bill_no"], r["margin_unit"] if r["margin_unit"] is not None else "",
                 r["margin_total"] if r["margin_total"] is not None else "",
