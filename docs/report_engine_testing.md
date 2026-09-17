@@ -32,18 +32,16 @@ Covered by `test_stock_rows_rejected_without_narrowing` and `test_party_ledger_r
 
 ### 3. Before / after token (char) comparison
 
-Fair proxy: same filter window, old path = JSON serialize of the **rows** query payload (what `call_app` / named `api_mobile_*` dumped), new path = `run_report(..., mode=summary)` TOON.
+Same day filter. **Primary numbers** (what the chatbot used to get via `call_app`):
 
-Measured on a local DB with ~12 production entries and ~8 bills for one day:
-
-| Report | Old JSON (rows page) | New TOON (summary) | Savings |
+| Report | Old (`call_app` JSON list page) | New (`run_report` summary TOON) | Savings |
 |---|---:|---:|---:|
-| `production_entries` | ~7.7 KB | ~174 B | **~98%** |
-| `mobile_bills` | ~8.7 KB | ~174 B | **~98%** |
+| `production_entries` (~12 rows) | **2157** | **174** | **~92%** |
+| `mobile_bills` (~8 bills) | **2321** | **171** | **~93%** |
 
-Rows-mode TOON for production (limit 20) was ~1.4 KB vs ~7.7 KB JSON — still ~80% smaller because of tabular TOON encoding.
+Raw query JSON (no chat serialize bound) → summary TOON is larger still (~7.7–8.7 KB → ~174 B, ~98%). Rows-mode TOON (limit 20) for production was ~1.4 KB vs ~7.7 KB JSON (~80% smaller).
 
-Unit tests assert a meaningful gap (`test_json_vs_toon_char_savings_*`) using `call_app` JSON vs `run_report` summary under Django's test client.
+Unit tests: `test_json_vs_toon_char_savings_*`.
 
 ### 4. Mobile JSON unaffected
 
