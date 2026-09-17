@@ -1031,6 +1031,13 @@ class RateEngineViewTests(TestCase):
         self.assertContains(r, ">From</th>")
         self.assertContains(r, "Vendor = type from this invoice")
         self.assertContains(r, ">Formula</th>")
+        self.assertContains(r, "This supplier's ordered copper")
+        self.assertContains(r, "Last ordered ₹")
+        self.assertContains(r, "Last ordered qty")
+        self.assertContains(r, "FIFO ordered leftover")
+        self.assertContains(r, 'id="bookedCopperHint"')
+        self.assertContains(r, 'id="rpBookedCopper"')
+        self.assertContains(r, 'kind: "purchase"')
         html = r.content.decode()
         row_i = html.find(">Row</th>")
         val_i = html.find(">Value</th>", row_i)
@@ -1040,6 +1047,7 @@ class RateEngineViewTests(TestCase):
         self.assertNotEqual(form_i, -1)
         self.assertLess(row_i, val_i)
         self.assertLess(val_i, form_i)
+        self.assertIn("fifoOrderedRate(MATERIAL_BALANCES", html)
 
     def test_purchase_form_posts_rate_calc_snapshot(self):
         from .models import PurchaseLine
@@ -1631,6 +1639,10 @@ class BookingReserveTests(TestCase):
         po_form = self.client.get(reverse("booking-new"), {"kind": "purchase"})
         self.assertContains(po_form, "Purchase Order")
         self.assertContains(po_form, "Add processing cost")
+        self.assertContains(po_form, "This supplier's ordered copper")
+        self.assertContains(po_form, "Last ordered")
+        self.assertContains(po_form, "Qty left")
+        self.assertContains(po_form, "Pick a supplier")
         listing = self.client.get(reverse("booking-list"))
         self.assertEqual(listing.status_code, 200)
         self.assertContains(listing, "Material shortage")
@@ -1776,10 +1788,49 @@ class BookingReserveTests(TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(Decimal(rows[0]["lines"][0]["remaining"]), Decimal("12"))
 
+        balance = Booking.supplier_material_balances(
+            supplier.pk, [self.sheet.pk],
+        )[self.sheet.pk]
+        self.assertEqual(balance["remaining"], Decimal("12.000"))
+        self.assertEqual(balance["last_rate"], Decimal("12.00"))
+        self.assertEqual(balance["average_rate"], Decimal("12.00"))
+        self.assertEqual(balance["fifo_rate"], Decimal("12.00"))
+        self.assertEqual(balance["fifo_qty"], Decimal("12.000"))
+
+        bal_api = self.client.get(reverse("booking-material-balances"), {
+            "party_id": supplier.pk, "kind": "purchase", "product_id": self.sheet.pk,
+        })
+        self.assertEqual(bal_api.status_code, 200, bal_api.content)
+        row = next(
+            r for r in bal_api.json()["materials"]
+            if int(r["product_id"]) == self.sheet.pk
+        )
+        self.assertEqual(Decimal(row["remaining"]), Decimal("12.000"))
+        self.assertEqual(Decimal(row["last_rate"]), Decimal("12.00"))
+
         pur.delete()
         b.refresh_from_db()
         self.assertEqual(bl.remaining_qty(), Decimal("20"))
         self.assertEqual(b.status, Booking.Status.CONFIRMED)
+
+    def test_supplier_balances_keep_last_rate_after_cancel(self):
+        from .models import Booking
+
+        supplier = Party.objects.create(
+            name="Mill Cancel", party_type="supplier",
+            state_code="27", gstin="27HHHHH7777H1Z7",
+        )
+        b = Booking.create_reserved(
+            party=supplier, kind=Booking.Kind.PURCHASE,
+            lines=[{"product_id": self.sheet.pk, "qty": "40", "rate": "18.50"}],
+        )
+        b.cancel_booking()
+        balance = Booking.supplier_material_balances(
+            supplier.pk, [self.sheet.pk],
+        )[self.sheet.pk]
+        self.assertEqual(balance["remaining"], Decimal("0.000"))
+        self.assertEqual(balance["last_rate"], Decimal("18.50"))
+        self.assertEqual(balance["average_rate"], Decimal("18.50"))
 
     def test_booking_ids_print_and_ledger(self):
         from django.urls import reverse
@@ -2177,6 +2228,35 @@ class CustomBookingWorkflowTests(TestCase):
             "party_id": self.customer.pk,
         })
         self.assertEqual(denied.status_code, 403)
+
+    @override_settings(REQUIRE_OWNER_2FA=False)
+    def test_staff_with_purchases_can_read_ordered_copper(self):
+        from django.contrib.auth.models import User
+        from django.urls import reverse
+        from .models import Booking, UserAccess
+
+        supplier = Party.objects.create(
+            name="Mill FIFO", party_type="supplier",
+            state_code="27", gstin="27JJJJJ9999J1Z9",
+        )
+        Booking.create_reserved(
+            party=supplier, kind=Booking.Kind.PURCHASE,
+            lines=[{"product_id": self.raw.pk, "qty": "200", "rate": "11.25"}],
+        )
+        clerk = User.objects.create_user("pur-clerk", password="x")
+        UserAccess.objects.create(user=clerk, keys=["purchases"])
+        self.client.force_login(clerk)
+        form = self.client.get("/purchases/new/")
+        self.assertEqual(form.status_code, 200)
+        self.assertContains(form, "This supplier's ordered copper")
+        self.assertContains(form, "Last ordered ₹")
+        bal = self.client.get(reverse("booking-material-balances"), {
+            "party_id": supplier.pk, "kind": "purchase",
+        })
+        self.assertEqual(bal.status_code, 200, bal.content)
+        row = next(r for r in bal.json()["materials"] if int(r["product_id"]) == self.raw.pk)
+        self.assertEqual(Decimal(row["fifo_rate"]), Decimal("11.25"))
+        self.assertEqual(Decimal(row["remaining"]), Decimal("200.000"))
 
     def test_supplier_optional_processing(self):
         from .models import Booking

@@ -520,7 +520,7 @@ def booking_default_rate(request):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def booking_material_balances(request):
-    """Customer pooled RM balance used by booking and bill entry screens."""
+    """Pooled RM balance for booking/bill (sale) or purchase-order (purchase) screens."""
     try:
         party_id = int(request.query_params.get("party_id") or 0)
     except (TypeError, ValueError):
@@ -530,22 +530,35 @@ def booking_material_balances(request):
             {"ok": False, "error": "party_id required."},
             status=status.HTTP_400_BAD_REQUEST,
         )
+    kind = (request.query_params.get("kind") or "sale").strip().lower()
+    if kind not in {Booking.Kind.SALE, Booking.Kind.PURCHASE}:
+        kind = Booking.Kind.SALE
     product_ids = {
         int(value) for value in request.query_params.getlist("product_id")
         if str(value).isdigit()
     }
     exclude_bill = request.query_params.get("exclude_bill") or ""
     exclude_booking = request.query_params.get("exclude_booking") or ""
+    exclude_purchase = request.query_params.get("exclude_purchase") or ""
     exclude_bill_id = int(exclude_bill) if exclude_bill.isdigit() else None
     exclude_booking_id = int(exclude_booking) if exclude_booking.isdigit() else None
+    exclude_purchase_id = int(exclude_purchase) if exclude_purchase.isdigit() else None
 
     def _build():
-        balances = Booking.customer_material_balances(
-            party_id,
-            product_ids or None,
-            exclude_bill_id=exclude_bill_id,
-            exclude_booking_id=exclude_booking_id,
-        )
+        if kind == Booking.Kind.PURCHASE:
+            balances = Booking.supplier_material_balances(
+                party_id,
+                product_ids or None,
+                exclude_booking_id=exclude_booking_id,
+                exclude_purchase_id=exclude_purchase_id,
+            )
+        else:
+            balances = Booking.customer_material_balances(
+                party_id,
+                product_ids or None,
+                exclude_bill_id=exclude_bill_id,
+                exclude_booking_id=exclude_booking_id,
+            )
         if product_ids:
             products = Product.objects.filter(pk__in=product_ids).select_related("unit")
             for product in products:
@@ -555,6 +568,7 @@ def booking_material_balances(request):
                 row["unit"] = product.unit.code if product.unit_id else ""
         return {
             "ok": True,
+            "kind": kind,
             "materials": [
                 {
                     **row,
@@ -569,7 +583,7 @@ def booking_material_balances(request):
         }
 
     return Response(hot_cache.get_material_balances(
-        party_id, product_ids, exclude_bill_id, exclude_booking_id, _build,
+        party_id, product_ids, exclude_bill_id, exclude_booking_id, _build, kind=kind,
     ))
 
 

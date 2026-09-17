@@ -41,6 +41,8 @@ button.ibar{font-family:inherit}
 .book-stat{font-size:13px;font-weight:600;color:var(--fg);margin-top:4px;line-height:1.35}
 .book-stat.warn{font-weight:500;color:var(--muted)}
 #customerBook{margin:0 0 12px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-warm)}
+#lineGrid .book-stat{font-size:13px;font-weight:600;color:var(--fg);margin-top:4px;line-height:1.35}
+#lineGrid .book-stat.warn{font-weight:500;color:var(--muted)}
 </style>
 <link rel="stylesheet" href="{% static 'core/entry.css' %}">
 {% endblock %}
@@ -102,16 +104,16 @@ button.ibar{font-family:inherit}
         </div>
       </div>
 
-      {% if is_full %}
+      {% if is_full or is_supplier %}
       <div id="customerBook" class="panel">
-        <h2 style="margin:0 0 6px;font-size:14px">This customer's booked copper</h2>
-        <p id="customerBookEmpty" style="margin:0;color:var(--muted);font-size:13px">Pick a customer. Quantity left, last booked rate and average load here.</p>
+        <h2 style="margin:0 0 6px;font-size:14px" id="customerBookTitle">{% if is_supplier %}This supplier's ordered copper{% else %}This customer's booked copper{% endif %}</h2>
+        <p id="customerBookEmpty" style="margin:0;color:var(--muted);font-size:13px">{% if is_supplier %}Pick a supplier. Quantity left, last ordered rate and average load here.{% else %}Pick a customer. Quantity left, last booked rate and average load here.{% endif %}</p>
         <table class="grid" id="customerBookTable" style="display:none;margin:0">
           <thead>
             <tr>
               <th>Material</th>
               <th class="num">Qty left</th>
-              <th class="num">Last booked ₹</th>
+              <th class="num" id="customerBookLastHead">{% if is_supplier %}Last ordered ₹{% else %}Last booked ₹{% endif %}</th>
               <th class="num">Average ₹</th>
               <th class="num">Value ₹</th>
             </tr>
@@ -119,6 +121,8 @@ button.ibar{font-family:inherit}
           <tbody id="customerBookBody"></tbody>
         </table>
       </div>
+      {% endif %}
+      {% if is_full %}
       <h2 style="margin:8px 0 6px;font-size:15px">Raw material</h2>
       <table class="grid" id="materialGrid">
         <thead>
@@ -324,10 +328,12 @@ async function loadMaterialBalances(){
   materialBalanceError = "";
   if(!partySel.value){
     paintMaterialHints();
+    paintLineHints();
     paintCustomerBook();
     return;
   }
   const qs = new URLSearchParams({party_id: partySel.value});
+  if(KIND === "purchase") qs.set("kind", "purchase");
   if(SEED && SEED.id) qs.set("exclude_booking", SEED.id);
   try {
     const r = await fetch(`${MATERIAL_BALANCES_URL}?${qs}`, {credentials:"same-origin"});
@@ -335,14 +341,39 @@ async function loadMaterialBalances(){
       const d = await r.json();
       (d.materials || []).forEach(row => { materialBalances[String(row.product_id)] = row; });
     } else {
-      materialBalanceError = "Could not load booked copper.";
+      materialBalanceError = KIND === "purchase"
+        ? "Could not load ordered copper."
+        : "Could not load booked copper.";
     }
   } catch(e) {
-    materialBalanceError = "Could not load booked copper.";
+    materialBalanceError = KIND === "purchase"
+      ? "Could not load ordered copper."
+      : "Could not load booked copper.";
   }
   paintMaterialHints();
+  paintLineHints();
   fillMaterialRates();
+  fillLineRates();
   paintCustomerBook();
+}
+
+function partyBookLabels(){
+  if(KIND === "purchase"){
+    return {
+      emptyPick: "Pick a supplier. Quantity left, last ordered rate and average load here.",
+      none: "No previous raw-material order for this supplier.",
+      hintPick: "Pick supplier to load qty left, last ordered rate and average",
+      hintNone: "No previous supplier order for this material",
+      lastWord: "Last ordered",
+    };
+  }
+  return {
+    emptyPick: "Pick a customer. Quantity left, last booked rate and average load here.",
+    none: "No previous raw-material booking for this customer.",
+    hintPick: "Pick customer to load qty left, last booked rate and average",
+    hintNone: "No previous customer booking for this material",
+    lastWord: "Last booked",
+  };
 }
 
 function paintCustomerBook(){
@@ -351,10 +382,11 @@ function paintCustomerBook(){
   const empty = document.getElementById("customerBookEmpty");
   const table = document.getElementById("customerBookTable");
   const bodyEl = document.getElementById("customerBookBody");
+  const labels = partyBookLabels();
   if(!partySel.value){
     empty.style.display = "";
     table.style.display = "none";
-    empty.textContent = "Pick a customer. Quantity left, last booked rate and average load here.";
+    empty.textContent = labels.emptyPick;
     return;
   }
   if(materialBalanceError){
@@ -367,7 +399,7 @@ function paintCustomerBook(){
   if(!rows.length){
     empty.style.display = "";
     table.style.display = "none";
-    empty.textContent = "No previous raw-material booking for this customer.";
+    empty.textContent = labels.none;
     return;
   }
   empty.style.display = "none";
@@ -400,8 +432,22 @@ function fillMaterialRates(){
   renderSummary();
 }
 
+function fillLineRates(){
+  if(KIND !== "purchase") return;
+  body.querySelectorAll("tr").forEach(tr => {
+    const rateEl = tr.querySelector(".p-rate");
+    const pid = tr.querySelector(".p-prod").value;
+    const d = materialBalances[String(pid)];
+    if(!d || rateEl.value || !(Number(d.last_rate) > 0)) return;
+    rateEl.value = Number(d.last_rate).toFixed(2);
+    tr.querySelector(".p-amt").textContent = lineAmount(tr).toFixed(2);
+  });
+  renderSummary();
+}
+
 function paintMaterialHints(){
   if(!materialBody) return;
+  const labels = partyBookLabels();
   materialBody.querySelectorAll("tr").forEach(tr => {
     const pid = tr.querySelector(".m-prod").value;
     const d = materialBalances[String(pid)];
@@ -409,16 +455,44 @@ function paintMaterialHints(){
     hint.className = "m-hint book-stat";
     if(d){
       hint.classList.remove("warn");
-      hint.textContent = `Qty left ${Number(d.remaining || 0).toFixed(3)} ${d.unit || ""} · Last booked ₹${Number(d.last_rate || 0).toFixed(2)} · Average ₹${Number(d.average_rate || 0).toFixed(2)}`;
+      hint.textContent = `Qty left ${Number(d.remaining || 0).toFixed(3)} ${d.unit || ""} · ${labels.lastWord} ₹${Number(d.last_rate || 0).toFixed(2)} · Average ₹${Number(d.average_rate || 0).toFixed(2)}`;
     } else if(pid && !partySel.value){
       hint.classList.add("warn");
-      hint.textContent = "Pick customer to load qty left, last booked rate and average";
+      hint.textContent = labels.hintPick;
     } else if(pid && materialBalanceError){
       hint.classList.add("warn");
       hint.textContent = materialBalanceError;
     } else if(pid){
       hint.classList.add("warn");
-      hint.textContent = "No previous customer booking for this material";
+      hint.textContent = labels.hintNone;
+    } else {
+      hint.classList.add("warn");
+      hint.textContent = "";
+    }
+  });
+}
+
+function paintLineHints(){
+  if(KIND !== "purchase") return;
+  const labels = partyBookLabels();
+  body.querySelectorAll("tr").forEach(tr => {
+    const pid = tr.querySelector(".p-prod").value;
+    const d = materialBalances[String(pid)];
+    const hint = tr.querySelector(".p-hint");
+    if(!hint) return;
+    hint.className = "p-hint book-stat";
+    if(d){
+      hint.classList.remove("warn");
+      hint.textContent = `Qty left ${Number(d.remaining || 0).toFixed(3)} ${d.unit || ""} · ${labels.lastWord} ₹${Number(d.last_rate || 0).toFixed(2)} · Average ₹${Number(d.average_rate || 0).toFixed(2)}`;
+    } else if(pid && !partySel.value){
+      hint.classList.add("warn");
+      hint.textContent = labels.hintPick;
+    } else if(pid && materialBalanceError){
+      hint.classList.add("warn");
+      hint.textContent = materialBalanceError;
+    } else if(pid){
+      hint.classList.add("warn");
+      hint.textContent = labels.hintNone;
     } else {
       hint.classList.add("warn");
       hint.textContent = "";
@@ -459,7 +533,7 @@ function addRow(productId, qty, rate){
   const tr = document.createElement("tr");
   tr.innerHTML = `<td>
       <select class="p-prod"><option value="">— product —</option>${productOptionHtml(productId||"")}</select>
-      <div class="p-hint" style="font-size:11px;color:var(--muted);margin-top:2px"></div>
+      <div class="p-hint book-stat warn" style="font-size:11px;color:var(--muted);margin-top:2px"></div>
     </td>
     <td><input type="number" class="p-qty num-in" step="0.001" min="0.001" value="${qty||""}"></td>
     <td><input type="number" class="p-rate num-in" step="0.01" min="0" value="${rate||""}"></td>
@@ -471,47 +545,68 @@ function addRow(productId, qty, rate){
     tr.querySelector(".p-amt").textContent = lineAmount(tr).toFixed(2);
     renderSummary();
   };
-  tr.querySelector(".p-del").addEventListener("click", () => { tr.remove(); renderPos(); renderSummary(); });
-  prodSel.addEventListener("change", () => loadQuote(tr));
+  tr.querySelector(".p-del").addEventListener("click", () => { tr.remove(); renderPos(); renderSummary(); paintLineHints(); });
+  prodSel.addEventListener("change", () => {
+    loadQuote(tr);
+    if(KIND === "purchase"){ fillLineRates(); paintLineHints(); }
+  });
   tr.querySelector(".p-qty").addEventListener("input", () => { loadQuote(tr, true); paintAmt(); maybeFillProcQty(); });
   tr.querySelector(".p-rate").addEventListener("input", paintAmt);
   tr.querySelector(".p-rate").addEventListener("focus", () => { tr._focus = true; renderPos(tr); });
   attachProductLookup(prodSel);
   paintAmt();
   if (productId) loadQuote(tr, Boolean(rate));
+  if(KIND === "purchase") paintLineHints();
 }
 
 async function loadQuote(tr, keepRate){
   const pid = tr.querySelector(".p-prod").value;
   const hint = tr.querySelector(".p-hint");
   if (!pid){
-    hint.textContent = "";
+    if(KIND === "purchase") paintLineHints();
+    else hint.textContent = "";
     renderPos();
     return;
   }
   const qty = tr.querySelector(".p-qty").value;
   const due = document.getElementById("required_date").value;
-  hint.textContent = "Loading…";
+  if(KIND !== "purchase") hint.textContent = "Loading…";
   try {
     let url = `${RATE_URL}?product_id=${encodeURIComponent(pid)}`;
     if (qty) url += `&qty=${encodeURIComponent(qty)}`;
     if (due) url += `&required_date=${encodeURIComponent(due)}`;
     const r = await fetch(url, {credentials:"same-origin"});
     const d = await r.json();
-    if (!d.ok){ hint.textContent = d.error || "No quote"; return; }
+    if (!d.ok){
+      if(KIND === "purchase") paintLineHints();
+      else hint.textContent = d.error || "No quote";
+      return;
+    }
     quotes[pid] = d;
     const rateEl = tr.querySelector(".p-rate");
-    if (!keepRate && !rateEl.value) rateEl.value = d.default_rate;
-    const bits = [];
-    if (d.category) bits.push(d.category);
-    if (d.unit_cost && Number(d.unit_cost) > 0) bits.push(`cost ₹${d.unit_cost}`);
-    bits.push(d.unit);
-    hint.textContent = bits.join(" · ");
+    if (!keepRate && !rateEl.value){
+      const booked = materialBalances[String(pid)];
+      if(KIND === "purchase" && booked && Number(booked.last_rate) > 0){
+        rateEl.value = Number(booked.last_rate).toFixed(2);
+      } else {
+        rateEl.value = d.default_rate;
+      }
+    }
+    if(KIND === "purchase"){
+      paintLineHints();
+    } else {
+      const bits = [];
+      if (d.category) bits.push(d.category);
+      if (d.unit_cost && Number(d.unit_cost) > 0) bits.push(`cost ₹${d.unit_cost}`);
+      bits.push(d.unit);
+      hint.textContent = bits.join(" · ");
+    }
     tr.querySelector(".p-amt").textContent = lineAmount(tr).toFixed(2);
     renderPos(tr);
     renderSummary();
   } catch (e) {
-    hint.textContent = "Could not load rate";
+    if(KIND === "purchase") paintLineHints();
+    else hint.textContent = "Could not load rate";
   }
 }
 
@@ -757,6 +852,7 @@ if (SEED) {
   if(MODE === MODE_FULL) addMaterialRow(PRESELECT || "");
   else addRow(PRESELECT || "");
 }
+if(MODE === MODE_FULL || KIND === "purchase") loadMaterialBalances();
 renderSummary();
 
 document.addEventListener("keydown", e => {
