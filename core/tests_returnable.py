@@ -224,6 +224,27 @@ class ReturnablePackingTests(TestCase):
         self.assertContains(r, self.party.name)
         self.assertNotContains(r, "Reel")
 
+    def test_packing_ledger_links_dispatch_and_uses_slip_date(self):
+        self.client.force_login(self.user)
+        slip = _slip(self.party, self.fin, "10", {"white": "2"})
+        slip.gate_scan(user=self.user)
+        line = slip.lines.get()
+        line.packing_qty = {"white": "1"}
+        line.save(update_fields=["packing_qty"])
+        returnable.sync_dispatch_issue(slip, user=self.user)
+        adj = ReturnableLedger.objects.get(
+            dispatch=slip, reason=ReturnableLedger.Reason.ADJUSTMENT,
+        )
+        self.assertEqual(adj.created_at, slip.created_at)
+        r = self.client.get(reverse("report-reel-ledger"), {
+            "type": str(self.white.pk), "party": str(self.party.pk),
+        })
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, f'href="/dispatch/{slip.pk}/"')
+        self.assertContains(r, slip.slip_no)
+        self.assertContains(r, "<b>Total</b>")
+        self.assertContains(r, ">Total</th>")
+
     def test_empty_return_packing_lookup_uses_master_and_customer_ledger(self):
         self.client.force_login(self.user)
         slip = _slip(self.party, self.fin, "10", {"white": "2"})

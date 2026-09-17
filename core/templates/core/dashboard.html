@@ -170,12 +170,13 @@
     <div class="ai-thread" id="aiThread" role="log" aria-live="polite">
       <div class="ai-msg bot" data-empty="1">
         <span class="msg-meta">Assistant</span>
-        <p>Ask about this company’s books, stock, or today’s numbers.</p>
+        <p>Ask about this company’s production, stock, sales, or today’s numbers.</p>
       </div>
     </div>
     <form class="ai-composer" id="aiComposer">
+      {% csrf_token %}
       <label for="aiInput" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Message</label>
-      <textarea id="aiInput" rows="1" placeholder="Ask about stock, parties, or today’s numbers…" autocomplete="off"></textarea>
+      <textarea id="aiInput" rows="1" placeholder="Ask about production, stock, or today’s numbers…" autocomplete="off"></textarea>
       <button type="submit" class="ai-send">Send</button>
     </form>
   </div>

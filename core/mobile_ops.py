@@ -1112,6 +1112,20 @@ def mobile_production(request):
         ProductionEntry.objects.prefetch_related("lines__product__unit")
         .order_by("-entry_date", "-doc_no", "-pk")
     )
+    date_from = _parse_date(request.query_params.get("from") or request.query_params.get("date_from"))
+    date_to = _parse_date(request.query_params.get("to") or request.query_params.get("date_to"))
+    if date_from and date_to and date_from > date_to:
+        date_from, date_to = date_to, date_from
+    if date_from:
+        qs = qs.filter(entry_date__gte=date_from)
+    if date_to:
+        qs = qs.filter(entry_date__lte=date_to)
+    q = (request.query_params.get("q") or "").strip()
+    if q:
+        qf = Q(remarks__icontains=q) | Q(lines__product__name__icontains=q)
+        if q.isdigit():
+            qf |= Q(doc_no=int(q))
+        qs = qs.filter(qf).distinct()
     page_obj, meta = _pager(request, qs)
     rows = [_production_list_row(e) for e in page_obj]
     return Response({"ok": True, "entries": rows, "next_doc_no": ProductionEntry.next_doc_no(), **meta})

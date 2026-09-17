@@ -17,7 +17,9 @@
   let navBusy = false;
 
   function csrf() {
-    const m = document.cookie.match(/csrftoken=([^;]+)/);
+    const name = window.__CSRF_COOKIE_NAME__ || "csrftoken";
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const m = document.cookie.match(new RegExp("(?:^|; )" + escaped + "=([^;]+)"));
     return (m && decodeURIComponent(m[1])) || cfg.csrf || "";
   }
   function can(key) {

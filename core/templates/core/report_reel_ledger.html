@@ -5,7 +5,8 @@
 <h1>Packing material ledger</h1>
 <p style="color:var(--muted)">
   Every movement: received → used in production (empty store, may go negative) → issued to party → empty return.
-  Pick one type and one account to get a running balance. Opening is 0 until a movement exists.
+  Pick one type and one account to get a running total in the last column. Opening is 0 until a movement exists.
+  Date is the related dispatch / production / empty-return date.
 </p>
 
 <form method="get" class="actions" style="gap:10px;align-items:end;flex-wrap:wrap">
@@ -46,8 +47,8 @@
     <tr>
       <th>Date</th><th>Type</th><th>Account</th><th>Reason</th><th>Document</th>
       <th class="num">In</th><th class="num">Out</th>
-      {% if with_balance %}<th class="num">Balance</th>{% endif %}
       <th>Note</th>
+      {% if with_balance %}<th class="num">Total</th>{% endif %}
     </tr>
   </thead>
   <tbody>
@@ -55,12 +56,18 @@
   <tr>
     <td>{{ date_from }}</td><td colspan="4" style="color:var(--muted)">Opening balance</td>
     <td class="num"></td><td class="num"></td>
-    <td class="num"><b>{{ opening|floatformat:0 }}</b></td><td></td>
+    <td></td>
+    <td class="num"><b>{{ opening|floatformat:0 }}</b></td>
   </tr>
   {% endif %}
   {% for row in rows %}
   <tr>
-    <td>{{ row.created_at|date:"d/m/Y H:i" }}</td>
+    <td>
+      {% if row.dispatch %}<a href="{% url 'dispatch-detail' row.dispatch.pk %}">{{ row.shown_at|date:"d/m/Y H:i" }}</a>
+      {% elif row.production %}<a href="{% url 'production-edit' row.production.pk %}">{{ row.shown_at|date:"d/m/Y H:i" }}</a>
+      {% elif row.empty_return %}<a href="{% url 'empty-return-edit' row.empty_return.pk %}">{{ row.shown_at|date:"d/m/Y H:i" }}</a>
+      {% else %}{{ row.shown_at|date:"d/m/Y H:i" }}{% endif %}
+    </td>
     <td>{{ row.packaging_type.name }}</td>
     <td>
       {% if row.party %}{{ row.party.name }}
@@ -69,8 +76,8 @@
     <td>{{ row.get_reason_display }}</td>
     <td>
       {% if row.production %}<a href="{% url 'production-edit' row.production.pk %}">Production #{{ row.production.doc_no }}</a>
-      {% elif row.dispatch %}{{ row.dispatch.slip_no }}
-      {% elif row.empty_return %}{{ row.empty_return.slip_no }}
+      {% elif row.dispatch %}<a href="{% url 'dispatch-detail' row.dispatch.pk %}">{{ row.dispatch.slip_no }}</a>
+      {% elif row.empty_return %}<a href="{% url 'empty-return-edit' row.empty_return.pk %}">{{ row.empty_return.slip_no }}</a>
       {% else %}—{% endif %}
     </td>
     {% if row.delta_qty >= 0 %}
@@ -78,17 +85,19 @@
     {% else %}
     <td class="num"></td><td class="num">{{ row.delta_qty|floatformat:0 }}</td>
     {% endif %}
-    {% if with_balance %}<td class="num">{{ row.running|floatformat:0 }}</td>{% endif %}
     <td>{{ row.note }}</td>
+    {% if with_balance %}<td class="num">{{ row.running|floatformat:0 }}</td>{% endif %}
   </tr>
   {% empty %}
   <tr><td colspan="{% if with_balance %}9{% else %}8{% endif %}" style="color:var(--muted)">No packing movements for this filter.</td></tr>
   {% endfor %}
-  {% if with_balance and rows %}
+  {% if rows %}
   <tr>
-    <td colspan="5" style="text-align:right"><b>Closing balance</b></td>
-    <td class="num"></td><td class="num"></td>
-    <td class="num"><b>{{ closing|floatformat:0 }}</b></td><td></td>
+    <td colspan="5" style="text-align:right"><b>Total</b></td>
+    <td class="num"><b>{{ total_in|floatformat:0 }}</b></td>
+    <td class="num"><b>{{ total_out|floatformat:0 }}</b></td>
+    <td></td>
+    {% if with_balance %}<td class="num"><b>{{ closing|floatformat:0 }}</b></td>{% endif %}
   </tr>
   {% endif %}
   </tbody>

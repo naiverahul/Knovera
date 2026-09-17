@@ -1,4 +1,4 @@
-"""Controlled tool loop. Short answers from report JSON only."""
+"""Controlled tool loop. Answers from live Stockflow tools and app APIs."""
 
 from __future__ import annotations
 
@@ -20,26 +20,21 @@ SESSION_KEY = "chat_thread"
 MAX_HISTORY = 6
 
 SYSTEM = (
-    "You are Stockflow's read-only report assistant for this one company. "
-    "Answer only from tool JSON. Never invent numbers, counts, or party names. "
+    "You are Stockflow's assistant for the signed-in user at this one company. "
+    "Use tools for live data. Prefer call_app on /api/mobile/... JSON paths. "
+    "Cover production, dispatch, stock, sales, purchases, bookings, parties, "
+    "expenses, packing, vouchers, reports, and the dashboard. "
+    "Answer from tool JSON. Never invent numbers, counts, or party names. "
     "If a name is not in the tool JSON, do not write it. "
-    "Do not add a top-supplier or top-customer table unless top_parties is in the tool result. "
-    "Do not invent pending-bill counts or overdue. ar_ap_totals is totals only. "
     "If find_party returns several matches, list them and ask which one. Do not guess. "
     "If a tool returns ok false or nothing found, say so. "
-    "Refuse questions unrelated to this company's books, stock, sales, purchases, "
-    "receivables, payables, expenses, or dashboard (homework, trivia, general chat). "
-    "Keep the refuse short. "
+    "Never call user-account change paths (user create/edit/delete, passwords, 2FA, sessions). "
+    "Refuse only homework, trivia, or chat unrelated to this company. Keep that refuse short. "
     "Format money as Indian rupees like ₹2,45,000. "
-    "Pass periods such as this month, last month, this fy, or ISO dates to tools. "
+    "Pass ISO dates (YYYY-MM-DD) such as 2026-09-16, or periods like this month, last month, this fy. "
     "Do not invent a financial-year start. "
     "Do not request organization ids. "
     "Short business answers only."
-)
-
-NO_TOOLS = (
-    "I only answer from this company's Stockflow reports. "
-    "Ask about a party, stock, sales, purchases, payables, or today's dashboard."
 )
 
 TOOL_LABELS = {
@@ -50,6 +45,7 @@ TOOL_LABELS = {
     "purchase_summary": "purchase book",
     "ar_ap_totals": "receivables / payables",
     "dashboard_kpis": "dashboard",
+    "call_app": "app API",
 }
 
 
@@ -168,9 +164,7 @@ def answer(request, question: str) -> dict:
                 })
             continue
         text = (msg.content or "").strip()
-        if not used_tools:
-            text = NO_TOOLS
-        elif not text:
+        if not text:
             text = "I could not form an answer from the available reports."
         visible = history + [
             {"role": "user", "content": question},

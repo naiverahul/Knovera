@@ -7,7 +7,7 @@
 {% if not configured %}
 <p class="messages"><span class="error">AI is not configured. Set AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_API_KEY, and AZURE_OPENAI_DEPLOYMENT.</span></p>
 {% endif %}
-<p class="muted" style="color:var(--muted);font-size:var(--text-sm)">Ask about parties, stock, sales, purchases, receivables, payables, or today’s dashboard. History lasts 1 hour.</p>
+<p class="muted" style="color:var(--muted);font-size:var(--text-sm)">Ask about production, dispatch, stock, sales, purchases, parties, or any report. History lasts 1 hour.</p>
 <div class="ai-thread" id="aiThread" role="log" aria-live="polite" style="min-height:280px;max-height:60vh;border:1px solid var(--border);border-radius:12px;padding:16px;background:var(--surface);margin:16px 0">
   {% for m in history %}
   <div class="ai-msg {% if m.role == 'user' %}user{% else %}bot{% endif %}">
@@ -17,14 +17,14 @@
   {% empty %}
   <div class="ai-msg bot" data-empty="1">
     <span class="msg-meta">Assistant</span>
-    <p>Ask a question about this company’s books.</p>
+    <p>Ask a question about this company’s production, stock, or books.</p>
   </div>
   {% endfor %}
 </div>
 <form class="ai-composer" id="aiComposer" style="display:flex;gap:8px;align-items:flex-end">
   {% csrf_token %}
   <label for="aiInput" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Question</label>
-  <textarea id="aiInput" rows="2" maxlength="{{ question_max }}" placeholder="Ask about stock, parties, or this month’s sales…" autocomplete="off" style="flex:1"></textarea>
+  <textarea id="aiInput" rows="2" maxlength="{{ question_max }}" placeholder="Ask about production, stock, or this month’s sales…" autocomplete="off" style="flex:1"></textarea>
   <button type="submit" class="btn" id="aiSend">Send</button>
 </form>
 <p id="aiError" class="messages" hidden></p>

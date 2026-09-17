@@ -344,7 +344,10 @@ NTFY_AUTH_TOKEN = os.environ.get("STOCKFLOW_NTFY_TOKEN", "")
 AZURE_OPENAI_ENDPOINT = os.environ.get("AZURE_OPENAI_ENDPOINT", "").strip()
 AZURE_OPENAI_API_KEY = os.environ.get("AZURE_OPENAI_API_KEY", "").strip()
 AZURE_OPENAI_DEPLOYMENT = os.environ.get("AZURE_OPENAI_DEPLOYMENT", "gpt-5-mini").strip()
-AZURE_OPENAI_API_VERSION = os.environ.get("AZURE_OPENAI_API_VERSION", "2024-12-01-preview").strip()
+AZURE_OPENAI_API_VERSION = (
+    os.environ.get("AZURE_OPENAI_API_VERSION", "2024-12-01-preview").strip()
+    or "2024-12-01-preview"
+)
 
 # gpt-5-mini ~₹1000/month ceiling, 5-user split, IST day.
 CHAT_QUESTION_MAX_CHARS = int(os.environ.get("STOCKFLOW_CHAT_QUESTION_MAX", "2000"))

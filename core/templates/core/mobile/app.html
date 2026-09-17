@@ -14,7 +14,10 @@
 <meta name="apple-mobile-web-app-title" content="{{ app_name }}">
 <meta name="mobile-web-app-capable" content="yes">
 {% include "core/mobile/_theme.html" %}
-<script>window.__SCRIPT_PREFIX__ = "{{ script_prefix|escapejs }}";</script>
+<script>
+window.__SCRIPT_PREFIX__ = "{{ script_prefix|escapejs }}";
+window.__CSRF_COOKIE_NAME__ = "{{ csrf_cookie_name|escapejs }}";
+</script>
 {% if script_prefix %}<script src="{% static 'core/subpath-shim.js' %}"></script>{% endif %}
 </head>
 <body class="app">
