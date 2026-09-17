@@ -3446,6 +3446,48 @@ class StockQtyUnitConsistencyTests(TestCase):
         self.assertContains(r, "cancelled")
         self.assertNotContains(r, "40.000")
 
+    def test_stock_ledger_shows_dispatch_packing_material(self):
+        from django.urls import reverse
+        from .models import Dispatch, DispatchLine, PackagingType, Purchase, PurchaseLine
+
+        PackagingType.ensure_defaults()
+        PurchaseLine.objects.create(
+            purchase=Purchase.objects.create(party=self.supplier),
+            product=self.fin, qty=Decimal("100"), rate=Decimal("10"),
+        )
+        slip = Dispatch(
+            party=self.customer, transport_name="Self", vehicle_number="MH12AB1234",
+        )
+        slip.save()
+        DispatchLine.objects.create(
+            dispatch=slip, product=self.fin, units=Decimal("20"),
+            packing_qty={"white": "38", "black": "12"},
+        )
+        slip.gate_scan(user=self.user)
+
+        self.client.force_login(self.user)
+        today = timezone.localdate()
+        r = self.client.get(reverse("report-stock-ledger"), {
+            "product": self.fin.pk,
+            "from": today.isoformat(),
+            "to": today.isoformat(),
+        })
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "No. of PM")
+        self.assertContains(r, "Name of PM")
+        self.assertContains(r, "38")
+        self.assertContains(r, "12")
+        self.assertContains(r, "WHIT")
+        self.assertContains(r, "BLAC")
+        self.assertContains(r, 'title="White"')
+        self.assertContains(r, 'title="Black"')
+        issue_rows = [row for row in r.context["ledger"]["rows"] if row["issue"]]
+        self.assertEqual(len(issue_rows), 1)
+        self.assertEqual(issue_rows[0]["packing"], [
+            {"qty": "38", "abbrev": "WHIT", "name": "White"},
+            {"qty": "12", "abbrev": "BLAC", "name": "Black"},
+        ])
+
     def test_box_dispatch_deducts_copper_kg_from_composition(self):
         from .models import Dispatch, DispatchLine, Purchase, PurchaseLine
 

@@ -24,6 +24,10 @@
 .return-lines th{color:var(--muted);font-size:11px}
 .return-lines .num{text-align:right;font-family:var(--font-mono)}
 .grid tr.is-cancelled td{color:var(--muted)}
+.pm-name{white-space:nowrap}
+.pm-name abbr{
+  text-decoration:none;border-bottom:1px dotted var(--muted);cursor:help;
+}
 @media print{
   .return-drop > summary::before{content:""}
 }
@@ -64,14 +68,17 @@
   <th>Date</th><th>Doc No</th>
   <th class="num">Receipts</th><th class="num">Issue</th>
   <th class="num">Returned Item</th><th class="num">Balance</th>
-  <th class="num">Rate</th><th>Party</th>
+  <th class="num">Rate</th>
+  <th class="num" title="Number of packing material">No. of PM</th>
+  <th title="Name of packing material">Name of PM</th>
+  <th>Party</th>
 </tr></thead>
 <tbody>
 <tr>
   <td>{{ date_from|date:"d/m/Y" }}</td><td>Op Bal</td>
   <td class="num"></td><td class="num"></td><td class="num"></td>
   <td class="num">{{ ledger.opening|floatformat:3 }}</td>
-  <td class="num"></td><td></td>
+  <td class="num"></td><td></td><td></td><td></td>
 </tr>
 {% for r in ledger.rows %}
 <tr{% if r.cancelled %} class="is-cancelled"{% endif %}>
@@ -102,6 +109,8 @@
   {% endif %}</td>
   <td class="num"{% if r.balance < 0 %} style="color:var(--danger)"{% endif %}>{{ r.balance|floatformat:3 }}</td>
   <td class="num">{% if r.rate %}{{ r.rate|floatformat:2 }}{% endif %}</td>
+  <td class="num">{% for p in r.packing %}{{ p.qty }}{% if not forloop.last %} {% endif %}{% endfor %}</td>
+  <td class="pm-name">{% for p in r.packing %}<abbr title="{{ p.name }}">{{ p.abbrev }}</abbr>{% if not forloop.last %} {% endif %}{% endfor %}</td>
   <td>{{ r.party }}</td>
 </tr>
 {% endfor %}
@@ -111,7 +120,7 @@
   <td class="num">{{ ledger.total_out|floatformat:3 }}</td>
   <td class="num">{{ ledger.total_returned|floatformat:3 }}</td>
   <td class="num">{{ ledger.closing|floatformat:3 }}</td>
-  <td class="num"></td><td></td>
+  <td class="num"></td><td></td><td></td><td></td>
 </tr>
 </tbody>
 </table>
