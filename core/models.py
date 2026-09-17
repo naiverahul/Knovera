@@ -41,6 +41,17 @@ def local_noon(day):
     return naive
 
 
+def stamp_created_at(pks, day):
+    """Backdate auto_now_add timestamps. ``created_at`` cannot be set on insert."""
+    when = local_noon(day)
+    if when is None:
+        return 0
+    ids = [pk for pk in (pks or []) if pk]
+    if not ids:
+        return 0
+    return StockLedger.objects.filter(pk__in=ids).update(created_at=when)
+
+
 _ONES = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten",
          "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen",
          "Eighteen", "Nineteen"]
@@ -1220,6 +1231,9 @@ class ProductionEntry(models.Model):
         ordering = ["-entry_date", "-doc_no"]
         verbose_name = "production entry"
         verbose_name_plural = "production entries"
+        indexes = [
+            models.Index(fields=["entry_date"], name="prod_entry_date"),
+        ]
 
     def __str__(self):
         return f"Production #{self.doc_no}"
@@ -1230,9 +1244,21 @@ class ProductionEntry(models.Model):
         return (last or 0) + 1
 
     def save(self, *args, **kwargs):
+        prev_date = None
+        if self.pk:
+            prev_date = type(self).objects.filter(pk=self.pk).values_list(
+                "entry_date", flat=True,
+            ).first()
         if not self.doc_no:
             self.doc_no = self.next_doc_no()
         super().save(*args, **kwargs)
+        if prev_date is not None and prev_date != self.entry_date:
+            self.align_stock_to_date()
+
+    def align_stock_to_date(self, day=None):
+        """Point stock-ledger rows at this voucher's entry_date, not insert time."""
+        pks = StockLedger.objects.filter(production_line__entry=self).values_list("pk", flat=True)
+        stamp_created_at(pks, day or self.entry_date)
 
     def reverse_stock(self, user=None):
         for line in self.lines.all():
@@ -1285,7 +1311,8 @@ class ProductionEntryLine(models.Model):
         if self.stock_posted:
             return
         du, dk = self._stock_deltas()
-        StockLedger.objects.create(
+        pks = []
+        row = StockLedger.objects.create(
             product=self.product,
             delta_units=du,
             delta_kg=dk,
@@ -1295,9 +1322,10 @@ class ProductionEntryLine(models.Model):
             note=f"Production #{self.entry.doc_no}",
             created_by=self.entry.created_by,
         )
+        pks.append(row.pk)
         for bom in self.product.bom_lines.select_related("raw_material", "raw_material__unit"):
             cdu, cdk = bom.consume_deltas(self.qty)
-            StockLedger.objects.create(
+            row = StockLedger.objects.create(
                 product=bom.raw_material,
                 delta_units=cdu,
                 delta_kg=cdk,
@@ -1307,6 +1335,8 @@ class ProductionEntryLine(models.Model):
                 created_by=self.entry.created_by,
                 note=f"BOM for {self.product.code} × {self.qty}",
             )
+            pks.append(row.pk)
+        stamp_created_at(pks, self.entry.entry_date)
         self.stock_posted = True
         type(self).objects.filter(pk=self.pk).update(stock_posted=True)
 
@@ -1321,8 +1351,9 @@ class ProductionEntryLine(models.Model):
                 ]
             )
         )
+        pks = []
         for row in rows:
-            StockLedger.objects.create(
+            adj = StockLedger.objects.create(
                 product=row.product,
                 delta_units=-row.delta_units,
                 delta_kg=-row.delta_kg,
@@ -1331,7 +1362,9 @@ class ProductionEntryLine(models.Model):
                 note=f"Reverse production #{self.entry.doc_no}",
                 created_by=user or self.entry.created_by,
             )
+            pks.append(adj.pk)
         StockLedger.objects.filter(pk__in=[r.pk for r in rows]).update(production_line=None)
+        stamp_created_at(pks, self.entry.entry_date)
         self.stock_posted = False
         type(self).objects.filter(pk=self.pk).update(stock_posted=False)
 
@@ -1835,6 +1868,9 @@ class EmptyReturn(models.Model):
 
     class Meta:
         ordering = ["-return_date", "-id"]
+        indexes = [
+            models.Index(fields=["return_date"], name="empty_return_date_idx"),
+        ]
 
     def __str__(self):
         return f"{self.slip_no} ← {self.party.name}"
@@ -1949,6 +1985,9 @@ class Booking(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["booking_date"], name="booking_date_idx"),
+        ]
 
     def __str__(self):
         return f"Booking {self.booking_no} → {self.party.name} [{self.kind}/{self.status}]"
@@ -3116,6 +3155,9 @@ class PartyVoucher(models.Model):
 
     class Meta:
         ordering = ["-voucher_date", "-id"]
+        indexes = [
+            models.Index(fields=["voucher_date"], name="voucher_date_idx"),
+        ]
 
     def __str__(self):
         who = self.party.name if self.party_id else (self.note or self.voucher_no or "voucher")
@@ -3755,7 +3797,7 @@ class PurchaseLine(models.Model):
         else:
             reason = StockLedger.Reason.RAW_PURCHASE
             note = f"{purchase.voucher_title} {purchase.purchase_no}"
-        StockLedger.objects.create(
+        row = StockLedger.objects.create(
             product=self.product,
             delta_units=du,
             delta_kg=dk,
@@ -3764,6 +3806,7 @@ class PurchaseLine(models.Model):
             note=note,
             created_by=purchase.created_by,
         )
+        stamp_created_at([row.pk], purchase.purchase_date)
         self.stock_posted = True
         type(self).objects.filter(pk=self.pk).update(stock_posted=True)
 
@@ -3774,7 +3817,7 @@ class PurchaseLine(models.Model):
         du, dk = self._stock_deltas()
         if purchase.posts_stock_out:
             du, dk = -du, -dk
-        StockLedger.objects.create(
+        adj = StockLedger.objects.create(
             product=self.product,
             delta_units=-du,
             delta_kg=-dk,
@@ -3783,6 +3826,7 @@ class PurchaseLine(models.Model):
             note=f"Reverse {purchase.voucher_title} {purchase.purchase_no}",
             created_by=user or purchase.created_by,
         )
+        stamp_created_at([adj.pk], purchase.purchase_date)
         self.stock_posted = False
         type(self).objects.filter(pk=self.pk).update(stock_posted=False)
 
@@ -4695,7 +4739,7 @@ class Bill(models.Model):
         else:
             reason = StockLedger.Reason.SALES_RETURN
             note = f"Credit note {self.bill_no}"
-        StockLedger.objects.create(
+        row = StockLedger.objects.create(
             product=product,
             delta_units=du,
             delta_kg=dk,
@@ -4705,6 +4749,7 @@ class Bill(models.Model):
             created_by=user or self.created_by,
             note=note,
         )
+        stamp_created_at([row.pk], self.bill_date)
 
     @transaction.atomic
     def reverse_return_stock(self, user=None):

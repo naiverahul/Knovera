@@ -168,6 +168,39 @@ def _parse_date(raw):
         return None
 
 
+def _doc_date_window(request):
+    """(from, to) from date / from / to / date_from / date_to / range. None if unset. Never 400."""
+    raw_date = request.query_params.get("date")
+    if raw_date:
+        d = _parse_date(raw_date)
+        if d:
+            return d, d
+        return None, None
+    range_key = (request.query_params.get("range") or "").strip().lower()
+    if range_key and range_key not in {"custom", ""}:
+        from .mobile import _period
+        date_from, date_to, _ = _period(request)
+        return date_from, date_to
+    date_from = _parse_date(
+        request.query_params.get("from") or request.query_params.get("date_from")
+    )
+    date_to = _parse_date(
+        request.query_params.get("to") or request.query_params.get("date_to")
+    )
+    if date_from and date_to and date_from > date_to:
+        date_from, date_to = date_to, date_from
+    return date_from, date_to
+
+
+def _apply_date_filter(qs, request, field):
+    date_from, date_to = _doc_date_window(request)
+    if date_from:
+        qs = qs.filter(**{f"{field}__gte": date_from})
+    if date_to:
+        qs = qs.filter(**{f"{field}__lte": date_to})
+    return qs
+
+
 def _ve(exc) -> str:
     if hasattr(exc, "messages"):
         return "; ".join(exc.messages)
@@ -618,6 +651,7 @@ def mobile_bills(request):
     if not has_any(request.user, "bills", "report.sales"):
         return _fail("You do not have access to that.", 403)
     qs = Bill.objects.select_related("party").prefetch_related("lines__product__unit")
+    qs = _apply_date_filter(qs, request, "bill_date")
     q = (request.query_params.get("q") or "").strip()
     if q:
         qs = qs.filter(Q(bill_no__icontains=q) | Q(party__name__icontains=q))
@@ -742,6 +776,9 @@ def mobile_bill_save(request):
                 notes=(data.get("notes") or "")[:200],
                 detail_notes=(data.get("detail_notes") or "")[:],
             )
+            bill_date = _parse_date(data.get("bill_date") or data.get("date"))
+            if bill_date:
+                bill.bill_date = bill_date
             if kind == "export":
                 bill.supply_type = Bill.SupplyType.EXPWP
             if dispatch:
@@ -808,6 +845,7 @@ def mobile_purchases(request):
     if not has_any(request.user, "purchases", "report.purchase"):
         return _fail("You do not have access to that.", 403)
     qs = Purchase.objects.select_related("party")
+    qs = _apply_date_filter(qs, request, "purchase_date")
     q = (request.query_params.get("q") or "").strip()
     if q:
         qs = qs.filter(Q(purchase_no__icontains=q) | Q(party__name__icontains=q))
@@ -881,6 +919,9 @@ def mobile_purchase_save(request):
                 gst_percent=acct.gst_percent if acct else ZERO,
                 supplier_bill_no=(data.get("supplier_bill_no") or "")[:40],
             )
+            purchase_date = _parse_date(data.get("purchase_date") or data.get("date"))
+            if purchase_date:
+                obj.purchase_date = purchase_date
             obj.save()
             for raw in lines_in:
                 pid = int(raw.get("product_id") or 0)
@@ -919,6 +960,7 @@ def mobile_bookings(request):
     if not has_access(request.user, "bookings"):
         return _fail("You do not have access to that.", 403)
     qs = Booking.objects.select_related("party").prefetch_related("lines__product")
+    qs = _apply_date_filter(qs, request, "booking_date")
     q = (request.query_params.get("q") or "").strip()
     if q:
         qs = qs.filter(Q(booking_no__icontains=q) | Q(party__name__icontains=q))
@@ -1112,10 +1154,7 @@ def mobile_production(request):
         ProductionEntry.objects.prefetch_related("lines__product__unit")
         .order_by("-entry_date", "-doc_no", "-pk")
     )
-    date_from = _parse_date(request.query_params.get("from") or request.query_params.get("date_from"))
-    date_to = _parse_date(request.query_params.get("to") or request.query_params.get("date_to"))
-    if date_from and date_to and date_from > date_to:
-        date_from, date_to = date_to, date_from
+    date_from, date_to = _doc_date_window(request)
     if date_from:
         qs = qs.filter(entry_date__gte=date_from)
     if date_to:
@@ -1201,6 +1240,7 @@ def mobile_vouchers(request):
     if not has_access(request.user, feat):
         return _fail("You do not have access to that.", 403)
     qs = PartyVoucher.objects.filter(voucher_type=vtype).select_related("party")
+    qs = _apply_date_filter(qs, request, "voucher_date")
     q = (request.query_params.get("q") or "").strip()
     if q:
         qs = qs.filter(Q(voucher_no__icontains=q) | Q(party__name__icontains=q))
@@ -1597,9 +1637,11 @@ def mobile_materials(request):
     if not has_any(request.user, "report.stock", "products", "production"):
         return _fail("You do not have access to that.", 403)
     from .mobile import _factory_block
-    today = timezone.localdate()
+    day = _parse_date(request.query_params.get("date") or request.query_params.get("from"))
+    if day is None:
+        day = timezone.localdate()
     return Response({
         "ok": True,
-        "raw": _factory_block(ProductCategory.GoodsType.RAW_MATERIAL, today),
-        "finished": _factory_block(ProductCategory.GoodsType.FINISHED_GOODS, today),
+        "raw": _factory_block(ProductCategory.GoodsType.RAW_MATERIAL, day),
+        "finished": _factory_block(ProductCategory.GoodsType.FINISHED_GOODS, day),
     })

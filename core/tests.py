@@ -3964,6 +3964,59 @@ class ProductionAndLookupTests(TestCase):
         })
         self.assertEqual([e.pk for e in swapped.context["entries"]], [newer.pk, mid.pk, older.pk])
 
+    def test_backdated_entry_lists_on_document_date_not_created_at(self):
+        from .models import ProductionEntry, ProductionEntryLine
+        from .stock_reports import filter_stock_dates, stock_row_day
+        from .views import _dashboard_snapshot
+
+        today = timezone.localdate()
+        yesterday = today - timedelta(days=1)
+        entry = ProductionEntry.objects.create(doc_no=401, entry_date=yesterday)
+        ProductionEntryLine.objects.create(entry=entry, product=self.product, qty=Decimal("5"))
+        entry.refresh_from_db()
+        self.assertEqual(entry.entry_date, yesterday)
+        self.assertEqual(timezone.localdate(entry.created_at), today)
+
+        listed_y = self.client.get("/production/", {
+            "from": yesterday.isoformat(), "to": yesterday.isoformat(),
+        })
+        self.assertEqual([e.pk for e in listed_y.context["entries"]], [entry.pk])
+        listed_t = self.client.get("/production/", {
+            "from": today.isoformat(), "to": today.isoformat(),
+        })
+        self.assertNotIn(entry.pk, [e.pk for e in listed_t.context["entries"]])
+
+        # Voucher row with insert-time stamp still reports on entry_date.
+        line = ProductionEntryLine(
+            entry=ProductionEntry.objects.create(doc_no=402, entry_date=yesterday),
+            product=self.product, qty=Decimal("1"),
+        )
+        line.save(post_stock=False)
+        raw = StockLedger.objects.create(
+            product=self.product, delta_units=Decimal("1"),
+            reason=StockLedger.Reason.PRODUCTION, production_line=line,
+            note="unstamped backdate",
+        )
+        self.assertEqual(timezone.localdate(raw.created_at), today)
+        self.assertEqual(stock_row_day(raw), yesterday)
+        y_ids = set(
+            filter_stock_dates(
+                StockLedger.objects.filter(reason=StockLedger.Reason.PRODUCTION),
+                date_from=yesterday, date_to=yesterday,
+            ).values_list("pk", flat=True)
+        )
+        t_ids = set(
+            filter_stock_dates(
+                StockLedger.objects.filter(reason=StockLedger.Reason.PRODUCTION),
+                date_from=today, date_to=today,
+            ).values_list("pk", flat=True)
+        )
+        self.assertIn(raw.pk, y_ids)
+        self.assertNotIn(raw.pk, t_ids)
+
+        snap = _dashboard_snapshot()
+        self.assertEqual(Decimal(snap["prod_today"]["units"]), Decimal("0"))
+
     def test_new_production_modify_opens_ledger(self):
         r = self.client.get("/production/new/")
         self.assertEqual(r.status_code, 200)

@@ -315,6 +315,19 @@ class ChatMvpTests(TestCase):
         self.assertIn("16 Sep batch", remarks)
         self.assertNotIn("other day", remarks)
 
+    def test_api_mobile_production_date_alias_backdated(self):
+        yesterday = self.today - timedelta(days=1)
+        ProductionEntry.objects.create(entry_date=yesterday, remarks="backdated")
+        ProductionEntry.objects.create(entry_date=self.today, remarks="logged today")
+        out = tools.execute(self.owner, "api_mobile_production", {"date": yesterday.isoformat()})
+        self.assertTrue(out.get("ok"), out)
+        remarks = [r.get("remarks") for r in (out.get("data") or {}).get("entries") or []]
+        self.assertIn("backdated", remarks)
+        self.assertNotIn("logged today", remarks)
+        junk = tools.execute(self.owner, "api_mobile_production", {"from": "yesterday"})
+        self.assertTrue(junk.get("ok"), junk)
+        self.assertNotEqual(junk.get("status"), 400)
+
     def test_call_app_blocks_user_edit(self):
         out = tools.execute(self.owner, "call_app", {
             "path": f"/settings/users/{self.staff.pk}/edit/",
