@@ -1405,5 +1405,170 @@
     "rows_require_any": [],
     "rows_require_message": "",
     "example_toon": "ok: true\nreport_id: production_entry_detail\nmode: summary\nrow_count: 0\ntotal_count: 3\ntruncated: false\naggregates:\n  count: 3\n  note: example"
+  },
+  {
+    "report_id": "stock_day_book",
+    "domain": "stock",
+    "url": "/reports/stock-day-book/",
+    "chatbot": "stock_day_book",
+    "description": "Stock movements in a date window (no product required). from/to required, max 14 days.",
+    "output_kind": "row-level",
+    "current_filters_enforced": [
+      "FY from/to stock doc date",
+      "category → product__category_id",
+      "party Python post-filter AFTER qs[:3000]"
+    ],
+    "current_output": "row-level: date, doc_no, product, receipt, issue, rate, party, remarks, cancelled + total_in/out",
+    "file_paths": [
+      "core/views.py",
+      "core/stock_reports.py"
+    ],
+    "row_volume_estimate": "up to 3000 rows/request",
+    "issues": [
+      "party filter after hard cap 3000 can silently under-filter",
+      "cap before cancel index"
+    ],
+    "proposed_filter_schema": {
+      "from": {
+        "type": "date",
+        "required": false,
+        "field": "stock doc date: production.entry_date | bill.bill_date | created_at"
+      },
+      "to": {
+        "type": "date",
+        "required": false,
+        "field": "stock doc date"
+      },
+      "category_id": {
+        "type": "int",
+        "required": false,
+        "field": "product__category_id"
+      },
+      "party_id": {
+        "type": "int",
+        "required": false,
+        "notes": "post-filter after cap — can miss rows"
+      }
+    },
+    "filter_schema": {
+      "from": {
+        "type": "date",
+        "required": true,
+        "field": "stock doc date"
+      },
+      "to": {
+        "type": "date",
+        "required": true,
+        "field": "stock doc date"
+      },
+      "date": {
+        "type": "date",
+        "required": false,
+        "field": "stock doc date"
+      },
+      "category_id": {
+        "type": "int",
+        "required": false
+      },
+      "party_id": {
+        "type": "int",
+        "required": false
+      },
+      "page": {
+        "type": "int",
+        "required": false
+      },
+      "limit": {
+        "type": "int",
+        "required": false
+      }
+    },
+    "default_days": null,
+    "silent_date_default": false,
+    "high_volume": false,
+    "rows_require_any": [],
+    "rows_require_message": "",
+    "example_toon": "ok: true\nreport_id: stock_day_book\nmode: summary\nrow_count: 0\ntotal_count: 3\ntruncated: false\naggregates:\n  count: 3\n  note: example"
+  },
+  {
+    "report_id": "stock_ledger",
+    "domain": "stock",
+    "url": "/reports/stock-ledger/",
+    "chatbot": "stock_ledger",
+    "description": "One-product stock ledger. product_id + from/to required (max 90 days).",
+    "output_kind": "both",
+    "current_filters_enforced": [
+      "parse_period FY from/to on stock doc date",
+      "product digit → ledger_for_product else ledgers_for_period"
+    ],
+    "current_output": "both: per product opening, rows[{date,doc_no,receipts,issue,returned,return_lines,balance,rate,packing,party,reason,cancelled}], total_in/out/returned, closing. No product → every active SKU with opening or movement",
+    "file_paths": [
+      "core/views.py",
+      "core/stock_reports.py"
+    ],
+    "row_volume_estimate": "one SKU: hundreds–thousands rows/FY; all-SKU: SKUs × that",
+    "issues": [
+      "unbounded all-SKU mode",
+      "cancel-index rebuild",
+      "no row cap on single SKU",
+      "dangerous without product+date+row cap"
+    ],
+    "proposed_filter_schema": {
+      "from": {
+        "type": "date",
+        "required": false,
+        "field": "stock doc date: production.entry_date | bill.bill_date | created_at"
+      },
+      "to": {
+        "type": "date",
+        "required": false,
+        "field": "stock doc date"
+      },
+      "product_id": {
+        "type": "int",
+        "required": false,
+        "notes": "required for LLM — all-SKU mode unbounded"
+      }
+    },
+    "filter_schema": {
+      "product_id": {
+        "type": "int",
+        "required": true
+      },
+      "pk": {
+        "type": "int",
+        "required": false,
+        "notes": "alias of product_id"
+      },
+      "from": {
+        "type": "date",
+        "required": true,
+        "field": "stock doc date"
+      },
+      "to": {
+        "type": "date",
+        "required": true,
+        "field": "stock doc date"
+      },
+      "date": {
+        "type": "date",
+        "required": false,
+        "field": "stock doc date"
+      },
+      "page": {
+        "type": "int",
+        "required": false
+      },
+      "limit": {
+        "type": "int",
+        "required": false
+      }
+    },
+    "default_days": null,
+    "silent_date_default": false,
+    "high_volume": false,
+    "rows_require_any": [],
+    "rows_require_message": "",
+    "example_toon": "ok: true\nreport_id: stock_ledger\nmode: summary\nrow_count: 0\ntotal_count: 3\ntruncated: false\naggregates:\n  count: 3\n  note: example"
   }
 ]

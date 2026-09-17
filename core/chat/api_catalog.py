@@ -602,48 +602,58 @@ ENGINE_READ_TOOLS = frozenset({
     "api_mobile_product_detail",
 })
 
+# Named api_* tools still shown to the model. Everything else is call_app / run_report.
+CHAT_NAMED_API_TOOLS = frozenset({
+    "api_gate_lookup",
+    "api_gate_scan",
+    "api_mobile_dispatch_save",
+    "api_mobile_bill_save",
+    "api_mobile_purchase_save",
+    "api_booking_create",
+    "api_mobile_expense_action",
+})
+
 
 def endpoint_uses_report_engine(name: str) -> bool:
     return name in ENGINE_READ_TOOLS
 
 
+def endpoint_exposed_to_chat(name: str) -> bool:
+    return name in CHAT_NAMED_API_TOOLS
+
+
 def system_api_knowledge() -> str:
-    """Compact endpoint map injected into the chat SYSTEM prompt."""
+    """Compact routing map injected into the chat SYSTEM prompt."""
     lines = [
-        "Prefer run_report + list_reports for production/bills/purchases/stock/parties/"
-        "bookings/vouchers/dispatches/expenses/products reads. Those return TOON text "
+        "Prefer run_report / list_reports for live reads. Those return TOON text "
         "(compact key:value / tabular encoding), not JSON — read the text directly.",
-        "Default run_report mode=summary (aggregates). Use mode=rows only when you need "
-        "individual rows; high-volume reports require narrowing filters.",
-        "Named api_* tools remain for writes and other JSON endpoints. Prefer them over call_app when one matches.",
-        "call_app is the generic fallback for any allowed path (especially /reports/... HTML).",
-        "Dates: pass ISO YYYY-MM-DD. Mobile list GET / run_report list filters use from/to/date; "
-        "omit → last 90 days (not all history) except party ledger (no silent default). "
+        "Default run_report mode=summary. Use mode=rows only when you need individual "
+        "rows; high-volume reports require narrowing filters.",
+        "Call list_reports for report_ids and desktop /reports/... paths. Do not guess HTML paths.",
+        "Named api_* tools are writes and gate only. Prefer them over call_app when one matches.",
+        "Use call_app only when no named tool or run_report fits.",
+        "Dates: pass ISO YYYY-MM-DD. run_report list filters use from/to/date; "
+        "omit → last 90 days except party ledger (no silent default). "
         "Empty day is ok with entries=[].",
         "Never invent HTTP 400 for future dates — only report status/error from the tool result.",
         "Blocked forever: " + ", ".join(EXCLUDED_SECURITY),
-        "JSON APIs (non-engine):",
+        "Question shape to tool:",
+        "- Stock on-hand / one SKU qty: stock_snapshot, or run_report mobile_stock / mobile_stock_detail.",
+        "- Stock movements last N days, no product: run_report stock_day_book "
+        "(from and to required, max 14 days). Prefer mode=summary.",
+        "- Stock ledger one product: run_report stock_ledger "
+        "(product_id + from/to required, max 90 days).",
+        "- Production, bills, purchases, parties, bookings, vouchers, dispatches, expenses, products: run_report.",
+        "- Never call bootstrap, company, lookups, notifications, or gate health for report questions.",
+        "Engine report_ids (run_report):",
     ]
-    for ep in ENDPOINTS:
-        if endpoint_uses_report_engine(ep.name):
-            continue
-        q = ",".join(ep.query.keys()) if ep.query else "-"
-        pp = ",".join(ep.path_params) if ep.path_params else "-"
-        lines.append(
-            f"- {ep.name}: {'|'.join(ep.methods)} {ep.path} "
-            f"(path={pp}; query={q}) — {ep.description}"
-        )
-    lines.append("Engine report_ids via run_report (TOON):")
     try:
         from core.report_engine.registry import REPORTS
 
         for rid, spec in sorted(REPORTS.items()):
-            lines.append(f"- {rid} (was {spec.chatbot_name}): {spec.description}")
+            lines.append(f"- {rid}: {spec.description}")
     except Exception:
         lines.append("- (registry unavailable)")
-    lines.append("Desktop / report paths via call_app (HTML text OK):")
-    for method, path, label in DESKTOP_PATHS:
-        lines.append(f"- {method} {path} — {label}")
     return "\n".join(lines)
 
 
@@ -684,7 +694,7 @@ def _openai_params(ep: Endpoint) -> dict:
 def openai_endpoint_tools() -> list[dict]:
     tools = []
     for ep in ENDPOINTS:
-        if endpoint_uses_report_engine(ep.name):
+        if not endpoint_exposed_to_chat(ep.name):
             continue
         tools.append({
             "type": "function",

@@ -377,6 +377,46 @@ _reg(ReportSpec(
     default_days=None,
 ))
 
+_reg(ReportSpec(
+    report_id="stock_ledger",
+    chatbot_name="stock_ledger",
+    description="One-product stock ledger. product_id + from/to required (max 90 days).",
+    query=queries.stock_ledger,
+    summary=queries.stock_ledger_summary,
+    filter_schema={
+        "product_id": {"type": "int", "required": True},
+        "pk": {"type": "int", "required": False, "notes": "alias of product_id"},
+        "from": {"type": "date", "required": True, "field": "stock doc date"},
+        "to": {"type": "date", "required": True, "field": "stock doc date"},
+        "date": {"type": "date", "required": False, "field": "stock doc date"},
+        "page": {"type": "int", "required": False},
+        "limit": {"type": "int", "required": False},
+    },
+    row_key="rows",
+    default_days=None,
+    silent_date_default=False,
+))
+
+_reg(ReportSpec(
+    report_id="stock_day_book",
+    chatbot_name="stock_day_book",
+    description="Stock movements in a date window (no product required). from/to required, max 14 days.",
+    query=queries.stock_day_book,
+    summary=queries.stock_day_book_summary,
+    filter_schema={
+        "from": {"type": "date", "required": True, "field": "stock doc date"},
+        "to": {"type": "date", "required": True, "field": "stock doc date"},
+        "date": {"type": "date", "required": False, "field": "stock doc date"},
+        "category_id": {"type": "int", "required": False},
+        "party_id": {"type": "int", "required": False},
+        "page": {"type": "int", "required": False},
+        "limit": {"type": "int", "required": False},
+    },
+    row_key="rows",
+    default_days=None,
+    silent_date_default=False,
+))
+
 
 # Map old api_* tool names → report_id for migration / aliases
 CHATBOT_TO_REPORT = {spec.chatbot_name: rid for rid, spec in REPORTS.items()}

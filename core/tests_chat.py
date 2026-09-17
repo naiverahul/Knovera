@@ -158,7 +158,11 @@ class ChatMvpTests(TestCase):
         # Engine-covered reads are no longer named api_* tools
         self.assertNotIn("api_mobile_production", tools.HANDLERS)
         self.assertNotIn("api_mobile_production", names)
-        self.assertGreater(len(tools.OPENAI_TOOLS), 10)
+        self.assertNotIn("api_mobile_bootstrap", names)
+        self.assertNotIn("api_mobile_notifications", names)
+        self.assertNotIn("api_gate_health", names)
+        self.assertIn("api_gate_lookup", names)
+        self.assertLessEqual(len(tools.OPENAI_TOOLS), 20)
         self.assertEqual(len(tools.HANDLERS), len(set(names)))
         # Security endpoints never become tools
         self.assertNotIn("api_mobile_users", names)
@@ -183,7 +187,8 @@ class ChatMvpTests(TestCase):
         self.assertIn("qr_token", openai["api_gate_lookup"])
         self.assertIn("slip_no", openai["api_gate_lookup"])
         self.assertNotIn("token", openai["api_gate_lookup"])
-        self.assertNotIn("page", openai["api_mobile_notifications"])
+        self.assertNotIn("api_mobile_notifications", openai)
+        self.assertNotIn("api_mobile_bootstrap", openai)
         # Engine reads excluded from named openai endpoint tools
         self.assertNotIn("api_mobile_production", openai)
         self.assertNotIn("api_mobile_bills", openai)
@@ -230,8 +235,12 @@ class ChatMvpTests(TestCase):
 
         self.assertIn("run_report", loop.SYSTEM)
         self.assertIn("production_entries", loop.SYSTEM)
+        self.assertIn("stock_day_book", loop.SYSTEM)
         self.assertIn("TOON", loop.SYSTEM)
         self.assertIn("entries:[]", loop.SYSTEM)
+        self.assertNotIn("api_mobile_bootstrap", loop.SYSTEM)
+        self.assertNotIn("Desktop / report paths", loop.SYSTEM)
+        self.assertLess(len(loop.SYSTEM), 8000)
 
     def test_stock_row_cap(self):
         for i in range(55):

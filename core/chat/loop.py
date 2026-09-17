@@ -25,8 +25,8 @@ SYSTEM = (
     "purchases, stock, parties, bookings, vouchers, dispatches, expenses, and products. "
     "Those tools return TOON text (compact key:value / tabular encoding), not JSON — "
     "read the text directly; do not try to json.loads it. "
-    "Prefer remaining named api_* tools for writes and other JSON APIs. "
-    "Use call_app only when no named tool fits (desktop HTML /reports/... and list pages). "
+    "Named api_* tools are writes and gate only. "
+    "Use call_app only when no named tool or run_report fits. "
     "Cover production, dispatch, stock, sales, purchases, bookings, parties, "
     "expenses, packing, vouchers, reports, gate, and the dashboard. "
     "Answer from tool results. Never invent numbers, counts, or party names. "
@@ -35,7 +35,7 @@ SYSTEM = (
     "If a tool returns ok false or nothing found, say so. "
     "Never invent HTTP errors — only repeat status/error from the tool result. "
     "Empty lists (entries:[], bills:[]) mean no rows for that filter, not a failed API. "
-    "Never call user-account, security, 2FA, device, or chat paths. "
+    "Never call bootstrap, company, lookups, notifications, user-account, security, 2FA, device, or chat paths. "
     "Refuse only homework, trivia, or chat unrelated to this company. Keep that refuse short. "
     "Format money as Indian rupees like ₹2,45,000. "
     "Pass ISO dates (YYYY-MM-DD) such as 2026-09-16, or periods like this month, last month, this fy. "
@@ -58,7 +58,7 @@ TOOL_LABELS = {
     "call_app": "app API",
 }
 for _ep in api_catalog.ENDPOINTS:
-    if api_catalog.endpoint_uses_report_engine(_ep.name):
+    if not api_catalog.endpoint_exposed_to_chat(_ep.name):
         continue
     TOOL_LABELS[_ep.name] = _ep.name.replace("api_", "").replace("_", " ")
 

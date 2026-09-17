@@ -405,7 +405,7 @@ def call_app(user, args: dict) -> dict:
         except json.JSONDecodeError:
             out["data"] = raw[: serialize.max_bytes()]
     elif "html" in ctype:
-        out["text"] = _html_to_text(raw)[: serialize.max_bytes()]
+        out["text"] = _html_to_text(raw)[:4000]
     else:
         out["data"] = raw[: serialize.max_bytes()]
     if resp.status_code >= 400:
@@ -549,11 +549,11 @@ _CALL_APP_OPENAI = {
         "name": "call_app",
         "description": (
             "Generic Stockflow path caller (signed-in user). "
-            "Use when no named api_* tool fits — especially desktop HTML under /reports/..., "
-            "/production/, /dispatch/, /bills/, /purchases/, /expenses/, /parties/. "
-            "Prefer run_report for production/bills/purchases/stock/parties/bookings/"
-            "vouchers/dispatches/expenses/products lists. Prefer remaining named api_* "
-            "tools for writes and other /api/mobile/... or /api/gate/.... "
+            "Use only when no named tool or run_report fits. "
+            "Call list_reports for allowed /reports/... paths. "
+            "Prefer run_report for production/bills/purchases/stock/ledger/day-book/"
+            "parties/bookings/vouchers/dispatches/expenses/products. "
+            "Named api_* tools are writes and gate only. "
             "Blocked: login, 2FA, security sessions, user admin, devices, chat."
         ),
         "parameters": {
@@ -608,11 +608,19 @@ def list_reports_tool(user, args: dict):
     from core.report_engine.toon_codec import encode as toon_encode
 
     rows = list_reports_summary()
+    paths = [
+        {"method": method, "path": path, "label": label}
+        for method, path, label in api_catalog.DESKTOP_PATHS
+    ]
     return toon_encode({
         "ok": True,
         "report_count": len(rows),
         "reports": rows,
-        "note": "Use run_report(report_id, filters, mode). Default mode=summary.",
+        "desktop_paths": paths,
+        "note": (
+            "Use run_report(report_id, filters, mode). Default mode=summary. "
+            "Desktop HTML via call_app path from desktop_paths."
+        ),
     })
 
 
@@ -622,7 +630,7 @@ _ENGINE_OPENAI = [
         "function": {
             "name": "list_reports",
             "description": (
-                "List chatbot report_ids from the internal report engine. "
+                "List chatbot report_ids and desktop /reports/... paths. "
                 "Returns data in TOON format — a compact key:value / tabular text "
                 "encoding of JSON, not JSON directly."
             ),
@@ -635,7 +643,8 @@ _ENGINE_OPENAI = [
             "name": "run_report",
             "description": (
                 "Run a named internal report (production, bills, purchases, stock, "
-                "parties, ledger, bookings, vouchers, dispatches, expenses, products). "
+                "stock_ledger, stock_day_book, parties, bookings, vouchers, dispatches, "
+                "expenses, products). "
                 "Default mode=summary returns aggregates only. mode=rows returns a "
                 "paginated page (default limit 20, max 80) and may require narrowing "
                 "filters on high-volume reports. "
@@ -676,7 +685,7 @@ HANDLERS = {
     "call_app": (lambda user: True, call_app),
 }
 for _ep in api_catalog.ENDPOINTS:
-    if api_catalog.endpoint_uses_report_engine(_ep.name):
+    if not api_catalog.endpoint_exposed_to_chat(_ep.name):
         continue
     HANDLERS[_ep.name] = (lambda user: True, _endpoint_handler(_ep))
 

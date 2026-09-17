@@ -1139,6 +1139,146 @@ def mobile_product_detail(user, filters: dict, *, mode: str = "rows") -> dict:
     return _result(rows=[], total_count=1, aggregates=aggregates, truncated=False)
 
 
+# —— desktop stock movement reports (chat engine; HTML views unchanged) ——
+
+STOCK_LEDGER_MAX_DAYS = 90
+STOCK_DAY_BOOK_MAX_DAYS = 14
+
+
+def _stock_report_access(user) -> None:
+    if not has_any(user, "products", "report.stock", "report.stock_ledger", "dashboard"):
+        _deny()
+
+
+def _party_text(party) -> str:
+    if party in (None, ""):
+        return ""
+    return getattr(party, "name", None) or str(party)
+
+
+def _require_window(filters: dict, *, max_days: int):
+    date_from, date_to = doc_window(filters, default_days=None)
+    if date_from is None or date_to is None:
+        raise QueryError("Need from and to (YYYY-MM-DD).")
+    span = (date_to - date_from).days
+    if span > max_days:
+        raise QueryError(
+            f"Date window too wide ({span} days; max {max_days}). Narrow from/to."
+        )
+    return date_from, date_to
+
+
+def stock_ledger(user, filters: dict, *, mode: str = "rows") -> dict:
+    _stock_report_access(user)
+    pid = filters.get("product_id") or filters.get("pk")
+    if not pid:
+        raise QueryError("stock_ledger needs product_id.")
+    product = Product.objects.filter(pk=pid, is_active=True).select_related("unit").first()
+    if product is None:
+        raise QueryError("No such product.", status=404)
+    date_from, date_to = _require_window(filters, max_days=STOCK_LEDGER_MAX_DAYS)
+    data = stock_reports.ledger_for_product(product, date_from, date_to)
+    unit = product.unit.code if product.unit_id else "NOS"
+    flat = []
+    for row in data.get("rows") or []:
+        when = row.get("date")
+        flat.append({
+            "date": _iso(when)[:10] if when else "",
+            "doc_no": str(row.get("doc_no") or ""),
+            "receipts": _dec(row.get("receipts")),
+            "issue": _dec(row.get("issue")),
+            "returned": _dec(row.get("returned")),
+            "balance": _dec(row.get("balance")),
+            "party": _party_text(row.get("party")),
+            "reason": str(row.get("reason") or ""),
+            "cancelled": bool(row.get("cancelled")),
+        })
+    aggregates = {
+        "product_id": product.pk,
+        "name": product.name,
+        "code": product.code or "",
+        "unit": unit,
+        "from": _iso(date_from)[:10],
+        "to": _iso(date_to)[:10],
+        "opening": _dec(data.get("opening")),
+        "total_in": _dec(data.get("total_in")),
+        "total_out": _dec(data.get("total_out")),
+        "total_returned": _dec(data.get("total_returned")),
+        "closing": _dec(data.get("closing")),
+        "move_count": len(flat),
+    }
+    if mode == "summary":
+        return _result(rows=[], total_count=len(flat), aggregates=aggregates, truncated=False)
+    page_obj, meta = page_slice(
+        flat, page=filters.get("page") or 1, limit=filters.get("limit") or 20,
+        max_limit=80, default=20,
+    )
+    slice_rows = list(page_obj)
+    return _result(
+        rows=slice_rows,
+        total_count=len(flat),
+        aggregates=aggregates,
+        truncated=len(flat) > len(slice_rows),
+        page=meta["page"],
+        limit=meta["limit"],
+    )
+
+
+def stock_ledger_summary(user, filters):
+    return stock_ledger(user, filters, mode="summary")
+
+
+def stock_day_book(user, filters: dict, *, mode: str = "rows") -> dict:
+    _stock_report_access(user)
+    date_from, date_to = _require_window(filters, max_days=STOCK_DAY_BOOK_MAX_DAYS)
+    data = stock_reports.day_book(
+        date_from, date_to,
+        category_id=filters.get("category_id"),
+        party_id=filters.get("party_id"),
+    )
+    flat = []
+    for row in data.get("rows") or []:
+        product = row.get("product")
+        when = row.get("date")
+        flat.append({
+            "date": _iso(when)[:10] if when else "",
+            "doc_no": str(row.get("doc_no") or ""),
+            "product_id": getattr(product, "pk", None) or 0,
+            "product": getattr(product, "name", None) or str(product or ""),
+            "receipt": _dec(row.get("receipt")),
+            "issue": _dec(row.get("issue")),
+            "party": _party_text(row.get("party")),
+            "remarks": str(row.get("remarks") or ""),
+            "cancelled": bool(row.get("cancelled")),
+        })
+    aggregates = {
+        "from": _iso(date_from)[:10],
+        "to": _iso(date_to)[:10],
+        "move_count": len(flat),
+        "total_in": _dec(data.get("total_in")),
+        "total_out": _dec(data.get("total_out")),
+    }
+    if mode == "summary":
+        return _result(rows=[], total_count=len(flat), aggregates=aggregates, truncated=False)
+    page_obj, meta = page_slice(
+        flat, page=filters.get("page") or 1, limit=filters.get("limit") or 20,
+        max_limit=80, default=20,
+    )
+    slice_rows = list(page_obj)
+    return _result(
+        rows=slice_rows,
+        total_count=len(flat),
+        aggregates=aggregates,
+        truncated=len(flat) > len(slice_rows),
+        page=meta["page"],
+        limit=meta["limit"],
+    )
+
+
+def stock_day_book_summary(user, filters):
+    return stock_day_book(user, filters, mode="summary")
+
+
 # —— summary aliases (registry expects separate summary callables) ——
 
 def production_entries_summary(user, filters):
