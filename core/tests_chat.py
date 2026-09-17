@@ -141,10 +141,47 @@ class ChatMvpTests(TestCase):
         out = tools.execute(self.staff, "find_party", None)
         self.assertFalse(out.get("ok"))
 
-    def test_eight_tools_including_call_app(self):
-        self.assertEqual(len(tools.HANDLERS), 8)
-        self.assertEqual(len(tools.OPENAI_TOOLS), 8)
+    def test_eight_core_plus_endpoint_tools(self):
+        self.assertEqual(tools.REPORT_TOOL_COUNT, 7)
+        self.assertEqual(tools.GENERIC_TOOL_NAME, "call_app")
         self.assertIn("call_app", tools.HANDLERS)
+        self.assertEqual(
+            tools.OPENAI_TOOLS[7]["function"]["name"],
+            "call_app",
+            "8th OpenAI tool must stay generic call_app",
+        )
+        self.assertIn("api_mobile_production", tools.HANDLERS)
+        self.assertGreater(len(tools.OPENAI_TOOLS), 8)
+        self.assertEqual(len(tools.HANDLERS), len({t["function"]["name"] for t in tools.OPENAI_TOOLS}))
+        # Security endpoints never become tools
+        names = {t["function"]["name"] for t in tools.OPENAI_TOOLS}
+        self.assertNotIn("api_mobile_users", names)
+        self.assertNotIn("api_mobile_devices", names)
+
+    def test_api_mobile_production_tool(self):
+        from datetime import date
+
+        ProductionEntry.objects.create(entry_date=date(2026, 9, 16), remarks="16 Sep batch")
+        out = tools.execute(self.owner, "api_mobile_production", {
+            "from": "2026-09-16",
+            "to": "2026-09-16",
+        })
+        self.assertTrue(out.get("ok"), out)
+        rows = (out.get("data") or {}).get("entries") or []
+        remarks = [r.get("remarks") for r in rows]
+        self.assertIn("16 Sep batch", remarks)
+
+    def test_call_app_blocks_mobile_users(self):
+        out = tools.execute(self.owner, "call_app", {"path": "/api/mobile/users/"})
+        self.assertFalse(out.get("ok"))
+        self.assertIn("blocked", (out.get("error") or "").lower())
+
+    def test_system_prompt_lists_production_api(self):
+        from core.chat import loop
+
+        self.assertIn("api_mobile_production", loop.SYSTEM)
+        self.assertIn("/api/mobile/production/", loop.SYSTEM)
+        self.assertIn("entries:[]", loop.SYSTEM)
 
     def test_stock_row_cap(self):
         for i in range(55):

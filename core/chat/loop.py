@@ -12,7 +12,7 @@ from django.conf import settings
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from core.chat import azure, budgets, tools
+from core.chat import api_catalog, azure, budgets, tools
 
 log = logging.getLogger("stockflow.chat")
 
@@ -21,20 +21,24 @@ MAX_HISTORY = 6
 
 SYSTEM = (
     "You are Stockflow's assistant for the signed-in user at this one company. "
-    "Use tools for live data. Prefer call_app on /api/mobile/... JSON paths. "
+    "Use tools for live data. Prefer named api_* tools for JSON APIs. "
+    "Use call_app only when no named tool fits (desktop HTML /reports/... and list pages). "
     "Cover production, dispatch, stock, sales, purchases, bookings, parties, "
-    "expenses, packing, vouchers, reports, and the dashboard. "
+    "expenses, packing, vouchers, reports, gate, and the dashboard. "
     "Answer from tool JSON. Never invent numbers, counts, or party names. "
     "If a name is not in the tool JSON, do not write it. "
     "If find_party returns several matches, list them and ask which one. Do not guess. "
     "If a tool returns ok false or nothing found, say so. "
-    "Never call user-account change paths (user create/edit/delete, passwords, 2FA, sessions). "
+    "Never invent HTTP errors — only repeat status/error from the tool result. "
+    "Empty lists (entries:[], bills:[]) mean no rows for that filter, not a failed API. "
+    "Never call user-account, security, 2FA, device, or chat paths. "
     "Refuse only homework, trivia, or chat unrelated to this company. Keep that refuse short. "
     "Format money as Indian rupees like ₹2,45,000. "
     "Pass ISO dates (YYYY-MM-DD) such as 2026-09-16, or periods like this month, last month, this fy. "
     "Do not invent a financial-year start. "
     "Do not request organization ids. "
-    "Short business answers only."
+    "Short business answers only.\n\n"
+    + api_catalog.system_api_knowledge()
 )
 
 TOOL_LABELS = {
@@ -47,6 +51,8 @@ TOOL_LABELS = {
     "dashboard_kpis": "dashboard",
     "call_app": "app API",
 }
+for _ep in api_catalog.ENDPOINTS:
+    TOOL_LABELS[_ep.name] = _ep.name.replace("api_", "").replace("_", " ")
 
 
 def load_history(request) -> list:
