@@ -16,7 +16,8 @@
     {% for f in formats %}
     <tr>
       <td><a href="{% url 'bill-format-design' f.pk %}"><b>{{ f.name }}</b></a>
-        {% if f.is_default %}<span class="pill billed">default</span>{% endif %}</td>
+        {% if f.is_default %}<span class="pill billed">default</span>{% endif %}
+        {% if f.non_gst %}<span class="pill">non-GST</span>{% endif %}</td>
       <td>{{ f.header_height_mm }} mm</td>
       <td>{{ f.footer_height_mm }} mm</td>
       <td>{{ f.page_margin_mm }} mm</td>

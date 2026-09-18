@@ -14,7 +14,7 @@ from django.utils import timezone
 from .einvoice import SCHEMA_VERSION, build_payload, preflight
 from . import rate_engine
 from .models import (
-    AppNotification, BankAccount, Bill, BillChargeLine, BillLine, BomLine, CompanyProfile, Dispatch,
+    AppNotification, BankAccount, Bill, BillChargeLine, BillFormat, BillLine, BomLine, CompanyProfile, Dispatch,
     DispatchLine, EntryMode, Party, PartyVoucher,
     PartyVoucherBillAdjust, Product,
     ProductCategory, ProductRateValue, Purchase, PurchaseChargeAccount, PurchaseLine,
@@ -634,6 +634,16 @@ class RateEngineTests(TestCase):
         # Qty-flagged net weight in Qty; ticked rod_rate in Rate.
         self.assertRegex(html, r'colq">72\.55')
         self.assertRegex(html, r'colr">1,382\.00')
+
+    def test_bill_body_non_gst_format_drops_gstin_meta_and_gst_column(self):
+        party = Party.objects.create(name="Buyer estimate", state_code="27", gstin="27ABCDE1234F1Z5")
+        bill = Bill.objects.create(party=party, transporter="Local", banker="SBI")
+        fmt = BillFormat.objects.create(name="Non GST A4", non_gst=True)
+        html = render_to_string("core/_bill_body.html", {"bill": bill, "fmt": fmt})
+        for absent in ("GSTIN", "Transporter", "Banker", "G/R No.", "CD %", "GST%", "GST Amount"):
+            self.assertNotIn(absent, html)
+        self.assertIn("Amount :", html)
+        self.assertIn("Total Invoice Value", html)
 
     def test_purchase_line_snapshot_sets_rate_without_writing_product(self):
         supplier = Party.objects.create(name="Rod Co", party_type="supplier", state_code="27")

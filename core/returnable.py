@@ -114,7 +114,8 @@ def dispatch_line_print_rows(line) -> list[dict]:
         if not entries:
             return [{
                 "name": name, "unit": unit, "gross": format_qty(gross),
-                "nos": "", "pkg_wt": "", "pkg": "", "net": format_qty(net),
+                "nos": "", "pkg_wt": "", "pkg": "", "pkg_total": "",
+                "net": format_qty(net),
             }]
         rows = []
         for i, (ptype, qty) in enumerate(entries):
@@ -125,12 +126,13 @@ def dispatch_line_print_rows(line) -> list[dict]:
                 "nos": format_qty(qty),
                 "pkg_wt": format_qty(ptype.tare_kg),
                 "pkg": packing_full_name(ptype),
+                "pkg_total": format_qty(qty * (ptype.tare_kg or ZERO)),
                 "net": format_qty(net) if i == 0 else "",
             })
         return rows
     return [{
         "name": name, "unit": unit, "gross": "",
-        "nos": "", "pkg_wt": "", "pkg": "",
+        "nos": "", "pkg_wt": "", "pkg": "", "pkg_total": "",
         "net": format_qty(line.weight_kg) if line.weight_kg is not None else "",
     }]
 

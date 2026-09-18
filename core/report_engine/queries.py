@@ -764,22 +764,67 @@ def mobile_party_bills(user, filters: dict, *, mode: str = "rows") -> dict:
 
 # —— bookings ——
 
+# Chat says "open"; DB does not. Standing = confirmed + partial (dashboard pending_bookings).
+BOOKING_OPEN_ALIASES = frozenset({"open", "pending", "standing"})
+BOOKING_CLOSED_ALIASES = frozenset({"closed", "complete", "completed", "done"})
+BOOKING_STANDING_KEYS = BOOKING_OPEN_ALIASES | {
+    Booking.Status.CONFIRMED,
+    Booking.Status.PARTIAL,
+}
+
+
+def _booking_status_filter(qs, status_f: str):
+    s = str(status_f or "").strip().lower()
+    if not s:
+        return qs, ""
+    if s in BOOKING_OPEN_ALIASES:
+        return qs.filter(status__in=Booking.COMMITTED_STATUSES), "open"
+    if s in BOOKING_CLOSED_ALIASES:
+        return qs.filter(
+            status__in=(Booking.Status.FULFILLED, Booking.Status.CANCELLED),
+        ), "closed"
+    if s in Booking.Status.values:
+        return qs.filter(status=s), s
+    raise QueryError(
+        f"Unknown booking status {status_f!r}. Use open (confirmed+partial), "
+        "closed, draft, confirmed, partial, fulfilled, cancelled."
+    )
+
+
 def mobile_bookings(user, filters: dict, *, mode: str = "rows") -> dict:
     if not has_access(user, "bookings"):
         _deny()
+    status_f = str(filters.get("status") or "").strip().lower()
+    # Standing orders are current position. Silent 90-day booking_date window
+    # hides older confirmed/partial rows and made chat claim "no open bookings".
+    if status_f in BOOKING_STANDING_KEYS and filters.get("_default_window"):
+        filters = dict(filters)
+        for k in ("from", "to", "date", "_default_window"):
+            filters.pop(k, None)
     qs = Booking.objects.select_related("party").prefetch_related("lines__product")
-    qs, date_from, date_to = apply_date(qs, filters, "booking_date")
+    qs, date_from, date_to = apply_date(qs, filters, "booking_date", default_days=None)
     q = str(filters.get("q") or "").strip()
     if q:
         qs = qs.filter(Q(booking_no__icontains=q) | Q(party__name__icontains=q))
-    status_f = str(filters.get("status") or "").strip()
-    if status_f:
-        qs = qs.filter(status=status_f)
+    qs, applied_status = _booking_status_filter(qs, status_f)
     total = qs.count()
+    status_counts = {
+        row["status"]: row["n"]
+        for row in qs.values("status").annotate(n=Count("pk"))
+    }
+    open_count = Booking.objects.filter(status__in=Booking.COMMITTED_STATUSES).count()
     aggregates = {
         "count": total,
-        "from": _iso(date_from),
-        "to": _iso(date_to),
+        "from": _iso(date_from) or "all",
+        "to": _iso(date_to) or "all",
+        "open_count": open_count,
+        "open_means": "confirmed+partial standing (not date-windowed)",
+        "window_confirmed": status_counts.get(Booking.Status.CONFIRMED, 0),
+        "window_partial": status_counts.get(Booking.Status.PARTIAL, 0),
+        "window_fulfilled": status_counts.get(Booking.Status.FULFILLED, 0),
+        "window_cancelled": status_counts.get(Booking.Status.CANCELLED, 0),
+        "window_draft": status_counts.get(Booking.Status.DRAFT, 0),
+        "status_filter": applied_status or "all",
     }
     if mode == "summary":
         return _result(rows=[], total_count=total, aggregates=aggregates, truncated=False)
@@ -794,7 +839,7 @@ def mobile_bookings(user, filters: dict, *, mode: str = "rows") -> dict:
             "no": b.booking_no,
             "party": b.party.name,
             "party_id": b.party_id,
-            "status": b.status.upper(),
+            "status": b.status,
             "kind": b.kind,
             "date": b.booking_date.strftime("%d %b %Y") if b.booking_date else "",
             "product": first.product.name if first else "",

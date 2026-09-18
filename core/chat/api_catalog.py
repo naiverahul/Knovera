@@ -643,6 +643,9 @@ def system_api_knowledge() -> str:
         "(from and to required, max 14 days). Prefer mode=summary.",
         "- Stock ledger one product: run_report stock_ledger "
         "(product_id + from/to required, max 90 days).",
+        "- Open/pending bookings: run_report mobile_bookings status=open. "
+        "open_count is current standing (confirmed+partial), not the 90-day window. "
+        "fulfilled/cancelled are closed. Never say none open unless open_count is 0.",
         "- Production, bills, purchases, parties, bookings, vouchers, dispatches, expenses, products: run_report.",
         "- Never call bootstrap, company, lookups, notifications, or gate health for report questions.",
         "Engine report_ids (run_report):",

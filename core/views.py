@@ -3575,6 +3575,7 @@ def _format_payload(fmt: BillFormat, bill=None) -> dict:
         "header": float(fmt.header_height_mm),
         "footer": float(fmt.footer_height_mm),
         "margin": float(fmt.page_margin_mm),
+        "non_gst": fmt.non_gst,
         "elements": fmt.elements_for(bill),
     }
 
@@ -3731,6 +3732,7 @@ def bill_format_save(request, pk):
     fmt.header_height_mm = Decimal(str(_clamp(payload.get("header"), 30, 0, 120)))
     fmt.footer_height_mm = Decimal(str(_clamp(payload.get("footer"), 26, 0, 120)))
     fmt.page_margin_mm = Decimal(str(_clamp(payload.get("margin"), 8, 0, 25)))
+    fmt.non_gst = bool(payload.get("non_gst"))
     fmt.elements = _clean_elements(payload.get("elements"))
     fmt.updated_by = request.user
     fmt.save()

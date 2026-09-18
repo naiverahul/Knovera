@@ -369,7 +369,7 @@
 
   // ------------------------------------------------------------ save
 
-  function save() {
+  function save(done) {
     fetch(cfg.saveUrl, {
       method: "POST",
       headers: {"Content-Type": "application/json", "X-CSRFToken": cfg.csrf},
@@ -379,6 +379,7 @@
       dirty = false;
       $("saveState").textContent = "saved " + data.saved_at;
       $("saveState").className = "ok";
+      if (done) done();
     }).catch(function () { alert("Save failed."); });
   }
 
@@ -397,7 +398,14 @@
   });
   $("btnDelete").addEventListener("click", removeSelected);
   $("btnDuplicate").addEventListener("click", duplicateSelected);
-  $("btnSave").addEventListener("click", save);
+  $("btnSave").addEventListener("click", function () { save(); });
+
+  // The body (party block, item table, totals) is server-rendered, so the
+  // GST/non-GST switch needs a save + reload to show up.
+  $("nonGst").addEventListener("change", function () {
+    state.non_gst = $("nonGst").checked;
+    save(function () { location.reload(); });
+  });
 
   ["headerMm", "footerMm", "marginMm"].forEach(function (id) {
     $(id).addEventListener("change", function () {

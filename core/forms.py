@@ -646,7 +646,7 @@ class BillFormatForm(forms.ModelForm):
 
     class Meta:
         model = BillFormat
-        fields = ["name", "header_height_mm", "footer_height_mm", "page_margin_mm", "is_default"]
+        fields = ["name", "non_gst", "header_height_mm", "footer_height_mm", "page_margin_mm", "is_default"]
         widgets = {
             "header_height_mm": forms.NumberInput(attrs={"step": "0.5", "min": "0", "max": "120"}),
             "footer_height_mm": forms.NumberInput(attrs={"step": "0.5", "min": "0", "max": "120"}),

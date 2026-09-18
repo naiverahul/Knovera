@@ -11,7 +11,17 @@ from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
 from core.chat import tools
-from core.models import Bill, EntryMode, Party, ProductionEntry, Product, StockLedger, Unit
+from core.models import (
+    Bill,
+    Booking,
+    CompanyProfile,
+    EntryMode,
+    Party,
+    ProductionEntry,
+    Product,
+    StockLedger,
+    Unit,
+)
 from core.report_engine.engine import ROWS_CHAR_CAP, SUMMARY_CHAR_CAP, run_report
 from core.report_engine.manifest import build_manifest, list_reports_summary, write_manifest
 from core.report_engine.registry import REPORTS
@@ -209,3 +219,81 @@ class ReportEngineTests(TestCase):
         savings_pct = 100 * (1 - len(toon_text) / max(len(json_text), 1))
         self.assertGreater(savings_pct, 5)
         print(f"\nbills savings: JSON {len(json_text)} → TOON {len(toon_text)} ({savings_pct:.0f}%)")
+
+    def _make_booking(self, *, days_ago=0, status=Booking.Status.CONFIRMED, qty="10"):
+        CompanyProfile.objects.get_or_create(
+            pk=1, defaults={"name": "ORFLAX", "gstin": "27AAAAA0000A1Z5", "state_code": "27"},
+        )
+        party, _ = Party.objects.get_or_create(
+            code="BKTEST",
+            defaults={"name": "Booking Party", "party_type": "customer", "state_code": "27"},
+        )
+        product, _ = Product.objects.get_or_create(
+            name="Booking Coil",
+            defaults={"unit": self.nos, "sale_rate": Decimal("10"), "gst_percent": Decimal("18")},
+        )
+        b = Booking.create_reserved(
+            party=party,
+            lines=[{"product_id": product.pk, "qty": qty, "rate": "5"}],
+            user=self.owner,
+            booking_date=self.today - timedelta(days=days_ago),
+        )
+        if status != Booking.Status.CONFIRMED:
+            b.status = status
+            b.save(update_fields=["status"])
+        return b
+
+    def test_bookings_summary_open_count_survives_90_day_window(self):
+        """Standing bookings older than 90 days must still show on open_count.
+
+        Chat used the silent 90-day window, saw no 'open' status, and claimed
+        all bookings were closed. Dashboard pending_bookings has no date cut.
+        """
+        self._make_booking(days_ago=120, status=Booking.Status.CONFIRMED)
+        self._make_booking(days_ago=0, status=Booking.Status.FULFILLED)
+        text = run_report("mobile_bookings", {}, mode="summary", user=self.owner)
+        compact = text.replace(" ", "")
+        self.assertNotIn("ok:false", compact)
+        self.assertIn("open_count: 1", text)
+        self.assertIn("window_fulfilled: 1", text)
+        self.assertLessEqual(len(text), SUMMARY_CHAR_CAP)
+
+    def test_bookings_status_open_aliases_committed_and_skips_date_default(self):
+        old = self._make_booking(days_ago=120, status=Booking.Status.CONFIRMED)
+        partial = self._make_booking(days_ago=10, status=Booking.Status.PARTIAL)
+        self._make_booking(days_ago=0, status=Booking.Status.FULFILLED)
+        text = run_report(
+            "mobile_bookings",
+            {"status": "open"},
+            mode="summary",
+            user=self.owner,
+        )
+        compact = text.replace(" ", "")
+        self.assertNotIn("ok:false", compact)
+        self.assertIn("open_count: 2", text)
+        self.assertIn("total_count: 2", text)
+        self.assertIn("status_filter: open", text)
+        self.assertIn("from: all", text)
+        rows = run_report(
+            "mobile_bookings",
+            {"status": "OPEN", "limit": 20},
+            mode="rows",
+            user=self.owner,
+        )
+        self.assertIn(old.booking_no, rows)
+        self.assertIn(partial.booking_no, rows)
+        self.assertIn(",confirmed,", rows)
+        self.assertIn(",partial,", rows)
+        self.assertNotIn(",fulfilled,", rows)
+
+    def test_bookings_unknown_status_errors_instead_of_empty(self):
+        self._make_booking(days_ago=0, status=Booking.Status.CONFIRMED)
+        text = run_report(
+            "mobile_bookings",
+            {"status": "live"},
+            mode="summary",
+            user=self.owner,
+        )
+        compact = text.replace(" ", "")
+        self.assertIn("ok:false", compact)
+        self.assertIn("open", text)

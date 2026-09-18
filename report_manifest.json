@@ -182,7 +182,7 @@
     "domain": "bookings",
     "url": "/api/mobile/bookings/",
     "chatbot": "api_mobile_bookings",
-    "description": "Booking list.",
+    "description": "Booking list. status=open means confirmed+partial standing (no silent 90-day cut). Summary open_count is current standing.",
     "output_kind": "row-level",
     "current_filters_enforced": [
       "booking_date from/to omitted=ALL",
@@ -253,7 +253,8 @@
       },
       "status": {
         "type": "string",
-        "required": false
+        "required": false,
+        "notes": "open|pending|standing = confirmed+partial; closed = fulfilled+cancelled"
       },
       "page": {
         "type": "int",

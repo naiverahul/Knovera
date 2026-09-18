@@ -235,7 +235,10 @@ _reg(ReportSpec(
 _reg(ReportSpec(
     report_id="mobile_bookings",
     chatbot_name="api_mobile_bookings",
-    description="Booking list.",
+    description=(
+        "Booking list. status=open means confirmed+partial standing "
+        "(no silent 90-day cut). Summary open_count is current standing."
+    ),
     query=queries.mobile_bookings,
     summary=queries.mobile_bookings_summary,
     filter_schema={
@@ -243,7 +246,11 @@ _reg(ReportSpec(
         "to": {"type": "date", "required": False, "field": "booking_date"},
         "date": {"type": "date", "required": False, "field": "booking_date"},
         "q": {"type": "string", "required": False},
-        "status": {"type": "string", "required": False},
+        "status": {
+            "type": "string",
+            "required": False,
+            "notes": "open|pending|standing = confirmed+partial; closed = fulfilled+cancelled",
+        },
         "page": {"type": "int", "required": False},
         "limit": {"type": "int", "required": False},
     },

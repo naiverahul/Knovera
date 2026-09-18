@@ -5240,6 +5240,13 @@ class BillFormat(models.Model):
 
     name = models.CharField(max_length=80, unique=True)
     is_default = models.BooleanField(default=False)
+    non_gst = models.BooleanField(
+        default=False,
+        verbose_name="Non-GST format",
+        help_text="Hides the GSTIN lines, the dispatch meta block (weight, bags, G/R, "
+                  "order, challan, transporter, salesman, banker, packet, CD%), the "
+                  "GST% column and the GST total.",
+    )
     header_height_mm = models.DecimalField(max_digits=5, decimal_places=1, default=Decimal("30"))
     footer_height_mm = models.DecimalField(max_digits=5, decimal_places=1, default=Decimal("26"))
     page_margin_mm = models.DecimalField(max_digits=4, decimal_places=1, default=Decimal("8"))
@@ -5275,6 +5282,7 @@ class BillFormat(models.Model):
         return type(self).objects.create(
             name=name,
             is_default=False,
+            non_gst=self.non_gst,
             header_height_mm=self.header_height_mm,
             footer_height_mm=self.footer_height_mm,
             page_margin_mm=self.page_margin_mm,
