@@ -236,6 +236,8 @@ class ChatMvpTests(TestCase):
         self.assertIn("run_report", loop.SYSTEM)
         self.assertIn("production_entries", loop.SYSTEM)
         self.assertIn("stock_day_book", loop.SYSTEM)
+        self.assertIn("status=open", loop.SYSTEM)
+        self.assertIn("open_count", loop.SYSTEM)
         self.assertIn("TOON", loop.SYSTEM)
         self.assertIn("entries:[]", loop.SYSTEM)
         self.assertNotIn("api_mobile_bootstrap", loop.SYSTEM)

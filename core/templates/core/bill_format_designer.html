@@ -95,6 +95,9 @@
   <label>Footer mm</label><input type="number" id="footerMm" step="0.5" min="0" max="120">
   <label>Margin mm</label><input type="number" id="marginMm" step="0.5" min="0" max="25">
   <span class="sep"></span>
+  <label title="Drops GSTIN lines, the transport/challan block, the GST% column and the GST total.">
+    <input type="checkbox" id="nonGst" {% if fmt.non_gst %}checked{% endif %}> Non-GST</label>
+  <span class="sep"></span>
   <label>Sample</label>
   <select id="billSel" style="width:200px">
     {% for b in bills %}

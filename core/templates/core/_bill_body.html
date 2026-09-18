@@ -9,14 +9,15 @@ clones it onto as many A4 sheets as the items need.
       <div class="party-name">{{ bill.party.name }}</div>
       <div>{{ bill.party.address|linebreaksbr }}</div>
       {% if bill.party.city %}<div>{{ bill.party.city }}{% if bill.party.state %} {{ bill.party.state }}{% endif %}</div>{% endif %}
-      <div>GSTIN No : {{ bill.party.gstin }}</div>
+      {% if not fmt.non_gst %}<div>GSTIN No : {{ bill.party.gstin }}</div>{% endif %}
       <div class="lbl" style="margin-top:5px">Details of Consignee (Shipped To)</div>
       {% if bill.consignee_name %}<div>{{ bill.consignee_name }}</div>{% endif %}
       {% if bill.consignee_address %}<div>{{ bill.consignee_address|linebreaksbr }}</div>{% endif %}
-      <div>GSTIN Number : {{ bill.consignee_gstin }}</div>
+      {% if not fmt.non_gst %}<div>GSTIN Number : {{ bill.consignee_gstin }}</div>{% endif %}
     </div>
     <div class="rowset">
       <span>{{ bill.voucher_title }} No.</span><span>:</span><b>{{ bill.bill_no }}</b>
+      {% if not fmt.non_gst %}
       <span>Weight</span><span>:</span><span>{{ bill.weight }}</span>
       <span>No.of Bag.</span><span>:</span><span>{{ bill.bags }}</span>
       <span>G/R No.</span><span>:</span><span>{{ bill.gr_no }}{% if bill.gr_date %} {{ bill.gr_date|date:"d/m/Y" }}{% endif %}</span>
@@ -27,6 +28,7 @@ clones it onto as many A4 sheets as the items need.
       <span>Banker</span><span>:</span><span>{{ bill.banker }}</span>
       <span>Packet</span><span>:</span><span>{{ bill.packet }}</span>
       <span>CD %</span><span>:</span><span>{% if bill.cd_percent %}{{ bill.cd_percent|floatformat:2 }}{% endif %}</span>
+      {% endif %}
     </div>
     <div>
       <div>Date : <b>{{ bill.bill_date|date:"d/m/Y" }}</b></div>
@@ -41,7 +43,7 @@ clones it onto as many A4 sheets as the items need.
       <th class="sn">SN</th><th>Particulars</th>
       <th class="num colq">Qty</th><th class="colu"></th>
       <th class="num colr">Rate</th><th class="num cold">Dis%</th>
-      <th class="num colg">GST%</th>
+      {% if not fmt.non_gst %}<th class="num colg">GST%</th>{% endif %}
       <th class="num coln">Nt.Rate</th><th class="num cola">Amount</th>
     </tr>
   </thead>
@@ -62,7 +64,7 @@ clones it onto as many A4 sheets as the items need.
       <td class="colu">{{ l.unit_label }}</td>
       <td class="num colr">{{ l.rate|floatformat:2 }}</td>
       <td class="num cold">{{ l.discount_percent|floatformat:1 }}</td>
-      <td class="num colg">{{ l.gst_percent|floatformat:1 }}</td>
+      {% if not fmt.non_gst %}<td class="num colg">{{ l.gst_percent|floatformat:1 }}</td>{% endif %}
       <td class="num coln">{{ l.net_rate|floatformat:2 }}</td>
       <td class="num cola">{{ l.amount|floatformat:2 }}</td>
     </tr>
@@ -74,7 +76,7 @@ clones it onto as many A4 sheets as the items need.
       <td class="colu">{{ r.unit }}</td>
       <td class="num colr">{% if not r.in_qty %}{{ r.value|floatformat:2 }}{% endif %}</td>
       <td class="num cold"></td>
-      <td class="num colg"></td>
+      {% if not fmt.non_gst %}<td class="num colg"></td>{% endif %}
       <td class="num coln"></td>
       <td class="num cola"></td>
     </tr>
@@ -84,8 +86,10 @@ clones it onto as many A4 sheets as the items need.
 </table>
 
 <div data-part="totals" class="btotals">
-  <div class="totrow"><span class="lab">Taxable Amount :</span><span class="val">{{ bill.taxable|floatformat:2 }}</span></div>
+  <div class="totrow"><span class="lab">{% if fmt.non_gst %}Amount :{% else %}Taxable Amount :{% endif %}</span><span class="val">{{ bill.taxable|floatformat:2 }}</span></div>
+  {% if not fmt.non_gst %}
   <div class="totrow"><span class="lab">GST Amount :</span><span class="val">{{ bill.tax_amount|floatformat:2 }}</span></div>
+  {% endif %}
   {% for c in bill.charges.all %}
   <div class="totrow">
     <span class="lab">{% if c.add_less == 'less' %}Less{% else %}Add{% endif %}
