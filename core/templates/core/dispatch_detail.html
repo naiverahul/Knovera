@@ -35,20 +35,32 @@
 
   <h2>Lines</h2>
   <table class="grid">
-    <thead><tr><th>#</th><th>Product</th><th>Code</th><th>Unit</th><th class="num">Qty</th><th class="num">Weight kg</th><th>Packing</th></tr></thead>
+    <thead><tr>
+      <th>#</th>
+      <th>Item Name</th>
+      <th>UNIT</th>
+      <th class="num">Gross WT</th>
+      <th class="num">Nos</th>
+      <th class="num">Wt of Pkg</th>
+      <th>Pkg</th>
+      <th class="num">Net WT</th>
+    </tr></thead>
     <tbody>
     {% for l in dispatch.lines.all %}
-    <tr>
-      <td>{{ forloop.counter }}</td>
-      <td>{{ l.product.name }}</td>
-      <td>{{ l.product.code }}</td>
-      <td>{% if l.product.unit %}{{ l.product.unit.code }}{% else %}NOS{% endif %}</td>
-      <td class="num">{{ l.units|floatformat:2 }}</td>
-      <td class="num">{% if l.weight_kg %}{{ l.weight_kg|floatformat:3 }}{% endif %}</td>
-      <td>{{ l.packing_display|default:"—" }}</td>
-    </tr>
+      {% for row in l.print_rows %}
+      <tr>
+        <td>{% if forloop.first %}{{ forloop.parentloop.counter }}{% endif %}</td>
+        <td>{{ row.name }}</td>
+        <td>{{ row.unit }}</td>
+        <td class="num">{{ row.gross }}</td>
+        <td class="num">{{ row.nos }}</td>
+        <td class="num">{{ row.pkg_wt }}</td>
+        <td>{{ row.pkg }}</td>
+        <td class="num">{{ row.net }}</td>
+      </tr>
+      {% endfor %}
     {% empty %}
-    <tr><td colspan="7">No lines.</td></tr>
+    <tr><td colspan="8">No lines.</td></tr>
     {% endfor %}
     </tbody>
   </table>

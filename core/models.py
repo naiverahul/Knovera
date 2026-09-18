@@ -1711,6 +1711,11 @@ class DispatchLine(models.Model):
 
         return format_packing(self.packing_qty)
 
+    def print_rows(self) -> list:
+        from .returnable import dispatch_line_print_rows
+
+        return dispatch_line_print_rows(self)
+
 
 class GateScanEvent(models.Model):
     """Idempotent gate confirm. One key cannot write stock twice."""

@@ -46,6 +46,7 @@ button.ibar{font-family:inherit}
 #rpTable.rp-mill{table-layout:fixed;font-size:12px}
 #rpTable.rp-mill th{font-size:11px;padding:4px 5px;white-space:nowrap;cursor:help}
 #rpTable.rp-mill th abbr{text-decoration:none;border-bottom:1px dotted currentColor;cursor:help}
+#rpTable.rp-mill th .rp-print-cb{margin:0 3px 0 0;vertical-align:middle;cursor:pointer}
 #rpTable.rp-mill td{padding:3px 4px}
 #rpTable.rp-mill .rp-prod{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #rpTable.rp-mill .rp-pack{min-width:78px}
@@ -53,7 +54,8 @@ button.ibar{font-family:inherit}
 #rpTable.rp-mill .num{text-align:right;font-variant-numeric:tabular-nums}
 .rp-extra{display:flex;flex-wrap:wrap;gap:6px 10px;margin-top:6px;font-size:12px}
 .rp-extra .rp-chip{display:flex;align-items:center;gap:4px}
-.rp-extra .rp-chip input{width:72px;padding:2px 4px;text-align:right}
+.rp-extra .rp-chip input:not([type=checkbox]){width:72px;padding:2px 4px;text-align:right}
+.rp-extra .rp-chip .rp-print-cb{width:auto;margin:0}
 .lines-grid .num,.chg-grid .num{text-align:right;font-variant-numeric:tabular-nums}
 .lines-grid tr:hover,.chg-grid tr:hover{background:var(--surface-warm)}
 .lines-grid .row-del,.chg-grid .row-del{color:var(--danger);cursor:pointer;border:0;background:transparent;font-weight:600}
@@ -229,7 +231,7 @@ button.ibar{font-family:inherit}
 
       <div class="comp-box" id="ratePanel" style="display:none">
         <h4>Rate calc — <span id="rpCatName"></span>
-          <span style="font-weight:500;color:var(--muted)">(hover short name for full form)</span></h4>
+          <span style="font-weight:500;color:var(--muted)">(tick to print on bill · hover short name for full form)</span></h4>
         <p id="rpBookedCopper" style="margin:6px 0 8px;font-size:13px;font-weight:600;line-height:1.45"></p>
         <table id="rpTable" class="rp-mill">
           <thead><tr id="rpHead"></tr></thead>
@@ -1178,9 +1180,33 @@ function rpEnsureShow(){
 function collectRpShow(){
   const show = Object.assign({}, (rp && rp.show) || {});
   document.querySelectorAll(".rp-print-cb").forEach(cb => {
-    show[cb.dataset.code] = cb.checked;
+    showCodes(cb.dataset.code).forEach(code => { show[code] = cb.checked; });
   });
   return show;
+}
+
+function showCodes(raw){
+  return String(raw || "").split(",").map(s => s.trim()).filter(Boolean);
+}
+
+function printTickOn(code){
+  const first = showCodes(code)[0];
+  return !!(first && rp.show && rp.show[first]);
+}
+
+function millPrintCb(code, label){
+  if(!code) return "";
+  return `<input type="checkbox" class="rp-print-cb" data-code="${esc(code)}" title="Print ${esc(label)} on bill"${printTickOn(code) ? " checked" : ""}>`;
+}
+
+function bindPrintCbs(root){
+  if(!root || !rp) return;
+  root.querySelectorAll(".rp-print-cb").forEach(cb => {
+    cb.addEventListener("click", e => e.stopPropagation());
+    cb.addEventListener("change", () => {
+      showCodes(cb.dataset.code).forEach(code => { rp.show[code] = cb.checked; });
+    });
+  });
 }
 
 const MILL_GW = ["gross_weight", "gross_wt", "gross"];
@@ -1300,8 +1326,8 @@ function millMappedCodes(){
   return used;
 }
 
-function millTh(short, full, cls){
-  return `<th class="${cls || ""}" title="${esc(full)}"><abbr title="${esc(full)}">${esc(short)}</abbr></th>`;
+function millTh(short, full, cls, code){
+  return `<th class="${cls || ""}" title="${esc(full)}">${millPrintCb(code, full)}<abbr title="${esc(full)}">${esc(short)}</abbr></th>`;
 }
 
 function millCell(code){
@@ -1414,13 +1440,13 @@ function renderRatePanel(){
   head.innerHTML =
     millTh("Product", "Product name", "rp-name") +
     (packTypes.length ? millTh("Pack", "Packing material") : "") +
-    (packTypes.length ? millTh("Nos", "No of packing material", "num") : "") +
-    (packTypes.length ? millTh("P.WT", "Packing material wt", "num") : "") +
-    millTh("GW", "Gross wt", "num") +
-    millTh("Rod", "Rod rate", "num") +
-    millTh("Drw", "Drawing / Processing", "num") +
-    millTh("NW", "Net wt", "num") +
-    millTh("N.Rt", "Net rate", "num") +
+    (packTypes.length ? millTh("Nos", "No of packing material", "num", packQtyCode(pack)) : "") +
+    (packTypes.length ? millTh("P.WT", "Packing material wt", "num", packWtCode(pack)) : "") +
+    millTh("GW", "Gross wt", "num", gw && gw.code) +
+    millTh("Rod", "Rod rate", "num", rod && rod.code) +
+    millTh("Drw", "Drawing / Processing", "num", procCodes.join(",")) +
+    millTh("NW", "Net wt", "num", nw && nw.code) +
+    millTh("N.Rt", "Net rate", "num", rateRow && rateRow.code) +
     millTh("Dis", "Discount %", "num") +
     millTh("Amt", "Amount", "num");
 
@@ -1466,7 +1492,7 @@ function renderRatePanel(){
     const used = millMappedCodes();
     const leftovers = (rp.rows || []).filter(r => r.kind === "input" && r.editable && !used.has(r.code));
     extra.innerHTML = leftovers.map(r =>
-      `<label class="rp-chip" title="${esc(r.name)}"><abbr title="${esc(r.name)}">${esc(r.name)}</abbr>${millCell(r.code)}</label>`
+      `<label class="rp-chip" title="${esc(r.name)}">${millPrintCb(r.code, r.name)}<abbr title="${esc(r.name)}">${esc(r.name)}</abbr>${millCell(r.code)}</label>`
     ).join("");
   }
 
@@ -1474,6 +1500,8 @@ function renderRatePanel(){
   paintBookedCopperHints();
   bindMillInputs(body);
   bindMillInputs(document.getElementById("rpExtra"));
+  bindPrintCbs(head);
+  bindPrintCbs(document.getElementById("rpExtra"));
   body.querySelector(".rp-pack-sel")?.addEventListener("change", e => applyPackType(e.target.value));
 }
 

@@ -24,6 +24,11 @@ SHORT_LABEL = {
     PackagingType.CODE_CHARAK: "Charak",
 }
 
+FULL_NAME = {
+    PackagingType.CODE_WHITE: "White Reel",
+    PackagingType.CODE_BLACK: "Black Reel",
+}
+
 
 def _qty(value) -> Decimal:
     if value in (None, "", False):
@@ -46,6 +51,88 @@ def normalize_packing_qty(raw) -> dict[str, str]:
         if key and qty > 0:
             out[key] = format(qty.normalize(), "f")
     return out
+
+
+def packing_full_name(ptype) -> str:
+    """Master full name. Default White/Black print as White Reel / Black Reel."""
+    if ptype is None:
+        return ""
+    alias = FULL_NAME.get(getattr(ptype, "code", ""))
+    name = (getattr(ptype, "name", None) or "").strip()
+    if alias and name in {"", alias.replace(" Reel", ""), alias}:
+        return alias
+    return name or alias or str(getattr(ptype, "code", "") or "")
+
+
+def format_qty(value) -> str:
+    if value in (None, ""):
+        return ""
+    try:
+        q = value if isinstance(value, Decimal) else Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError):
+        return ""
+    if q == q.to_integral_value():
+        return str(int(q))
+    return format(q.normalize(), "f")
+
+
+def packing_tare_kg(qty_map) -> Decimal:
+    types = {t.code: t for t in PackagingType.objects.all()}
+    total = ZERO
+    for code, raw in normalize_packing_qty(qty_map).items():
+        ptype = types.get(code)
+        if ptype is None:
+            continue
+        total += _qty(raw) * (ptype.tare_kg or ZERO)
+    return total
+
+
+def packing_entries(qty_map) -> list[tuple]:
+    types = {t.code: t for t in PackagingType.objects.all()}
+    out = []
+    for code, raw in normalize_packing_qty(qty_map).items():
+        ptype = types.get(str(code).lower())
+        qty = _qty(raw)
+        if ptype is None or qty <= 0:
+            continue
+        out.append((ptype, qty))
+    return out
+
+
+def dispatch_line_print_rows(line) -> list[dict]:
+    """Print cells: Item Name | UNIT | Gross WT | Nos | Wt of Pkg | Pkg | Net WT."""
+    from .stock import StockQty
+
+    product = getattr(line, "product", None)
+    unit = StockQty.print_unit(product)
+    name = getattr(product, "name", "") or ""
+    is_kg = StockQty.is_kg(product)
+    entries = packing_entries(getattr(line, "packing_qty", None) or {})
+    if is_kg:
+        gross = line.weight_kg if line.weight_kg is not None else line.units
+        net = line.units
+        if not entries:
+            return [{
+                "name": name, "unit": unit, "gross": format_qty(gross),
+                "nos": "", "pkg_wt": "", "pkg": "", "net": format_qty(net),
+            }]
+        rows = []
+        for i, (ptype, qty) in enumerate(entries):
+            rows.append({
+                "name": name if i == 0 else "",
+                "unit": unit if i == 0 else "",
+                "gross": format_qty(gross) if i == 0 else "",
+                "nos": format_qty(qty),
+                "pkg_wt": format_qty(ptype.tare_kg),
+                "pkg": packing_full_name(ptype),
+                "net": format_qty(net) if i == 0 else "",
+            })
+        return rows
+    return [{
+        "name": name, "unit": unit, "gross": "",
+        "nos": "", "pkg_wt": "", "pkg": "",
+        "net": format_qty(line.weight_kg) if line.weight_kg is not None else "",
+    }]
 
 
 def format_packing(raw) -> str:
