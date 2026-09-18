@@ -72,13 +72,35 @@ class ReturnablePackingTests(TestCase):
         self.fin = Product.objects.create(name="Copper 223/8.8", unit=self.kg, category=self.fin_cat)
         self.chk = Product.objects.create(name="Copper 232 Charak", unit=self.kg, category=self.chk_cat)
 
-    def test_raw_copper_rejects_packing_qty(self):
+    def test_kg_line_nets_from_packing_tare(self):
         form = DispatchLineForm(data={
-            "product": self.raw.pk, "units": "50",
-            "pack_white": "10", "pack_black": "", "pack_charak": "",
+            "product": self.fin.pk,
+            "weight_kg": "100",
+            "packing_qty": '{"black": "10"}',
         })
-        self.assertFalse(form.is_valid())
-        self.assertTrue(form.non_field_errors())
+        self.assertTrue(form.is_valid(), form.errors)
+        line = form.save(commit=False)
+        self.assertEqual(line.weight_kg, Decimal("100"))
+        self.assertEqual(line.units, Decimal("98.100"))
+        self.assertEqual(line.packing_qty, {"black": "10"})
+        rows = line.print_rows()
+        self.assertEqual(rows[0]["unit"], "KGS")
+        self.assertEqual(rows[0]["gross"], "100")
+        self.assertEqual(rows[0]["nos"], "10")
+        self.assertEqual(rows[0]["pkg_wt"], "0.19")
+        self.assertEqual(rows[0]["pkg"], "Black Reel")
+        self.assertEqual(rows[0]["net"], "98.1")
+
+    def test_raw_kg_allows_packing_for_tare(self):
+        form = DispatchLineForm(data={
+            "product": self.raw.pk,
+            "weight_kg": "50",
+            "packing_qty": '{"white": "10"}',
+        })
+        self.assertTrue(form.is_valid(), form.errors)
+        line = form.save(commit=False)
+        self.assertEqual(line.units, Decimal("48.700"))
+        self.assertEqual(line.packing_qty, {"white": "10"})
 
     def test_finished_issues_white_black_at_gate(self):
         slip = _slip(self.party, self.fin, "166.100", {"white": "0", "black": "30"})
@@ -88,12 +110,93 @@ class ReturnablePackingTests(TestCase):
         self.assertEqual(returnable.plant_qty(self.white), Decimal("0"))
         self.assertEqual(self.fin.on_hand, Decimal("-166.100"))
 
-    def test_finished_rejects_charak_count(self):
+    def test_kg_line_accepts_any_named_packing(self):
         form = DispatchLineForm(data={
-            "product": self.fin.pk, "units": "10",
-            "pack_white": "2", "pack_black": "", "pack_charak": "1",
+            "product": self.fin.pk,
+            "weight_kg": "10",
+            "packing_qty": '{"white": "2", "charak": "1"}',
         })
-        self.assertFalse(form.is_valid())
+        self.assertTrue(form.is_valid(), form.errors)
+        line = form.save(commit=False)
+        self.assertEqual(line.units, Decimal("9.740"))
+        self.assertEqual(line.packing_qty, {"white": "2", "charak": "1"})
+
+    def test_non_kg_qty_optional_net_ignores_packing(self):
+        nos = Unit.objects.get(code="NOS")
+        box = Product.objects.create(name="Carton", unit=nos, category=self.fin_cat)
+        form = DispatchLineForm(data={
+            "product": box.pk,
+            "units": "20",
+            "weight_kg": "80.5",
+            "packing_qty": '{"black": "10"}',
+        })
+        self.assertTrue(form.is_valid(), form.errors)
+        line = form.save(commit=False)
+        self.assertEqual(line.units, Decimal("20"))
+        self.assertEqual(line.weight_kg, Decimal("80.5"))
+        self.assertEqual(line.packing_qty, {})
+        rows = line.print_rows()
+        self.assertEqual(rows[0]["unit"], "NOS")
+        self.assertEqual(rows[0]["gross"], "")
+        self.assertEqual(rows[0]["pkg"], "")
+        self.assertEqual(rows[0]["net"], "80.5")
+
+    def test_dispatch_form_named_packing_columns(self):
+        self.client.force_login(self.user)
+        r = self.client.get(reverse("dispatch-new"))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Item Name")
+        self.assertContains(r, "Gross WT")
+        self.assertContains(r, "Packing Material")
+        self.assertContains(r, "Net WT")
+        self.assertContains(r, "White Reel")
+        self.assertContains(r, "Black Reel")
+        self.assertNotContains(r, ">W</th>")
+        self.assertNotContains(r, ">Charak</th>")
+        self.assertNotContains(r, "Qty (stock unit)")
+        self.assertNotContains(r, "Weight kg (opt)")
+
+    def test_dispatch_form_post_kg_packing(self):
+        self.client.force_login(self.user)
+        r = self.client.post(reverse("dispatch-new"), {
+            "party": str(self.party.pk),
+            "transport_name": "Self",
+            "vehicle_number": "MH12AB1234",
+            "notes": "",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-product": str(self.fin.pk),
+            "lines-0-weight_kg": "100",
+            "lines-0-packing_qty": '{"white": "10"}',
+        })
+        self.assertEqual(r.status_code, 302, r.content[:800])
+        line = Dispatch.objects.get().lines.get()
+        self.assertEqual(line.product_id, self.fin.pk)
+        self.assertEqual(line.weight_kg, Decimal("100"))
+        self.assertEqual(line.units, Decimal("98.700"))
+        self.assertEqual(line.packing_qty, {"white": "10"})
+
+    def test_print_kg_packing_columns(self):
+        self.client.force_login(self.user)
+        slip = _slip(self.party, self.fin, "98.700", {"white": "10"})
+        line = slip.lines.get()
+        line.weight_kg = Decimal("100")
+        line.save(update_fields=["weight_kg"])
+        r = self.client.get(reverse("dispatch-print", args=[slip.pk]))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Item Name")
+        self.assertContains(r, "UNIT")
+        self.assertContains(r, "Gross WT")
+        self.assertContains(r, "Wt of Pkg")
+        self.assertContains(r, "Net WT")
+        self.assertContains(r, "White Reel")
+        self.assertContains(r, "KGS")
+        self.assertContains(r, "98.7")
+        self.assertContains(r, "0.13")
+        self.assertNotContains(r, "Weight kg")
+        self.assertNotContains(r, "38(W)")
 
     def test_charak_issues_charak_only(self):
         slip = _slip(self.party, self.chk, "250", {"charak": "2"})

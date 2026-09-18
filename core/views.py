@@ -1664,7 +1664,11 @@ def dispatch_form(request, pk=None):
     ):
         unit_code = p.unit.code if p.unit_id else "NOS"
         packing = [
-            {"code": t.code, "name": t.name, "label": t.short_label or t.name}
+            {
+                "code": t.code,
+                "name": returnable.packing_full_name(t),
+                "tare": float(t.tare_kg or 0),
+            }
             for t in returnable.allowed_packing_types(p.category)
         ]
         product_meta[str(p.pk)] = {
@@ -1672,8 +1676,10 @@ def dispatch_form(request, pk=None):
             "code": p.code or "",
             "hsn": p.hsn_code or "",
             "unit": unit_code,
+            "print_unit": StockQty.print_unit(p),
             "unit_name": p.unit.name if p.unit_id else "Numbers",
             "is_weight": StockQty.is_weight(p),
+            "is_kg": StockQty.is_kg(p),
             "on_hand": float(StockQty.from_deltas(p, p.su, p.sk)),
             "packing": packing,
         }
@@ -1683,9 +1689,18 @@ def dispatch_form(request, pk=None):
             party_type__in=[Party.Type.CUSTOMER, Party.Type.BOTH], is_active=True,
         ).order_by("name").values("id", "name", "code", "city", "gstin", "address")
     )
+    packing_types = [
+        {
+            "code": t.code,
+            "name": returnable.packing_full_name(t),
+            "tare": float(t.tare_kg or 0),
+        }
+        for t in PackagingType.objects.filter(is_active=True).order_by("sort_order", "name")
+    ]
     return render(request, "core/dispatch_form.html", {
         "form": form, "formset": formset, "dispatch": dispatch,
         "product_meta_json": json.dumps(product_meta),
+        "packing_types_json": json.dumps(packing_types),
         "parties_json": json.dumps(parties, default=str),
     })
 

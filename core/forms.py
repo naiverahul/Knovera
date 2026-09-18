@@ -1,3 +1,5 @@
+import json
+
 from django import forms
 from django.forms import inlineformset_factory
 from decimal import Decimal
@@ -450,73 +452,74 @@ class DispatchForm(forms.ModelForm):
 
 
 class DispatchLineForm(forms.ModelForm):
-    pack_white = forms.DecimalField(
-        required=False, min_value=0, decimal_places=3, max_digits=12,
-        widget=forms.NumberInput(attrs={"step": "1", "min": "0", "placeholder": "W"}),
-    )
-    pack_black = forms.DecimalField(
-        required=False, min_value=0, decimal_places=3, max_digits=12,
-        widget=forms.NumberInput(attrs={"step": "1", "min": "0", "placeholder": "B"}),
-    )
-    pack_charak = forms.DecimalField(
-        required=False, min_value=0, decimal_places=3, max_digits=12,
-        widget=forms.NumberInput(attrs={"step": "1", "min": "0", "placeholder": "Charak"}),
-    )
-
-    PACK_FIELDS = (
-        (PackagingType.CODE_WHITE, "pack_white"),
-        (PackagingType.CODE_BLACK, "pack_black"),
-        (PackagingType.CODE_CHARAK, "pack_charak"),
-    )
-
     class Meta:
         model = DispatchLine
-        fields = ["product", "units", "weight_kg"]
+        fields = ["product", "units", "weight_kg", "packing_qty"]
         widgets = {
-            "units": forms.NumberInput(attrs={"step": "0.001", "min": "0.001"}),
-            "weight_kg": forms.NumberInput(attrs={"step": "0.001", "min": "0"}),
+            "units": forms.NumberInput(attrs={"step": "0.001", "min": "0.001", "class": "dline-units"}),
+            "weight_kg": forms.NumberInput(attrs={"step": "0.001", "min": "0", "class": "dline-weight"}),
+            "packing_qty": forms.HiddenInput(attrs={"class": "dline-packing"}),
         }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["product"].queryset = Product.objects.filter(is_active=True).order_by("name")
         self.fields["product"].empty_label = "— Select product —"
+        self.fields["units"].required = False
         self.fields["weight_kg"].required = False
-        raw = getattr(self.instance, "packing_qty", None) or {}
-        for code, field in self.PACK_FIELDS:
-            if raw.get(code) not in (None, ""):
-                self.fields[field].initial = raw.get(code)
+        self.fields["packing_qty"].required = False
 
-    def _qty_map(self, cleaned):
-        from .returnable import _qty
+    def _qty_map(self, raw):
+        from .returnable import normalize_packing_qty
 
-        return {code: _qty(cleaned.get(field)) for code, field in self.PACK_FIELDS}
+        if raw in (None, "", {}, []):
+            return {}
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except (TypeError, ValueError):
+                return {}
+        if not isinstance(raw, dict):
+            return {}
+        return normalize_packing_qty(raw)
 
     def clean(self):
+        from .returnable import packing_tare_kg
+        from .stock import StockQty
+
         cleaned = super().clean()
         if cleaned.get("DELETE"):
             cleaned["_packing_qty"] = {}
             return cleaned
-        qty_map = self._qty_map(cleaned)
+        qty_map = self._qty_map(cleaned.get("packing_qty"))
         product = cleaned.get("product")
+        units = cleaned.get("units")
+        weight = cleaned.get("weight_kg")
         if not product:
-            if any(q > 0 for q in qty_map.values()):
+            if qty_map:
                 raise forms.ValidationError("Pick a product before entering packing qty.")
+            if units in (None, "") and weight in (None, ""):
+                return cleaned
+            raise forms.ValidationError("Pick a product.")
+        if StockQty.is_kg(product):
+            gross = weight if weight not in (None, "") else units
+            if gross in (None, "") or gross <= 0:
+                self.add_error("weight_kg", "Gross WT is required.")
+                cleaned["_packing_qty"] = {}
+                return cleaned
+            tare = packing_tare_kg(qty_map)
+            net = (gross - tare).quantize(Decimal("0.001"))
+            if net <= 0:
+                raise forms.ValidationError("Net WT must be greater than zero.")
+            cleaned["units"] = net
+            cleaned["weight_kg"] = gross
+            cleaned["_packing_qty"] = qty_map
+            return cleaned
+        if units in (None, "") or units <= 0:
+            self.add_error("units", "Qty is required.")
             cleaned["_packing_qty"] = {}
             return cleaned
-        cat = product.category
-        from .returnable import allowed_type_codes, normalize_packing_qty
-
-        allowed = allowed_type_codes(cat)
-        extra = [code for code, q in qty_map.items() if q > 0 and code not in allowed]
-        if extra:
-            if not allowed:
-                raise forms.ValidationError(
-                    "This product has no returnable packing (raw copper / packing off)."
-                )
-            labels = ", ".join(extra)
-            raise forms.ValidationError(f"Packing type not used for this product: {labels}.")
-        cleaned["_packing_qty"] = normalize_packing_qty(qty_map)
+        cleaned["_packing_qty"] = {}
         return cleaned
 
     def save(self, commit=True):
@@ -530,7 +533,7 @@ class DispatchLineForm(forms.ModelForm):
 DispatchLineFormSet = inlineformset_factory(
     Dispatch, DispatchLine,
     form=DispatchLineForm,
-    fields=["product", "units", "weight_kg"],
+    fields=["product", "units", "weight_kg", "packing_qty"],
     extra=1,
     can_delete=True,
 )

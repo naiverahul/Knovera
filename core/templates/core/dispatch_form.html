@@ -5,15 +5,19 @@
 <link rel="stylesheet" href="{% static 'core/lookup.css' %}">
 <style>
 .dline-del{display:none}
-.unit-chip{display:inline-block;min-width:2.6em;padding:2px 8px;margin-left:6px;border-radius:var(--radius-sm);
+.unit-chip{display:inline-block;min-width:2.6em;padding:2px 8px;margin-left:0;border-radius:var(--radius-sm);
   background:var(--cr-bg);color:var(--fg);font-weight:600;font-size:12px;vertical-align:middle}
 .stock-hint{display:block;font-size:11px;color:var(--muted);margin-top:2px}
 .stock-hint.neg{color:var(--danger);font-weight:600}
 #dispatchLines .lk-field{min-width:240px;max-width:480px;padding:4px 6px}
 .frow .lk-field{max-width:520px}
-.dline-pack input{width:4.4em}
-.dline-row.no-pack .dline-pack input{background:var(--cr-bg);pointer-events:none}
-
+.dline-qty input,.dline-gross input,.dline-net input,.dline-pack-nos{width:6.2em}
+.dline-pack-sel{min-width:11em}
+.dline-pack-row{display:flex;gap:6px;align-items:center;margin:0 0 4px}
+.dline-row.not-kg .dline-pack-rows,.dline-row.not-kg .dline-pack-add{visibility:hidden}
+.dline-net-ro{font-weight:700;font-variant-numeric:tabular-nums}
+.dline-stash{display:none}
+#dispatchLines th.num,#dispatchLines td.num{text-align:right}
 </style>
 <link rel="stylesheet" href="{% static 'core/entry.css' %}">
 {% endblock %}
@@ -23,7 +27,7 @@
 <p style="color:var(--muted);margin-top:-6px">
   Slip no stays <b>{{ dispatch.slip_no }}</b>
   · {{ dispatch.publish_label }} · {{ dispatch.billing_label }}
-  {% if dispatch.gated_at %}· already gated (stock already reduced — line qty changes do not auto-adjust ledger){% endif %}
+  {% if dispatch.gated_at %}· already gated — line qty changes do not auto-adjust ledger{% endif %}
 </p>
 {% endif %}
 <form method="post" class="panel" id="dispatchForm">{% csrf_token %}
@@ -36,25 +40,34 @@
   <h2>Lines</h2>
   {{ formset.management_form }}
   <table class="grid" id="dispatchLines">
-    <thead><tr><th>Product</th><th>Qty (stock unit)</th><th>Weight kg (opt)</th>
-      <th>W</th><th>B</th><th>Charak</th><th></th></tr></thead>
+    <thead><tr>
+      <th>Item Name</th>
+      <th class="num">Qty</th>
+      <th>Unit</th>
+      <th class="num">Gross WT</th>
+      <th class="num">Nos</th>
+      <th>Packing Material</th>
+      <th class="num">Net WT</th>
+      <th></th></tr></thead>
     <tbody id="dispatchBody">
     {% for f in formset %}
       <tr class="dline-row{% if f.instance.pk %} has-id{% endif %}">
         <td>
           {% for hidden in f.hidden_fields %}{{ hidden }}{% endfor %}
           <span class="dline-del">{{ f.DELETE }}</span>
+          <div class="dline-stash">{{ f.units }}{{ f.weight_kg }}</div>
           {{ f.product }}{{ f.product.errors }}
+          {{ f.units.errors }}{{ f.weight_kg.errors }}{{ f.non_field_errors }}
           <span class="stock-hint dline-stock"></span>
         </td>
-        <td>
-          {{ f.units }}{{ f.units.errors }}
-          <span class="unit-chip dline-unit">—</span>
+        <td class="dline-qty dline-qty-only num"></td>
+        <td><span class="unit-chip dline-unit">—</span></td>
+        <td class="dline-gross dline-kg num"></td>
+        <td class="dline-packs dline-kg" colspan="2">
+          <div class="dline-pack-rows"></div>
+          <button type="button" class="btn secondary small dline-pack-add">Add</button>
         </td>
-        <td>{{ f.weight_kg }}</td>
-        <td class="dline-pack" data-code="white">{{ f.pack_white }}{{ f.pack_white.errors }}</td>
-        <td class="dline-pack" data-code="black">{{ f.pack_black }}{{ f.pack_black.errors }}</td>
-        <td class="dline-pack" data-code="charak">{{ f.pack_charak }}{{ f.pack_charak.errors }}</td>
+        <td class="dline-net num"><span class="dline-net-ro">—</span></td>
         <td><button type="button" class="btn secondary small dline-remove">Remove</button></td>
       </tr>
     {% endfor %}
@@ -65,8 +78,6 @@
   </div>
   <p style="color:var(--muted);font-size:12px;margin:10px 0 0">
     Product opens a search pane — type name or code, ↑↓ Enter to pick.
-    Packing columns show only when the product’s category tracks packing
-    material (Finished = W/B, Charak = Charak). Raw copper has none.
   </p>
 
   <div style="margin-top:14px">
@@ -77,13 +88,14 @@
     {% endif %}
   </div>
 </form>
-<p style="color:var(--muted)">Qty is in the product’s stock unit (NOS / KG / …). Save publishes the slip and notifies gate. Stock reduces only when gate scans the QR or types the slip number. Billing is a separate step.</p>
+<p style="color:var(--muted)">Save publishes the slip and notifies gate. Stock reduces when gate scans the QR or types the slip number. Billing is a separate step.</p>
 {% endblock %}
 {% block scripts %}
 <script src="{% static 'core/lookup.js' %}"></script>
 <script>
 (function () {
   const PARTIES = {{ parties_json|safe }};
+  const PACKING = {{ packing_types_json|safe }};
   const party = document.getElementById("id_party");
   if (window.Lookup && party) {
     const pmap = {};
@@ -124,10 +136,29 @@
   const prefix = prefixMatch ? prefixMatch[1] : "form";
   const totalEl = document.getElementById(`id_${prefix}-TOTAL_FORMS`) || totalForms;
 
+  function esc(s) {
+    return String(s ?? "").replace(/[&<>"']/g, ch => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+    }[ch]));
+  }
+
+  function fmt(n) {
+    if (n == null || n === "" || Number.isNaN(Number(n))) return "—";
+    const x = Number(n);
+    if (Number.isInteger(x)) return String(x);
+    return String(Math.round(x * 1000) / 1000);
+  }
+
   function stockLabel(meta) {
     if (!meta || meta.on_hand == null) return "";
     const digits = meta.is_weight ? 3 : 2;
     return `${Number(meta.on_hand).toFixed(digits)} ${meta.unit || ""}`.trim();
+  }
+
+  function parsePacking(raw) {
+    if (!raw) return {};
+    if (typeof raw === "object") return raw;
+    try { return JSON.parse(raw) || {}; } catch (e) { return {}; }
   }
 
   function attachProductLookup(sel) {
@@ -157,21 +188,114 @@
     });
   }
 
-  function syncPacking(row) {
-    const sel = row.querySelector("select[name$='-product']");
-    const meta = sel ? META[sel.value] : null;
-    const allowed = new Set((meta && meta.packing || []).map(p => p.code));
-    row.classList.toggle("no-pack", allowed.size === 0);
-    row.querySelectorAll(".dline-pack").forEach(td => {
-      const code = td.getAttribute("data-code");
-      const on = allowed.has(code);
-      td.style.opacity = on ? "1" : "0.35";
-      const inp = td.querySelector("input");
-      if (inp) {
-        inp.disabled = !on;
-        if (!on) inp.value = "";
+  function packRowEl(row, code, qty) {
+    const wrap = document.createElement("div");
+    wrap.className = "dline-pack-row";
+    const nos = document.createElement("input");
+    nos.type = "number";
+    nos.min = "0";
+    nos.step = "1";
+    nos.className = "dline-pack-nos";
+    nos.value = qty || "";
+    const sel = document.createElement("select");
+    sel.className = "dline-pack-sel";
+    sel.innerHTML = `<option value="">—</option>` + PACKING.map(p =>
+      `<option value="${esc(p.code)}">${esc(p.name)}</option>`
+    ).join("");
+    sel.value = code || "";
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.className = "btn secondary small";
+    rm.textContent = "Remove";
+    rm.addEventListener("click", () => {
+      const rows = wrap.parentElement;
+      wrap.remove();
+      if (rows && !rows.querySelector(".dline-pack-row")) rows.appendChild(packRowEl(row, "", ""));
+      writePacking(row);
+    });
+    nos.addEventListener("input", () => writePacking(row));
+    sel.addEventListener("change", () => writePacking(row));
+    wrap.append(nos, sel, rm);
+    return wrap;
+  }
+
+  function renderPackRows(row, qtyMap) {
+    const box = row.querySelector(".dline-pack-rows");
+    if (!box) return;
+    box.innerHTML = "";
+    const entries = Object.entries(qtyMap || {}).filter(([, q]) => Number(q) > 0);
+    if (!entries.length) entries.push(["", ""]);
+    entries.forEach(([code, qty]) => box.appendChild(packRowEl(row, code, qty)));
+  }
+
+  function writePacking(row) {
+    const map = {};
+    row.querySelectorAll(".dline-pack-row").forEach(el => {
+      const code = el.querySelector("select")?.value;
+      const qty = el.querySelector("input")?.value;
+      if (code && Number(qty) > 0) {
+        map[code] = String((Number(map[code]) || 0) + Number(qty));
       }
     });
+    const hidden = row.querySelector("[name$='-packing_qty']");
+    if (hidden) hidden.value = JSON.stringify(map);
+    recomputeNet(row);
+  }
+
+  function recomputeNet(row) {
+    const span = row.querySelector(".dline-net-ro");
+    const units = row.querySelector("[name$='-units']");
+    const wt = row.querySelector("[name$='-weight_kg']");
+    if (!row.classList.contains("is-kg")) {
+      if (span) span.textContent = "";
+      return;
+    }
+    const gross = Number(wt && wt.value);
+    let tare = 0;
+    row.querySelectorAll(".dline-pack-row").forEach(el => {
+      const code = el.querySelector("select")?.value;
+      const qty = Number(el.querySelector("input")?.value) || 0;
+      const t = PACKING.find(p => p.code === code);
+      if (t) tare += qty * Number(t.tare || 0);
+    });
+    if (!wt || wt.value === "" || Number.isNaN(gross)) {
+      if (span) span.textContent = "—";
+      if (units) units.value = "";
+      return;
+    }
+    const net = Math.round((gross - tare) * 1000) / 1000;
+    if (span) span.textContent = fmt(net);
+    if (units) units.value = net > 0 ? String(net) : "";
+  }
+
+  function placeFields(row, isKg) {
+    const units = row.querySelector("[name$='-units']");
+    const wt = row.querySelector("[name$='-weight_kg']");
+    const qtyTd = row.querySelector(".dline-qty");
+    const grossTd = row.querySelector(".dline-gross");
+    const netTd = row.querySelector(".dline-net");
+    const stash = row.querySelector(".dline-stash");
+    row.classList.toggle("is-kg", !!isKg);
+    row.classList.toggle("not-kg", !isKg);
+    if (isKg) {
+      if (wt && grossTd) grossTd.appendChild(wt);
+      if (units && stash) stash.appendChild(units);
+      if (wt) {
+        wt.removeAttribute("readonly");
+        if (!wt.dataset.boundNet) {
+          wt.addEventListener("input", () => recomputeNet(row));
+          wt.dataset.boundNet = "1";
+        }
+      }
+    } else {
+      if (units && qtyTd) qtyTd.appendChild(units);
+      if (wt && netTd) {
+        const ro = netTd.querySelector(".dline-net-ro");
+        if (ro) ro.textContent = "";
+        netTd.appendChild(wt);
+      } else if (wt && stash) stash.appendChild(wt);
+      if (units) units.readOnly = false;
+    }
   }
 
   function syncProduct(row) {
@@ -180,19 +304,33 @@
     const hint = row.querySelector(".dline-stock");
     if (!sel || !chip) return;
     const meta = META[sel.value];
+    const isKg = !!(meta && meta.is_kg);
     if (!meta) {
       chip.textContent = "—";
       if (hint) { hint.textContent = ""; hint.classList.remove("neg"); }
-      syncPacking(row);
+      placeFields(row, false);
+      const hidden = row.querySelector("[name$='-packing_qty']");
+      renderPackRows(row, parsePacking(hidden && hidden.value));
+      writePacking(row);
       return;
     }
-    chip.textContent = meta.unit;
+    chip.textContent = meta.print_unit || meta.unit;
     chip.title = meta.unit_name || meta.unit;
     if (hint) {
       hint.textContent = "On hand: " + stockLabel(meta);
       hint.classList.toggle("neg", Number(meta.on_hand) < 0);
     }
-    syncPacking(row);
+    placeFields(row, isKg);
+    const hidden = row.querySelector("[name$='-packing_qty']");
+    const qtyMap = isKg ? parsePacking(hidden && hidden.value) : {};
+    if (!isKg && hidden) hidden.value = "{}";
+    renderPackRows(row, qtyMap);
+    if (isKg) {
+      const wt = row.querySelector("[name$='-weight_kg']");
+      const units = row.querySelector("[name$='-units']");
+      if (wt && !wt.value && units && units.value) wt.value = units.value;
+      writePacking(row);
+    }
   }
 
   function wireRow(row) {
@@ -202,15 +340,25 @@
       sel.addEventListener("change", () => syncProduct(row));
       syncProduct(row);
     }
+    const addPack = row.querySelector(".dline-pack-add");
+    if (addPack && !addPack.dataset.bound) {
+      addPack.addEventListener("click", () => {
+        const box = row.querySelector(".dline-pack-rows");
+        if (box) box.appendChild(packRowEl(row, "", ""));
+      });
+      addPack.dataset.bound = "1";
+    }
     const rm = row.querySelector(".dline-remove");
     if (!rm) return;
     rm.addEventListener("click", () => {
       const del = row.querySelector(`input[name$="-DELETE"]`);
       if (del) del.checked = true;
       row.style.display = "none";
-      row.querySelectorAll("select, input[type='number'], input[type='text']").forEach(el => {
+      row.querySelectorAll("select, input[type='number'], input[type='text'], input[type='hidden']").forEach(el => {
         if (el.name && el.name.endsWith("-DELETE")) return;
         if (el.tagName === "SELECT") el.selectedIndex = 0;
+        else if (el.name && el.name.endsWith("-id")) return;
+        else if (el.name && el.name.endsWith("-packing_qty")) el.value = "{}";
         else el.value = "";
       });
       syncProduct(row);
@@ -233,12 +381,17 @@
     const wrap = document.createElement("tbody");
     wrap.innerHTML = html.trim();
     const neu = wrap.firstElementChild;
-    neu.classList.remove("has-id");
+    neu.classList.remove("has-id", "is-kg", "not-kg");
     neu.style.display = "";
     neu.querySelectorAll(".lk-field").forEach(el => el.remove());
+    neu.querySelectorAll("[data-bound], [data-bound-net]").forEach(el => {
+      delete el.dataset.bound;
+      delete el.dataset.boundNet;
+    });
     neu.querySelectorAll("input, select").forEach(el => {
       if (el.type === "checkbox") el.checked = false;
       else if (el.type === "hidden" && el.name && el.name.endsWith("-id")) el.value = "";
+      else if (el.name && el.name.endsWith("-packing_qty")) el.value = "{}";
       else if (el.tagName === "SELECT") {
         el.classList.remove("lk-hidden");
         el.selectedIndex = 0;
@@ -246,10 +399,14 @@
       else if (el.name && el.name.endsWith("-DELETE")) { /* keep */ }
       else el.value = "";
     });
+    const packBox = neu.querySelector(".dline-pack-rows");
+    if (packBox) packBox.innerHTML = "";
     const chip = neu.querySelector(".dline-unit");
     if (chip) chip.textContent = "—";
     const hint = neu.querySelector(".dline-stock");
     if (hint) { hint.textContent = ""; hint.classList.remove("neg"); }
+    const netRo = neu.querySelector(".dline-net-ro");
+    if (netRo) netRo.textContent = "—";
     body.appendChild(neu);
     totalEl.value = idx + 1;
     wireRow(neu);

@@ -23,6 +23,23 @@ class StockQty:
         return bool(unit is not None and getattr(unit, "is_weight", False))
 
     @staticmethod
+    def is_kg(product) -> bool:
+        """True only for kilogram units — dispatch tare/net applies here."""
+        unit = getattr(product, "unit", None)
+        if unit is None:
+            return False
+        code = (getattr(unit, "code", None) or "").upper()
+        uqc = (getattr(unit, "uqc", None) or "").upper()
+        return code in {"KG", "KGS"} or uqc == "KGS"
+
+    @staticmethod
+    def print_unit(product) -> str:
+        unit = getattr(product, "unit", None)
+        if unit is None:
+            return "NOS"
+        return (getattr(unit, "uqc", None) or unit.code or "NOS")
+
+    @staticmethod
     def unit_code(product) -> str:
         unit = getattr(product, "unit", None)
         return unit.code if unit is not None else "NOS"
