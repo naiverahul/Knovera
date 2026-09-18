@@ -9,15 +9,38 @@
   background:var(--cr-bg);color:var(--fg);font-weight:600;font-size:12px;vertical-align:middle}
 .stock-hint{display:block;font-size:11px;color:var(--muted);margin-top:2px}
 .stock-hint.neg{color:var(--danger);font-weight:600}
-#dispatchLines .lk-field{min-width:240px;max-width:480px;padding:4px 6px}
 .frow .lk-field{max-width:520px}
-.dline-qty input,.dline-gross input,.dline-net input,.dline-pack-nos{width:6.2em}
-.dline-pack-sel{min-width:11em}
-.dline-pack-row{display:flex;gap:6px;align-items:center;margin:0 0 4px}
-.dline-row.not-kg .dline-pack-rows,.dline-row.not-kg .dline-pack-add{visibility:hidden}
-.dline-net-ro{font-weight:700;font-variant-numeric:tabular-nums}
-.dline-stash{display:none}
+#dispatchForm{max-width:1200px}
+.dline-scroll{overflow-x:auto}
+#dispatchLines{table-layout:fixed;width:100%;min-width:900px}
+#dispatchLines th,#dispatchLines td{vertical-align:top;overflow:hidden}
 #dispatchLines th.num,#dispatchLines td.num{text-align:right}
+#dispatchLines col.c-item{width:22%}
+#dispatchLines col.c-unit{width:6%}
+#dispatchLines col.c-qty{width:11%}
+#dispatchLines col.c-pack{width:37%}
+#dispatchLines col.c-pkgwt{width:8%}
+#dispatchLines col.c-net{width:8%}
+#dispatchLines col.c-act{width:8%}
+#dispatchLines .lk-field{min-width:0;max-width:none;width:100%;padding:4px 6px}
+#dispatchLines select[name$='-product']{width:100%}
+.dline-qtycell input,.dline-netcell input{width:100%;min-width:0}
+.dline-itemcell .stock-hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dline-remove{white-space:nowrap}
+.dline-pack-nos{flex:0 0 4.2em;width:4.2em}
+.dline-pack-sel{flex:1 1 6em;min-width:0}
+.dline-pack-row{display:flex;gap:5px;align-items:center;margin:0 0 6px}
+.dline-pack-row .pk-wt{flex:0 0 auto;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;
+  white-space:nowrap;text-align:right}
+.dline-pack-row .pk-x{flex:0 0 auto;border:1px solid var(--border);background:var(--cr-bg);color:var(--muted);
+  border-radius:var(--radius-sm);cursor:pointer;line-height:1;padding:5px 8px;font-size:12px}
+.dline-pack-row .pk-x:hover{color:var(--danger);border-color:var(--danger)}
+.dline-pack-add{font-size:12px}
+.dline-row.not-kg .dline-packcell,.dline-row.not-kg .dline-pkgwt{opacity:.35}
+.dline-row.not-kg .dline-pack-rows,.dline-row.not-kg .dline-pack-add{display:none}
+.dline-pack-hint{font-size:11px;color:var(--muted)}
+.dline-net-ro,.dline-tare-val{font-weight:700;font-variant-numeric:tabular-nums}
+.dline-stash{display:none}
 </style>
 <link rel="stylesheet" href="{% static 'core/entry.css' %}">
 {% endblock %}
@@ -39,20 +62,24 @@
 
   <h2>Lines</h2>
   {{ formset.management_form }}
+  <div class="dline-scroll">
   <table class="grid" id="dispatchLines">
+    <colgroup>
+      <col class="c-item"><col class="c-unit"><col class="c-qty"><col class="c-pack">
+      <col class="c-pkgwt"><col class="c-net"><col class="c-act">
+    </colgroup>
     <thead><tr>
       <th>Item Name</th>
-      <th class="num">Qty</th>
       <th>Unit</th>
-      <th class="num">Gross WT</th>
-      <th class="num">Nos</th>
+      <th class="num">Gross WT / Qty</th>
       <th>Packing Material</th>
+      <th class="num">Pkg WT</th>
       <th class="num">Net WT</th>
       <th></th></tr></thead>
     <tbody id="dispatchBody">
     {% for f in formset %}
       <tr class="dline-row{% if f.instance.pk %} has-id{% endif %}">
-        <td>
+        <td class="dline-itemcell">
           {% for hidden in f.hidden_fields %}{{ hidden }}{% endfor %}
           <span class="dline-del">{{ f.DELETE }}</span>
           <div class="dline-stash">{{ f.units }}{{ f.weight_kg }}</div>
@@ -60,24 +87,27 @@
           {{ f.units.errors }}{{ f.weight_kg.errors }}{{ f.non_field_errors }}
           <span class="stock-hint dline-stock"></span>
         </td>
-        <td class="dline-qty dline-qty-only num"></td>
         <td><span class="unit-chip dline-unit">—</span></td>
-        <td class="dline-gross dline-kg num"></td>
-        <td class="dline-packs dline-kg" colspan="2">
+        <td class="dline-qtycell num"></td>
+        <td class="dline-packcell">
           <div class="dline-pack-rows"></div>
-          <button type="button" class="btn secondary small dline-pack-add">Add</button>
+          <button type="button" class="btn secondary small dline-pack-add">+ Packing</button>
+          <div class="dline-pack-hint">Nos × wt of packing material</div>
         </td>
-        <td class="dline-net num"><span class="dline-net-ro">—</span></td>
+        <td class="dline-pkgwt num"><span class="dline-tare-val">—</span></td>
+        <td class="dline-netcell num"><span class="dline-net-ro">—</span></td>
         <td><button type="button" class="btn secondary small dline-remove">Remove</button></td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
+  </div>
   <div style="margin-top:8px">
     <button type="button" class="btn secondary" id="dlineAdd">+ Add line</button>
   </div>
   <p style="color:var(--muted);font-size:12px;margin:10px 0 0">
     Product opens a search pane — type name or code, ↑↓ Enter to pick.
+    Pkg WT totals Nos × wt of each packing material; Net WT is Gross WT minus that total.
   </p>
 
   <div style="margin-top:14px">
@@ -188,6 +218,23 @@
     });
   }
 
+  function packRowWt(el) {
+    const code = el.querySelector("select")?.value;
+    const qty = Number(el.querySelector("input")?.value) || 0;
+    const type = PACKING.find(p => p.code === code);
+    if (!type) return 0;
+    return Math.round(qty * Number(type.tare || 0) * 1000) / 1000;
+  }
+
+  function paintPackRow(el) {
+    const label = el.querySelector(".pk-wt");
+    if (!label) return;
+    const code = el.querySelector("select")?.value;
+    const type = PACKING.find(p => p.code === code);
+    if (!type) { label.textContent = ""; return; }
+    label.textContent = `× ${fmt(type.tare)} = ${fmt(packRowWt(el))}`;
+  }
+
   function packRowEl(row, code, qty) {
     const wrap = document.createElement("div");
     wrap.className = "dline-pack-row";
@@ -196,26 +243,33 @@
     nos.min = "0";
     nos.step = "1";
     nos.className = "dline-pack-nos";
+    nos.placeholder = "Nos";
+    nos.title = "No. of packing material";
     nos.value = qty || "";
     const sel = document.createElement("select");
     sel.className = "dline-pack-sel";
-    sel.innerHTML = `<option value="">—</option>` + PACKING.map(p =>
+    sel.title = "Packing material";
+    sel.innerHTML = `<option value="">— packing material —</option>` + PACKING.map(p =>
       `<option value="${esc(p.code)}">${esc(p.name)}</option>`
     ).join("");
     sel.value = code || "";
+    const wt = document.createElement("span");
+    wt.className = "pk-wt";
     const rm = document.createElement("button");
     rm.type = "button";
-    rm.className = "btn secondary small";
-    rm.textContent = "Remove";
+    rm.className = "pk-x";
+    rm.title = "Remove this packing material";
+    rm.textContent = "✕";
     rm.addEventListener("click", () => {
-      const rows = wrap.parentElement;
+      const box = wrap.parentElement;
       wrap.remove();
-      if (rows && !rows.querySelector(".dline-pack-row")) rows.appendChild(packRowEl(row, "", ""));
+      if (box && !box.querySelector(".dline-pack-row")) box.appendChild(packRowEl(row, "", ""));
       writePacking(row);
     });
     nos.addEventListener("input", () => writePacking(row));
     sel.addEventListener("change", () => writePacking(row));
-    wrap.append(nos, sel, rm);
+    wrap.append(nos, sel, wt, rm);
+    paintPackRow(wrap);
     return wrap;
   }
 
@@ -231,6 +285,7 @@
   function writePacking(row) {
     const map = {};
     row.querySelectorAll(".dline-pack-row").forEach(el => {
+      paintPackRow(el);
       const code = el.querySelector("select")?.value;
       const qty = el.querySelector("input")?.value;
       if (code && Number(qty) > 0) {
@@ -242,46 +297,48 @@
     recomputeNet(row);
   }
 
+  function lineTareKg(row) {
+    let tare = 0;
+    row.querySelectorAll(".dline-pack-row").forEach(el => { tare += packRowWt(el); });
+    return Math.round(tare * 1000) / 1000;
+  }
+
   function recomputeNet(row) {
-    const span = row.querySelector(".dline-net-ro");
+    const net = row.querySelector(".dline-net-ro");
+    const tareCell = row.querySelector(".dline-tare-val");
     const units = row.querySelector("[name$='-units']");
     const wt = row.querySelector("[name$='-weight_kg']");
     if (!row.classList.contains("is-kg")) {
-      if (span) span.textContent = "";
+      if (net) net.textContent = "";
+      if (tareCell) tareCell.textContent = "—";
       return;
     }
+    const tare = lineTareKg(row);
+    if (tareCell) tareCell.textContent = tare ? fmt(tare) : "—";
     const gross = Number(wt && wt.value);
-    let tare = 0;
-    row.querySelectorAll(".dline-pack-row").forEach(el => {
-      const code = el.querySelector("select")?.value;
-      const qty = Number(el.querySelector("input")?.value) || 0;
-      const t = PACKING.find(p => p.code === code);
-      if (t) tare += qty * Number(t.tare || 0);
-    });
     if (!wt || wt.value === "" || Number.isNaN(gross)) {
-      if (span) span.textContent = "—";
+      if (net) net.textContent = "—";
       if (units) units.value = "";
       return;
     }
-    const net = Math.round((gross - tare) * 1000) / 1000;
-    if (span) span.textContent = fmt(net);
-    if (units) units.value = net > 0 ? String(net) : "";
+    const value = Math.round((gross - tare) * 1000) / 1000;
+    if (net) net.textContent = fmt(value);
+    if (units) units.value = value > 0 ? String(value) : "";
   }
 
   function placeFields(row, isKg) {
     const units = row.querySelector("[name$='-units']");
     const wt = row.querySelector("[name$='-weight_kg']");
-    const qtyTd = row.querySelector(".dline-qty");
-    const grossTd = row.querySelector(".dline-gross");
-    const netTd = row.querySelector(".dline-net");
+    const qtyTd = row.querySelector(".dline-qtycell");
+    const netTd = row.querySelector(".dline-netcell");
     const stash = row.querySelector(".dline-stash");
     row.classList.toggle("is-kg", !!isKg);
     row.classList.toggle("not-kg", !isKg);
     if (isKg) {
-      if (wt && grossTd) grossTd.appendChild(wt);
+      if (wt && qtyTd) qtyTd.appendChild(wt);
       if (units && stash) stash.appendChild(units);
       if (wt) {
-        wt.removeAttribute("readonly");
+        wt.placeholder = "Gross";
         if (!wt.dataset.boundNet) {
           wt.addEventListener("input", () => recomputeNet(row));
           wt.dataset.boundNet = "1";
@@ -289,12 +346,13 @@
       }
     } else {
       if (units && qtyTd) qtyTd.appendChild(units);
+      if (units) units.placeholder = "Qty";
       if (wt && netTd) {
         const ro = netTd.querySelector(".dline-net-ro");
         if (ro) ro.textContent = "";
+        wt.placeholder = "Net (opt)";
         netTd.appendChild(wt);
       } else if (wt && stash) stash.appendChild(wt);
-      if (units) units.readOnly = false;
     }
   }
 
@@ -407,6 +465,8 @@
     if (hint) { hint.textContent = ""; hint.classList.remove("neg"); }
     const netRo = neu.querySelector(".dline-net-ro");
     if (netRo) netRo.textContent = "—";
+    const tareRo = neu.querySelector(".dline-tare-val");
+    if (tareRo) tareRo.textContent = "—";
     body.appendChild(neu);
     totalEl.value = idx + 1;
     wireRow(neu);
