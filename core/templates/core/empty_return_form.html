@@ -20,13 +20,14 @@
   <h2>Packing returned</h2>
   {{ formset.management_form }}
   <table class="grid">
-    <thead><tr><th>Packing type</th><th class="num">Qty</th><th></th></tr></thead>
+    <thead><tr><th>Packing type</th><th class="num">Qty</th><th class="num">Weight kg</th><th></th></tr></thead>
     <tbody>
     {% for f in formset %}
     <tr>
       <td>{% for hidden in f.hidden_fields %}{{ hidden }}{% endfor %}{{ f.packaging_type }}{{ f.packaging_type.errors }}
         <span style="display:none">{{ f.DELETE }}</span></td>
       <td>{{ f.qty }}{{ f.qty.errors }}</td>
+      <td>{{ f.actual_weight_kg }}{{ f.actual_weight_kg.errors }}</td>
       <td>{% if not posted %}<label>{{ f.DELETE }} remove</label>{% endif %}</td>
     </tr>
     {% endfor %}
@@ -73,13 +74,22 @@
   }
   function packingRows() {
     const held = (party && party.value && OUTSTANDING[String(party.value)]) || {};
-    return PACK_TYPES.map(t => ({
-      value: String(t.id),
-      code: t.code || "",
-      name: t.name || "",
-      label: t.label || "",
-      held: held[String(t.id)] || "",
-    }));
+    return PACK_TYPES.map(t => {
+      const cell = held[String(t.id)];
+      let shown = "";
+      if (cell && typeof cell === "object") {
+        shown = cell.weight ? `${cell.qty} / ${cell.weight} kg` : (cell.qty || "");
+      } else if (cell) {
+        shown = cell;
+      }
+      return {
+        value: String(t.id),
+        code: t.code || "",
+        name: t.name || "",
+        label: t.label || "",
+        held: shown,
+      };
+    });
   }
   document.querySelectorAll("#emptyReturnForm select[name$='-packaging_type']").forEach(sel => {
     Lookup.attach(sel, {

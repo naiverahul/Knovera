@@ -52,7 +52,6 @@ urlpatterns = [
     path("categories/new/", views.category_new, name="product-category-new"),
     path("categories/<int:pk>/delete/", views.category_delete, name="product-category-delete"),
     path("categories/<int:pk>/goods-type/", views.category_set_goods_type, name="product-category-goods-type"),
-    path("categories/<int:pk>/packing/", views.category_set_packing, name="product-category-packing"),
     path("categories/<int:pk>/sheet/", views.rate_sheet_designer, name="rate-sheet-design"),
     path("categories/<int:pk>/sheet/save/", views.rate_sheet_save, name="rate-sheet-save"),
     path("rate-card/", views.rate_card, name="rate-card"),

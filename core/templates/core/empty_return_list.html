@@ -23,4 +23,11 @@
   {% endfor %}
   </tbody>
 </table>
+{% if page.has_other_pages %}
+<p>
+  {% if page.has_previous %}<a href="?{% if page_qs %}{{ page_qs }}&{% endif %}page={{ page.previous_page_number }}">Prev</a>{% endif %}
+  Page {{ page.number }} / {{ page.paginator.num_pages }}
+  {% if page.has_next %}<a href="?{% if page_qs %}{{ page_qs }}&{% endif %}page={{ page.next_page_number }}">Next</a>{% endif %}
+</p>
+{% endif %}
 {% endblock %}

@@ -7,6 +7,7 @@ import io
 import json
 import re
 import zipfile
+from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
@@ -14,9 +15,10 @@ from urllib.parse import urlencode
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
+from django.core.paginator import Paginator
 from django.db import models, transaction
 from django.db.models.deletion import ProtectedError
-from django.db.models import Count, DateField, DecimalField, F, Q, Sum, Value
+from django.db.models import Case, Count, DateField, DecimalField, F, Q, Sum, Value, When
 from django.db.models.functions import Coalesce, TruncDate, TruncMonth
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -38,7 +40,7 @@ from .forms import (
     DispatchLineFormSet,
     EmptyReturnForm,
     EmptyReturnLineFormSet,
-    PackagingTypeForm,
+    PackingMaterialForm,
     PartyForm,
     PartyVoucherBillAdjustFormSet,
     PartyVoucherLineFormSet,
@@ -76,7 +78,8 @@ from .models import (
     ProductCategory,
     ProductionEntry,
     ProductRateValue,
-    PackagingType,
+    PackingMaterial,
+    PackingTransaction,
     Purchase,
     PurchaseAccount,
     PurchaseChargeAccount,
@@ -85,7 +88,6 @@ from .models import (
     RateFormula,
     RateVariable,
     RawMaterialPrice,
-    ReturnableLedger,
     StockLedger,
     TwoFactorDevice,
     Unit,
@@ -105,6 +107,8 @@ office = login_required
 owner = login_required
 # Emergency HTML/chat row ceiling. See docs/report_catalog_audit.md Tier 0.
 REPORT_ROW_CAP = 300
+PACKING_LEDGER_PAGE = 100
+EMPTY_RETURN_PAGE = 50
 
 
 def _date_range(request, default_days=30):
@@ -1062,7 +1066,9 @@ def purchase_list(request):
     if kind in PURCHASE_KINDS:
         purchases = purchases.filter(doc_type=Purchase.kind_to_doc_type(kind))
     if kind == "debit":
-        purchases = purchases.prefetch_related("lines__product", "lines__product__unit")
+        purchases = purchases.prefetch_related(
+            "lines__product", "lines__product__unit", "lines__packing_material",
+        )
     purchases = purchases[:REPORT_ROW_CAP]
     return render(request, "core/purchase_list.html", {
         "purchases": purchases,
@@ -1104,17 +1110,17 @@ def purchase_form(request, pk=None):
                     purchase.lines.filter(booking_line_id__isnull=False)
                     .values_list("booking_line__booking_id", flat=True)
                 )
-            product_lines = [
+            stock_lines = [
                 f for f in formset.forms
                 if f.cleaned_data and not f.cleaned_data.get("DELETE")
-                and f.cleaned_data.get("product")
+                and (f.cleaned_data.get("product") or f.cleaned_data.get("packing_material"))
             ]
             declared = form.cleaned_data.get("declared_amount") or Decimal("0")
             if amount_only:
-                if declared <= 0 and not product_lines:
+                if declared <= 0 and not stock_lines:
                     form.add_error("declared_amount", "Enter an amount.")
-            elif not product_lines:
-                form.add_error(None, "Add at least one product line.")
+            elif not stock_lines:
+                form.add_error(None, "Add at least one product or packing line.")
             if not form.errors:
                 try:
                     touched = Booking.validate_draws(
@@ -1180,6 +1186,11 @@ def purchase_form(request, pk=None):
             "category_id", "category__name",
         )
     )
+    packing_materials = list(
+        PackingMaterial.objects.filter(is_active=True)
+        .order_by("sort_order", "name")
+        .values("id", "name", "code")
+    )
     categories = list(
         ProductCategory.objects.filter(is_active=True).values("id", "name", "code", "goods_type")
     )
@@ -1208,6 +1219,7 @@ def purchase_form(request, pk=None):
         "mode": mode,
         "readonly": readonly,
         "products_json": json.dumps(products, default=str),
+        "packing_json": json.dumps(packing_materials, default=str),
         "categories_json": json.dumps(categories, default=str),
         "charges_json": json.dumps(charge_accounts, default=str),
         "pur_accounts_json": json.dumps(pur_accounts, default=str),
@@ -1259,7 +1271,9 @@ def purchase_delete(request, pk):
 def purchase_print(request, pk):
     purchase = get_object_or_404(
         Purchase.objects.select_related("party", "purchase_account")
-        .prefetch_related("lines__product", "charges__charge_account"),
+        .prefetch_related(
+            "lines__product", "lines__packing_material", "charges__charge_account",
+        ),
         pk=pk,
     )
     return render(request, "core/purchase_print.html", {
@@ -1324,19 +1338,11 @@ def purchase_charge_list(request):
 def _production_product_meta():
     from .stock import StockQty
 
-    ptypes = {
-        t.code: {"code": t.code, "label": t.short_label or t.name, "name": t.name}
-        for t in PackagingType.objects.filter(is_active=True).order_by("sort_order", "name")
-    }
     products = []
     for p in (
         Product.objects.filter(is_active=True)
         .select_related("unit", "category")
-        .prefetch_related(
-            "bom_lines__raw_material__unit",
-            "category__packaging_types",
-            "category__variables__packaging_type",
-        )
+        .prefetch_related("bom_lines__raw_material__unit")
         .annotate(
             su=Coalesce(Sum("ledger_rows__delta_units"), DEC0),
             sk=Coalesce(Sum("ledger_rows__delta_kg"), DEC0),
@@ -1344,14 +1350,6 @@ def _production_product_meta():
         .order_by("name")
     ):
         unit_code = StockQty.unit_code(p)
-        cat = p.category
-        allowed = set()
-        if cat is not None:
-            if cat.tracks_returnable_packaging:
-                allowed.update(t.code for t in cat.packaging_types.all())
-            allowed.update(
-                v.packaging_type.code for v in cat.variables.all() if v.packaging_type_id
-            )
         products.append({
             "id": p.pk,
             "name": p.name,
@@ -1359,7 +1357,6 @@ def _production_product_meta():
             "hsn": p.hsn_code or "",
             "unit": unit_code,
             "on_hand": float(StockQty.from_deltas(p, p.su, p.sk)),
-            "packing": [ptypes[c] for c in ptypes if c in allowed],
             "bom": [
                 {
                     "raw_id": b.raw_material_id,
@@ -1388,7 +1385,7 @@ def _copy_docs_payload(exclude_pk=None):
             "lines": [
                 {
                     "product": ln.product_id, "qty": str(ln.qty),
-                    "remarks": ln.remarks or "", "packing": ln.packing_qty or {},
+                    "remarks": ln.remarks or "",
                 }
                 for ln in e.lines.all()
             ],
@@ -1452,7 +1449,6 @@ def production_form(request, pk=None):
                 obj.save()
                 formset.instance = obj
                 formset.save()
-                returnable.sync_production_packing(obj, user=request.user)
                 if is_new:
                     n = obj.lines.count()
                     qty = obj.lines.aggregate(s=Coalesce(Sum("qty"), DEC0))["s"]
@@ -1469,10 +1465,6 @@ def production_form(request, pk=None):
     return render(request, "core/production_form.html", {
         "form": form,
         "formset": formset,
-        "packing_empty_json": json.dumps({
-            row["type"].code: format(row["empty"].normalize(), "f")
-            for row in returnable.plant_balances()
-        }),
         "entry": entry,
         "mode": mode,
         "readonly": readonly,
@@ -1606,7 +1598,7 @@ def dispatch_detail(request, pk):
     """Full slip detail — including cancelled. Lines shown here, not on the report grid."""
     dispatch = get_object_or_404(
         Dispatch.objects.select_related("party", "bill", "gated_by", "created_by")
-        .prefetch_related("lines__product__unit"),
+        .prefetch_related("lines__product__unit", "lines__packing_lines__packing_material"),
         pk=pk,
     )
     return render(request, "core/dispatch_detail.html", {"dispatch": dispatch})
@@ -1617,7 +1609,10 @@ def dispatch_form(request, pk=None):
     """Create or edit a dispatch slip (cancelled slips are view-only via detail)."""
     dispatch = None
     if pk is not None:
-        dispatch = get_object_or_404(Dispatch.objects.prefetch_related("lines"), pk=pk)
+        dispatch = get_object_or_404(
+            Dispatch.objects.prefetch_related("lines__packing_lines__packing_material"),
+            pk=pk,
+        )
         if not dispatch.is_editable:
             messages.info(request, f"Slip {dispatch.slip_no} is cancelled — view only.")
             return redirect("dispatch-detail", pk=pk)
@@ -1636,6 +1631,8 @@ def dispatch_form(request, pk=None):
             obj.save()
             formset.instance = obj
             formset.save()
+            if obj.gated_at:
+                returnable.sync_dispatch_issue(obj, user=request.user)
             if dispatch is None:
                 messages.success(
                     request,
@@ -1652,25 +1649,16 @@ def dispatch_form(request, pk=None):
     from .stock import StockQty
 
     product_meta = {}
-    PackagingType.ensure_defaults()
+    PackingMaterial.ensure_defaults()
     for p in (
         Product.objects.filter(is_active=True)
         .select_related("unit", "category")
-        .prefetch_related("category__packaging_types", "category__variables__packaging_type")
         .annotate(
             su=Coalesce(Sum("ledger_rows__delta_units"), DEC0),
             sk=Coalesce(Sum("ledger_rows__delta_kg"), DEC0),
         )
     ):
         unit_code = p.unit.code if p.unit_id else "NOS"
-        packing = [
-            {
-                "code": t.code,
-                "name": returnable.packing_full_name(t),
-                "tare": float(t.tare_kg or 0),
-            }
-            for t in returnable.allowed_packing_types(p.category)
-        ]
         product_meta[str(p.pk)] = {
             "name": p.name,
             "code": p.code or "",
@@ -1681,7 +1669,6 @@ def dispatch_form(request, pk=None):
             "is_weight": StockQty.is_weight(p),
             "is_kg": StockQty.is_kg(p),
             "on_hand": float(StockQty.from_deltas(p, p.su, p.sk)),
-            "packing": packing,
         }
 
     parties = list(
@@ -1693,9 +1680,8 @@ def dispatch_form(request, pk=None):
         {
             "code": t.code,
             "name": returnable.packing_full_name(t),
-            "tare": float(t.tare_kg or 0),
         }
-        for t in PackagingType.objects.filter(is_active=True).order_by("sort_order", "name")
+        for t in PackingMaterial.objects.filter(is_active=True).order_by("sort_order", "name")
     ]
     return render(request, "core/dispatch_form.html", {
         "form": form, "formset": formset, "dispatch": dispatch,
@@ -1722,7 +1708,9 @@ def _qr_data_uri(text: str) -> str:
 def dispatch_print(request, pk, doc=None):
     """Print dispatch slip only."""
     dispatch = get_object_or_404(
-        Dispatch.objects.select_related("party").prefetch_related("lines__product__unit"),
+        Dispatch.objects.select_related("party").prefetch_related(
+            "lines__product__unit", "lines__packing_lines__packing_material",
+        ),
         pk=pk,
     )
     company = CompanyProfile.get()
@@ -1881,11 +1869,20 @@ def bill_form(request, pk=None):
                         formset.instance = obj
                         charge_formset.instance = obj
                         formset.save()
+                        # The bill was fetched with prefetched lines; totals must
+                        # read what the formset just wrote, not that stale cache.
+                        obj._prefetched_objects_cache = {}
+                        if obj.is_bill_first:
+                            # Typed-direct invoice: the bill owns packing entry.
+                            for line_form in formset.forms:
+                                line = line_form.instance
+                                if not line.pk or line_form.cleaned_data.get("DELETE"):
+                                    continue
+                                returnable.save_bill_line_packing(
+                                    line, line_form.cleaned_data.get("_packing_payload"),
+                                )
                         obj.sync_customer_material_usage()
                         charge_formset.save()
-                        returnable.save_bill_packing_from_payload(
-                            obj, formset, request.POST.get("packing_json"),
-                        )
                         if (
                             obj.is_amount_only
                             and not obj.lines.exists()
@@ -1985,7 +1982,7 @@ def bill_form(request, pk=None):
         new_qs = "?kind=export"
     else:
         new_qs = f"?kind={kind}&source=blank"
-    PackagingType.ensure_defaults()
+    PackingMaterial.ensure_defaults()
     packing_by_line = {}
     if bill:
         for ln in bill.lines.all():
@@ -1993,6 +1990,7 @@ def bill_form(request, pk=None):
                 {
                     "type_id": row.packaging_type_id,
                     "qty": format(row.qty.normalize(), "f"),
+                    "weight": format((row.actual_weight_kg or Decimal("0")).normalize(), "f"),
                 }
                 for row in ln.packing_items.all()
             ]
@@ -2000,10 +1998,8 @@ def bill_form(request, pk=None):
         {
             "id": t.pk, "code": t.code, "name": t.name,
             "label": t.short_label or t.name,
-            "tare_kg": str(t.tare_kg),
-            "rate_qty_code": t.rate_qty_code or "",
         }
-        for t in PackagingType.objects.filter(is_active=True)
+        for t in PackingMaterial.objects.filter(is_active=True)
     ]
     return render(request, "core/bill_form.html", {
         "form": form,
@@ -2022,6 +2018,7 @@ def bill_form(request, pk=None):
         "packing_types_json": json.dumps(packing_types_json),
         "packing_by_line_json": json.dumps(packing_by_line),
         "from_blank": bill is None and kind in ("invoice", "export"),
+        "bill_first": bill.is_bill_first if bill else kind in ("invoice", "export"),
         "standing_url": reverse("booking-standing"),
         "blockers": bill.delete_blockers() if bill else [],
         "kind": kind,
@@ -2173,7 +2170,7 @@ def dispatch_cancel(request, pk):
 
 @office
 def packaging_type_list(request):
-    PackagingType.ensure_defaults()
+    PackingMaterial.ensure_defaults()
     return render(request, "core/packaging_type_list.html", {
         "rows": returnable.plant_balances(),
     })
@@ -2181,7 +2178,7 @@ def packaging_type_list(request):
 
 @office
 def packaging_type_new(request):
-    form = PackagingTypeForm(request.POST or None)
+    form = PackingMaterialForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         obj = form.save()
         messages.success(request, f"Added packing item {obj.name}.")
@@ -2191,8 +2188,8 @@ def packaging_type_new(request):
 
 @office
 def packaging_type_edit(request, pk):
-    ptype = get_object_or_404(PackagingType, pk=pk)
-    form = PackagingTypeForm(request.POST or None, instance=ptype)
+    ptype = get_object_or_404(PackingMaterial, pk=pk)
+    form = PackingMaterialForm(request.POST or None, instance=ptype)
     if request.method == "POST" and form.is_valid():
         form.save()
         messages.success(request, f"Saved {ptype.name}.")
@@ -2202,44 +2199,70 @@ def packaging_type_edit(request, pk):
 
 @office
 def packaging_receive(request):
-    """Add empty packing material into plant stock (purchase / opening)."""
+    """Opening / adjustment / scrap only. Real packing buys go through Purchase."""
     if request.method == "POST":
-        ptype = PackagingType.objects.filter(pk=request.POST.get("type") or 0).first()
+        kind_map = {
+            "opening": PackingTransaction.TransactionType.OPENING,
+            "adjustment": PackingTransaction.TransactionType.ADJUSTMENT,
+            "scrap": PackingTransaction.TransactionType.SCRAP,
+        }
+        kind = (request.POST.get("kind") or "opening").strip().lower()
+        ttype = kind_map.get(kind)
+        ptype = PackingMaterial.objects.filter(pk=request.POST.get("type") or 0).first()
         try:
             qty = Decimal(request.POST.get("qty") or "0")
         except InvalidOperation:
             qty = Decimal("0")
-        if ptype is None or qty <= 0:
-            messages.error(request, "Pick a packing type and a positive qty.")
+        try:
+            weight = Decimal(request.POST.get("weight") or "0")
+        except InvalidOperation:
+            weight = Decimal("-1")
+        if ttype is None:
+            messages.error(request, "Use a Purchase Invoice for packing purchases.")
+        elif ptype is None or qty <= 0 or weight < 0:
+            messages.error(request, "Pick a packing type, a positive qty and a weight.")
         else:
-            ReturnableLedger.objects.create(
-                packaging_type=ptype, party=None, delta_qty=qty,
-                reason=ReturnableLedger.Reason.PURCHASE,
+            if ttype == PackingTransaction.TransactionType.SCRAP:
+                qty, weight = -qty, -weight
+            PackingTransaction.objects.create(
+                packing_material=ptype, party=None,
+                quantity=qty, actual_weight_kg=weight,
+                transaction_type=ttype,
                 created_by=request.user,
                 note=(request.POST.get("note") or "").strip()[:200],
             )
-            messages.success(request, f"Received {qty.normalize()} × {ptype.name} into empty store.")
+            messages.success(
+                request,
+                f"Posted {kind} {qty.normalize()} × {ptype.name} at plant.",
+            )
     return redirect("packaging-type-list")
+
+
+def _page_qs(request):
+    params = request.GET.copy()
+    params.pop("page", None)
+    return params.urlencode()
 
 
 @office
 def report_reel_ledger(request):
-    """Packing material ledger: received → used in production → issued to party → returned.
+    """Factory packing ledger: qty and weight, no Loaded/Empty split.
 
     With one type + one account selected it shows opening and a running balance,
     like a bank statement. Otherwise it is a plain movement list.
     """
-    qs = ReturnableLedger.objects.select_related(
-        "packaging_type", "party", "dispatch", "empty_return", "production",
+    qs = PackingTransaction.objects.select_related(
+        "packing_material", "party", "dispatch", "empty_return", "purchase", "bill",
     )
     type_id = request.GET.get("type") or ""
     if type_id.isdigit():
-        qs = qs.filter(packaging_type_id=int(type_id))
+        qs = qs.filter(packing_material_id=int(type_id))
     party_id = request.GET.get("party") or ""
     if party_id == "plant":
         qs = qs.filter(party__isnull=True)
     elif party_id.isdigit():
         qs = qs.filter(party_id=int(party_id))
+    # every row is a factory movement; party is only the reference on it
 
     date_from = date_to = None
     try:
@@ -2255,41 +2278,84 @@ def report_reel_ledger(request):
 
     qs = qs.annotate(
         doc_date=Coalesce(
-            F("production__entry_date"),
             F("empty_return__return_date"),
             TruncDate("dispatch__created_at"),
+            F("purchase__purchase_date"),
+            F("bill__bill_date"),
             TruncDate("created_at"),
             output_field=DateField(),
         )
     )
 
-    # running total only means something on a single type + single account
-    with_balance = bool(type_id.isdigit() and party_id)
-    opening = Decimal("0")
-    if with_balance and date_from:
-        opening = qs.filter(doc_date__lt=date_from).aggregate(
-            s=Sum("delta_qty"))["s"] or Decimal("0")
+    # One physical account (the factory); balance runs per packing type.
+    # A party filter only subsets rows by reference, so no opening row then.
+    with_balance = bool(type_id.isdigit() and not party_id)
+    running = defaultdict(lambda: [Decimal("0"), Decimal("0")])
+    if date_from:
+        for prior in (
+            qs.filter(doc_date__lt=date_from)
+            .values("packing_material_id")
+            .annotate(q=Sum("quantity"), w=Sum("actual_weight_kg"))
+        ):
+            running[prior["packing_material_id"]] = [
+                prior["q"] or Decimal("0"), prior["w"] or Decimal("0"),
+            ]
+    opening = sum((bal[0] for bal in running.values()), Decimal("0"))
+    opening_weight = sum((bal[1] for bal in running.values()), Decimal("0"))
     if date_from:
         qs = qs.filter(doc_date__gte=date_from)
     if date_to:
         qs = qs.filter(doc_date__lte=date_to)
 
-    rows = list(qs.order_by("doc_date", "id")[:1000])
-    balance = opening
-    total_in = Decimal("0")
-    total_out = Decimal("0")
+    period = qs.aggregate(
+        net_q=Sum("quantity"),
+        net_w=Sum("actual_weight_kg"),
+        tin=Sum(Case(When(quantity__gte=0, then=F("quantity")), default=DEC0)),
+        tout=Sum(Case(When(quantity__lt=0, then=F("quantity")), default=DEC0)),
+        tin_w=Sum(Case(When(actual_weight_kg__gte=0, then=F("actual_weight_kg")), default=DEC0)),
+        tout_w=Sum(Case(When(actual_weight_kg__lt=0, then=F("actual_weight_kg")), default=DEC0)),
+    )
+    total_in = period["tin"] or Decimal("0")
+    total_out = -(period["tout"] or Decimal("0"))
+    total_in_weight = period["tin_w"] or Decimal("0")
+    total_out_weight = -(period["tout_w"] or Decimal("0"))
+    closing = opening + (period["net_q"] or Decimal("0"))
+    closing_weight = opening_weight + (period["net_w"] or Decimal("0"))
+
+    ordered = qs.order_by("doc_date", "id")
+    page = Paginator(ordered, PACKING_LEDGER_PAGE).get_page(request.GET.get("page") or 1)
+    prior_count = max(page.start_index() - 1, 0)
+    if prior_count:
+        for prior in (
+            ordered[:prior_count]
+            .values("packing_material_id")
+            .annotate(q=Sum("quantity"), w=Sum("actual_weight_kg"))
+        ):
+            running[prior["packing_material_id"]][0] += prior["q"] or Decimal("0")
+            running[prior["packing_material_id"]][1] += prior["w"] or Decimal("0")
+
+    rows = list(page.object_list)
     for row in rows:
         row.shown_at = returnable.ledger_when(row)
-        balance += row.delta_qty
-        row.running = balance
-        if row.delta_qty >= 0:
-            total_in += row.delta_qty
+        bal = running[row.packing_material_id]
+        bal[0] += row.quantity
+        bal[1] += row.actual_weight_kg
+        row.balance_qty, row.balance_weight = bal[0], bal[1]
+        row.running = bal[0]
+        if row.quantity >= 0:
+            row.in_qty, row.out_qty = row.quantity, None
         else:
-            total_out += row.delta_qty
+            row.in_qty, row.out_qty = None, -row.quantity
+        if row.actual_weight_kg >= 0:
+            row.in_weight, row.out_weight = row.actual_weight_kg, None
+        else:
+            row.in_weight, row.out_weight = None, -row.actual_weight_kg
 
     return render(request, "core/report_reel_ledger.html", {
         "rows": rows,
-        "types": PackagingType.objects.filter(is_active=True),
+        "page": page,
+        "page_qs": _page_qs(request),
+        "types": PackingMaterial.objects.filter(is_active=True),
         "parties": Party.objects.filter(
             party_type__in=[Party.Type.CUSTOMER, Party.Type.BOTH], is_active=True,
         ).order_by("name"),
@@ -2299,16 +2365,23 @@ def report_reel_ledger(request):
         "date_to": date_to.isoformat() if date_to else "",
         "with_balance": with_balance,
         "opening": opening,
-        "closing": balance,
+        "opening_weight": opening_weight,
+        "closing": closing,
+        "closing_weight": closing_weight,
         "total_in": total_in,
         "total_out": total_out,
+        "total_in_weight": total_in_weight,
+        "total_out_weight": total_out_weight,
     })
 
 
 @office
 def empty_return_list(request):
-    rows = EmptyReturn.objects.select_related("party").prefetch_related("lines__packaging_type")[:200]
-    return render(request, "core/empty_return_list.html", {"rows": rows})
+    qs = EmptyReturn.objects.select_related("party").prefetch_related("lines__packaging_type")
+    page = Paginator(qs, EMPTY_RETURN_PAGE).get_page(request.GET.get("page") or 1)
+    return render(request, "core/empty_return_list.html", {
+        "rows": page.object_list, "page": page, "page_qs": _page_qs(request),
+    })
 
 
 @office
@@ -2317,19 +2390,20 @@ def empty_return_form(request, pk=None):
     posted = bool(obj and obj.is_posted)
     form = EmptyReturnForm(request.POST or None, instance=obj)
     formset = EmptyReturnLineFormSet(request.POST or None, instance=obj)
-    PackagingType.ensure_defaults()
+    PackingMaterial.ensure_defaults()
     packing_types = [
         {
             "id": t.pk, "code": t.code, "name": t.name,
             "label": t.short_label or t.name,
         }
-        for t in PackagingType.objects.filter(is_active=True)
+        for t in PackingMaterial.objects.filter(is_active=True)
     ]
     outstanding = {}
     for row in returnable.customer_balances():
-        outstanding.setdefault(str(row["party_id"]), {})[str(row["type"].pk)] = format(
-            row["qty"].normalize(), "f",
-        )
+        outstanding.setdefault(str(row["party_id"]), {})[str(row["type"].pk)] = {
+            "qty": format(row["qty"].normalize(), "f"),
+            "weight": format(row["weight"].normalize(), "f"),
+        }
     parties = list(
         Party.objects.filter(
             party_type__in=[Party.Type.CUSTOMER, Party.Type.BOTH], is_active=True,
@@ -2348,15 +2422,21 @@ def empty_return_form(request, pk=None):
         if not any(f.cleaned_data and not f.cleaned_data.get("DELETE") for f in formset.forms):
             messages.error(request, "Add at least one packing line.")
         else:
-            header = form.save(commit=False)
-            if obj is None:
-                header.created_by = request.user
-            header.save()
-            formset.instance = header
-            formset.save()
-            header.post(user=request.user)
-            messages.success(request, f"Empty return {header.slip_no} posted.")
-            return redirect("empty-return-list")
+            try:
+                with transaction.atomic():
+                    header = form.save(commit=False)
+                    if obj is None:
+                        header.created_by = request.user
+                    header.save()
+                    formset.instance = header
+                    formset.save()
+                    header.post(user=request.user)
+            except ValidationError as exc:
+                for msg in getattr(exc, "messages", [str(exc)]):
+                    messages.error(request, msg)
+            else:
+                messages.success(request, f"Empty return {header.slip_no} posted.")
+                return redirect("empty-return-list")
     return render(request, "core/empty_return_form.html", ctx)
 
 
@@ -2398,6 +2478,7 @@ def report_reel_statement(request, pk):
     return render(request, "core/report_reel_statement.html", {
         "party": party,
         "rows": rows,
+        "moves": returnable.party_statement(party),
         "company": CompanyProfile.get(),
         "as_of": timezone.localdate(),
         "plant": plant,
@@ -4961,24 +5042,6 @@ def category_set_goods_type(request, pk):
 
 
 @owner
-def category_set_packing(request, pk):
-    cat = get_object_or_404(ProductCategory, pk=pk)
-    PackagingType.ensure_defaults()
-    if request.method != "POST":
-        return redirect("rate-sheet-design", pk=pk)
-    tracks = request.POST.get("tracks_returnable_packaging") == "1"
-    ids = [i for i in request.POST.getlist("packaging_type") if i.isdigit()]
-    cat.tracks_returnable_packaging = tracks
-    cat.save(update_fields=["tracks_returnable_packaging"])
-    if tracks:
-        cat.packaging_types.set(PackagingType.objects.filter(pk__in=ids))
-    else:
-        cat.packaging_types.clear()
-    messages.success(request, "Returnable packing material saved.")
-    return redirect("rate-sheet-design", pk=pk)
-
-
-@owner
 def category_delete(request, pk):
     cat = get_object_or_404(ProductCategory, pk=pk)
     if request.method != "POST":
@@ -5024,17 +5087,15 @@ def _category_definition(cat: ProductCategory) -> dict:
 @owner
 def rate_sheet_designer(request, pk):
     cat = get_object_or_404(ProductCategory, pk=pk)
-    PackagingType.ensure_defaults()
+    PackingMaterial.ensure_defaults()
     return render(request, "core/rate_sheet_designer.html", {
         "category": cat,
         "definition_json": json.dumps(_category_definition(cat)),
         "goods_type_choices": ProductCategory.GoodsType.choices,
-        "packaging_types": PackagingType.objects.filter(is_active=True),
         "packaging_types_json": json.dumps([
             {"id": t.pk, "code": t.code, "name": t.name}
-            for t in PackagingType.objects.filter(is_active=True)
+            for t in PackingMaterial.objects.filter(is_active=True)
         ]),
-        "category_type_ids": set(cat.packaging_types.values_list("pk", flat=True)),
     })
 
 
@@ -5054,7 +5115,7 @@ def rate_sheet_save(request, pk):
     if errors:
         return JsonResponse({"ok": False, "errors": errors}, status=400)
 
-    valid_pack = set(PackagingType.objects.filter(is_active=True).values_list("pk", flat=True))
+    valid_pack = set(PackingMaterial.objects.filter(is_active=True).values_list("pk", flat=True))
     seen_pack = {}
     pack_by_code = {}
     for row in variables:
@@ -5098,7 +5159,6 @@ def rate_sheet_save(request, pk):
                     entry.name, entry.unit = obj.name, obj.unit
                     entry.save(update_fields=["name", "unit", "updated_at"])
         cat.variables.exclude(code__in=keep).delete()
-        returnable.sync_category_packing_from_variables(cat)
 
         existing_formulas = {f.code: f for f in cat.formulas.all()}
         keep = []

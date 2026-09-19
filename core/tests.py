@@ -937,15 +937,20 @@ class RateEngineViewTests(TestCase):
         self.assertIn("core/entry.css", html)
         self.assertIn('class="rp-mill"', html)
         self.assertIn('millTh("Product", "Product name"', html)
-        self.assertIn('millTh("Pack", "Packing material")', html)
-        self.assertIn('millTh("P.WT", "Packing material wt"', html)
-        self.assertIn('millTh("GW", "Gross wt", "num", gw && gw.code)', html)
-        self.assertIn('millTh("Rod", "Rod rate", "num", rod && rod.code)', html)
+        self.assertIn('millTh("Pack", "Packing Material")', html)
+        self.assertIn('millTh("P.WT", "Packing Weight (kg) — reduced from Gross Weight"', html)
+        self.assertIn('millTh("GW", "Gross Weight (kg)", "num", gw && gw.code)', html)
+        self.assertIn('millTh("Rod", "Rod Rate", "num", rod && rod.code)', html)
         self.assertIn('millTh("Drw", "Drawing / Processing", "num", procCodes.join(","))', html)
-        self.assertIn('millTh("NW", "Net wt", "num", nw && nw.code)', html)
-        self.assertIn('millTh("N.Rt", "Net rate", "num", rateRow && rateRow.code)', html)
-        self.assertIn('millTh("Dis", "Discount %"', html)
+        self.assertIn('millTh("NW", "Net Weight (kg) = Gross Weight − Packing Weight"', html)
+        self.assertIn('millTh("N.Rt", "Net Rate", "num", rateRow && rateRow.code)', html)
+        self.assertIn('millTh("Dis", "Discount Percent"', html)
         self.assertIn('millTh("Amt", "Amount"', html)
+        self.assertIn("function applyPackingNet", html)
+        self.assertIn("gw - packTotalKg()", html)
+        self.assertIn('data-full="${esc(full)}"', html)
+        self.assertNotIn('id="rpCatName"', html)
+        self.assertNotIn("Weight of ONE packing material (kg) — total = Nos × this", html)
         self.assertIn("millPrintCb", html)
         self.assertIn("rp-print-cb", html)
         self.assertIn("tick to print on bill", html)
@@ -2775,9 +2780,36 @@ class UserAccessGrantTests(TestCase):
         self.assertEqual(self.client.get("/reports/stock/").status_code, 200)
         self.assertEqual(self.client.get("/reports/stock-summary/").status_code, 200)
         self.assertEqual(self.client.get("/reports/stock-value/").status_code, 200)
+        self.assertEqual(self.client.get("/reports/reels/ledger/").status_code, 200)
         self.assertEqual(self.client.get("/reports/stock-ledger/").status_code, 302)
         self.assertEqual(self.client.get("/reports/negative-stock/").status_code, 302)
         self.assertEqual(self.client.get("/reports/sales/").status_code, 302)
+
+    def test_office_packing_urls_use_products_and_stock_grants(self):
+        from django.contrib.auth.models import User
+
+        from .models import UserAccess
+
+        clerk = User.objects.create_user("packing-office", password="x")
+        UserAccess.objects.create(user=clerk, keys=["products", "report.stock"])
+        self.client.force_login(clerk)
+        ledger = self.client.get("/reports/reels/ledger/")
+        self.assertEqual(ledger.status_code, 200)
+        receive = self.client.get("/packaging/receive/")
+        self.assertNotEqual(receive.status_code, 403)
+        self.assertEqual(receive.status_code, 302)
+        self.assertEqual(receive.url, "/packaging/")
+
+        denied = User.objects.create_user("packing-denied", password="x")
+        UserAccess.objects.create(user=denied, keys=["dashboard"])
+        self.client.force_login(denied)
+        blocked_ledger = self.client.get("/reports/reels/ledger/")
+        self.assertNotEqual(blocked_ledger.status_code, 200)
+        self.assertNotEqual(blocked_ledger.status_code, 403)
+        blocked_receive = self.client.get("/packaging/receive/")
+        self.assertNotEqual(blocked_receive.status_code, 403)
+        self.assertEqual(blocked_receive.status_code, 302)
+        self.assertNotEqual(blocked_receive.url, "/packaging/")
 
     def test_notifications_only_show_granted_kinds(self):
         from .models import AppNotification
@@ -3541,9 +3573,9 @@ class StockQtyUnitConsistencyTests(TestCase):
 
     def test_stock_ledger_shows_dispatch_packing_material(self):
         from django.urls import reverse
-        from .models import Dispatch, DispatchLine, PackagingType, Purchase, PurchaseLine
+        from .models import Dispatch, DispatchLine, DispatchPackingLine, PackingMaterial, Purchase, PurchaseLine
 
-        PackagingType.ensure_defaults()
+        PackingMaterial.ensure_defaults()
         PurchaseLine.objects.create(
             purchase=Purchase.objects.create(party=self.supplier),
             product=self.fin, qty=Decimal("100"), rate=Decimal("10"),
@@ -3552,9 +3584,17 @@ class StockQtyUnitConsistencyTests(TestCase):
             party=self.customer, transport_name="Self", vehicle_number="MH12AB1234",
         )
         slip.save()
-        DispatchLine.objects.create(
+        line = DispatchLine.objects.create(
             dispatch=slip, product=self.fin, units=Decimal("20"),
-            packing_qty={"white": "38", "black": "12"},
+        )
+        types = {t.code: t for t in PackingMaterial.objects.all()}
+        DispatchPackingLine.objects.create(
+            dispatch_line=line, packing_material=types["white"],
+            qty=Decimal("38"), actual_weight_kg=Decimal("0"),
+        )
+        DispatchPackingLine.objects.create(
+            dispatch_line=line, packing_material=types["black"],
+            qty=Decimal("12"), actual_weight_kg=Decimal("0"),
         )
         slip.gate_scan(user=self.user)
 
@@ -3866,6 +3906,9 @@ class ProductionAndLookupTests(TestCase):
         self.assertContains(r, "Current Stock")
         self.assertNotContains(r, "Actual kg")
         self.assertNotContains(r, "Weighing machine")
+        self.assertNotContains(r, "Packing (NOS)")
+        self.assertNotContains(r, 'id="ePackWrap"')
+        self.assertNotContains(r, "packing_qty")
         self.assertNotContains(r, 'id="eRate"')
         self.assertNotContains(r, 'id="eActual"')
         self.assertNotContains(r, "Saving increases finished stock")

@@ -10,7 +10,7 @@ from decimal import Decimal
 
 from django.core.management.base import BaseCommand
 
-from core.models import PackagingType, ProductCategory, RateCardEntry, RateFormula, RateVariable
+from core.models import PackingMaterial, ProductCategory, RateCardEntry, RateFormula, RateVariable
 
 V, F = "variables", "formulas"
 
@@ -123,14 +123,17 @@ class Command(BaseCommand):
             cat = ProductCategory.objects.create(
                 name=spec["name"], code=spec["code"], description=spec["description"],
             )
-            PackagingType.ensure_defaults()
+            PackingMaterial.ensure_defaults()
+            white = PackingMaterial.objects.filter(code="white").first()
+            black = PackingMaterial.objects.filter(code="black").first()
+            charak = PackingMaterial.objects.filter(code="charak").first()
             pack_by_code = {
-                t.rate_qty_code: t for t in PackagingType.objects.filter(is_active=True) if t.rate_qty_code
+                "no_of_reels": white,
+                "no_of_black_reels": black,
+                "no_of_charak": charak,
+                "reels_sr": white,
+                "reels_br": black,
             }
-            pack_by_code.update({
-                "reels_sr": PackagingType.objects.filter(code="white").first(),
-                "reels_br": PackagingType.objects.filter(code="black").first(),
-            })
             for i, row in enumerate(spec[V]):
                 code, name, _legacy, scope, unit, default, show = row
                 RateVariable.objects.create(
@@ -150,7 +153,5 @@ class Command(BaseCommand):
                     is_rate=is_rate, is_qty=is_qty, show_on_bill=False, sort_order=i,
                 )
             created += 1
-            from core.returnable import sync_category_packing_from_variables
-            sync_category_packing_from_variables(cat)
             self.stdout.write(self.style.SUCCESS(f"+ {spec['name']}"))
         self.stdout.write(f"Done. {created} categories created.")

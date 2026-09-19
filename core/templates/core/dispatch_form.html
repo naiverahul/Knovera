@@ -34,6 +34,7 @@
   color:var(--danger);border-radius:var(--radius-sm);font:700 16px/1 var(--font-display);cursor:pointer}
 .dline-remove:hover{background:color-mix(in srgb, var(--danger) 22%, var(--bg))}
 .dline-pack-nos{flex:0 0 5.5em;width:5.5em}
+.dline-pack-wt{flex:0 0 6em;width:6em}
 .dline-pack-sel{flex:1 1 8em;min-width:0}
 .dline-pack-row{display:flex;gap:10px;align-items:center;margin:0 0 8px}
 .dline-pack-row .pk-wt{flex:0 0 auto;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;
@@ -56,7 +57,7 @@
 <p style="color:var(--muted);margin-top:-6px">
   Slip no stays <b>{{ dispatch.slip_no }}</b>
   · {{ dispatch.publish_label }} · {{ dispatch.billing_label }}
-  {% if dispatch.gated_at %}· already gated — line qty changes do not auto-adjust ledger{% endif %}
+  {% if dispatch.gated_at %}· already gated — packing line edits update the ledger{% endif %}
 </p>
 {% endif %}
 <form method="post" class="panel" id="dispatchForm">{% csrf_token %}
@@ -79,7 +80,7 @@
       <th>Unit</th>
       <th class="num">Gross WT / Qty</th>
       <th>Packing Material</th>
-      <th class="num">Pkg WT</th>
+      <th class="num">Pkg WT (kg)</th>
       <th class="num">Net WT</th>
       <th></th></tr></thead>
     <tbody id="dispatchBody">
@@ -98,7 +99,7 @@
         <td class="dline-packcell">
           <div class="dline-pack-rows"></div>
           <button type="button" class="btn secondary small dline-pack-add">+ Packing</button>
-          <div class="dline-pack-hint">Nos × wt of packing material</div>
+          <div class="dline-pack-hint">Packing qty (NOS) and weight of one packing material (kg)</div>
         </td>
         <td class="dline-pkgwt num"><span class="dline-tare-val">—</span></td>
         <td class="dline-netcell num"><span class="dline-net-ro">—</span></td>
@@ -113,7 +114,8 @@
   </div>
   <p style="color:var(--muted);font-size:12px;margin:10px 0 0">
     Product opens a search pane — type name or code, ↑↓ Enter to pick.
-    Pkg WT totals Nos × wt of each packing material; Net WT is Gross WT minus that total.
+    Enter NOS and the weight of one packing material. Pkg WT = NOS × that weight.
+    Net WT is Gross WT minus Pkg WT.
   </p>
 
   <div style="margin-top:14px">
@@ -192,9 +194,25 @@
   }
 
   function parsePacking(raw) {
+    let obj = raw;
     if (!raw) return {};
-    if (typeof raw === "object") return raw;
-    try { return JSON.parse(raw) || {}; } catch (e) { return {}; }
+    if (typeof raw === "string") {
+      try { obj = JSON.parse(raw) || {}; } catch (e) { return {}; }
+    }
+    if (typeof obj !== "object") return {};
+    const out = {};
+    Object.entries(obj).forEach(([code, val]) => {
+      if (val && typeof val === "object") {
+        out[code] = { qty: val.qty || val.quantity || "", weight: val.weight || val.actual_weight_kg || "" };
+      } else if (Number(val) > 0) {
+        out[code] = { qty: val, weight: "" };
+      }
+    });
+    return out;
+  }
+
+  function packingHidden(row) {
+    return row.querySelector("[name$='-packing_payload']") || row.querySelector("[name$='-packing_qty']");
   }
 
   function attachProductLookup(sel) {
@@ -224,24 +242,27 @@
     });
   }
 
+  function packRowNos(el) {
+    return Number(el.querySelector(".dline-pack-nos")?.value) || 0;
+  }
+
+  function packRowUnitWt(el) {
+    return Number(el.querySelector(".dline-pack-wt")?.value) || 0;
+  }
+
+  // Total packing weight = NOS × weight of one packing material.
   function packRowWt(el) {
-    const code = el.querySelector("select")?.value;
-    const qty = Number(el.querySelector("input")?.value) || 0;
-    const type = PACKING.find(p => p.code === code);
-    if (!type) return 0;
-    return Math.round(qty * Number(type.tare || 0) * 1000) / 1000;
+    return Math.round(packRowNos(el) * packRowUnitWt(el) * 1000) / 1000;
   }
 
   function paintPackRow(el) {
     const label = el.querySelector(".pk-wt");
     if (!label) return;
-    const code = el.querySelector("select")?.value;
-    const type = PACKING.find(p => p.code === code);
-    if (!type) { label.textContent = ""; return; }
-    label.textContent = `× ${fmt(type.tare)} = ${fmt(packRowWt(el))}`;
+    const wt = packRowWt(el);
+    label.textContent = wt ? `kg ${fmt(wt)}` : "";
   }
 
-  function packRowEl(row, code, qty) {
+  function packRowEl(row, code, qty, weight) {
     const wrap = document.createElement("div");
     wrap.className = "dline-pack-row";
     const nos = document.createElement("input");
@@ -249,9 +270,17 @@
     nos.min = "0";
     nos.step = "1";
     nos.className = "dline-pack-nos";
-    nos.placeholder = "Nos";
-    nos.title = "No. of packing material";
+    nos.placeholder = "NOS";
+    nos.title = "Packing quantity (NOS)";
     nos.value = qty || "";
+    const wtIn = document.createElement("input");
+    wtIn.type = "number";
+    wtIn.min = "0";
+    wtIn.step = "0.001";
+    wtIn.className = "dline-pack-wt";
+    wtIn.placeholder = "kg / unit";
+    wtIn.title = "Weight of ONE packing material in kg — total = NOS × this";
+    wtIn.value = weight || "";
     const sel = document.createElement("select");
     sel.className = "dline-pack-sel";
     sel.title = "Packing material";
@@ -269,12 +298,13 @@
     rm.addEventListener("click", () => {
       const box = wrap.parentElement;
       wrap.remove();
-      if (box && !box.querySelector(".dline-pack-row")) box.appendChild(packRowEl(row, "", ""));
+      if (box && !box.querySelector(".dline-pack-row")) box.appendChild(packRowEl(row, "", "", ""));
       writePacking(row);
     });
     nos.addEventListener("input", () => writePacking(row));
+    wtIn.addEventListener("input", () => writePacking(row));
     sel.addEventListener("change", () => writePacking(row));
-    wrap.append(nos, sel, wt, rm);
+    wrap.append(nos, sel, wtIn, wt, rm);
     paintPackRow(wrap);
     return wrap;
   }
@@ -283,9 +313,19 @@
     const box = row.querySelector(".dline-pack-rows");
     if (!box) return;
     box.innerHTML = "";
-    const entries = Object.entries(qtyMap || {}).filter(([, q]) => Number(q) > 0);
-    if (!entries.length) entries.push(["", ""]);
-    entries.forEach(([code, qty]) => box.appendChild(packRowEl(row, code, qty)));
+    const entries = Object.entries(qtyMap || {}).filter(([, q]) => {
+      const qty = (q && typeof q === "object") ? Number(q.qty) : Number(q);
+      return qty > 0;
+    });
+    if (!entries.length) entries.push(["", {qty: "", weight: ""}]);
+    entries.forEach(([code, val]) => {
+      const qty = (val && typeof val === "object") ? val.qty : val;
+      const weight = (val && typeof val === "object") ? val.weight : "";
+      const nos = Number(qty) || 0;
+      const perUnit = nos && Number(weight)
+        ? Math.round((Number(weight) / nos) * 1000) / 1000 : "";
+      box.appendChild(packRowEl(row, code, qty, perUnit));
+    });
   }
 
   function writePacking(row) {
@@ -293,12 +333,17 @@
     row.querySelectorAll(".dline-pack-row").forEach(el => {
       paintPackRow(el);
       const code = el.querySelector("select")?.value;
-      const qty = el.querySelector("input")?.value;
+      const qty = el.querySelector(".dline-pack-nos")?.value;
+      const weight = packRowWt(el);
       if (code && Number(qty) > 0) {
-        map[code] = String((Number(map[code]) || 0) + Number(qty));
+        const prev = map[code] || { qty: 0, weight: 0 };
+        map[code] = {
+          qty: String((Number(prev.qty) || 0) + Number(qty)),
+          weight: String(Math.round(((Number(prev.weight) || 0) + (Number(weight) || 0)) * 1000) / 1000),
+        };
       }
     });
-    const hidden = row.querySelector("[name$='-packing_qty']");
+    const hidden = packingHidden(row);
     if (hidden) hidden.value = JSON.stringify(map);
     recomputeNet(row);
   }
@@ -373,7 +418,7 @@
       chip.textContent = "—";
       if (hint) { hint.textContent = ""; hint.classList.remove("neg"); }
       placeFields(row, false);
-      const hidden = row.querySelector("[name$='-packing_qty']");
+      const hidden = packingHidden(row);
       renderPackRows(row, parsePacking(hidden && hidden.value));
       writePacking(row);
       return;
@@ -385,7 +430,7 @@
       hint.classList.toggle("neg", Number(meta.on_hand) < 0);
     }
     placeFields(row, isKg);
-    const hidden = row.querySelector("[name$='-packing_qty']");
+    const hidden = packingHidden(row);
     const qtyMap = isKg ? parsePacking(hidden && hidden.value) : {};
     if (!isKg && hidden) hidden.value = "{}";
     renderPackRows(row, qtyMap);
@@ -408,7 +453,7 @@
     if (addPack && !addPack.dataset.bound) {
       addPack.addEventListener("click", () => {
         const box = row.querySelector(".dline-pack-rows");
-        if (box) box.appendChild(packRowEl(row, "", ""));
+        if (box) box.appendChild(packRowEl(row, "", "", ""));
       });
       addPack.dataset.bound = "1";
     }
@@ -422,7 +467,7 @@
         if (el.name && el.name.endsWith("-DELETE")) return;
         if (el.tagName === "SELECT") el.selectedIndex = 0;
         else if (el.name && el.name.endsWith("-id")) return;
-        else if (el.name && el.name.endsWith("-packing_qty")) el.value = "{}";
+        else if (el.name && (el.name.endsWith("-packing_payload") || el.name.endsWith("-packing_qty"))) el.value = "{}";
         else el.value = "";
       });
       syncProduct(row);
@@ -455,7 +500,7 @@
     neu.querySelectorAll("input, select").forEach(el => {
       if (el.type === "checkbox") el.checked = false;
       else if (el.type === "hidden" && el.name && el.name.endsWith("-id")) el.value = "";
-      else if (el.name && el.name.endsWith("-packing_qty")) el.value = "{}";
+      else if (el.name && (el.name.endsWith("-packing_payload") || el.name.endsWith("-packing_qty"))) el.value = "{}";
       else if (el.tagName === "SELECT") {
         el.classList.remove("lk-hidden");
         el.selectedIndex = 0;

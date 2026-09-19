@@ -14,15 +14,16 @@ from django.db import transaction
 from core.models import (
     Dispatch,
     DispatchLine,
+    DispatchPackingLine,
     EmptyReturn,
     EmptyReturnLine,
-    PackagingType,
+    PackingMaterial,
+    PackingTransaction,
     Party,
     Product,
     ProductCategory,
     RateFormula,
     RateVariable,
-    ReturnableLedger,
     StockLedger,
     Unit,
 )
@@ -76,14 +77,14 @@ class Command(BaseCommand):
         with transaction.atomic():
             if options["reset"]:
                 self._reset()
-            elif ReturnableLedger.objects.filter(note__startswith=MARKER).exists():
+            elif PackingTransaction.objects.filter(note__startswith=MARKER).exists():
                 self.stdout.write("DEMO-REELS already loaded. Use --reset to rebuild.")
                 return
             self._seed()
         self.stdout.write(self.style.SUCCESS("Demo packing loaded."))
 
     def _reset(self):
-        led = ReturnableLedger.objects.filter(note__startswith=MARKER)
+        led = PackingTransaction.objects.filter(note__startswith=MARKER)
         slip_ids = list(led.exclude(dispatch_id=None).values_list("dispatch_id", flat=True).distinct())
         er_ids = list(led.exclude(empty_return_id=None).values_list("empty_return_id", flat=True).distinct())
         led.delete()
@@ -96,7 +97,7 @@ class Command(BaseCommand):
 
     def _seed(self):
         Unit.ensure_standards()
-        PackagingType.ensure_defaults()
+        PackingMaterial.ensure_defaults()
         kg = Unit.objects.get(code="KG")
         user = User.objects.filter(is_superuser=True).first()
 
@@ -111,7 +112,6 @@ class Command(BaseCommand):
             "Copper Charak Finished", "copper-charak-finished",
             ProductCategory.GoodsType.FINISHED_GOODS, "Charak — larger packing",
         )
-        ProductCategory.apply_known_packing_defaults()
         self._sheet(fin_cat, FINISHED_VARS, FINISHED_FORMS, {
             "reel_weight_white": "0.130", "reel_weight_black": "0.190",
             "rod_rate": "1440", "drawing": "28",
@@ -151,7 +151,7 @@ class Command(BaseCommand):
                 address_line1="Sector 63",
             )
 
-        types = {t.code: t for t in PackagingType.objects.all()}
+        types = {t.code: t for t in PackingMaterial.objects.all()}
         self._opening(types["white"], 800, user)
         self._opening(types["black"], 400, user)
         self._opening(types["charak"], 40, user)
@@ -174,28 +174,37 @@ class Command(BaseCommand):
         er = EmptyReturn.objects.create(
             party=sharma, notes="Returned with truck", created_by=user,
         )
-        EmptyReturnLine.objects.create(empty_return=er, packaging_type=types["white"], qty=_qty(20))
-        EmptyReturnLine.objects.create(empty_return=er, packaging_type=types["black"], qty=_qty(10))
+        EmptyReturnLine.objects.create(
+            empty_return=er, packaging_type=types["white"],
+            qty=_qty(20), actual_weight_kg=_qty(20),
+        )
+        EmptyReturnLine.objects.create(
+            empty_return=er, packaging_type=types["black"],
+            qty=_qty(10), actual_weight_kg=_qty(10),
+        )
         er.post(user=user)
-        ReturnableLedger.objects.filter(empty_return=er).update(note=f"{MARKER} return {er.slip_no}")
+        PackingTransaction.objects.filter(empty_return=er).update(note=f"{MARKER} return {er.slip_no}")
 
         unused = rod  # keep raw SKU in the catalog even if this run never consumes it
         self.stdout.write(f"Raw SKU {unused.code}; 3 gated slips + 1 empty return.")
 
     def _category(self, name, code, goods_type, description):
-        cat, created = ProductCategory.objects.get_or_create(
-            code=code,
-            defaults={"name": name, "goods_type": goods_type, "description": description},
-        )
-        if not created:
-            cat.goods_type = goods_type or cat.goods_type
-            if description:
-                cat.description = cat.description or description
-            cat.save()
+        cat = ProductCategory.objects.filter(code=code).first()
+        if cat is None:
+            cat = ProductCategory.objects.filter(name=name).first()
+        if cat is None:
+            return ProductCategory.objects.create(
+                name=name, code=code, goods_type=goods_type, description=description,
+            )
+        cat.code = code or cat.code
+        cat.goods_type = goods_type or cat.goods_type
+        if description and not cat.description:
+            cat.description = description
+        cat.save()
         return cat
 
     def _sheet(self, cat, variables, formulas, defaults):
-        types = {t.code: t for t in PackagingType.objects.all()}
+        types = {t.code: t for t in PackingMaterial.objects.all()}
         pack_by_code = {
             "no_of_reels": types.get("white"),
             "no_of_black_reels": types.get("black"),
@@ -213,8 +222,6 @@ class Command(BaseCommand):
             if ptype and obj.packaging_type_id != ptype.pk:
                 obj.packaging_type = ptype
                 obj.save(update_fields=["packaging_type"])
-        from core.returnable import sync_category_packing_from_variables
-        sync_category_packing_from_variables(cat)
         for i, (code, name, expr, is_qty, is_rate) in enumerate(formulas):
             RateFormula.objects.get_or_create(
                 category=cat, code=code,
@@ -235,15 +242,17 @@ class Command(BaseCommand):
         return Product.objects.create(name=name, category=category, unit=unit)
 
     def _opening(self, ptype, qty, user):
-        if ReturnableLedger.objects.filter(
-            packaging_type=ptype, reason=ReturnableLedger.Reason.OPENING,
+        if PackingTransaction.objects.filter(
+            packing_material=ptype,
+            transaction_type=PackingTransaction.TransactionType.OPENING,
             note=f"{MARKER} opening",
         ).exists():
             return
-        ReturnableLedger.objects.create(
-            packaging_type=ptype, party=None, delta_qty=_qty(qty),
-            reason=ReturnableLedger.Reason.OPENING, created_by=user,
-            note=f"{MARKER} opening",
+        PackingTransaction.objects.create(
+            packing_material=ptype, party=None,
+            quantity=_qty(qty), actual_weight_kg=_qty(qty),
+            transaction_type=PackingTransaction.TransactionType.OPENING,
+            created_by=user, note=f"{MARKER} opening",
         )
 
     def _slip(self, party, user, lines, hint):
@@ -252,12 +261,22 @@ class Command(BaseCommand):
             notes=hint, created_by=user,
         )
         slip.save()
+        types = {t.code: t for t in PackingMaterial.objects.all()}
         for product, kg, packing in lines:
-            DispatchLine.objects.create(
+            dline = DispatchLine.objects.create(
                 dispatch=slip, product=product, units=_qty(kg),
-                weight_kg=_qty(kg), packing_qty=packing,
+                weight_kg=_qty(kg),
             )
+            for code, qty in (packing or {}).items():
+                ptype = types.get(code)
+                n = _qty(qty)
+                if ptype is None or n <= 0:
+                    continue
+                DispatchPackingLine.objects.create(
+                    dispatch_line=dline, packing_material=ptype,
+                    qty=n, actual_weight_kg=n,
+                )
         slip.gate_scan(user=user)
-        ReturnableLedger.objects.filter(dispatch=slip).update(note=f"{MARKER} issue {slip.slip_no}")
+        PackingTransaction.objects.filter(dispatch=slip).update(note=f"{MARKER} issue {slip.slip_no}")
         self.stdout.write(f"  {slip.slip_no} → {party.name}")
         return slip

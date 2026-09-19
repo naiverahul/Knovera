@@ -2,7 +2,7 @@
 {% block topbar_title %}Packing summary — {{ party.name }}{% endblock %}
 {% block head %}
 <style>
-.doc{background:#fff;border:1px solid var(--border);max-width:720px;margin:0 auto;padding:26px 30px;font-size:13px}
+.doc{background:#fff;border:1px solid var(--border);max-width:980px;margin:0 auto;padding:26px 30px;font-size:13px}
 .doc h2{margin:0;text-align:center;font-size:17px}
 .doc .doctype{text-align:center;font-weight:700;letter-spacing:.08em;margin:8px 0 14px;border-top:2px solid #000;border-bottom:2px solid #000;padding:3px 0}
 .doc table{width:100%;border-collapse:collapse;margin:10px 0}
@@ -26,12 +26,46 @@
   <p><b>As of:</b> {{ as_of|date:"d/m/Y" }}</p>
   <p>Packing of ours still with you (issued on bill / dispatch, not yet returned empty).</p>
   <table>
-    <thead><tr><th>Packing type</th><th class="num">Outstanding qty</th></tr></thead>
+    <thead><tr><th>Packing type</th><th class="num">Outstanding (NOS)</th><th class="num">Outstanding (KG)</th></tr></thead>
     <tbody>
     {% for row in rows %}
-    <tr><td>{{ row.type.name }} ({{ row.type.short_label }})</td><td class="num">{{ row.qty|floatformat:0 }}</td></tr>
+    <tr><td>{{ row.type.name }} ({{ row.type.short_label }})</td><td class="num">{{ row.qty|floatformat:"-3" }}</td><td class="num">{{ row.weight|floatformat:"-3" }}</td></tr>
     {% empty %}
-    <tr><td colspan="2">No packing outstanding.</td></tr>
+    <tr><td colspan="3">No packing outstanding.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  <p style="margin-top:16px"><b>Movements</b> — issued on dispatch, returned as empties.</p>
+  <table>
+    <thead>
+      <tr>
+        <th>Date</th><th>Packing type</th><th>Document</th><th>Reason</th>
+        <th class="num">Issued (NOS)</th><th class="num">Issued (KG)</th>
+        <th class="num">Returned (NOS)</th><th class="num">Returned (KG)</th>
+        <th class="num">Balance (NOS)</th><th class="num">Balance (KG)</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for m in moves %}
+    <tr>
+      <td>{{ m.when|date:"d/m/Y" }}</td>
+      <td>{{ m.type.name }}</td>
+      <td>
+        {% if m.dispatch %}{{ m.dispatch.slip_no }}
+        {% elif m.empty_return %}{{ m.empty_return.slip_no }}
+        {% else %}—{% endif %}
+      </td>
+      <td>{{ m.reason }}</td>
+      <td class="num">{{ m.issued_qty|floatformat:"-3" }}</td>
+      <td class="num">{{ m.issued_wt|floatformat:"-3" }}</td>
+      <td class="num">{{ m.returned_qty|floatformat:"-3" }}</td>
+      <td class="num">{{ m.returned_wt|floatformat:"-3" }}</td>
+      <td class="num">{{ m.balance_qty|floatformat:"-3" }}</td>
+      <td class="num">{{ m.balance_wt|floatformat:"-3" }}</td>
+    </tr>
+    {% empty %}
+    <tr><td colspan="10">No packing movements for this customer.</td></tr>
     {% endfor %}
     </tbody>
   </table>

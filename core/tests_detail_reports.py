@@ -9,14 +9,14 @@ from django.utils import timezone
 from . import detail_reports
 from .models import (
     Bill, BillLine, BillPackingLine, CompanyProfile, Party, Product, ProductCategory,
-    PackagingType, Purchase, PurchaseLine, RateCardEntry, RateFormula,
+    PackingMaterial, Purchase, PurchaseLine, RateCardEntry, RateFormula,
     RateVariable, Unit,
 )
 
 
 def _charak():
-    PackagingType.ensure_defaults()
-    charak = PackagingType.objects.get(code=PackagingType.CODE_CHARAK)
+    PackingMaterial.ensure_defaults()
+    charak = PackingMaterial.objects.get(code=PackingMaterial.CODE_CHARAK)
     cat = ProductCategory.objects.create(name="Copper Charak", code="copper-charak-det")
     vs = [
         ("gross_weight", "Gross Weight", "line", "kg", "0"),
@@ -161,7 +161,7 @@ class DetailedReportTests(TestCase):
         self.assertEqual(r["rb_lines"], ["1444"])
 
     def test_packing_column_is_name_only(self):
-        white = PackagingType.objects.get(code=PackagingType.CODE_WHITE)
+        white = PackingMaterial.objects.get(code=PackingMaterial.CODE_WHITE)
         bill = Bill.objects.create(party=self.cust, bill_date=self.today, bill_no="26-27/000033")
         line = BillLine.objects.create(
             bill=bill, product=self.prod, description="215/8.5",

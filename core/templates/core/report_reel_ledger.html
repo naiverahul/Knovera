@@ -4,9 +4,10 @@
 {% block content %}
 <h1>Packing material ledger</h1>
 <p style="color:var(--muted)">
-  Every movement: received → used in production (empty store, may go negative) → issued to party → empty return.
-  Pick one type and one account to get a running total in the last column. Opening is 0 until a movement exists.
-  Date is the related dispatch / production / empty-return date.
+  Physical factory stock: In = came into the factory (purchase, empty return), Out = left it (dispatch).
+  Balance runs per packing type and may go negative. Party is the reference on the movement, not a second
+  stock account — what a customer still holds is on their <a href="{% url 'report-reels' %}">statement</a>.
+  Date is the related dispatch / empty-return date.
 </p>
 
 <form method="get" class="actions" style="gap:10px;align-items:end;flex-wrap:wrap">
@@ -20,10 +21,10 @@
     </select>
   </div>
   <div>
-    <label style="display:block;font-size:12px;color:var(--muted)">Account</label>
+    <label style="display:block;font-size:12px;color:var(--muted)">Party</label>
     <select name="party">
       <option value="">All</option>
-      <option value="plant" {% if sel_party == "plant" %}selected{% endif %}>Plant</option>
+      <option value="plant" {% if sel_party == "plant" %}selected{% endif %}>No party (stock in / adjust)</option>
       {% for p in parties %}
       <option value="{{ p.pk }}" {% if sel_party == p.pk|stringformat:"s" %}selected{% endif %}>{{ p.name }}</option>
       {% endfor %}
@@ -45,61 +46,72 @@
 <table class="grid">
   <thead>
     <tr>
-      <th>Date</th><th>Type</th><th>Account</th><th>Reason</th><th>Document</th>
-      <th class="num">In</th><th class="num">Out</th>
+      <th>Date</th><th>Type</th><th>Party</th><th>Reason</th><th>Document</th>
+      <th class="num">In (NOS)</th><th class="num">Out (NOS)</th>
+      <th class="num">In (KG)</th><th class="num">Out (KG)</th>
+      <th class="num">Balance (NOS)</th><th class="num">Balance (KG)</th>
       <th>Note</th>
-      {% if with_balance %}<th class="num">Total</th>{% endif %}
     </tr>
   </thead>
   <tbody>
-  {% if with_balance and date_from %}
+  {% if with_balance and date_from and page.number == 1 %}
   <tr>
     <td>{{ date_from }}</td><td colspan="4" style="color:var(--muted)">Opening balance</td>
-    <td class="num"></td><td class="num"></td>
+    <td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td>
+    <td class="num"><b>{{ opening|floatformat:"-3" }}</b></td>
+    <td class="num"><b>{{ opening_weight|floatformat:"-3" }}</b></td>
     <td></td>
-    <td class="num"><b>{{ opening|floatformat:0 }}</b></td>
   </tr>
   {% endif %}
   {% for row in rows %}
   <tr>
     <td>
       {% if row.dispatch %}<a href="{% url 'dispatch-detail' row.dispatch.pk %}">{{ row.shown_at|date:"d/m/Y H:i" }}</a>
-      {% elif row.production %}<a href="{% url 'production-edit' row.production.pk %}">{{ row.shown_at|date:"d/m/Y H:i" }}</a>
       {% elif row.empty_return %}<a href="{% url 'empty-return-edit' row.empty_return.pk %}">{{ row.shown_at|date:"d/m/Y H:i" }}</a>
+      {% elif row.purchase %}<a href="{% url 'purchase-edit' row.purchase.pk %}">{{ row.shown_at|date:"d/m/Y H:i" }}</a>
+      {% elif row.bill %}<a href="{% url 'bill-edit' row.bill.pk %}">{{ row.shown_at|date:"d/m/Y H:i" }}</a>
       {% else %}{{ row.shown_at|date:"d/m/Y H:i" }}{% endif %}
     </td>
-    <td>{{ row.packaging_type.name }}</td>
+    <td>{{ row.packing_material.name }}</td>
+    <td>{% if row.party %}{{ row.party.name }}{% else %}—{% endif %}</td>
+    <td>{{ row.get_transaction_type_display }}</td>
     <td>
-      {% if row.party %}{{ row.party.name }}
-      {% else %}Plant — {{ row.get_location_display }}{% endif %}
-    </td>
-    <td>{{ row.get_reason_display }}</td>
-    <td>
-      {% if row.production %}<a href="{% url 'production-edit' row.production.pk %}">Production #{{ row.production.doc_no }}</a>
-      {% elif row.dispatch %}<a href="{% url 'dispatch-detail' row.dispatch.pk %}">{{ row.dispatch.slip_no }}</a>
+      {% if row.dispatch %}<a href="{% url 'dispatch-detail' row.dispatch.pk %}">{{ row.dispatch.slip_no }}</a>
       {% elif row.empty_return %}<a href="{% url 'empty-return-edit' row.empty_return.pk %}">{{ row.empty_return.slip_no }}</a>
+      {% elif row.purchase %}<a href="{% url 'purchase-edit' row.purchase.pk %}">{{ row.purchase.purchase_no }}</a>
+      {% elif row.bill %}<a href="{% url 'bill-edit' row.bill.pk %}">{{ row.bill.bill_no }}</a>
       {% else %}—{% endif %}
     </td>
-    {% if row.delta_qty >= 0 %}
-    <td class="num">{{ row.delta_qty|floatformat:0 }}</td><td class="num"></td>
-    {% else %}
-    <td class="num"></td><td class="num">{{ row.delta_qty|floatformat:0 }}</td>
-    {% endif %}
+    <td class="num">{{ row.in_qty|floatformat:"-3" }}</td>
+    <td class="num">{{ row.out_qty|floatformat:"-3" }}</td>
+    <td class="num">{{ row.in_weight|floatformat:"-3" }}</td>
+    <td class="num">{{ row.out_weight|floatformat:"-3" }}</td>
+    <td class="num">{{ row.balance_qty|floatformat:"-3" }}</td>
+    <td class="num">{{ row.balance_weight|floatformat:"-3" }}</td>
     <td>{{ row.note }}</td>
-    {% if with_balance %}<td class="num">{{ row.running|floatformat:0 }}</td>{% endif %}
   </tr>
   {% empty %}
-  <tr><td colspan="{% if with_balance %}9{% else %}8{% endif %}" style="color:var(--muted)">No packing movements for this filter.</td></tr>
+  <tr><td colspan="12" style="color:var(--muted)">No packing movements for this filter.</td></tr>
   {% endfor %}
   {% if rows %}
   <tr>
     <td colspan="5" style="text-align:right"><b>Total</b></td>
-    <td class="num"><b>{{ total_in|floatformat:0 }}</b></td>
-    <td class="num"><b>{{ total_out|floatformat:0 }}</b></td>
+    <td class="num"><b>{{ total_in|floatformat:"-3" }}</b></td>
+    <td class="num"><b>{{ total_out|floatformat:"-3" }}</b></td>
+    <td class="num"><b>{{ total_in_weight|floatformat:"-3" }}</b></td>
+    <td class="num"><b>{{ total_out_weight|floatformat:"-3" }}</b></td>
+    <td class="num"><b>{{ closing|floatformat:"-3" }}</b></td>
+    <td class="num"><b>{{ closing_weight|floatformat:"-3" }}</b></td>
     <td></td>
-    {% if with_balance %}<td class="num"><b>{{ closing|floatformat:0 }}</b></td>{% endif %}
   </tr>
   {% endif %}
   </tbody>
 </table>
+{% if page.has_other_pages %}
+<p>
+  {% if page.has_previous %}<a href="?{% if page_qs %}{{ page_qs }}&{% endif %}page={{ page.previous_page_number }}">Prev</a>{% endif %}
+  Page {{ page.number }} / {{ page.paginator.num_pages }}
+  {% if page.has_next %}<a href="?{% if page_qs %}{{ page_qs }}&{% endif %}page={{ page.next_page_number }}">Next</a>{% endif %}
+</p>
+{% endif %}
 {% endblock %}

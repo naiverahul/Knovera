@@ -2,9 +2,8 @@ from django.db import migrations
 
 
 def copy_reel_counts(apps, schema_editor):
-    from core.returnable import backfill_bill_packing_from_rate
-
-    backfill_bill_packing_from_rate(sync_ledger=True)
+    # Historical no-op: bill packing is a dispatch snapshot (Phase 6), not a rate backfill.
+    pass
 
 
 def noop(apps, schema_editor):

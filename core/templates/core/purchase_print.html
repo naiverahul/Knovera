@@ -58,8 +58,8 @@
     {% for line in purchase.lines.all %}
       <tr>
         <td>{{ forloop.counter }}</td>
-        <td>{{ line.product.name|default:line.description }} {% if line.product %}<span style="color:var(--muted)">{{ line.product.code }}</span>{% endif %}
-          {% if line.description and line.product %}<div style="font-size:12px;color:var(--muted)">{{ line.description }}</div>{% endif %}
+        <td>{% if line.packing_material %}{{ line.packing_material.name }} <span style="color:var(--muted)">{{ line.packing_material.code }} · packing</span>{% else %}{{ line.product.name|default:line.description }} {% if line.product %}<span style="color:var(--muted)">{{ line.product.code }}</span>{% endif %}{% endif %}
+          {% if line.description %}<div style="font-size:12px;color:var(--muted)">{{ line.description }}</div>{% endif %}
         </td>
         <td class="num">{{ line.qty }}</td>
         {% if show_rate %}

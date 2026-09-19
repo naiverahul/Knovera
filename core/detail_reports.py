@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from decimal import Decimal, InvalidOperation
 
-from .models import Bill, BillLine, PackagingType, Purchase, PurchaseLine
+from .models import Bill, BillLine, Purchase, PurchaseLine
 
 ZERO = Decimal("0")
 M2 = Decimal("0.01")
@@ -72,11 +72,7 @@ def _first(values: dict, codes) -> Decimal | None:
 
 
 def packing_pcs_codes() -> set[str]:
-    codes = set(PCS_CODES)
-    for raw in PackagingType.objects.filter(is_active=True).values_list("rate_qty_code", flat=True):
-        if raw:
-            codes.add(raw)
-    return codes
+    return set(PCS_CODES)
 
 
 def pcs_from_calc(values: dict, calc: dict | None) -> Decimal | None:

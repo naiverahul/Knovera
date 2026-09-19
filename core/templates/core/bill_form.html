@@ -44,8 +44,13 @@ button.ibar{font-family:inherit}
 #rpTable .rp-val{width:100%;border:0;background:transparent;padding:2px 4px;text-align:right;border-radius:0;box-shadow:none}
 #rpTable .rp-val:focus{outline:none;border:0;box-shadow:none;background:transparent}
 #rpTable.rp-mill{table-layout:fixed;font-size:12px}
-#rpTable.rp-mill th{font-size:11px;padding:4px 5px;white-space:nowrap;cursor:help}
+#rpTable.rp-mill th{font-size:11px;padding:4px 5px;white-space:nowrap;cursor:help;position:relative}
 #rpTable.rp-mill th abbr{text-decoration:none;border-bottom:1px dotted currentColor;cursor:help}
+#rpTable.rp-mill th[data-full]:hover::after{
+  content:attr(data-full);position:absolute;left:0;top:100%;z-index:8;margin-top:4px;
+  padding:4px 8px;background:var(--graphite);color:var(--accent-on);font-size:11px;font-weight:500;
+  white-space:nowrap;border-radius:var(--radius-sm);pointer-events:none;box-shadow:0 4px 12px rgba(15,23,42,.25)
+}
 #rpTable.rp-mill th .rp-print-cb{margin:0 3px 0 0;vertical-align:middle;cursor:pointer}
 #rpTable.rp-mill td{padding:3px 4px}
 #rpTable.rp-mill .rp-prod{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -140,8 +145,8 @@ button.ibar{font-family:inherit}
       <div class="sal-body">
       {% if from_blank %}
       <p style="margin:0 0 10px;padding:8px 10px;background:var(--cr-bg);border:1px solid var(--border);border-radius:var(--radius-sm);font-size:12.5px;color:var(--fg)">
-        <b>Make new bill</b> — blank voucher. Saving will auto-create a dispatch slip and mark it dispatched.
-        Want a challan first? <a href="{% url 'bill-new' %}?source=dispatch">Fetch from Dispatch slip</a>.
+        <b>Make new bill</b> — blank voucher. Packing you enter below moves packing stock through the slip
+        this bill creates on save. Want a challan first? <a href="{% url 'bill-new' %}?source=dispatch">Fetch from Dispatch slip</a>.
       </p>
       {% endif %}
       {% if form.errors %}
@@ -230,7 +235,7 @@ button.ibar{font-family:inherit}
       </div>
 
       <div class="comp-box" id="ratePanel" style="display:none">
-        <h4>Rate calc — <span id="rpCatName"></span>
+        <h4>Rate calc
           <span style="font-weight:500;color:var(--muted)">(tick to print on bill · hover short name for full form)</span></h4>
         <p id="rpBookedCopper" style="margin:6px 0 8px;font-size:13px;font-weight:600;line-height:1.45"></p>
         <table id="rpTable" class="rp-mill">
@@ -238,6 +243,7 @@ button.ibar{font-family:inherit}
           <tbody id="rpBody"></tbody>
         </table>
         <div id="rpExtra" class="rp-extra"></div>
+        <div id="rpPackNote" style="margin-top:6px;font-size:12.5px;color:var(--fg-2)"></div>
         <div style="margin-top:6px;display:flex;gap:10px;align-items:center">
           <span id="rpRate" style="color:var(--fg);font-weight:600"></span>
           <span id="rpErr" style="color:var(--danger);font-size:12px"></span>
@@ -392,6 +398,9 @@ const CHARGES = {{ charges_json|safe }};
 const CUSTOMERS = {{ customers_json|safe }};
 const BANKS = {{ banks_json|safe }};
 const PACK_TYPES = {{ packing_types_json|default:'[]'|safe }};
+// Typed-direct invoice: packing is entered here and moves packing stock
+// through the slip this bill creates. Slip-first invoices only show it.
+const BILL_FIRST = {{ bill_first|yesno:'true,false' }};
 const PACKING_BY_LINE = {{ packing_by_line_json|default:'{}'|safe }};
 const COMPANY_STATE = "{{ company.state_code }}";
 const READONLY = {{ readonly|yesno:"true,false" }};
@@ -874,22 +883,10 @@ function packingSub(ln){
     const q = Number(r.qty);
     if(!(q > 0)) return "";
     const label = (t && (t.label || t.name)) || r.type_id;
-    const shown = Number.isInteger(q) ? String(q) : String(q);
-    return `${shown}(${label})`;
+    const wt = Number(r.weight);
+    return `${q}(${label})${wt > 0 ? " " + wt + " kg" : ""}`;
   }).filter(Boolean);
   return parts.length ? `<div class="sub">Packing: ${parts.join(" ")}</div>` : "";
-}
-
-function packingFromRatePanel(){
-  if(!rp) return [];
-  return (rp.rows || []).filter(r => r.kind === "input" && r.packing_type_id).map(r => {
-    const qty = rp.values[r.code];
-    return Number(qty) > 0 ? {type_id: r.packing_type_id, qty: String(qty)} : null;
-  }).filter(Boolean);
-}
-
-function linePacking(){
-  return packingFromRatePanel();
 }
 
 function renderLines(){
@@ -961,6 +958,7 @@ function editLine(i){
   draftComps.length = 0;
   (ln.components || []).forEach(c => draftComps.push({factor: c.factor, rate: c.rate, amount: c.amount}));
   renderDraftComps();
+  setDraftPacking(ln.packing);
 
   const rc = ln.rate_calc;
   if(rc && rc.results && rc.results.length){
@@ -975,6 +973,7 @@ function editLine(i){
     rp.rate = rateRow ? rateRow.value : null;
     const qtyRow = rp.rows.find(r => r.is_qty);
     rp.qty = qtyRow ? qtyRow.value : null;
+    applyPackingNet();
     renderRatePanel();
   } else if(ln.product){
     // Dispatch-born lines used to land with qty only. Load the product's
@@ -1130,6 +1129,7 @@ function rpApply(data, rebuild){
   rp.errors = data.errors || {};
   // Fill missing values only (first load); never clobber what the user is typing.
   (data.inputs || []).forEach(r => { if(rp.values[r.code] === undefined) rp.values[r.code] = r.value; });
+  applyPackingNet();
   if(rebuild) renderRatePanel(); else updateRatePanel();
   if(rp.rate !== null && rp.rate !== undefined){
     document.getElementById("eRate").value = money(rp.rate);
@@ -1247,7 +1247,6 @@ function packQtyCode(type){
   if(!type) return "";
   const flagged = (rp.rows || []).find(r => r.kind === "input" && String(r.packing_type_id) === String(type.id));
   if(flagged) return flagged.code;
-  if(type.rate_qty_code && millRowCodes().has(type.rate_qty_code)) return type.rate_qty_code;
   for(const code of (PACK_QTY_ALIAS[type.code] || [])){
     if(millRowCodes().has(code)) return code;
   }
@@ -1262,30 +1261,79 @@ function packWtCode(type){
   return "";
 }
 
+// The packing master is the list — a product category never filters it.
 function millPackTypes(){
-  const seen = [];
-  const add = t => { if(t && !seen.some(x => String(x.id) === String(t.id))) seen.push(t); };
-  (rp.rows || []).forEach(r => {
-    if(r.kind === "input" && r.packing_type_id) add(millTypeById(r.packing_type_id));
-  });
-  PACK_TYPES.forEach(t => {
-    if(packQtyCode(t) || packWtCode(t)) add(t);
-  });
-  return seen;
+  return PACK_TYPES;
 }
 
 function activePackType(){
   const types = millPackTypes();
   if(!types.length) return null;
-  if(rp.packTypeId){
-    const picked = types.find(t => String(t.id) === String(rp.packTypeId));
-    if(picked) return picked;
+  const pick = id => types.find(t => String(t.id) === String(id));
+  return pick(draftPacking.typeId) || pick(rp.packTypeId)
+    || types.find(t => { const q = packQtyCode(t); return q && Number(rp.values[q]) > 0; })
+    || types[0];
+}
+
+/* Packing entered on this bill line: NOS × weight of one packing material. */
+const draftPacking = {typeId: "", nos: "", unitWt: ""};
+
+function packTotalKg(){
+  const total = (Number(draftPacking.nos) || 0) * (Number(draftPacking.unitWt) || 0);
+  return Math.round(total * 1000) / 1000;
+}
+
+/* Bill owns packing weight. Category reel-wt constants do not reduce GW. */
+function applyPackingNet(){
+  if(!rp) return null;
+  const gwRow = millRowByCodes(MILL_GW);
+  const nwRow = millRowByCodes(MILL_NW) || (rp.rows || []).find(r => r.is_qty);
+  if(!gwRow || !nwRow) return null;
+  const gw = Number(rp.values[gwRow.code]);
+  if(!Number.isFinite(gw)) return null;
+  const net = Math.round(Math.max(0, gw - packTotalKg()) * 1000) / 1000;
+  rp.values[nwRow.code] = net;
+  nwRow.value = net;
+  if(nwRow.is_qty) rp.qty = net;
+  const el = document.getElementById("eQty");
+  if(el) el.value = net.toFixed(3);
+  return net;
+}
+
+function setDraftPacking(rows){
+  const row = (rows || []).find(r => Number(r.qty) > 0);
+  draftPacking.typeId = row ? String(row.type_id) : "";
+  draftPacking.nos = row ? String(row.qty) : "";
+  const nos = Number(row && row.qty) || 0;
+  const wt = Number(row && row.weight) || 0;
+  draftPacking.unitWt = nos && wt ? String(Math.round((wt / nos) * 1000) / 1000) : "";
+}
+
+function draftPackingRows(){
+  const nos = Number(draftPacking.nos) || 0;
+  if(!draftPacking.typeId || nos <= 0) return [];
+  return [{type_id: draftPacking.typeId, qty: String(nos), weight: String(packTotalKg())}];
+}
+
+function renderPackNote(){
+  const el = document.getElementById("rpPackNote");
+  if(!el) return;
+  const type = millTypeById(draftPacking.typeId) || activePackType();
+  const nos = Number(draftPacking.nos) || 0;
+  if(!type || nos <= 0){
+    el.textContent = BILL_FIRST
+      ? "No packing on this line — packing stock is not reduced."
+      : "Packing comes from the dispatch slip.";
+    return;
   }
-  for(const t of types){
-    const q = packQtyCode(t);
-    if(q && Number(rp.values[q]) > 0) return t;
-  }
-  return types[0];
+  const name = PACK_FULL[type.code] || type.name;
+  const unit = Number(draftPacking.unitWt) || 0;
+  const gwRow = millRowByCodes(MILL_GW);
+  const gw = gwRow ? Number(rp.values[gwRow.code]) : NaN;
+  const net = Number.isFinite(gw) ? Math.round(Math.max(0, gw - packTotalKg()) * 1000) / 1000 : null;
+  el.innerHTML = `Packing reduced: <b>${esc(name)}</b> — ${nos} NOS × ${unit} kg = <b>${packTotalKg()} kg</b>`
+    + (net !== null ? ` · Net Weight = ${gw} − ${packTotalKg()} = <b>${net} kg</b>` : "")
+    + (BILL_FIRST ? "" : " (from the slip, not editable here)");
 }
 
 function processingCodes(){
@@ -1327,7 +1375,7 @@ function millMappedCodes(){
 }
 
 function millTh(short, full, cls, code){
-  return `<th class="${cls || ""}" title="${esc(full)}">${millPrintCb(code, full)}<abbr title="${esc(full)}">${esc(short)}</abbr></th>`;
+  return `<th class="${cls || ""}" title="${esc(full)}" data-full="${esc(full)}">${millPrintCb(code, full)}<abbr title="${esc(full)}">${esc(short)}</abbr></th>`;
 }
 
 function millCell(code){
@@ -1375,9 +1423,35 @@ function bindMillInputs(root){
       } else if(inp.dataset.code){
         rp.values[inp.dataset.code] = inp.value;
       }
+      if(inp.dataset.code && MILL_GW.includes(inp.dataset.code)){
+        applyPackingNet();
+        updateRatePanel();
+      }
       millScheduleEval();
     });
   });
+}
+
+function bindPackEntry(root){
+  if(!root || !BILL_FIRST) return;
+  const nos = root.querySelector(".rp-pack-nos");
+  const unit = root.querySelector(".rp-pack-unitwt");
+  const feed = () => {
+    const type = millTypeById(draftPacking.typeId) || activePackType();
+    if(type){
+      draftPacking.typeId = String(type.id);
+      const qCode = packQtyCode(type);
+      if(qCode){
+        rp.values[qCode] = Number(draftPacking.nos) || 0;
+        millScheduleEval();
+      }
+    }
+    applyPackingNet();
+    updateRatePanel();
+    renderPackNote();
+  };
+  nos?.addEventListener("input", () => { draftPacking.nos = nos.value; feed(); });
+  unit?.addEventListener("input", () => { draftPacking.unitWt = unit.value; feed(); });
 }
 
 function applyPackType(typeId){
@@ -1385,15 +1459,11 @@ function applyPackType(typeId){
   const next = types.find(t => String(t.id) === String(typeId)) || types[0];
   if(!next) return;
   rp.packTypeId = next.id;
+  draftPacking.typeId = String(next.id);
   types.forEach(t => {
     const q = packQtyCode(t);
     if(q && String(t.id) !== String(next.id)) rp.values[q] = 0;
   });
-  const wt = packWtCode(next);
-  const row = wt && (rp.rows || []).find(r => r.code === wt);
-  if(wt && row && row.editable && !(Number(rp.values[wt]) > 0) && Number(next.tare_kg) > 0){
-    rp.values[wt] = Number(next.tare_kg);
-  }
   millScheduleEval();
   renderRatePanel();
 }
@@ -1439,15 +1509,15 @@ function renderRatePanel(){
 
   head.innerHTML =
     millTh("Product", "Product name", "rp-name") +
-    (packTypes.length ? millTh("Pack", "Packing material") : "") +
-    (packTypes.length ? millTh("Nos", "No of packing material", "num", packQtyCode(pack)) : "") +
-    (packTypes.length ? millTh("P.WT", "Packing material wt", "num", packWtCode(pack)) : "") +
-    millTh("GW", "Gross wt", "num", gw && gw.code) +
-    millTh("Rod", "Rod rate", "num", rod && rod.code) +
+    (packTypes.length ? millTh("Pack", "Packing Material") : "") +
+    (packTypes.length ? millTh("Nos", "Number of Packing Material", "num", packQtyCode(pack)) : "") +
+    (packTypes.length ? millTh("P.WT", "Packing Weight (kg) — reduced from Gross Weight", "num") : "") +
+    millTh("GW", "Gross Weight (kg)", "num", gw && gw.code) +
+    millTh("Rod", "Rod Rate", "num", rod && rod.code) +
     millTh("Drw", "Drawing / Processing", "num", procCodes.join(",")) +
-    millTh("NW", "Net wt", "num", nw && nw.code) +
-    millTh("N.Rt", "Net rate", "num", rateRow && rateRow.code) +
-    millTh("Dis", "Discount %", "num") +
+    millTh("NW", "Net Weight (kg) = Gross Weight − Packing Weight", "num", nw && nw.code) +
+    millTh("N.Rt", "Net Rate", "num", rateRow && rateRow.code) +
+    millTh("Dis", "Discount Percent", "num") +
     millTh("Amt", "Amount", "num");
 
   let packCells = "";
@@ -1455,13 +1525,16 @@ function renderRatePanel(){
     const opts = packTypes.map(t => {
       const full = PACK_FULL[t.code] || t.name;
       const label = PACK_SHORT[t.code] || t.label || t.name;
-      const sel = pack && String(pack.id) === String(t.id) ? " selected" : "";
+      const sel = pack && String(pack.id) === String(t.id) ? " selected" : "";  // draft pick wins
       return `<option value="${esc(t.id)}" title="${esc(full)}"${sel}>${esc(label)}</option>`;
     }).join("");
+    const ro = BILL_FIRST ? "" : " disabled";
     packCells =
-      `<td class="rp-pack"><select class="rp-pack-sel" title="Packing material">${opts}</select></td>` +
-      `<td class="num">${millCell(packQtyCode(pack))}</td>` +
-      `<td class="num">${millCell(packWtCode(pack))}</td>`;
+      `<td class="rp-pack"><select class="rp-pack-sel" title="Packing material"${ro}>${opts}</select></td>` +
+      `<td class="num"><input type="number" step="any" min="0" class="rp-val rp-pack-nos"` +
+        ` title="Number of Packing Material" value="${esc(draftPacking.nos)}"${ro}></td>` +
+      `<td class="num"><input type="number" step="any" min="0" class="rp-val rp-pack-unitwt"` +
+        ` title="Packing Weight of one piece (kg) — total packing = Nos × this, then Gross Weight − total" value="${esc(draftPacking.unitWt)}"${ro}></td>`;
   }
 
   const procFirst = procCodes[0] && (rp.rows || []).find(r => r.code === procCodes[0]);
@@ -1503,6 +1576,8 @@ function renderRatePanel(){
   bindPrintCbs(head);
   bindPrintCbs(document.getElementById("rpExtra"));
   body.querySelector(".rp-pack-sel")?.addEventListener("change", e => applyPackType(e.target.value));
+  bindPackEntry(body);
+  renderPackNote();
 }
 
 function bookedRodRate(product){
@@ -1618,6 +1693,18 @@ function loadFromHidden(){
 
 function esc(v){ return String(v == null ? "" : v).replace(/"/g, "&quot;"); }
 
+/* {code: {qty, weight}} — weight is the total kg, same shape as a slip line. */
+function packingPayload(ln){
+  const byId = Object.fromEntries(PACK_TYPES.map(t => [String(t.id), t]));
+  const out = {};
+  (ln.packing || []).forEach(r => {
+    const t = byId[String(r.type_id)];
+    if(!t || !(Number(r.qty) > 0)) return;
+    out[t.code] = {qty: String(r.qty), weight: String(r.weight || 0)};
+  });
+  return out;
+}
+
 function writeHidden(){
   const hf = document.getElementById("hiddenForms");
   let html = "";
@@ -1639,9 +1726,9 @@ function writeHidden(){
     html += `<input type="hidden" name="lines-${i}-rate_calc" value="${esc(ln.rate_calc ? JSON.stringify(ln.rate_calc) : "")}">`;
     html += `<input type="hidden" name="lines-${i}-sort_order" value="${i}">`;
     html += `<input type="hidden" name="lines-${i}-booking_line" value="${esc(ln.booking_line||"")}">`;
+    html += `<input type="hidden" name="lines-${i}-packing_payload" value="${esc(JSON.stringify(packingPayload(ln)))}">`;
     if(ln.DELETE) html += `<input type="hidden" name="lines-${i}-DELETE" value="on">`;
   });
-  html += `<input type="hidden" name="packing_json" value="${esc(JSON.stringify(lines.map(ln => ln.packing || [])))}">`;
   html += `<input type="hidden" name="charges-TOTAL_FORMS" value="${chgs.length}">`;
   html += `<input type="hidden" name="charges-INITIAL_FORMS" value="${chgs.filter(c=>c.id).length}">`;
   html += `<input type="hidden" name="charges-MIN_NUM_FORMS" value="0">`;
@@ -1769,13 +1856,16 @@ document.addEventListener("DOMContentLoaded", () => {
       } : null,
       booking_line: (editIdx !== null && String(lines[editIdx].product) === String(product))
         ? (lines[editIdx].booking_line || "") : "",
-      packing: linePacking(),
+      packing: BILL_FIRST
+        ? draftPackingRows()
+        : (editIdx !== null ? (lines[editIdx].packing || []) : []),
       DELETE: false,
     };
     if(editIdx !== null){ lines[editIdx] = ln; editIdx = null; updateAddBtn(); }
     else { lines.push(ln); }
     draftComps.length = 0;
     renderDraftComps();
+    setDraftPacking([]);
     hideRatePanel();
     ["eQty","eRate","eAmt","eDesc"].forEach(id => document.getElementById(id).value = "");
     document.getElementById("eDisc").value = "0";
