@@ -2207,6 +2207,8 @@ class CustomBookingWorkflowTests(TestCase):
         self.assertEqual(edit.status_code, 200)
         self.assertContains(edit, 'class="ibar save"')
         self.assertContains(edit, 'id="booking_date"')
+        self.assertContains(edit, "bookingNamedUrl(BOOKING_EDIT_TPL")
+        self.assertNotContains(edit, "location.href = `/booking/${d.id}/edit/`")
 
         listing = self.client.get(reverse("booking-list"))
         self.assertContains(listing, b.booking_no)

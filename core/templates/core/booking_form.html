@@ -210,6 +210,11 @@ const RATE_URL = "{{ default_rate_url }}";
 const MATERIAL_BALANCES_URL = "{{ material_balances_url }}";
 const CREATE_URL = "{{ create_url }}";
 const UPDATE_URL = "{{ update_url|escapejs }}";
+const BOOKING_EDIT_TPL = "{% url 'booking-edit' 987654321 %}";
+const BOOKING_PRINT_TPL = "{% url 'booking-print' 987654321 %}";
+function bookingNamedUrl(tpl, id){
+  return tpl.replace("987654321", String(id));
+}
 const SEED = {{ seed_json|safe }};
 const CSRF = document.querySelector("[name=csrfmiddlewaretoken]").value;
 const READONLY = {{ readonly|yesno:"true,false" }};
@@ -812,8 +817,8 @@ async function submit(goPrint){
       if (btnPrint) btnPrint.disabled = false;
       return;
     }
-    if (goPrint) location.href = `/booking/${d.id}/print/`;
-    else location.href = `/booking/${d.id}/edit/`;
+    if (goPrint) location.href = bookingNamedUrl(BOOKING_PRINT_TPL, d.id);
+    else location.href = bookingNamedUrl(BOOKING_EDIT_TPL, d.id);
   } catch (err) {
     box.style.display = "block";
     box.className = "err";
