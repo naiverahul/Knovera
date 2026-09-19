@@ -9,27 +9,33 @@
   background:var(--cr-bg);color:var(--fg);font-weight:600;font-size:12px;vertical-align:middle}
 .stock-hint{display:block;font-size:11px;color:var(--muted);margin-top:2px}
 .stock-hint.neg{color:var(--danger);font-weight:600}
-.frow .lk-field{max-width:520px}
-#dispatchForm{max-width:1200px}
+.content{max-width:none}
+.frow .lk-field{max-width:none}
+#dispatchForm{max-width:none}
 .dline-scroll{overflow-x:auto}
-#dispatchLines{table-layout:fixed;width:100%;min-width:900px}
-#dispatchLines th,#dispatchLines td{vertical-align:top;overflow:hidden}
+#dispatchLines{table-layout:fixed;width:100%;min-width:1100px}
+#dispatchLines th,#dispatchLines td{vertical-align:top;overflow:hidden;padding:12px 16px}
 #dispatchLines th.num,#dispatchLines td.num{text-align:right}
-#dispatchLines col.c-item{width:22%}
+#dispatchLines col.c-item{width:26%}
 #dispatchLines col.c-unit{width:6%}
-#dispatchLines col.c-qty{width:11%}
-#dispatchLines col.c-pack{width:37%}
-#dispatchLines col.c-pkgwt{width:8%}
-#dispatchLines col.c-net{width:8%}
-#dispatchLines col.c-act{width:8%}
-#dispatchLines .lk-field{min-width:0;max-width:none;width:100%;padding:4px 6px}
+#dispatchLines col.c-qty{width:13%}
+#dispatchLines col.c-pack{width:39%}
+#dispatchLines col.c-pkgwt{width:7%}
+#dispatchLines col.c-net{width:7%}
+#dispatchLines col.c-act{width:52px}
+#dispatchLines .lk-field{min-width:0;max-width:none;width:100%;padding:9px 12px}
 #dispatchLines select[name$='-product']{width:100%}
+#dispatchLines input,#dispatchLines select{padding:9px 12px}
 .dline-qtycell input,.dline-netcell input{width:100%;min-width:0}
 .dline-itemcell .stock-hint{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.dline-remove{white-space:nowrap}
-.dline-pack-nos{flex:0 0 4.2em;width:4.2em}
-.dline-pack-sel{flex:1 1 6em;min-width:0}
-.dline-pack-row{display:flex;gap:5px;align-items:center;margin:0 0 6px}
+.dline-act{width:52px;text-align:center}
+.dline-remove{width:32px;height:32px;padding:0;border:1px solid var(--danger);
+  background:var(--danger-bg, color-mix(in srgb, var(--danger) 12%, var(--bg)));
+  color:var(--danger);border-radius:var(--radius-sm);font:700 16px/1 var(--font-display);cursor:pointer}
+.dline-remove:hover{background:color-mix(in srgb, var(--danger) 22%, var(--bg))}
+.dline-pack-nos{flex:0 0 5.5em;width:5.5em}
+.dline-pack-sel{flex:1 1 8em;min-width:0}
+.dline-pack-row{display:flex;gap:10px;align-items:center;margin:0 0 8px}
 .dline-pack-row .pk-wt{flex:0 0 auto;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;
   white-space:nowrap;text-align:right}
 .dline-pack-row .pk-x{flex:0 0 auto;border:1px solid var(--border);background:var(--cr-bg);color:var(--muted);
@@ -96,7 +102,7 @@
         </td>
         <td class="dline-pkgwt num"><span class="dline-tare-val">—</span></td>
         <td class="dline-netcell num"><span class="dline-net-ro">—</span></td>
-        <td><button type="button" class="btn secondary small dline-remove">Remove</button></td>
+        <td class="dline-act"><button type="button" class="dline-remove" title="Remove" aria-label="Remove">✕</button></td>
       </tr>
     {% endfor %}
     </tbody>

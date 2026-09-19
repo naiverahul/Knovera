@@ -1,18 +1,12 @@
 {% extends "core/base.html" %}
+{% block head %}{% include "core/_account_lookup_head.html" %}{% endblock %}
 {% block topbar_title %}Invoice wise Outstanding{% endblock %}
 {% block content %}
 <h1>Invoice wise Outstanding — {{ as_of|date:"d/m/Y" }}</h1>
 
 <form class="filters no-print" method="get">
   <div><label>As on</label><input type="date" name="as_of" value="{{ as_of|date:'Y-m-d' }}"></div>
-  <div><label>Account</label>
-    <select name="party">
-      <option value="">All</option>
-      {% for p in customers %}
-      <option value="{{ p.id }}" {% if party_id == p.id|stringformat:"s" %}selected{% endif %}>{{ p.name }} ({{ p.code }})</option>
-      {% endfor %}
-    </select>
-  </div>
+  {% include "core/_account_lookup.html" %}
   {% if salesmen %}
   <div><label>SalesMan</label>
     <select name="salesman">
@@ -71,3 +65,4 @@
 </tbody>
 </table>
 {% endblock %}
+{% block scripts %}{% include "core/_account_lookup_js.html" %}{% endblock %}

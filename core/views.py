@@ -2901,8 +2901,21 @@ def _get_customer(request):
     return ar_reports.customers_qs().filter(pk=int(raw)).first()
 
 
+_ACCOUNT_ONLY = ("id", "name", "code", "city", "gstin")
+
+
+def _account_lookup_ctx(parties, placeholder="— All —", *, title="Account", autosubmit=False):
+    """Search-pane payload for the shared customer / supplier Account picker."""
+    return {
+        "parties_json": json.dumps(_party_lookup_payload(parties), default=str),
+        "lookup_placeholder": placeholder,
+        "lookup_title": title,
+        "lookup_autosubmit": autosubmit,
+    }
+
+
 def _ar_nav(request, party):
-    customers = list(ar_reports.customers_qs().only("id", "name", "code"))
+    customers = list(ar_reports.customers_qs().only(*_ACCOUNT_ONLY))
     prev_url = next_url = None
     if party is not None:
         ids = [p.pk for p in customers]
@@ -2958,11 +2971,13 @@ def report_customer_ledger(request):
             "party": None, "ledger": None, "index_rows": index_rows,
             "customers": customers, "date_from": date_from, "date_to": date_to,
             "prev_url": None, "next_url": None,
+            **_account_lookup_ctx(customers, autosubmit=True),
         })
     return render(request, "core/report_customer_ledger.html", {
         "party": party, "ledger": ledger, "index_rows": None,
         "customers": customers, "date_from": date_from, "date_to": date_to,
         "prev_url": prev_url, "next_url": next_url,
+        **_account_lookup_ctx(customers, autosubmit=True),
     })
 
 
@@ -2992,6 +3007,7 @@ def report_receivable_statement(request):
         "customers": customers, "prev_url": prev_url, "next_url": next_url,
         "only_due": only_due, "auto_adjust": auto_adjust,
         "unadjusted": unadjusted, "current_balance": current_balance,
+        **_account_lookup_ctx(customers, "— Select —", autosubmit=True),
     })
 
 
@@ -3011,7 +3027,7 @@ def report_receivable_summary(request):
         salesman=salesman, state=state, city=city,
     )
     states, cities = ar_reports.party_places()
-    customers = list(ar_reports.customers_qs().only("id", "name", "code"))
+    customers = list(ar_reports.customers_qs().only(*_ACCOUNT_ONLY))
     ctx = {
         "as_of": as_of, "only_due": only_due, "rtype": rtype,
         "salesman": salesman, "state": state, "city": city,
@@ -3020,6 +3036,7 @@ def report_receivable_summary(request):
         "customers": customers, "states": states, "cities": cities,
         "salesmen": ar_reports.salesman_choices(),
     }
+    ctx.update(_account_lookup_ctx(customers, "All"))
     if rtype == "aging":
         labels, rows = ar_reports.aging_summary(inv, buckets)
         if min_balance:
@@ -3087,6 +3104,7 @@ def report_age_analysis(request):
         "only_due": only_due, "auto_adjust": auto_adjust,
         "print_summary": print_summary, "weekly": weekly, "buckets": buckets,
         "labels": labels, "rows": rows, "tot_cells": tot_cells, "tot_all": tot_all,
+        **_account_lookup_ctx(customers, "— Select —", autosubmit=True),
     })
 
 
@@ -3100,7 +3118,7 @@ def report_invoice_outstanding(request):
         as_of=as_of, party=party, only_due=only_due, salesman=salesman,
     )
     totals = ar_reports.totals_of(rows, "amount", "received", "balance")
-    customers = list(ar_reports.customers_qs().only("id", "name", "code"))
+    customers = list(ar_reports.customers_qs().only(*_ACCOUNT_ONLY))
     if request.GET.get("csv") == "1":
         return _ar_csv(
             f"invoice-outstanding-{as_of}.csv",
@@ -3115,13 +3133,18 @@ def report_invoice_outstanding(request):
         "party": party, "party_id": str(party.pk) if party else "",
         "only_due": only_due, "salesman": salesman,
         "customers": customers, "salesmen": ar_reports.salesman_choices(),
+        **_account_lookup_ctx(customers, "All"),
     })
 
 
 @office
 def report_customer_grading(request):
     as_of = stock_reports.parse_as_of(request)
+    party = _get_customer(request)
+    customers = list(ar_reports.customers_qs().only(*_ACCOUNT_ONLY))
     rows = ar_reports.customer_grading(as_of)
+    if party is not None:
+        rows = [r for r in rows if r["party"].pk == party.pk]
     totals = ar_reports.totals_of(rows, "sales", "outstanding", "credit_limit")
     if request.GET.get("csv") == "1":
         return _ar_csv(
@@ -3134,19 +3157,25 @@ def report_customer_grading(request):
         )
     return render(request, "core/report_customer_grading.html", {
         "rows": rows, "totals": totals, "as_of": as_of,
+        "party": party, "customers": customers,
+        **_account_lookup_ctx(customers, autosubmit=True),
     })
 
 
 @office
 def report_customer_outstanding_days(request):
     as_of = stock_reports.parse_as_of(request)
+    party = _get_customer(request)
+    customers = list(ar_reports.customers_qs().only(*_ACCOUNT_ONLY))
     try:
         min_days = int((request.GET.get("days") or "30").strip())
     except ValueError:
         min_days = 30
     min_days = max(1, min(min_days, 36500))
     print_summary = True if not request.GET.get("go") else _flag(request, "print_summary")
-    inv = ar_reports.load_invoice_rows(as_of=as_of, min_days=min_days, auto_adjust=True)
+    inv = ar_reports.load_invoice_rows(
+        as_of=as_of, min_days=min_days, auto_adjust=True, party=party,
+    )
     if print_summary:
         rows = ar_reports.party_summary(inv)
         for r in rows:
@@ -3172,6 +3201,8 @@ def report_customer_outstanding_days(request):
     return render(request, "core/report_customer_outstanding_days.html", {
         "rows": rows, "totals": totals, "as_of": as_of, "min_days": min_days,
         "print_summary": print_summary,
+        "party": party, "customers": customers,
+        **_account_lookup_ctx(customers, autosubmit=True),
     })
 
 
@@ -3213,6 +3244,7 @@ def report_customer_detailed(request):
         "rows": rows, "groups": detail_reports.group_rows(rows),
         "totals": detail_reports.totals_of(rows),
         "alter_type": "customer",
+        **_account_lookup_ctx(customers, autosubmit=True),
     })
 
 
@@ -3224,7 +3256,7 @@ def _get_supplier(request):
 
 
 def _ap_nav(request, party):
-    suppliers = list(supplier_reports.suppliers_qs().only("id", "name", "code"))
+    suppliers = list(supplier_reports.suppliers_qs().only(*_ACCOUNT_ONLY))
     prev_url = next_url = None
     if party is not None:
         ids = [p.pk for p in suppliers]
@@ -3277,6 +3309,7 @@ def report_supplier_ledger(request):
             "customers": suppliers, "parties": suppliers,
             "date_from": date_from, "date_to": date_to,
             "prev_url": None, "next_url": None,
+            **_account_lookup_ctx(suppliers, autosubmit=True),
         })
     ledger = ar_reports.ledger_period(party, date_from, date_to)
     return render(request, "core/report_customer_ledger.html", {
@@ -3285,6 +3318,7 @@ def report_supplier_ledger(request):
         "customers": suppliers, "parties": suppliers,
         "date_from": date_from, "date_to": date_to,
         "prev_url": prev_url, "next_url": next_url,
+        **_account_lookup_ctx(suppliers, autosubmit=True),
     })
 
 
@@ -3316,6 +3350,7 @@ def report_payable_statement(request):
         "prev_url": prev_url, "next_url": next_url,
         "only_due": only_due, "auto_adjust": auto_adjust,
         "unadjusted": unadjusted, "current_balance": current_balance,
+        **_account_lookup_ctx(suppliers, "— Select —", autosubmit=True),
     })
 
 
@@ -3335,7 +3370,7 @@ def report_payable_summary(request):
         salesman=salesman, state=state, city=city,
     )
     states, cities = supplier_reports.party_places()
-    suppliers = list(supplier_reports.suppliers_qs().only("id", "name", "code"))
+    suppliers = list(supplier_reports.suppliers_qs().only(*_ACCOUNT_ONLY))
     ctx = {
         **_ap_meta(),
         "as_of": as_of, "only_due": only_due, "rtype": rtype,
@@ -3347,6 +3382,7 @@ def report_payable_summary(request):
         "salesmen": supplier_reports.salesman_choices(),
         "print_last_age": _flag(request, "print_last_age"),
     }
+    ctx.update(_account_lookup_ctx(suppliers, "All"))
     if rtype == "aging":
         labels, rows = ar_reports.aging_summary(inv, buckets)
         if min_balance:
@@ -3415,6 +3451,7 @@ def report_supplier_age_analysis(request):
         "only_due": only_due, "auto_adjust": auto_adjust,
         "print_summary": print_summary, "weekly": weekly, "buckets": buckets,
         "labels": labels, "rows": rows, "tot_cells": tot_cells, "tot_all": tot_all,
+        **_account_lookup_ctx(suppliers, "— Select —", autosubmit=True),
     })
 
 
@@ -3428,7 +3465,7 @@ def report_supplier_invoice_outstanding(request):
         as_of=as_of, party=party, only_due=only_due, salesman=salesman,
     )
     totals = ar_reports.totals_of(rows, "amount", "received", "balance")
-    suppliers = list(supplier_reports.suppliers_qs().only("id", "name", "code"))
+    suppliers = list(supplier_reports.suppliers_qs().only(*_ACCOUNT_ONLY))
     if request.GET.get("csv") == "1":
         return _ar_csv(
             f"supplier-invoice-outstanding-{as_of}.csv",
@@ -3445,12 +3482,15 @@ def report_supplier_invoice_outstanding(request):
         "only_due": only_due, "salesman": salesman,
         "customers": suppliers, "parties": suppliers,
         "salesmen": supplier_reports.salesman_choices(),
+        **_account_lookup_ctx(suppliers, "All"),
     })
 
 
 @office
 def report_supplier_outstanding_days(request):
     as_of = stock_reports.parse_as_of(request)
+    party = _get_supplier(request)
+    suppliers = list(supplier_reports.suppliers_qs().only(*_ACCOUNT_ONLY))
     try:
         min_days = int((request.GET.get("days") or "30").strip())
     except ValueError:
@@ -3458,7 +3498,7 @@ def report_supplier_outstanding_days(request):
     min_days = max(1, min(min_days, 36500))
     print_summary = True if not request.GET.get("go") else _flag(request, "print_summary")
     inv = supplier_reports.load_invoice_rows(
-        as_of=as_of, min_days=min_days, auto_adjust=True,
+        as_of=as_of, min_days=min_days, auto_adjust=True, party=party,
     )
     if print_summary:
         rows = ar_reports.party_summary(inv)
@@ -3486,6 +3526,8 @@ def report_supplier_outstanding_days(request):
         **_ap_meta(),
         "rows": rows, "totals": totals, "as_of": as_of, "min_days": min_days,
         "print_summary": print_summary,
+        "party": party, "customers": suppliers,
+        **_account_lookup_ctx(suppliers, autosubmit=True),
     })
 
 
@@ -3508,6 +3550,7 @@ def report_supplier_detailed(request):
         "rows": rows, "groups": detail_reports.group_rows(rows),
         "totals": detail_reports.totals_of(rows),
         "alter_type": "supplier",
+        **_account_lookup_ctx(suppliers, autosubmit=True),
     })
 
 

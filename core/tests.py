@@ -5242,6 +5242,10 @@ class CustomerARReportsTests(TestCase):
             with self.subTest(url=url):
                 r = self.client.get(url)
                 self.assertEqual(r.status_code, 200, url)
+                self.assertContains(r, "core/lookup.js")
+                self.assertContains(r, 'id="id_party"')
+                self.assertContains(r, 'onclick="print()"')
+                self.assertContains(r, "ytnaPdfUrl")
         ledger = self.client.get(f"/reports/customer-ledger/?party={self.a.pk}")
         self.assertContains(ledger, "AMIT CABLE")
         weekly = self.client.get(f"/reports/age-analysis/?party={self.a.pk}&weekly=1")
@@ -5256,6 +5260,12 @@ class CustomerARReportsTests(TestCase):
         self.assertEqual(csv_r.status_code, 200)
         self.assertIn("text/csv", csv_r["Content-Type"])
         self.assertIn(b"AMIT CABLE", csv_r.content)
+        from unittest.mock import patch
+        fake_pdf = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n%%EOF\n"
+        with patch("core.middleware.pdf.html_to_pdf", return_value=fake_pdf):
+            pdf = self.client.get(f"/reports/customer-ledger/?party={self.a.pk}&format=pdf")
+        self.assertEqual(pdf["Content-Type"], "application/pdf")
+        self.assertTrue(pdf.content.startswith(b"%PDF-"))
 
     def test_access_uses_customer_report_grant(self):
         from django.contrib.auth.models import User
@@ -5421,6 +5431,10 @@ class SupplierAPReportsTests(TestCase):
             with self.subTest(url=url):
                 r = self.client.get(url)
                 self.assertEqual(r.status_code, 200, url)
+                self.assertContains(r, "core/lookup.js")
+                self.assertContains(r, 'id="id_party"')
+                self.assertContains(r, 'onclick="print()"')
+                self.assertContains(r, "ytnaPdfUrl")
         ledger = self.client.get(f"/reports/supplier-ledger/?party={self.a.pk}")
         self.assertContains(ledger, "AMT 16 NO.")
         self.assertContains(ledger, "Supplier Ledger")
@@ -5436,6 +5450,12 @@ class SupplierAPReportsTests(TestCase):
         self.assertEqual(csv_r.status_code, 200)
         self.assertIn("text/csv", csv_r["Content-Type"])
         self.assertIn(b"AMT 16 NO.", csv_r.content)
+        from unittest.mock import patch
+        fake_pdf = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n%%EOF\n"
+        with patch("core.middleware.pdf.html_to_pdf", return_value=fake_pdf):
+            pdf = self.client.get(f"/reports/supplier-ledger/?party={self.a.pk}&format=pdf")
+        self.assertEqual(pdf["Content-Type"], "application/pdf")
+        self.assertTrue(pdf.content.startswith(b"%PDF-"))
 
     def test_access_uses_supplier_report_grant(self):
         from django.contrib.auth.models import User

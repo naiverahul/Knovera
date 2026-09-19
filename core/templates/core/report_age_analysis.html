@@ -1,4 +1,5 @@
 {% extends "core/base.html" %}
+{% block head %}{% include "core/_account_lookup_head.html" %}{% endblock %}
 {% block topbar_title %}{% if weekly %}Weekly Analysis{% else %}Age Analysis{% endif %}{% endblock %}
 {% block content %}
 <h1>{% if weekly %}Weekly Analysis{% else %}Age Analysis{% endif %} As On {{ as_of|date:"d/m/Y" }}</h1>
@@ -7,14 +8,7 @@
 <form class="filters no-print" method="get">
   {% if weekly %}<input type="hidden" name="weekly" value="1">{% endif %}
   <div><label>As on</label><input type="date" name="as_of" value="{{ as_of|date:'Y-m-d' }}"></div>
-  <div><label>Account</label>
-    <select name="party" onchange="this.form.submit()">
-      <option value="">— Select —</option>
-      {% for p in customers %}
-      <option value="{{ p.id }}" {% if party and party.id == p.id %}selected{% endif %}>{{ p.name }} ({{ p.code }})</option>
-      {% endfor %}
-    </select>
-  </div>
+  {% include "core/_account_lookup.html" %}
   <div><label>{% if weekly %}Weekly days{% else %}Aging days{% endif %}</label>
     <span style="display:flex;gap:6px">
       <input type="number" name="d1" value="{{ buckets.0 }}" min="1" style="width:4.5em">
@@ -117,3 +111,4 @@
 </table>
 {% endif %}
 {% endblock %}
+{% block scripts %}{% include "core/_account_lookup_js.html" %}{% endblock %}

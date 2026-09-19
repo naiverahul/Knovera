@@ -1,12 +1,14 @@
 {% extends "core/base.html" %}
+{% block head %}{% include "core/_account_lookup_head.html" %}{% endblock %}
 {% block topbar_title %}Customer's Grading{% endblock %}
 {% block content %}
 <h1>Customer's Grading — {{ as_of|date:"d/m/Y" }}</h1>
 <form class="filters no-print" method="get">
   <div><label>As on</label><input type="date" name="as_of" value="{{ as_of|date:'Y-m-d' }}"></div>
+  {% include "core/_account_lookup.html" %}
   <button class="btn small" type="submit">Show</button>
   <button class="btn small secondary" type="button" onclick="print()">Print</button>
-  <a class="btn small secondary" href="?as_of={{ as_of|date:'Y-m-d' }}&amp;csv=1">CSV</a>
+  <a class="btn small secondary" href="?as_of={{ as_of|date:'Y-m-d' }}{% if party %}&amp;party={{ party.pk }}{% endif %}&amp;csv=1">CSV</a>
 </form>
 <table class="grid">
 <thead>
@@ -46,3 +48,4 @@
 </tbody>
 </table>
 {% endblock %}
+{% block scripts %}{% include "core/_account_lookup_js.html" %}{% endblock %}
