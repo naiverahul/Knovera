@@ -63,7 +63,6 @@ button.ibar{font-family:inherit}
     <div class="ptabs no-print">
       <button type="button" class="ptab active" data-tab="desc">Description</button>
       <button type="button" class="ptab" data-tab="comp">Composition</button>
-      <button type="button" class="ptab" data-tab="rates">Rates</button>
       <button type="button" class="ptab" data-tab="hsn">Hsn / Gst %</button>
     </div>
 
@@ -101,8 +100,9 @@ button.ibar{font-family:inherit}
         <span class="hint" style="margin:0">Optional</span>
       </div>
 
-      <div class="intac-row"><label>Category</label>{{ form.category }}{{ form.category.errors }}</div>
-      <p class="hint">Category = rate-engine family (see Masters → Product Categories). Fill its values in the <b>Rates</b> tab.</p>
+      {{ form.category }}
+      <div class="intac-row"><label>Goods Type</label>{{ form.goods_type }}{{ form.goods_type.errors }}</div>
+      <p class="hint">Raw Material or Finished Goods — used for booking and factory stock. Not a rate sheet.</p>
 
       <div class="intac-row"><label>Active</label>{{ form.is_active }}</div>
     </div>
@@ -137,25 +137,6 @@ button.ibar{font-family:inherit}
         <button type="button" class="btn small secondary" id="bomAddRow">+ Add raw material</button>
       </div>
       {% endif %}
-    </div>
-
-    <div class="ptab-panel" id="tab-rates">
-      <p class="hint">
-        Values of this product for its category's rate sheet (strand, gauge, drawing cost…).
-        Line-scope counts are typed on the bill. Packing qty is typed on the bill next to the
-        product line — not here. Add or change formulas on the category <b>Rate Sheet</b>.
-      </p>
-      <input type="hidden" name="rate_values" id="rateValuesInput" value="">
-      <div id="rateNoCat" class="hint" style="display:none">Pick a <b>Category</b> on the Description tab first.</div>
-      <table class="grid" id="rateVarsTable" style="max-width:720px;display:none">
-        <thead><tr><th>Input</th><th>Code</th><th class="num">Value</th><th>Unit</th></tr></thead>
-        <tbody id="rateVarsBody"></tbody>
-      </table>
-      <h2 style="margin-top:16px">Rate preview</h2>
-      <table class="grid" id="ratePreviewTable" style="max-width:720px">
-        <thead><tr><th>Row</th><th>Formula</th><th class="num">Value</th><th>Unit</th></tr></thead>
-        <tbody id="ratePreviewBody"><tr><td colspan="4" style="color:var(--muted)">—</td></tr></tbody>
-      </table>
     </div>
 
     <div class="ptab-panel" id="tab-hsn">
@@ -420,128 +401,6 @@ button.ibar{font-family:inherit}
     if (e.key === "F4") { e.preventDefault(); tryProductDelete(); }
     if (e.key === "Escape") { e.preventDefault(); location.href = "{% url 'product-list' %}"; }
   });
-
-  // ---- Rates tab (rate engine) ----
-  const CATS = {{ categories_json|safe }};
-  const SAVED_VALUES = {{ rate_values_json|safe }};
-  const RO = {% if readonly %}true{% else %}false{% endif %};
-  const catSel = document.getElementById("id_category");
-  const varsBody = document.getElementById("rateVarsBody");
-  const varsTable = document.getElementById("rateVarsTable");
-  const noCat = document.getElementById("rateNoCat");
-  const prevBody = document.getElementById("ratePreviewBody");
-  const hiddenInp = document.getElementById("rateValuesInput");
-  const productForm = document.getElementById("productForm");
-  let typed = Object.assign({}, SAVED_VALUES);
-
-  function currentCat() {
-    const id = catSel ? parseInt(catSel.value || "0", 10) : 0;
-    return CATS.find(c => c.id === id) || null;
-  }
-  function esc(s){ const d = document.createElement("div"); d.textContent = s == null ? "" : String(s); return d.innerHTML; }
-  function valueCell(v){
-    if (v.scope === "product") {
-      const val = typed[v.code] !== undefined ? typed[v.code] : v.default;
-      return `<input type="number" step="any" class="rvv" data-code="${esc(v.code)}"
-             value="${esc(val)}" style="text-align:right"${RO ? " disabled" : ""}>`;
-    }
-    const label = v.scope === "line" ? "On bill" : v.scope === "global" ? "Rate card" : "Constant";
-    return `<span style="color:var(--muted)">${label}</span>`;
-  }
-
-  function renderRateVars() {
-    const cat = currentCat();
-    if (!cat) { varsTable.style.display = "none"; noCat.style.display = ""; prevBody.innerHTML = '<tr><td colspan="4" style="color:var(--muted)">—</td></tr>'; return; }
-    noCat.style.display = "none";
-    varsTable.style.display = "";
-    varsBody.innerHTML = "";
-    cat.vars.forEach(v => {
-      const tr = document.createElement("tr");
-      tr.innerHTML = `
-        <td>${esc(v.name)}</td><td style="font-family:ui-monospace,monospace;font-size:12px">${esc(v.code)}</td>
-        <td class="num" style="width:130px">${valueCell(v)}</td>
-        <td>${esc(v.unit || "—")}</td>`;
-      varsBody.appendChild(tr);
-    });
-    schedulePreview();
-  }
-
-  function collectTyped() {
-    document.querySelectorAll(".rvv").forEach(inp => {
-      if (inp.value !== "") typed[inp.dataset.code] = inp.value;
-    });
-  }
-
-  let pt = null;
-  let previewAbort = null;
-  let lastPreviewKey = null;
-  let lastPreviewData = null;
-  function schedulePreview(){ clearTimeout(pt); pt = setTimeout(runPreview, 350); }
-  async function runPreview() {
-    const cat = currentCat();
-    if (!cat) return;
-    collectTyped();
-    const overrides = {};
-    cat.vars.forEach(v => { if (typed[v.code] !== undefined) overrides[v.code] = typed[v.code]; });
-    const payload = {category: cat.id, overrides};
-    const key = JSON.stringify(payload);
-    let data;
-    if (key === lastPreviewKey && lastPreviewData) {
-      data = lastPreviewData;
-    } else {
-      try {
-        if (previewAbort) { try { previewAbort.abort(); } catch (e) {} }
-        previewAbort = new AbortController();
-        const resp = await fetch("{% url 'rate-eval' %}", {
-          method: "POST",
-          headers: {"Content-Type": "application/json", "X-CSRFToken": "{{ csrf_token }}"},
-          body: JSON.stringify(payload),
-          signal: previewAbort.signal,
-        });
-        data = await resp.json();
-        if (!resp.ok) throw new Error(data.error || "eval failed");
-        lastPreviewKey = key;
-        lastPreviewData = data;
-      } catch (e) {
-        if (e && e.name === "AbortError") return;
-        prevBody.innerHTML = `<tr><td colspan="4" style="color:var(--danger)">${esc(e.message)}</td></tr>`;
-        return;
-      }
-    }
-    prevBody.innerHTML = "";
-    (data.inputs || []).filter(r => r.scope !== "product").forEach(r => {
-      const tr = document.createElement("tr");
-      tr.innerHTML = `<td style="color:var(--muted)">${esc(r.name)} <small>(${esc(r.scope)})</small></td>
-        <td class="rate-formula">—</td>
-        <td class="num">${r.value === null ? "—" : Number(r.value).toLocaleString("en-IN", {maximumFractionDigits: 4})}</td>
-        <td>${esc(r.unit || "")}</td>`;
-      prevBody.appendChild(tr);
-    });
-    (data.results || []).forEach(r => {
-      const tr = document.createElement("tr");
-      if (r.is_rate || r.is_qty) tr.className = "total";
-      tr.innerHTML = `<td>${esc(r.name)}${r.is_qty ? " (bill qty)" : r.is_rate ? " (bill rate)" : ""}</td>
-        <td class="rate-formula">${esc(r.expression || "—")}</td>
-        <td class="num">${r.value === null ? "err" : Number(r.value).toLocaleString("en-IN", {maximumFractionDigits: 4})}</td>
-        <td>${esc(r.unit || "")}</td>`;
-      prevBody.appendChild(tr);
-    });
-  }
-
-  if (catSel) catSel.addEventListener("change", () => { renderRateVars(); });
-  document.addEventListener("input", e => {
-    if (e.target.classList && e.target.classList.contains("rvv")) { collectTyped(); schedulePreview(); }
-  });
-  if (productForm) productForm.addEventListener("submit", () => {
-    collectTyped();
-    const cat = currentCat();
-    const out = {};
-    if (cat) cat.vars.forEach(v => {
-      if (v.scope === "product" && typed[v.code] !== undefined) out[v.code] = typed[v.code];
-    });
-    hiddenInp.value = JSON.stringify(out);
-  });
-  renderRateVars();
 })();
 </script>
 {% endblock %}

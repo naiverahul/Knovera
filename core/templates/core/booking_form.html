@@ -287,7 +287,7 @@ let materialBalances = {};
 let materialBalanceError = "";
 
 function productOptionHtml(selected, rawOnly){
-  return PRODUCTS.filter(p => !rawOnly || p.category__goods_type !== "finished_goods").map(p =>
+  return PRODUCTS.filter(p => !rawOnly || (p.goods_type || p.category__goods_type) !== "finished_goods").map(p =>
     `<option value="${p.id}" ${String(p.id)===String(selected)?"selected":""}>${p.name} (${p.code})</option>`
   ).join("");
 }

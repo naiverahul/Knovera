@@ -264,7 +264,7 @@ def booking_quote(product, reserved_override=None, qty=None, required_date=None)
         "rate_sheet": sheet,
         "category_id": product.category_id,
         "category": cat.name if cat is not None else "",
-        "goods_type": (cat.goods_type or "") if cat is not None else "",
+        "goods_type": product.effective_goods_type(),
     }
 
 

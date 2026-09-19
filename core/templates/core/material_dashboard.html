@@ -139,7 +139,7 @@ if (window.Lookup) {
       code: p.code || "",
       name: p.name || "",
       cat: p.category__name || "",
-      gt: p.category__goods_type || "",
+      gt: p.goods_type || p.category__goods_type || "",
     })),
   });
 }

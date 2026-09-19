@@ -186,14 +186,18 @@ class Unit(models.Model):
 class Product(models.Model):
     """SKU master. Standard (catalog) or customised (linked to one customer/supplier).
 
-    Any product can be produced and/or purchased. Raw vs finished lives on
-    ``ProductCategory.goods_type``, not on the SKU.
+    Any product can be produced and/or purchased. Raw vs finished is
+    ``Product.goods_type`` (set on the SKU).
     Unique business key is ``code``: SPRO######## or CPRO######## (immutable, up to 1 crore each).
     """
 
     class ProductType(models.TextChoices):
         STANDARD = "standard", "Standard"
         CUSTOMISED = "customised", "Customised"
+
+    class GoodsType(models.TextChoices):
+        RAW_MATERIAL = "raw_material", "Raw Material"
+        FINISHED_GOODS = "finished_goods", "Finished Goods"
 
     CODE_DIGITS = 8  # SPRO/CPRO + 8 digits → up to 1 crore each
     CODE_PREFIX = {
@@ -217,7 +221,15 @@ class Product(models.Model):
     category = models.ForeignKey(
         "ProductCategory", null=True, blank=True, on_delete=models.PROTECT,
         related_name="products",
-        help_text="Rate-engine family (Copper Cable, PVC Compound…). Optional.",
+        help_text="Legacy rate-engine family. Unused in the office UI.",
+    )
+    goods_type = models.CharField(
+        max_length=20,
+        choices=GoodsType.choices,
+        blank=True,
+        default="",
+        db_index=True,
+        help_text="Raw Material or Finished Goods. Set on the product, not a category.",
     )
     unit_weight_kg = models.DecimalField(
         max_digits=10, decimal_places=3, null=True, blank=True,
@@ -248,6 +260,22 @@ class Product(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.code})" if self.code else self.name
+
+    def effective_goods_type(self) -> str:
+        if self.goods_type:
+            return self.goods_type
+        if self.category_id:
+            return self.category.goods_type or ""
+        return ""
+
+    @classmethod
+    def goods_type_q(cls, goods_type: str):
+        from django.db.models import Q
+        if not goods_type:
+            return Q()
+        return Q(goods_type=goods_type) | (
+            Q(goods_type="") & Q(category__goods_type=goods_type)
+        )
 
     @classmethod
     def code_prefix(cls, product_type: str) -> str:

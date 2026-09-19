@@ -192,16 +192,7 @@ button.ibar{font-family:inherit}
 
       {% if show_lines %}
       {% if not readonly %}
-      <div class="entry-meta" id="catFilterRow" style="grid-template-columns:240px 1fr;align-items:end;margin-bottom:8px">
-        <div>
-          <label>Category (optional)</label>
-          <select id="eCategory"><option value="">— all products —</option></select>
-        </div>
-        <p style="margin:0 0 4px;font-size:12px;color:var(--muted)">
-          Optional filter by rate-sheet family. Pick a product to see vendor inputs
-          (same sheet as a bill — <b>Vendor</b> rows come from the supplier invoice).
-        </p>
-      </div>
+      <select id="eCategory" hidden><option value="">— all products —</option></select>
       <div class="entry-strip" id="entryStrip">
         <div>
           <label>Product</label>
@@ -226,14 +217,13 @@ button.ibar{font-family:inherit}
       </div>
       <div id="lastRateHint" style="font-size:12px;font-weight:600;margin:3px 0 8px"></div>
       <div id="bookedCopperHint" class="comp-box" style="display:none;margin:6px 0 8px;font-size:13px;font-weight:600;line-height:1.45"></div>
-      <div class="comp-box" id="ratePanel" style="display:none">
-        <h4>Rate calculation — <span id="rpCatName"></span>
-          <span style="font-weight:500;color:var(--muted)">(Vendor = type from this invoice; rest come from product / rate card)</span></h4>
+      <div class="comp-box" id="ratePanel" style="display:none" hidden>
+        <h4>Rate calculation — <span id="rpCatName"></span></h4>
         <p id="rpBookedCopper" style="margin:6px 0 8px;font-size:13px;font-weight:600;line-height:1.45"></p>
         <table id="rpTable">
           <thead><tr>
             <th style="width:88px">From</th><th>Row</th><th style="width:140px;text-align:right">Value</th>
-            <th>Formula</th><th style="width:70px">Unit</th>
+            <th>Unit</th>
           </tr></thead>
           <tbody id="rpBody"></tbody>
         </table>

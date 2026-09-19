@@ -119,7 +119,7 @@ def _receivables_payables():
 
 def _product_ids(goods_type: str) -> list[int]:
     ids = set(
-        Product.objects.filter(is_active=True, category__goods_type=goods_type).values_list("id", flat=True)
+        Product.objects.filter(is_active=True).filter(Product.goods_type_q(goods_type)).values_list("id", flat=True)
     )
     if goods_type == ProductCategory.GoodsType.RAW_MATERIAL:
         ids |= set(

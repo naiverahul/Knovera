@@ -410,7 +410,7 @@ def _product_row(p: Product, totals=None, reserved=None, incoming=None, threshol
     if avail < 0:
         avail = ZERO
     unit = p.unit.code if p.unit_id else "NOS"
-    is_raw = bool(p.category_id and p.category.goods_type == ProductCategory.GoodsType.RAW_MATERIAL)
+    is_raw = p.effective_goods_type() == ProductCategory.GoodsType.RAW_MATERIAL
     rate = costing.average_raw_cost(p) if is_raw else (p.sale_rate or ZERO)
     if not is_raw and rate == 0:
         rate = costing.unit_cost(p)
@@ -455,9 +455,9 @@ def mobile_products(request):
         qs = qs.filter(Q(name__icontains=q) | Q(code__icontains=q) | Q(hsn_code__icontains=q))
     goods = (request.query_params.get("goods") or "").strip()
     if goods == "raw":
-        qs = qs.filter(category__goods_type=ProductCategory.GoodsType.RAW_MATERIAL)
+        qs = qs.filter(Product.goods_type_q(ProductCategory.GoodsType.RAW_MATERIAL))
     elif goods == "finished":
-        qs = qs.filter(category__goods_type=ProductCategory.GoodsType.FINISHED_GOODS)
+        qs = qs.filter(Product.goods_type_q(ProductCategory.GoodsType.FINISHED_GOODS))
     if request.query_params.get("active") == "1":
         qs = qs.filter(is_active=True)
     page_obj, meta = _pager(request, qs)

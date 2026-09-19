@@ -235,8 +235,8 @@ button.ibar{font-family:inherit}
       </div>
 
       <div class="comp-box" id="ratePanel" style="display:none">
-        <h4>Rate calc
-          <span style="font-weight:500;color:var(--muted)">(tick to print on bill · hover short name for full form)</span></h4>
+        <h4>Packing / weight
+          <span style="font-weight:500;color:var(--muted)">(hover short name for full form)</span></h4>
         <p id="rpBookedCopper" style="margin:6px 0 8px;font-size:13px;font-weight:600;line-height:1.45"></p>
         <table id="rpTable" class="rp-mill">
           <thead><tr id="rpHead"></tr></thead>
@@ -960,25 +960,8 @@ function editLine(i){
   renderDraftComps();
   setDraftPacking(ln.packing);
 
-  const rc = ln.rate_calc;
-  if(rc && rc.results && rc.results.length){
-    // Rebuild the panel from the line's snapshot — keeps this bill's overrides.
-    rp = {productId: ln.product, category: rc.category,
-          values: Object.assign({}, rc.inputs),
-          show: Object.assign({}, rc.show || {}),
-          showSeeded: Object.prototype.hasOwnProperty.call(rc, "show"),
-          rows: rc.results.slice(), rate: null, qty: null, errors: {}, seq: 0,
-          packTypeId: null, millTimer: null};
-    const rateRow = rp.rows.find(r => r.is_rate);
-    rp.rate = rateRow ? rateRow.value : null;
-    const qtyRow = rp.rows.find(r => r.is_qty);
-    rp.qty = qtyRow ? qtyRow.value : null;
-    applyPackingNet();
-    renderRatePanel();
-  } else if(ln.product){
-    // Dispatch-born lines used to land with qty only. Load the product's
-    // default rate sheet so the office can edit it without re-picking SKU.
-    loadRatePanel(ln.product);
+  if(ln.product){
+    loadRatePanel(ln.product, ln.rate_calc && ln.rate_calc.inputs);
   } else {
     hideRatePanel();
   }
@@ -1395,17 +1378,8 @@ function millProductName(){
 }
 
 function millScheduleEval(){
-  if(!rp) return;
-  clearTimeout(rp.millTimer);
-  rp.millTimer = setTimeout(async () => {
-    const seq = ++rp.seq;
-    try {
-      const data = await rpEval(rp.productId, rp.values);
-      if(rp && seq === rp.seq) rpApply(data);
-    } catch(e) {
-      if(e && e.name === "AbortError") return;
-    }
-  }, 350);
+  applyPackingNet();
+  updateRatePanel();
 }
 
 function bindMillInputs(root){
@@ -1415,6 +1389,12 @@ function bindMillInputs(root){
       if(inp.dataset.mill === "disc"){
         const disc = document.getElementById("eDisc");
         if(disc) disc.value = inp.value;
+        syncEntryAmount();
+        return;
+      }
+      if(inp.dataset.mill === "rate"){
+        const rate = document.getElementById("eRate");
+        if(rate) rate.value = inp.value;
         syncEntryAmount();
         return;
       }
@@ -1497,10 +1477,8 @@ function renderRatePanel(){
   const pack = activePackType();
   const gw = millRowByCodes(MILL_GW);
   const nw = millRowByCodes(MILL_NW) || (rp.rows || []).find(r => r.is_qty);
-  const rod = millRowByCodes(MILL_ROD);
-  const rateRow = (rp.rows || []).find(r => r.is_rate) || millRowByCodes(["net_rate", "net_price", "rate"]);
-  const procCodes = processingCodes();
   const discVal = document.getElementById("eDisc")?.value || "0";
+  const rateVal = document.getElementById("eRate")?.value || "";
   const amtVal = rupee(lineAmount(
     document.getElementById("eQty")?.value,
     document.getElementById("eRate")?.value,
@@ -1513,10 +1491,8 @@ function renderRatePanel(){
     (packTypes.length ? millTh("Nos", "Number of Packing Material", "num", packQtyCode(pack)) : "") +
     (packTypes.length ? millTh("P.WT", "Packing Weight (kg) — reduced from Gross Weight", "num") : "") +
     millTh("GW", "Gross Weight (kg)", "num", gw && gw.code) +
-    millTh("Rod", "Rod Rate", "num", rod && rod.code) +
-    millTh("Drw", "Drawing / Processing", "num", procCodes.join(",")) +
     millTh("NW", "Net Weight (kg) = Gross Weight − Packing Weight", "num", nw && nw.code) +
-    millTh("N.Rt", "Net Rate", "num", rateRow && rateRow.code) +
+    millTh("Rate", "Rate", "num") +
     millTh("Dis", "Discount Percent", "num") +
     millTh("Amt", "Amount", "num");
 
@@ -1537,14 +1513,6 @@ function renderRatePanel(){
         ` title="Packing Weight of one piece (kg) — total packing = Nos × this, then Gross Weight − total" value="${esc(draftPacking.unitWt)}"${ro}></td>`;
   }
 
-  const procFirst = procCodes[0] && (rp.rows || []).find(r => r.code === procCodes[0]);
-  const procEditable = procFirst && procFirst.editable;
-  const procCell = !procCodes.length
-    ? `<span class="rp-empty">—</span>`
-    : (procEditable
-      ? `<input type="number" step="any" class="rp-val" data-mill="proc" value="${processingTotal()}">`
-      : `<span class="rp-amount" data-res="_proc">${rpFormat(processingTotal())}</span>`);
-
   body.innerHTML = "";
   const tr = document.createElement("tr");
   tr.tabIndex = -1;
@@ -1552,22 +1520,14 @@ function renderRatePanel(){
     `<td class="rp-name rp-prod" title="${esc(millProductName())}">${esc(millProductName())}</td>` +
     packCells +
     `<td class="num">${millCell(gw && gw.code)}</td>` +
-    `<td class="num">${millCell(rod && rod.code)}</td>` +
-    `<td class="num">${procCell}</td>` +
     `<td class="num">${millCell(nw && nw.code)}</td>` +
-    `<td class="num">${millCell(rateRow && rateRow.code)}</td>` +
+    `<td class="num"><input type="number" step="0.01" class="rp-val" data-mill="rate" value="${esc(rateVal)}"></td>` +
     `<td class="num"><input type="number" step="0.01" class="rp-val" data-mill="disc" value="${esc(discVal)}"></td>` +
     `<td class="num rp-amount" data-res="_amount">${amtVal}</td>`;
   body.appendChild(tr);
 
   const extra = document.getElementById("rpExtra");
-  if(extra){
-    const used = millMappedCodes();
-    const leftovers = (rp.rows || []).filter(r => r.kind === "input" && r.editable && !used.has(r.code));
-    extra.innerHTML = leftovers.map(r =>
-      `<label class="rp-chip" title="${esc(r.name)}">${millPrintCb(r.code, r.name)}<abbr title="${esc(r.name)}">${esc(r.name)}</abbr>${millCell(r.code)}</label>`
-    ).join("");
-  }
+  if(extra) extra.innerHTML = "";
 
   rpStatus();
   paintBookedCopperHints();
@@ -1590,29 +1550,31 @@ function bookedRodRate(product){
   return leftover ? fifoBookedRate(leftover) : null;
 }
 
-async function loadRatePanel(productId){
+function millWeightRows(values){
+  const gw = values && values.gross_weight != null ? values.gross_weight : "";
+  return [
+    {code: "gross_weight", name: "Gross Weight", kind: "input", editable: true, value: gw},
+    {code: "net_weight", name: "Net Weight", kind: "result", is_qty: true, value: 0},
+  ];
+}
+
+async function loadRatePanel(productId, seedInputs){
   const p = PRODUCTS.find(x => String(x.id) === String(productId));
-  if(!p || !p.category_id){ hideRatePanel(); return; }
+  if(!p){ hideRatePanel(); return; }
   await PARTY_RATES_READY;
-  // Last billed line/product inputs, then FIFO booked copper overwrites rod_rate.
   const last = PARTY_RATES[String(p.id)] || {};
-  const seedValues = Object.assign({}, last.inputs || {});
-  const booked = bookedRodRate(p);
-  if(booked != null) seedValues.rod_rate = booked;
-  rp = {productId: p.id, category: p.category_id, values: seedValues,
-        show: Object.assign({}, last.show || {}),
-        showSeeded: last.show != null,
-        rows: [], rate: null, qty: null, errors: {}, seq: 0,
+  const seedValues = Object.assign({}, last.inputs || {}, seedInputs || {});
+  rp = {productId: p.id, category: null, values: {gross_weight: seedValues.gross_weight || ""},
+        show: {}, showSeeded: true,
+        rows: millWeightRows(seedValues), rate: null, qty: null, errors: {}, seq: 0,
         packTypeId: null, millTimer: null,
         lastEvalKey: null, lastEvalData: null, abortCtrl: null};
-  try {
-    rpApply(await rpEval(p.id, seedValues), true);
-  } catch(e) {
-    hideRatePanel();
-  }
+  applyPackingNet();
+  renderRatePanel();
 }
 
 async function seedMissingRateCalcs(){
+  return;
   const pending = lines.filter(ln => {
     if(ln.DELETE) return false;
     if(Number(ln.rate)) return false;
@@ -1849,10 +1811,8 @@ document.addEventListener("DOMContentLoaded", () => {
       gst_percent: document.getElementById("eGst").value || "0",
       components: usingEngine ? [] : draftComps.slice(),
       rate_calc: usingEngine ? {
-        category: rp.category,
         inputs: Object.assign({}, rp.values),
         results: rp.rows.slice(),
-        show: collectRpShow(),
       } : null,
       booking_line: (editIdx !== null && String(lines[editIdx].product) === String(product))
         ? (lines[editIdx].booking_line || "") : "",

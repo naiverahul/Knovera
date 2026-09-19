@@ -323,10 +323,11 @@ class QaPhase7Tests(PackingQaBase):
             ("report-reels", ()), ("report-reel-ledger", ()),
             ("report-reel-statement", (self.mehta.pk,)),
             ("dispatch-new", ()), ("bill-new", ()),
-            ("rate-sheet-design", (self.cat.pk,)),
         ):
             with self.subTest(name=name):
                 self.assertEqual(self.client.get(reverse(name, args=args)).status_code, 200)
+        r = self.client.get(reverse("rate-sheet-design", args=(self.cat.pk,)))
+        self.assertEqual(r.status_code, 302)
 
 
 class _FormScraper(HTMLParser):

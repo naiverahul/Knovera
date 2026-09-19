@@ -929,59 +929,31 @@ class RateEngineViewTests(TestCase):
         self.assertNotEqual(key_before, key_after)
         self.assertIsNone(rate_eval_cache.get_result(key_after))
 
-    def test_product_and_bill_forms_show_formula_column(self):
+    def test_product_and_bill_forms_drop_rate_sheet(self):
         r = self.client.get("/products/new/")
-        self.assertContains(r, ">Formula</th>")
+        self.assertContains(r, "Goods Type")
+        self.assertContains(r, "Raw Material")
+        self.assertContains(r, "Finished Goods")
+        self.assertNotContains(r, ">Formula</th>")
+        self.assertNotContains(r, "Masters → Product Categories")
         r = self.client.get("/bills/new/?source=blank")
         html = r.content.decode()
         self.assertIn("core/entry.css", html)
         self.assertIn('class="rp-mill"', html)
-        self.assertIn('millTh("Product", "Product name"', html)
-        self.assertIn('millTh("Pack", "Packing Material")', html)
         self.assertIn('millTh("P.WT", "Packing Weight (kg) — reduced from Gross Weight"', html)
-        self.assertIn('millTh("GW", "Gross Weight (kg)", "num", gw && gw.code)', html)
-        self.assertIn('millTh("Rod", "Rod Rate", "num", rod && rod.code)', html)
-        self.assertIn('millTh("Drw", "Drawing / Processing", "num", procCodes.join(","))', html)
-        self.assertIn('millTh("NW", "Net Weight (kg) = Gross Weight − Packing Weight"', html)
-        self.assertIn('millTh("N.Rt", "Net Rate", "num", rateRow && rateRow.code)', html)
-        self.assertIn('millTh("Dis", "Discount Percent"', html)
-        self.assertIn('millTh("Amt", "Amount"', html)
         self.assertIn("function applyPackingNet", html)
         self.assertIn("gw - packTotalKg()", html)
-        self.assertIn('data-full="${esc(full)}"', html)
-        self.assertNotIn('id="rpCatName"', html)
-        self.assertNotIn("Weight of ONE packing material (kg) — total = Nos × this", html)
-        self.assertIn("millPrintCb", html)
-        self.assertIn("rp-print-cb", html)
-        self.assertIn("tick to print on bill", html)
-        self.assertIn("o.textContent = p.name;", html)
-        self.assertNotIn("${p.name} (${p.code})", html)
-        self.assertIn("rp-pack-sel", html)
-        self.assertIn("applyPackType", html)
-        self.assertIn('PACK_SHORT', html)
-        self.assertIn("White Reel", html)
-        self.assertIn("Black Reel", html)
-        self.assertIn("rp-name rp-prod", html)
-        self.assertIn("rp-amount", html)
-        self.assertIn("collectRpShow", html)
-        self.assertIn("tr.tabIndex = -1", html)
-        self.assertIn('e.target.closest("#rpBody tr")', html)
+        self.assertNotIn("tick to print on bill", html)
         self.assertNotIn(">Formula</th>", html)
-        self.assertNotIn(">Print</th>", html)
-        from pathlib import Path
-        css = Path(__file__).resolve().parent.joinpath("static/core/entry.css").read_text()
-        self.assertIn("tr:focus-within td", css)
+        self.assertNotContains(r, "Product Categories")
         r = self.client.get("/purchases/new/")
-        self.assertContains(r, "tr.tabIndex = -1")
-        self.assertContains(r, 'e.target.closest("#rpBody tr")')
-        self.assertContains(r, ">Formula</th>")
+        self.assertNotContains(r, "Category (optional)")
+        self.assertNotContains(r, ">Formula</th>")
 
-    def test_bill_and_purchase_forms_update_qty_on_sheet_recalc(self):
-        for url in ("/bills/new/?source=blank", "/purchases/new/"):
-            html = self.client.get(url).content.decode()
-            self.assertIn("if(el && (!rebuild || !Number(el.value)))", html, url)
-            self.assertIn("el.value = Number(rp.qty).toFixed(3)", html, url)
-            self.assertNotIn("if(el && !Number(el.value) && n)", html, url)
+    def test_bill_form_nets_packing_from_gross(self):
+        html = self.client.get("/bills/new/?source=blank").content.decode()
+        self.assertIn("function applyPackingNet", html)
+        self.assertIn("gw - packTotalKg()", html)
 
     def test_entry_screens_include_bold_amount_styles(self):
         urls = [
@@ -1042,30 +1014,14 @@ class RateEngineViewTests(TestCase):
             r"renderMaterialBalances\(\);\s*\}\);",
         )
 
-    def test_purchase_form_shows_optional_category_and_vendor_inputs(self):
+    def test_purchase_form_has_no_rate_sheet(self):
         r = self.client.get("/purchases/new/")
         self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "Category (optional)")
-        self.assertContains(r, ">From</th>")
-        self.assertContains(r, "Vendor = type from this invoice")
-        self.assertContains(r, ">Formula</th>")
+        self.assertNotContains(r, "Category (optional)")
+        self.assertNotContains(r, ">Formula</th>")
         self.assertContains(r, "This supplier's ordered copper")
-        self.assertContains(r, "Last ordered ₹")
-        self.assertContains(r, "Last ordered qty")
-        self.assertContains(r, "FIFO ordered leftover")
         self.assertContains(r, 'id="bookedCopperHint"')
-        self.assertContains(r, 'id="rpBookedCopper"')
-        self.assertContains(r, 'kind: "purchase"')
-        html = r.content.decode()
-        row_i = html.find(">Row</th>")
-        val_i = html.find(">Value</th>", row_i)
-        form_i = html.find(">Formula</th>", val_i)
-        self.assertNotEqual(row_i, -1)
-        self.assertNotEqual(val_i, -1)
-        self.assertNotEqual(form_i, -1)
-        self.assertLess(row_i, val_i)
-        self.assertLess(val_i, form_i)
-        self.assertIn("fifoOrderedRate(MATERIAL_BALANCES", html)
+        self.assertIn("fifoOrderedRate(MATERIAL_BALANCES", r.content.decode())
 
     def test_purchase_form_posts_rate_calc_snapshot(self):
         from .models import PurchaseLine
@@ -1157,97 +1113,31 @@ class RateEngineViewTests(TestCase):
         self.assertEqual(r.json()["rate"], 30.0)
         self.assertEqual(r.json()["qty"], 4.0)
 
-    def test_rate_sheet_save_roundtrip(self):
-        r = self.client.post(f"/categories/{self.cat.pk}/sheet/save/", json.dumps({
-            "variables": [
-                {"code": "gross_weight", "name": "Gross Weight", "scope": "line", "default_value": 0},
-                {
-                    "code": "rod_rate", "name": "Rod Rate", "scope": "global",
-                    "default_value": 1382,
-                },
-                {
-                    "code": "drawing", "name": "Drawing", "scope": "product",
-                    "default_value": 28, "is_processing_cost": True,
-                },
-                {
-                    "code": "bunching", "name": "Bunching", "scope": "product",
-                    "default_value": 12, "is_processing_cost": True,
-                },
-            ],
-            "formulas": [
-                {"code": "rate", "name": "Rate", "expression": "rod_rate", "is_rate": True},
-            ],
-        }), content_type="application/json")
-        self.assertEqual(r.status_code, 200, r.content)
-        self.assertTrue(r.json()["ok"])
-        self.assertEqual(self.cat.variables.count(), 4)
-        self.assertEqual(self.cat.formulas.count(), 1)
-        self.assertTrue(self.cat.variables.get(code="drawing").is_processing_cost)
-        self.assertTrue(self.cat.variables.get(code="bunching").is_processing_cost)
-        self.assertFalse(self.cat.variables.get(code="rod_rate").is_processing_cost)
-        # Removed variables are gone; kept codes updated in place.
-        self.assertFalse(self.cat.variables.filter(code="reels_sr").exists())
+    def test_rate_sheet_pages_redirect_to_products(self):
+        for url in (
+            "/categories/",
+            "/categories/new/",
+            f"/categories/{self.cat.pk}/sheet/",
+            "/rate-card/",
+        ):
+            r = self.client.get(url)
+            self.assertEqual(r.status_code, 302, url)
+            self.assertEqual(r["Location"], "/products/")
 
-    def test_rate_sheet_save_persists_row_order(self):
-        r = self.client.post(f"/categories/{self.cat.pk}/sheet/save/", json.dumps({
-            "variables": [
-                {"code": "drawing", "name": "Drawing", "scope": "product", "default_value": 28, "show_on_bill": True},
-                {"code": "rod_rate", "name": "Rod Rate", "scope": "global", "default_value": 1382, "show_on_bill": True},
-                {"code": "gross_weight", "name": "Gross Weight", "scope": "line", "default_value": 0},
-            ],
-            "formulas": [
-                {"code": "rate", "name": "Rate / kg", "expression": "rod_rate + drawing", "is_rate": True},
-                {"code": "net_weight", "name": "Net Weight", "expression": "gross_weight", "is_qty": True},
-            ],
-        }), content_type="application/json")
-        self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(
-            list(self.cat.variables.order_by("sort_order", "id").values_list("code", flat=True)),
-            ["drawing", "rod_rate", "gross_weight"],
-        )
-        self.assertEqual(
-            list(self.cat.formulas.order_by("sort_order", "id").values_list("code", flat=True)),
-            ["rate", "net_weight"],
-        )
-        self.assertTrue(self.cat.formulas.get(code="net_weight").is_qty)
-        self.assertFalse(self.cat.formulas.get(code="net_weight").show_on_bill)
-        self.assertFalse(self.cat.variables.get(code="drawing").show_on_bill)
-        party = Party.objects.create(name="Buyer save-order", state_code="27")
-        product = Product.objects.create(name="Ordered Wire", category=self.cat)
-        bill = Bill.objects.create(party=party)
-        line = BillLine.objects.create(
-            bill=bill, product=product, description="Ordered Wire",
-            units=Decimal("1"), rate=Decimal("0"),
-            rate_calc={
-                "category": self.cat.pk,
-                "inputs": {"gross_weight": 10},
-                "show": {"drawing": True, "rod_rate": True, "net_weight": True, "rate": True},
-            },
-        )
-        line.refresh_from_db()
-        self.assertEqual(
-            [r["code"] for r in line.rate_calc_rows],
-            ["drawing", "rod_rate", "rate", "net_weight"],
-        )
-
-    def test_rate_sheet_designer_has_drag_reorder(self):
-        r = self.client.get(f"/categories/{self.cat.pk}/sheet/")
-        self.assertEqual(r.status_code, 200)
-        self.assertContains(r, 'data-drag="1"')
-        self.assertContains(r, "same sequence on the bill")
-        self.assertContains(r, "Packing material")
-        self.assertContains(r, "wireSort")
-        self.assertContains(r, ">Qty<")
-        self.assertNotContains(r, 'data-k="show_on_bill"')
-        self.assertNotContains(r, 'data-fk="show_on_bill"')
-
-    def test_rate_sheet_save_rejects_bad_formula(self):
+    def test_rate_sheet_save_is_retired(self):
+        before = self.cat.variables.count()
         r = self.client.post(f"/categories/{self.cat.pk}/sheet/save/", json.dumps({
             "variables": [],
-            "formulas": [{"code": "rate", "name": "R", "expression": "nope + 1", "is_rate": True}],
+            "formulas": [],
         }), content_type="application/json")
-        self.assertEqual(r.status_code, 400)
-        self.assertIn("unknown", " ".join(r.json()["errors"]).lower())
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(r["Location"], "/products/")
+        self.assertEqual(self.cat.variables.count(), before)
+
+    def test_rate_sheet_designer_is_retired(self):
+        r = self.client.get(f"/categories/{self.cat.pk}/sheet/")
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(r["Location"], "/products/")
 
     def test_seed_command_idempotent(self):
         from django.core.management import call_command
@@ -1263,64 +1153,16 @@ class RateEngineViewTests(TestCase):
         })
         self.assertAlmostEqual(payload["rate"], 520.4612, places=4)
 
-    def test_category_list_separates_create_button_and_search(self):
-        r = self.client.get("/categories/")
-        self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "+ New category")
-        self.assertContains(r, "Search name / code")
-        self.assertNotContains(r, "New category name")
-        self.assertNotContains(r, 'placeholder="New category name')
-
-    def test_category_new_get_shows_form_not_list(self):
-        r = self.client.get("/categories/new/")
-        self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "New product category")
-        self.assertContains(r, "Create + open Rate Sheet")
+    def test_product_saves_goods_type(self):
+        unit = Unit.get_nos()
+        prod = Product.objects.create(
+            name="Copper Rod", unit=unit, goods_type=Product.GoodsType.RAW_MATERIAL,
+        )
+        self.assertEqual(prod.effective_goods_type(), Product.GoodsType.RAW_MATERIAL)
+        r = self.client.get("/products/new/")
         self.assertContains(r, "Goods Type")
         self.assertContains(r, "Raw Material")
         self.assertContains(r, "Finished Goods")
-
-    def test_category_new_post_opens_rate_sheet(self):
-        r = self.client.post("/categories/new/", {"name": "Aluminium Rod"})
-        self.assertEqual(r.status_code, 302)
-        cat = ProductCategory.objects.get(name="Aluminium Rod")
-        self.assertEqual(r["Location"], f"/categories/{cat.pk}/sheet/")
-        self.assertEqual(cat.goods_type, ProductCategory.GoodsType.RAW_MATERIAL)
-
-    def test_category_new_post_rejects_duplicate_name(self):
-        r = self.client.post("/categories/new/", {"name": self.cat.name})
-        self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "already exists")
-        self.assertEqual(ProductCategory.objects.filter(name=self.cat.name).count(), 1)
-
-    def test_category_new_saves_finished_goods_type(self):
-        r = self.client.post("/categories/new/", {
-            "name": "Copper Finished",
-            "goods_type": ProductCategory.GoodsType.FINISHED_GOODS,
-        })
-        self.assertEqual(r.status_code, 302)
-        cat = ProductCategory.objects.get(name="Copper Finished")
-        self.assertEqual(cat.goods_type, ProductCategory.GoodsType.FINISHED_GOODS)
-
-    def test_category_list_shows_goods_type(self):
-        self.cat.goods_type = ProductCategory.GoodsType.RAW_MATERIAL
-        self.cat.save(update_fields=["goods_type"])
-        r = self.client.get("/categories/")
-        self.assertContains(r, "Goods Type")
-        self.assertContains(r, "Raw Material")
-
-    def test_goods_type_save_leaves_rate_sheet(self):
-        expr = self.cat.formulas.get(code="rate").expression
-        var_n = self.cat.variables.count()
-        r = self.client.post(
-            f"/categories/{self.cat.pk}/goods-type/",
-            {"goods_type": ProductCategory.GoodsType.FINISHED_GOODS},
-        )
-        self.assertEqual(r.status_code, 302)
-        self.cat.refresh_from_db()
-        self.assertEqual(self.cat.goods_type, ProductCategory.GoodsType.FINISHED_GOODS)
-        self.assertEqual(self.cat.formulas.get(code="rate").expression, expr)
-        self.assertEqual(self.cat.variables.count(), var_n)
 
     def test_eval_payload_exposes_goods_type_without_changing_rate(self):
         self.cat.goods_type = ProductCategory.GoodsType.RAW_MATERIAL
@@ -1343,18 +1185,14 @@ class RateEngineViewTests(TestCase):
         self.assertEqual(ProductCategory.proposed_goods_type("PVC Compound"), "")
         self.assertEqual(ProductCategory.proposed_goods_type("Copper Charak"), "")
 
-    def test_products_queryable_by_category_goods_type(self):
-        self.cat.goods_type = ProductCategory.GoodsType.RAW_MATERIAL
-        self.cat.save(update_fields=["goods_type"])
-        product = Product.objects.create(name="Rod", category=self.cat)
-        qs = Product.objects.filter(
-            category__goods_type=ProductCategory.GoodsType.RAW_MATERIAL,
+    def test_products_queryable_by_goods_type(self):
+        product = Product.objects.create(
+            name="Rod", goods_type=Product.GoodsType.RAW_MATERIAL,
         )
+        qs = Product.objects.filter(Product.goods_type_q(Product.GoodsType.RAW_MATERIAL))
         self.assertIn(product, qs)
         self.assertFalse(
-            Product.objects.filter(
-                category__goods_type=ProductCategory.GoodsType.FINISHED_GOODS,
-            ).exists()
+            Product.objects.filter(Product.goods_type_q(Product.GoodsType.FINISHED_GOODS)).exists()
         )
 
     def test_booking_quote_exposes_category_goods_type(self):

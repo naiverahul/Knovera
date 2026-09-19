@@ -693,7 +693,7 @@ class ReturnablePackingTests(TestCase):
         self.client.force_login(self.user)
         r = self.client.get(reverse("product-new"))
         self.assertNotContains(r, "packing_types")
-        self.assertContains(r, "On bill")
+        self.assertContains(r, "Goods Type")
 
     def test_packaging_type_create(self):
         self.client.force_login(self.user)

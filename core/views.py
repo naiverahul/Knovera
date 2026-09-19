@@ -520,29 +520,6 @@ def product_form(request, pk=None):
         for p in raw_products
     }
 
-    # Rate-engine: category inputs for the Rates tab.
-    categories_json = [
-        {
-            "id": c.pk,
-            "name": c.name,
-            "vars": [
-                {
-                    "code": v.code, "name": v.name, "unit": v.unit,
-                    "default": float(v.default_value),
-                    "scope": v.scope,
-                }
-                for v in c.variables.all()
-            ],
-        }
-        for c in ProductCategory.objects.filter(is_active=True).prefetch_related("variables")
-    ]
-    rate_values = {}
-    if product:
-        rate_values = {
-            pv.variable.code: float(pv.value)
-            for pv in product.rate_values.select_related("variable")
-        }
-
     return render(request, "core/product_form.html", {
         "form": form, "formset": formset, "product": product,
         "display_code": display_code,
@@ -558,8 +535,6 @@ def product_form(request, pk=None):
                 "id", "name", "code", "city", "gstin", "party_type",
             )
         ), default=str),
-        "categories_json": json.dumps(categories_json),
-        "rate_values_json": json.dumps(rate_values),
         "unit_form": UnitForm(),
         "uqc_choices": Unit.UQC_CHOICES,
         "avg_cost": costing.average_raw_cost(product) if product else None,
@@ -1940,6 +1915,7 @@ def bill_form(request, pk=None):
             "gst_percent": p.gst_percent, "sale_rate": p.sale_rate,
             "unit__code": p.unit.code if p.unit_id else "",
             "category_id": p.category_id, "party_id": p.party_id,
+            "goods_type": p.effective_goods_type(),
             "unit_cost": costs.get(p.pk) or Decimal("0"),
             "bom": [
                 {
@@ -2564,7 +2540,8 @@ def booking_list(request):
     if goods_type in ProductCategory.GoodsType.values:
         qs = qs.filter(
             models.Q(lines__goods_type=goods_type)
-            | models.Q(lines__product__category__goods_type=goods_type)
+            | models.Q(lines__product__goods_type=goods_type)
+            | models.Q(lines__product__goods_type="", lines__product__category__goods_type=goods_type)
         ).distinct()
     if due_from:
         qs = qs.filter(required_date__gte=due_from)
@@ -2674,7 +2651,7 @@ def booking_form(request, pk=None):
     products = list(
         Product.objects.filter(is_active=True).select_related("unit", "category").values(
             "id", "name", "code", "unit__code", "hsn_code",
-            "category_id", "category__name", "category__goods_type",
+            "category_id", "category__name", "category__goods_type", "goods_type",
         )
     )
     readonly = bool(booking) and not booking.can_edit()
@@ -3654,7 +3631,7 @@ def material_dashboard(request):
         prices = list(product.price_history.select_related("purchase_line__purchase")[:40])
     products = list(
         Product.objects.filter(is_active=True).select_related("unit", "category").values(
-            "id", "name", "code", "unit__code", "category__name", "category__goods_type",
+            "id", "name", "code", "unit__code", "category__name", "category__goods_type", "goods_type",
         )
     )
     return render(request, "core/material_dashboard.html", {
@@ -4558,7 +4535,7 @@ def factory_stock_dashboard(request):
         )
     products = list(
         Product.objects.filter(is_active=True).select_related("unit", "category").values(
-            "id", "name", "code", "unit__code", "category__name", "category__goods_type",
+            "id", "name", "code", "unit__code", "category__name", "category__goods_type", "goods_type",
         )
     )
     return render(request, "core/factory_stock.html", {
@@ -4984,226 +4961,44 @@ def _goods_type_from_post(request, *, default=""):
     return default
 
 
+def _rate_sheet_retired(request):
+    messages.info(request, "Rate sheets and product categories have been removed.")
+    return redirect("product-list")
+
+
 @office
 def category_list(request):
-    cats = ProductCategory.objects.annotate(
-        n_products=Count("products", distinct=True),
-        n_variables=Count("variables", distinct=True),
-        n_formulas=Count("formulas", distinct=True),
-    )
-    return render(request, "core/category_list.html", {"categories": cats})
+    return _rate_sheet_retired(request)
 
 
 @owner
 def category_new(request):
-    from django.utils.text import slugify
-
-    name = (request.POST.get("name") or "").strip() if request.method == "POST" else ""
-    goods_type = (
-        _goods_type_from_post(request, default=ProductCategory.GoodsType.RAW_MATERIAL)
-        if request.method == "POST"
-        else ProductCategory.GoodsType.RAW_MATERIAL
-    )
-    ctx = {
-        "name": name,
-        "goods_type": goods_type,
-        "goods_type_choices": ProductCategory.GoodsType.choices,
-    }
-    if request.method != "POST":
-        return render(request, "core/category_form.html", ctx)
-    if not name:
-        messages.error(request, "Category name is required.")
-        return render(request, "core/category_form.html", ctx)
-    code = slugify(name)[:40] or "category"
-    base, n = code, 2
-    while ProductCategory.objects.filter(models.Q(code=code) | models.Q(name__iexact=name)).exists():
-        if ProductCategory.objects.filter(name__iexact=name).exists():
-            messages.error(request, f"Category '{name}' already exists.")
-            return render(request, "core/category_form.html", ctx)
-        code = f"{base}-{n}"
-        n += 1
-    cat = ProductCategory.objects.create(name=name, code=code, goods_type=goods_type)
-    return redirect("rate-sheet-design", pk=cat.pk)
+    return _rate_sheet_retired(request)
 
 
 @owner
 def category_set_goods_type(request, pk):
-    cat = get_object_or_404(ProductCategory, pk=pk)
-    if request.method != "POST":
-        return redirect("rate-sheet-design", pk=pk)
-    gt = _goods_type_from_post(request)
-    if not gt:
-        messages.error(request, "Pick Raw Material or Finished Goods.")
-        return redirect("rate-sheet-design", pk=pk)
-    cat.goods_type = gt
-    cat.save(update_fields=["goods_type"])
-    messages.success(request, "Goods Type saved.")
-    return redirect("rate-sheet-design", pk=pk)
+    return _rate_sheet_retired(request)
 
 
 @owner
 def category_delete(request, pk):
-    cat = get_object_or_404(ProductCategory, pk=pk)
-    if request.method != "POST":
-        return redirect("product-category-list")
-    blockers = cat.delete_blockers()
-    if blockers:
-        messages.error(request, " ".join(blockers))
-        return redirect("product-category-list")
-    name = cat.name
-    try:
-        cat.delete()
-    except ProtectedError:
-        messages.error(
-            request,
-            f"Cannot delete category {name}: other records still point at it.",
-        )
-        return redirect("product-category-list")
-    messages.success(request, f"Category {name} deleted.")
-    return redirect("product-category-list")
+    return _rate_sheet_retired(request)
 
 
-def _category_definition(cat: ProductCategory) -> dict:
-    return {
-        "variables": [
-            {
-                "code": v.code, "name": v.name, "scope": v.scope, "unit": v.unit,
-                "default_value": float(v.default_value),
-                "packaging_type": v.packaging_type_id or "",
-                "is_processing_cost": v.is_processing_cost,
-            }
-            for v in cat.variables.all()
-        ],
-        "formulas": [
-            {
-                "code": f.code, "name": f.name, "expression": f.expression, "unit": f.unit,
-                "is_rate": f.is_rate, "is_qty": f.is_qty,
-            }
-            for f in cat.formulas.all()
-        ],
-    }
-
-
-@owner
+@office
 def rate_sheet_designer(request, pk):
-    cat = get_object_or_404(ProductCategory, pk=pk)
-    PackingMaterial.ensure_defaults()
-    return render(request, "core/rate_sheet_designer.html", {
-        "category": cat,
-        "definition_json": json.dumps(_category_definition(cat)),
-        "goods_type_choices": ProductCategory.GoodsType.choices,
-        "packaging_types_json": json.dumps([
-            {"id": t.pk, "code": t.code, "name": t.name}
-            for t in PackingMaterial.objects.filter(is_active=True)
-        ]),
-    })
+    return _rate_sheet_retired(request)
 
 
 @owner
 def rate_sheet_save(request, pk):
-    cat = get_object_or_404(ProductCategory, pk=pk)
-    if request.method != "POST":
-        return JsonResponse({"ok": False, "errors": ["POST required."]}, status=405)
-    try:
-        payload = json.loads(request.body.decode("utf-8"))
-        variables = list(payload.get("variables") or [])
-        formulas = list(payload.get("formulas") or [])
-    except (ValueError, AttributeError):
-        return JsonResponse({"ok": False, "errors": ["Bad JSON."]}, status=400)
-
-    errors = rate_engine.validate_definition(variables, formulas)
-    if errors:
-        return JsonResponse({"ok": False, "errors": errors}, status=400)
-
-    valid_pack = set(PackingMaterial.objects.filter(is_active=True).values_list("pk", flat=True))
-    seen_pack = {}
-    pack_by_code = {}
-    for row in variables:
-        pk = _packaging_type_pk(row.get("packaging_type"))
-        if pk is not None and pk not in valid_pack:
-            pk = None
-        if pk is not None:
-            other = seen_pack.get(pk)
-            if other:
-                name = (row.get("name") or row.get("code") or "").strip()
-                return JsonResponse({
-                    "ok": False,
-                    "errors": [f"Packing material '{name}' is already used by another input."],
-                }, status=400)
-            seen_pack[pk] = row.get("code")
-        pack_by_code[(row.get("code") or "").strip()] = pk
-
-    with transaction.atomic():
-        existing_vars = {v.code: v for v in cat.variables.all()}
-        cat.variables.update(packaging_type=None)
-        keep = []
-        for i, row in enumerate(variables):
-            code = row["code"].strip()
-            obj = existing_vars.get(code) or RateVariable(category=cat, code=code)
-            obj.name = (row.get("name") or code).strip()[:80]
-            obj.scope = row.get("scope") if row.get("scope") in RateVariable.Scope.values else RateVariable.Scope.PRODUCT
-            obj.unit = (row.get("unit") or "").strip()[:16]
-            obj.default_value = Decimal(str(row.get("default_value") or "0"))
-            obj.show_on_bill = False
-            obj.is_processing_cost = bool(row.get("is_processing_cost"))
-            obj.packaging_type_id = pack_by_code.get(code)
-            obj.sort_order = i
-            obj.save()
-            keep.append(code)
-            if obj.scope == RateVariable.Scope.GLOBAL:
-                entry, created = RateCardEntry.objects.get_or_create(
-                    code=code,
-                    defaults={"name": obj.name, "unit": obj.unit, "value": obj.default_value},
-                )
-                if not created and (entry.name != obj.name or entry.unit != obj.unit):
-                    entry.name, entry.unit = obj.name, obj.unit
-                    entry.save(update_fields=["name", "unit", "updated_at"])
-        cat.variables.exclude(code__in=keep).delete()
-
-        existing_formulas = {f.code: f for f in cat.formulas.all()}
-        keep = []
-        for i, row in enumerate(formulas):
-            code = row["code"].strip()
-            obj = existing_formulas.get(code) or RateFormula(category=cat, code=code)
-            obj.name = (row.get("name") or code).strip()[:80]
-            obj.expression = (row.get("expression") or "").strip()
-            obj.unit = (row.get("unit") or "").strip()[:16]
-            obj.is_rate = bool(row.get("is_rate"))
-            obj.is_qty = bool(row.get("is_qty"))
-            obj.show_on_bill = False
-            obj.sort_order = i
-            obj.save()
-            keep.append(code)
-        cat.formulas.exclude(code__in=keep).delete()
-
-    rate_eval_cache.bump_category(cat.pk)
-    return JsonResponse({"ok": True})
+    return _rate_sheet_retired(request)
 
 
 @office
 def rate_card(request):
-    if request.method == "POST":
-        changed = 0
-        for entry in RateCardEntry.objects.all():
-            raw = request.POST.get(f"value_{entry.pk}")
-            if raw in (None, ""):
-                continue
-            try:
-                value = Decimal(str(raw))
-            except Exception:
-                messages.error(request, f"{entry.name}: '{raw}' is not a number.")
-                continue
-            if value != entry.value:
-                entry.value = value
-                entry.updated_by = request.user
-                entry.save(update_fields=["value", "updated_by", "updated_at"])
-                changed += 1
-        if changed:
-            rate_eval_cache.bump_rate_card()
-            messages.success(request, f"Rate card updated — {changed} rate(s) changed.")
-        return redirect("rate-card")
-    entries = RateCardEntry.objects.all()
-    return render(request, "core/rate_card.html", {"entries": entries})
+    return _rate_sheet_retired(request)
 
 
 @office
