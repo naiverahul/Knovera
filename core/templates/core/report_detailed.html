@@ -1,6 +1,7 @@
 {% extends "core/base.html" %}
 {% block topbar_title %}{% firstof title "Detailed Report" %}{% endblock %}
 {% block head %}
+{% include "core/_account_lookup_head.html" %}
 <style>
 .det-table{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;border-collapse:collapse}
 .det-table th,.det-table td{
@@ -29,14 +30,7 @@
 <form class="filters no-print" method="get">
   <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
   <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
-  <div><label>Account</label>
-    <select name="party" onchange="this.form.submit()">
-      <option value="">— All —</option>
-      {% for p in customers %}
-      <option value="{{ p.id }}" {% if party and party.id == p.id %}selected{% endif %}>{{ p.name }} ({{ p.code }})</option>
-      {% endfor %}
-    </select>
-  </div>
+  {% include "core/_account_lookup.html" %}
   <button class="btn small" type="submit">Show</button>
   <a class="btn small secondary" href="?all=1{% if party %}&amp;party={{ party.pk }}{% endif %}">All</a>
   {% if prev_url %}<a class="btn small secondary" href="{{ prev_url }}">Previous</a>{% else %}<button class="btn small secondary" type="button" disabled>Previous</button>{% endif %}
@@ -114,3 +108,4 @@
 {% endif %}
 </table>
 {% endblock %}
+{% block scripts %}{% include "core/_account_lookup_js.html" %}{% endblock %}
