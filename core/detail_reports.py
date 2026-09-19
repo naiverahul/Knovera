@@ -1,11 +1,12 @@
 """Packing-style Detailed Report for Customer (sales) and Supplier (purchase).
 
-Columns match mill packing lists:
-No.  Bill and Product  Packing Material  Qty/PCS  GW (kg)  NW (kg)
-Rod Rate  Processing / Drawing Rate  To Value
+Columns match the mill bill row:
+No.  Bill and Product  Packing Material  NOS  GW (kg)  NW (kg)
+Rod Rate  Drawing  Bunching  Total Rate  Drawing ₹  Bunching ₹  To Value
 
-Gross and net weight come from the voucher line rate snapshot on the bill /
-purchase — never from dispatch weighment.
+NOS is packing count (bill packing lines, else rate-calc reel/pcs).
+Drawing and bunching are per-kg add-ons stored on the line; money columns
+are rate × net kg so drawing/bunching income can be totaled.
 """
 
 from __future__ import annotations
@@ -22,8 +23,11 @@ GW_CODES = ("gross_weight", "gross_wt", "gross")
 NW_CODES = ("net_weight", "net_wt", "net")
 ROD_CODES = ("rod_rate", "rod", "rb")
 DRAW_CODES = ("drawing", "drawing_cost", "draw")
+BUNCH_CODES = ("bunching", "bunch", "bunching_cost")
 PCS_CODES = (
     "reels_sr", "reels_br", "no_of_reels", "no_of_black_reels", "no_of_charak",
+    "white_qty", "white_count", "black_qty", "black_count",
+    "charak_qty", "charak_count",
     "pcs", "qty_pcs", "qty_nos", "no_of_pcs", "pieces",
 )
 PCS_UNITS = {"nos", "pcs", "pc", "no"}
@@ -73,6 +77,16 @@ def _first(values: dict, codes) -> Decimal | None:
 
 def packing_pcs_codes() -> set[str]:
     return set(PCS_CODES)
+
+
+def nos_from_packing(line) -> Decimal | None:
+    if not isinstance(line, BillLine):
+        return None
+    items = getattr(line, "_prefetched_objects_cache", {}).get("packing_items")
+    if items is None:
+        items = line.packing_items.all()
+    total = sum((item.qty for item in items if item.qty), ZERO)
+    return total if total else None
 
 
 def pcs_from_calc(values: dict, calc: dict | None) -> Decimal | None:
@@ -136,24 +150,33 @@ def rod_rate_lines(values: dict, line, processing_rate=None) -> list[str]:
     return [""]
 
 
-def processing_rate(calc, values):
-    total = ZERO
-    found = False
+def _code_rate(values, calc, codes):
+    found = _first(values, codes)
+    if found is not None:
+        return found
     for row in (calc or {}).get("results") or []:
-        if not row.get("is_processing_cost"):
-            continue
-        value = to_dec(row.get("value"))
-        if value is None:
-            continue
-        total += value
-        found = True
-    if found:
-        return total
-    return _first(values, DRAW_CODES)
+        if row.get("code") in codes:
+            value = to_dec(row.get("value"))
+            if value is not None:
+                return value
+    return ZERO
+
+
+def drawing_rate(calc, values):
+    return _code_rate(values, calc, DRAW_CODES)
+
+
+def bunching_rate(calc, values):
+    return _code_rate(values, calc, BUNCH_CODES)
+
+
+def processing_rate(calc, values):
+    """Legacy sum — drawing + bunching. Prefer the split fields."""
+    return drawing_rate(calc, values) + bunching_rate(calc, values)
 
 
 def packing_material(line, calc) -> str:
-    """Packing type names only. Qty lives in Qty/PCS."""
+    """Packing type names only. Count lives in NOS."""
     names = []
     if isinstance(line, BillLine):
         items = getattr(line, "_prefetched_objects_cache", {}).get("packing_items")
@@ -184,8 +207,20 @@ def _line_row(*, doc_no, date, party, line, voucher, voucher_kind, url_name):
     values = calc_values(calc)
     gw = _first(values, GW_CODES)
     nw = _first(values, NW_CODES)
-    pcs = pcs_from_calc(values, calc)
-    process_rate = processing_rate(calc, values)
+    pcs = nos_from_packing(line) or pcs_from_calc(values, calc)
+    draw = drawing_rate(calc, values)
+    bunch = bunching_rate(calc, values)
+    process_rate = draw + bunch
+    qty = nw if nw is not None else to_dec(getattr(line, "units", None)) or ZERO
+    rod = _first(values, ROD_CODES)
+    if rod is None:
+        comps = list(getattr(line, "component_rows", None) or [])
+        if not comps:
+            billed = to_dec(getattr(line, "rate", None))
+            if billed is not None:
+                rod = billed - process_rate
+    rod = rod if rod is not None else ZERO
+    total_rate = rod + process_rate
     amount = line.amount
     return {
         "no": no_label(doc_no),
@@ -198,7 +233,13 @@ def _line_row(*, doc_no, date, party, line, voucher, voucher_kind, url_name):
         "gw": gw,
         "nw": nw,
         "rb_lines": rod_rate_lines(values, line, process_rate),
+        "rod_rate": rod,
+        "drawing_rate": draw,
+        "bunching_rate": bunch,
         "processing_rate": process_rate,
+        "total_rate": total_rate,
+        "drawing_value": money(draw * qty),
+        "bunching_value": money(bunch * qty),
         "value": money(amount),
         "voucher": voucher,
         "voucher_kind": voucher_kind,
@@ -208,15 +249,31 @@ def _line_row(*, doc_no, date, party, line, voucher, voucher_kind, url_name):
 
 def totals_of(rows) -> dict:
     gw = nw = pcs = value = ZERO
+    draw_amt = bunch_amt = rod_amt = ZERO
     for r in rows:
         if r["pcs"] is not None:
             pcs += r["pcs"]
         if r["gw"] is not None:
             gw += r["gw"]
+        qty = r["nw"] if r["nw"] is not None else ZERO
         if r["nw"] is not None:
             nw += r["nw"]
         value += r["value"] or ZERO
-    return {"pcs": pcs, "gw": gw, "nw": nw, "value": value}
+        draw_amt += r.get("drawing_value") or ZERO
+        bunch_amt += r.get("bunching_value") or ZERO
+        rod_amt += money((r.get("rod_rate") or ZERO) * qty)
+    return {
+        "pcs": pcs,
+        "gw": gw,
+        "nw": nw,
+        "value": value,
+        "drawing_value": draw_amt,
+        "bunching_value": bunch_amt,
+        "rod_rate": (rod_amt / nw) if nw else ZERO,
+        "drawing_rate": (draw_amt / nw) if nw else ZERO,
+        "bunching_rate": (bunch_amt / nw) if nw else ZERO,
+        "total_rate": ((rod_amt + draw_amt + bunch_amt) / nw) if nw else ZERO,
+    }
 
 
 def customer_rows(date_from, date_to, party=None):

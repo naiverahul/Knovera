@@ -3294,8 +3294,9 @@ def _detailed_csv(filename, rows):
     return _ar_csv(
         filename,
         [
-            "no", "bill_and_product", "packing_material", "qty_pcs", "gw_kg",
-            "nw_kg", "rod_rate", "processing_drawing_rate", "to_value",
+            "no", "bill_and_product", "packing_material", "nos", "gw_kg",
+            "nw_kg", "rod_rate", "drawing", "bunching", "total_rate",
+            "drawing_amt", "bunching_amt", "to_value",
             "doc_no", "date", "party",
         ],
         [[
@@ -3304,7 +3305,10 @@ def _detailed_csv(filename, rows):
             detail_reports.fmt_num(r["gw"]) if r["gw"] is not None else "",
             detail_reports.fmt_num(r["nw"]) if r["nw"] is not None else "",
             " | ".join(x for x in r["rb_lines"] if x),
-            detail_reports.fmt_rod(r["processing_rate"]) if r["processing_rate"] is not None else "",
+            detail_reports.fmt_rod(r["drawing_rate"]),
+            detail_reports.fmt_rod(r["bunching_rate"]),
+            detail_reports.fmt_rod(r["total_rate"]),
+            r["drawing_value"], r["bunching_value"],
             r["value"], r["doc_no"], r["date"], r["party"].name,
         ] for r in rows],
     )

@@ -88,7 +88,11 @@ class DetailedReportTests(TestCase):
         self.assertEqual(r["gw"], Decimal("364.500"))
         self.assertEqual(r["nw"], Decimal("353.100"))  # 364.5 - 76*0.15
         self.assertEqual(r["rb_lines"], ["1444"])
+        self.assertEqual(r["drawing_rate"], Decimal("33"))
+        self.assertEqual(r["bunching_rate"], Decimal("0"))
+        self.assertEqual(r["total_rate"], Decimal("1477"))
         self.assertEqual(r["processing_rate"], Decimal("33"))
+        self.assertEqual(r["drawing_value"], Decimal("11652.30"))
         self.assertEqual(r["packing_material"], "Charak")
         self.assertNotEqual(str(r["gw"]), bill.weight)
 
@@ -157,8 +161,14 @@ class DetailedReportTests(TestCase):
             },
         )
         r = detail_reports.customer_rows(self.today, self.today, party=self.cust)[0]
+        self.assertEqual(r["drawing_rate"], Decimal("33"))
+        self.assertEqual(r["bunching_rate"], Decimal("12"))
         self.assertEqual(r["processing_rate"], Decimal("45"))
+        self.assertEqual(r["total_rate"], Decimal("1489"))
         self.assertEqual(r["rb_lines"], ["1444"])
+        self.assertEqual(r["nw"], Decimal("98.500"))
+        self.assertEqual(r["drawing_value"], Decimal("3250.50"))
+        self.assertEqual(r["bunching_value"], Decimal("1182.00"))
 
     def test_packing_column_is_name_only(self):
         white = PackingMaterial.objects.get(code=PackingMaterial.CODE_WHITE)
@@ -172,8 +182,13 @@ class DetailedReportTests(TestCase):
         )
         r = detail_reports.customer_rows(self.today, self.today, party=self.cust)[0]
         self.assertEqual(r["packing_material"], "White")
+        self.assertEqual(r["pcs"], Decimal("4"))
         page = self.client.get(f"/reports/customer-detailed/?party={self.cust.pk}&all=1")
         self.assertContains(page, ">White<")
+        self.assertContains(page, ">NOS<")
+        self.assertContains(page, ">Drawing ₹<")
+        self.assertContains(page, ">Bunching ₹<")
+        self.assertNotContains(page, "Qty/PCS")
         self.assertNotContains(page, "White: 4")
 
     def test_pages_and_csv(self):
@@ -187,7 +202,9 @@ class DetailedReportTests(TestCase):
         self.assertContains(cust, "Customer Detailed Report")
         self.assertContains(cust, "GW (kg)")
         self.assertContains(cust, "Packing Material")
-        self.assertContains(cust, "Processing / Drawing Rate")
+        self.assertContains(cust, "Drawing")
+        self.assertContains(cust, "Bunching")
+        self.assertContains(cust, "NOS")
         self.assertContains(cust, 'tbody class="bill"')
         self.assertContains(cust, "border:1px solid var(--border)")
         csv_r = self.client.get("/reports/customer-detailed/", {"csv": "1", "party": self.cust.pk})
