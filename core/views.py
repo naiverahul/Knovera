@@ -1824,6 +1824,16 @@ def bill_form(request, pk=None):
                     items=_booking_draw_items(formset, "units"),
                     exclude_bill_id=bill.pk if bill else None,
                 )
+                if kind in ("invoice", "export"):
+                    Booking.validate_customer_material_cap(
+                        form.cleaned_data["party"],
+                        [
+                            (f.cleaned_data.get("product"), f.cleaned_data.get("units"))
+                            for f in formset.forms
+                            if f.cleaned_data and not f.cleaned_data.get("DELETE")
+                        ],
+                        exclude_bill_id=bill.pk if bill else None,
+                    )
             except ValidationError as exc:
                 form.add_error(
                     None,

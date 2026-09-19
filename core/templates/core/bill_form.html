@@ -166,7 +166,7 @@ button.ibar{font-family:inherit}
           <div class="sal-row"><label>Amount</label>{{ form.declared_amount }}</div>
           {% endif %}
           <div class="comp-box" id="standingBox" style="display:none;margin-top:6px">
-            <h4>Standing bookings — remaining = booked − billed. Apply fills the line.</h4>
+            <h4>FIFO copper booking — Apply sets the rate on the product you picked. Weight cannot exceed leftover.</h4>
             <div class="comp-list" id="standingList"></div>
           </div>
         </div>
@@ -192,6 +192,7 @@ button.ibar{font-family:inherit}
               <th class="num">Qty left</th>
               <th class="num">Last booked ₹</th>
               <th class="num">Last booked qty</th>
+              <th></th>
             </tr>
           </thead>
           <tbody id="materialBalanceBody"></tbody>
@@ -501,14 +502,20 @@ function localDrawn(lineId){
     .reduce((s, l) => s + (Number(l.units) || 0), 0);
 }
 
+function standingLineRem(ln){
+  if((ln.source || "line") === "material") return Number(ln.remaining) || 0;
+  return Math.max(0, Number(ln.remaining) - localDrawn(ln.id));
+}
+
 function fifoStandingDraws(productId, qty){
   const draws = [];
   let left = Number(qty) || 0;
   STANDING.forEach(b => {
     (b.lines || []).forEach(ln => {
       if(left <= 0) return;
+      if((ln.source || "line") === "material") return;
       if(String(ln.product_id) !== String(productId)) return;
-      const rem = Math.max(0, Number(ln.remaining) - localDrawn(ln.id));
+      const rem = standingLineRem(ln);
       if(rem <= 0) return;
       const take = rem < left ? rem : left;
       draws.push({id: ln.id, qty: take, rate: ln.booked_rate});
@@ -533,28 +540,40 @@ function localCopperUsed(pid){
   return used;
 }
 
+function standingVisibleRows(){
+  const used = {};
+  const rows = [];
+  STANDING.forEach(b => {
+    (b.lines || []).forEach(ln => {
+      if((ln.source || "line") !== "material") return;
+      const pid = String(ln.product_id);
+      const already = used[pid] || 0;
+      const local = localCopperUsed(ln.product_id);
+      const take = Math.min(Number(ln.remaining) || 0, Math.max(0, local - already));
+      used[pid] = already + take;
+      const rem = Math.max(0, (Number(ln.remaining) || 0) - take);
+      if(rem <= 0) return;
+      rows.push({...ln, source: "material", booking_no: b.booking_no, remaining: rem});
+    });
+  });
+  return rows.slice(0, 1);
+}
+
 function renderStanding(){
   const box = document.getElementById("standingBox");
   const list = document.getElementById("standingList");
   if(!box || !list) return;
-  const rows = [];
-  STANDING.forEach(b => {
-    (b.lines || []).forEach(ln => {
-      const rem = Math.max(0, Number(ln.remaining) - localDrawn(ln.id));
-      if(rem <= 0) return;
-      rows.push({...ln, booking_no: b.booking_no, remaining: rem});
-    });
-  });
+  const rows = standingVisibleRows();
   if(!rows.length){ box.style.display = "none"; list.innerHTML = ""; return; }
   box.style.display = "block";
   list.innerHTML = rows.map(r =>
     `<div class="crow">
-      <b>${r.booking_no}</b> ${r.code} — remaining <b>${Number(r.remaining).toFixed(3)}</b> @ ₹${money(r.booked_rate)}
-      ${READONLY ? "" : `<button type="button" class="btn-mini apply-bk" data-id="${r.id}" data-product="${r.product_id}" data-qty="${r.remaining}" data-rate="${r.booked_rate}">Apply</button>`}
+      <b>${r.booking_no}</b> ${r.code} — leftover <b>${Number(r.remaining).toFixed(3)}</b> @ ₹${money(r.booked_rate)}
+      ${READONLY ? "" : `<button type="button" class="btn-mini apply-bk" data-source="material" data-product="${r.product_id}" data-qty="${r.remaining}" data-rate="${r.booked_rate}">Apply rate</button>`}
     </div>`
   ).join("");
   list.querySelectorAll(".apply-bk").forEach(btn => {
-    btn.addEventListener("click", () => applyStanding(btn.dataset));
+    btn.addEventListener("click", () => applyFifoRate(btn.dataset));
   });
 }
 
@@ -656,7 +675,15 @@ function renderMaterialBalances(){
     paintBookedCopperHints();
     return;
   }
-  const rows = Object.values(MATERIAL_BALANCES).filter(d => d && d.product_id);
+  const firstLot = standingVisibleRows()[0];
+  let rows = Object.values(MATERIAL_BALANCES).filter(d => d && d.product_id);
+  if(firstLot){
+    rows = rows.filter(d => String(d.product_id) === String(firstLot.product_id)).map(d => Object.assign({}, d, {
+      remaining: firstLot.remaining,
+      fifo_rate: firstLot.booked_rate,
+      fifo_qty: firstLot.remaining,
+    }));
+  }
   if(!rows.length){
     empty.style.display = "";
     table.style.display = "none";
@@ -667,19 +694,37 @@ function renderMaterialBalances(){
   empty.style.display = "none";
   table.style.display = "";
   bodyEl.innerHTML = rows.map(d => {
-    const rem = Math.max(0, Number(d.remaining || 0) - localCopperUsed(d.product_id));
+    const rem = firstLot
+      ? Number(d.remaining || 0)
+      : Math.max(0, Number(d.remaining || 0) - localCopperUsed(d.product_id));
     const fifo = Number(d.fifo_rate || 0);
     const fifoQty = Number(d.fifo_qty || 0);
     const avg = Number(d.average_rate || 0);
+    const applyQty = fifoQty > 0 ? fifoQty : rem;
+    const applyRate = fifo > 0 ? fifo : avg;
+    const applyBtn = (!READONLY && rem > 0)
+      ? `<button type="button" class="btn-mini apply-mat" data-product="${esc(d.product_id)}" data-qty="${applyQty}" data-rate="${applyRate}">Apply rate</button>`
+      : "";
     return `<tr>
       <td>${esc(d.name || "")} <span style="color:var(--muted)">${esc(d.code || "")}</span></td>
       <td class="num">${avg.toFixed(2)}</td>
       <td class="num">${rem.toFixed(3)} ${esc(d.unit || "")}</td>
       <td class="num">${fifo.toFixed(2)}</td>
       <td class="num">${fifoQty.toFixed(3)} ${esc(d.unit || "")}</td>
+      <td>${applyBtn}</td>
     </tr>`;
   }).join("");
+  bodyEl.querySelectorAll(".apply-mat").forEach(btn => {
+    btn.addEventListener("click", () => applyCopperLot(btn.dataset));
+  });
   paintBookedCopperHints();
+}
+
+function applyCopperLot(d){
+  const hit = standingVisibleRows()[0];
+  applyFifoRate(hit ? {
+    product: hit.product_id, qty: hit.remaining, rate: hit.booked_rate,
+  } : d);
 }
 
 async function loadMaterialBalances(){
@@ -711,26 +756,61 @@ async function loadMaterialBalances(){
   }
 }
 
-function applyStanding(d){
-  const product = d.product;
-  const p = PRODUCTS.find(x => String(x.id) === String(product)) || {};
-  lines.push({
-    id: "",
-    product,
-    description: d.name || p.name || "",
-    units: d.qty,
-    unit_label: p.unit__code || "",
-    rate: d.rate || "0",
-    discount_percent: "0",
-    hsn_code: p.hsn_code || "",
-    gst_percent: p.gst_percent || "0",
-    components: [],
-    rate_calc: null,
-    booking_line: d.id,
-    packing: [],
-    DELETE: false,
-  });
-  renderLines(); recompute(); renderStanding(); renderMaterialBalances();
+function copperNeedForProduct(productId, qty){
+  const p = PRODUCTS.find(x => String(x.id) === String(productId));
+  const n = Number(qty) || 0;
+  if(!p || n <= 0) return [];
+  if(p.bom && p.bom.length){
+    return p.bom.map(raw => ({
+      pid: String(raw.product_id),
+      need: n * (Number(raw.qty_per_unit) || 0),
+    }));
+  }
+  if(MATERIAL_BALANCES[String(p.id)]) return [{pid: String(p.id), need: n}];
+  return [];
+}
+
+function leftoverPid(pid){
+  const bal = MATERIAL_BALANCES[String(pid)] || {};
+  return Math.max(0, Number(bal.remaining || 0) - localCopperUsed(pid));
+}
+
+function bookingCapForAdd(productId, qty){
+  const needs = copperNeedForProduct(productId, qty);
+  for(const row of needs){
+    if(!MATERIAL_BALANCES[row.pid]) continue;
+    const left = leftoverPid(row.pid);
+    if(left <= 0){
+      return {ok: false, msg: "No leftover booked raw material. Book new raw material before making this bill."};
+    }
+    if(row.need > left + 1e-9){
+      return {ok: false, msg: `Only ${left.toFixed(3)} leftover booked. Cannot bill ${row.need.toFixed(3)} at the booked rate.`};
+    }
+  }
+  return {ok: true};
+}
+
+function applyFifoRate(d){
+  const sel = document.getElementById("eProduct");
+  if(!sel || !sel.value){
+    alert("Pick a product first. Apply only sets the FIFO copper rate.");
+    return;
+  }
+  const rate = d.rate;
+  const leftover = Number(d.qty) || 0;
+  document.getElementById("eRate").value = money(rate);
+  if(rp && rp.values){
+    rp.values.rod_rate = Number(rate);
+    const rod = document.querySelector("#rpTable [data-mill='rod_rate'], #rpExtra [data-code='rod_rate']");
+    if(rod) rod.value = money(rate);
+  }
+  const hint = document.getElementById("lastRateHint");
+  if(hint){
+    hint.textContent = leftover > 0
+      ? `FIFO booked copper: ₹${money(rate)} · leftover ${leftover.toFixed(3)} (qty cannot exceed this)`
+      : "No leftover booked raw material. Book new raw material before making this bill.";
+  }
+  syncEntryAmount();
 }
 function fillChargeSelect(){
   const sel = document.getElementById("cAcct");
@@ -1830,6 +1910,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const units = document.getElementById("eQty").value;
     const description = document.getElementById("eDesc").value;
     if(!units || (!product && !description)){ alert("Pick a product (or type particulars) and enter qty."); return; }
+    if(product){
+      const cap = bookingCapForAdd(product, units);
+      if(!cap.ok){ alert(cap.msg); return; }
+    }
     const usingEngine = rp && String(rp.productId) === String(product);
     const keepBooking = editIdx !== null && String(lines[editIdx].product) === String(product)
       ? (lines[editIdx].booking_line || "") : "";
@@ -1854,36 +1938,8 @@ document.addEventListener("DOMContentLoaded", () => {
         : (editIdx !== null ? (lines[editIdx].packing || []) : []),
       DELETE: false,
     };
-    const alloc = (!keepBooking && product) ? fifoStandingDraws(product, units) : {draws: [], leftover: 0};
-    if(editIdx !== null){
-      if(alloc.draws.length){
-        ln.units = String(alloc.draws[0].qty);
-        ln.booking_line = alloc.draws[0].id;
-        if(!Number(ln.rate)) ln.rate = alloc.draws[0].rate;
-      }
-      lines[editIdx] = ln;
-      editIdx = null;
-      updateAddBtn();
-      alloc.draws.slice(1).forEach(d => {
-        lines.push(Object.assign({}, ln, {id: "", units: String(d.qty), booking_line: d.id, rate: ln.rate || d.rate}));
-      });
-      if(alloc.draws.length && alloc.leftover > 0){
-        lines.push(Object.assign({}, ln, {id: "", units: String(alloc.leftover), booking_line: ""}));
-      }
-    } else if(alloc.draws.length){
-      alloc.draws.forEach((d, i) => {
-        lines.push(Object.assign({}, ln, {
-          units: String(d.qty),
-          booking_line: d.id,
-          rate: Number(ln.rate) ? ln.rate : d.rate,
-        }));
-      });
-      if(alloc.leftover > 0){
-        lines.push(Object.assign({}, ln, {units: String(alloc.leftover), booking_line: ""}));
-      }
-    } else {
-      lines.push(ln);
-    }
+    if(editIdx !== null){ lines[editIdx] = ln; editIdx = null; updateAddBtn(); }
+    else { lines.push(ln); }
     draftComps.length = 0;
     renderDraftComps();
     setDraftPacking([]);

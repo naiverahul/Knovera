@@ -2510,6 +2510,52 @@ class Booking(models.Model):
         return out
 
     @classmethod
+    def remaining_material_lots(cls, party_id, *, exclude_bill_id=None):
+        """FIFO leftover customer RM lots still open after billed usage."""
+        materials = list(
+            BookingMaterial.objects.filter(
+                booking__party_id=party_id,
+                booking__kind=cls.Kind.SALE,
+                booking__status__in=cls.COMMITTED_STATUSES,
+            )
+            .select_related("booking", "product")
+            .order_by("booking__booking_date", "booking__created_at", "pk")
+        )
+        usages = CustomerMaterialUsage.objects.filter(
+            bill_line__bill__party_id=party_id,
+            bill_line__bill__doc_type=Bill.DocType.INVOICE,
+        )
+        if exclude_bill_id:
+            usages = usages.exclude(bill_line__bill_id=exclude_bill_id)
+        leftover = {}
+        for row in usages:
+            leftover[row.product_id] = leftover.get(row.product_id, Decimal("0")) + row.qty
+        lots = []
+        for row in materials:
+            used = leftover.get(row.product_id) or Decimal("0")
+            if used >= row.qty:
+                leftover[row.product_id] = used - row.qty
+                continue
+            leftover[row.product_id] = Decimal("0")
+            rem = row.qty - used
+            lots.append({
+                "id": row.pk,
+                "source": "material",
+                "booking_id": row.booking_id,
+                "booking_no": row.booking.booking_no,
+                "booking_date": row.booking.booking_date,
+                "notes": row.booking.notes,
+                "product_id": row.product_id,
+                "code": row.product.code,
+                "name": row.product.name,
+                "qty": row.qty,
+                "drawn": used,
+                "remaining": rem,
+                "booked_rate": row.rate,
+            })
+        return lots
+
+    @classmethod
     def standing_for(cls, party_id, kind, *, exclude_bill_id=None, exclude_purchase_id=None):
         """Reserved bookings for this party still having remaining qty."""
         bookings = (
@@ -2521,6 +2567,7 @@ class Booking(models.Model):
             .order_by("booking_date", "booking_no")
         )
         rows = []
+        by_id = {}
         for booking in bookings:
             lines = []
             for ln in booking.lines.all():
@@ -2532,6 +2579,7 @@ class Booking(models.Model):
                     continue
                 lines.append({
                     "id": ln.pk,
+                    "source": "line",
                     "product_id": ln.product_id,
                     "code": ln.product.code,
                     "name": ln.product.name,
@@ -2541,14 +2589,95 @@ class Booking(models.Model):
                     "booked_rate": ln.booked_rate,
                 })
             if lines:
-                rows.append({
+                row = {
                     "id": booking.pk,
                     "booking_no": booking.booking_no,
                     "booking_date": booking.booking_date,
                     "notes": booking.notes,
                     "lines": lines,
-                })
+                }
+                rows.append(row)
+                by_id[booking.pk] = row
+        if kind == cls.Kind.SALE:
+            for lot in cls.remaining_material_lots(
+                party_id, exclude_bill_id=exclude_bill_id,
+            ):
+                rec = by_id.get(lot["booking_id"])
+                item = {
+                    "id": lot["id"],
+                    "source": "material",
+                    "product_id": lot["product_id"],
+                    "code": lot["code"],
+                    "name": lot["name"],
+                    "qty": lot["qty"],
+                    "drawn": lot["drawn"],
+                    "remaining": lot["remaining"],
+                    "booked_rate": lot["booked_rate"],
+                }
+                if rec is None:
+                    rec = {
+                        "id": lot["booking_id"],
+                        "booking_no": lot["booking_no"],
+                        "booking_date": lot["booking_date"],
+                        "notes": lot["notes"],
+                        "lines": [item],
+                    }
+                    rows.append(rec)
+                    by_id[lot["booking_id"]] = rec
+                else:
+                    rec["lines"].append(item)
+            rows.sort(key=lambda r: (r["booking_date"], r["booking_no"]))
         return rows
+
+    @classmethod
+    def material_need_for_lines(cls, items):
+        """``items`` = [(product, qty), …] → {raw_product_id: required qty}."""
+        need = {}
+        for product, qty in items:
+            if not product:
+                continue
+            try:
+                qty = Decimal(str(qty or "0"))
+            except Exception:
+                continue
+            if qty <= 0:
+                continue
+            boms = list(product.bom_lines.all())
+            if boms:
+                for bom in boms:
+                    add = (qty * bom.qty_per_unit).quantize(Decimal("0.0001"))
+                    if add > 0:
+                        need[bom.raw_material_id] = need.get(bom.raw_material_id, Decimal("0")) + add
+            else:
+                need[product.pk] = need.get(product.pk, Decimal("0")) + qty
+        return need
+
+    @classmethod
+    def validate_customer_material_cap(cls, party, items, *, exclude_bill_id=None):
+        """Invoice may consume leftover booked RM only — never more than FIFO left."""
+        need = cls.material_need_for_lines(items)
+        if not need:
+            return
+        balances = cls.customer_material_balances(
+            party.pk, list(need), exclude_bill_id=exclude_bill_id,
+        )
+        for pid, qty in need.items():
+            bal = balances.get(pid)
+            if not bal:
+                continue
+            rem = bal["remaining"]
+            name = bal.get("code") or bal.get("name") or str(pid)
+            if rem <= 0:
+                raise ValidationError(
+                    "No leftover booked raw material. Book new raw material "
+                    "before making this bill."
+                )
+            if qty > rem:
+                q3 = Decimal("0.001")
+                raise ValidationError(
+                    f"{name}: {qty.quantize(q3)} exceeds leftover booked "
+                    f"{rem.quantize(q3)}. Bill at most the leftover qty."
+                )
 
     @classmethod
     def validate_draws(cls, *, party, kind, items, exclude_bill_id=None, exclude_purchase_id=None):
@@ -5045,13 +5174,21 @@ class Bill(models.Model):
         for line in self.lines.filter(product__isnull=False).prefetch_related(
             "product__bom_lines",
         ):
-            for bom in line.product.bom_lines.all():
-                qty = (
-                    (line.units or Decimal("0")) * bom.qty_per_unit
-                ).quantize(Decimal("0.0001"))
+            boms = list(line.product.bom_lines.all())
+            if boms:
+                for bom in boms:
+                    qty = (
+                        (line.units or Decimal("0")) * bom.qty_per_unit
+                    ).quantize(Decimal("0.0001"))
+                    if qty > 0:
+                        rows.append(CustomerMaterialUsage(
+                            bill_line=line, product_id=bom.raw_material_id, qty=qty,
+                        ))
+            else:
+                qty = (line.units or Decimal("0")).quantize(Decimal("0.0001"))
                 if qty > 0:
                     rows.append(CustomerMaterialUsage(
-                        bill_line=line, product_id=bom.raw_material_id, qty=qty,
+                        bill_line=line, product_id=line.product_id, qty=qty,
                     ))
         CustomerMaterialUsage.objects.bulk_create(rows)
 

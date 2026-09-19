@@ -1652,9 +1652,9 @@ class BookingReserveTests(TestCase):
         self.assertEqual(b.status, Booking.Status.PARTIAL)
 
         page = self.client.get("/bills/new/?source=blank")
-        self.assertContains(page, "Standing bookings")
+        self.assertContains(page, "FIFO copper booking")
         self.assertContains(page, "apply-bk")
-        self.assertContains(page, "fifoStandingDraws")
+        self.assertContains(page, "applyFifoRate")
 
     def test_purchase_draw_down_remaining(self):
         from django.urls import reverse
@@ -2128,6 +2128,117 @@ class CustomBookingWorkflowTests(TestCase):
             "party_id": self.customer.pk,
         })
         self.assertEqual(denied.status_code, 403)
+
+    def test_standing_lists_remaining_copper_lots(self):
+        from django.urls import reverse
+        from .models import Bill, BillLine, Booking
+
+        Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "80", "rate": "14.50"}],
+        )
+        self.client.force_login(self.user)
+        standing = self.client.get(
+            reverse("booking-standing"),
+            {"party_id": self.customer.pk, "kind": "sale"},
+        )
+        self.assertEqual(standing.status_code, 200)
+        rows = standing.json()["bookings"]
+        self.assertEqual(len(rows), 1)
+        lot = rows[0]["lines"][0]
+        self.assertEqual(lot["source"], "material")
+        self.assertEqual(int(lot["product_id"]), self.raw.pk)
+        self.assertEqual(Decimal(lot["remaining"]), Decimal("80"))
+        self.assertEqual(Decimal(lot["booked_rate"]), Decimal("14.50"))
+
+        page = self.client.get("/bills/new/?source=blank")
+        self.assertContains(page, "apply-mat")
+        self.assertContains(page, "applyFifoRate")
+        self.assertContains(page, "bookingCapForAdd")
+
+        bill = Bill.objects.create(party=self.customer)
+        BillLine.objects.create(
+            bill=bill, product=self.raw, description=self.raw.name,
+            units=Decimal("30"), rate=Decimal("14.50"),
+        )
+        bill.sync_customer_material_usage()
+        balance = Booking.customer_material_balances(
+            self.customer.pk, [self.raw.pk],
+        )[self.raw.pk]
+        self.assertEqual(balance["remaining"], Decimal("50.000"))
+
+    def test_invoice_cannot_exceed_leftover_booked_copper(self):
+        from django.urls import reverse
+        from .models import Bill, BillLine, BomLine, Booking
+
+        BomLine.objects.create(
+            finished_product=self.fg, raw_material=self.raw, qty_per_unit=Decimal("1"),
+        )
+        Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "500", "rate": "1478"}],
+        )
+        self.client.force_login(self.user)
+        data = {
+            "party": str(self.customer.pk),
+            "bill_date": timezone.localdate().isoformat(),
+            "bill_no": "",
+            "tax_amount": "0",
+            "doc_type": Bill.DocType.INVOICE,
+            "kind": "invoice",
+            "sales_account": "SALE A/C",
+            "apply_round_off": "on",
+            "declared_amount": "0",
+            "supply_type": "B2B",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+            "lines-0-description": self.fg.name,
+            "lines-0-product": str(self.fg.pk),
+            "lines-0-units": "700",
+            "lines-0-unit_label": "NOS",
+            "lines-0-rate": "1478",
+            "lines-0-discount_percent": "0",
+            "lines-0-gst_percent": "0",
+            "lines-0-hsn_code": "",
+            "lines-0-sort_order": "0",
+            "lines-0-components": "[]",
+            "lines-0-rate_calc": "",
+        }
+        over = self.client.post("/bills/new/?kind=invoice&source=blank", data)
+        self.assertEqual(over.status_code, 200)
+        self.assertContains(over, "exceeds leftover booked")
+        self.assertFalse(Bill.objects.exists())
+
+        data["lines-0-units"] = "300"
+        ok = self.client.post("/bills/new/?kind=invoice&source=blank", data)
+        self.assertEqual(ok.status_code, 302, ok.content[:400])
+        bill = Bill.objects.get()
+        self.assertEqual(bill.lines.get().units, Decimal("300"))
+        self.assertEqual(
+            Booking.customer_material_balances(self.customer.pk, [self.raw.pk])[self.raw.pk]["remaining"],
+            Decimal("200.000"),
+        )
+
+        rest = self.client.post("/bills/new/?kind=invoice&source=blank", {
+            **data, "lines-0-units": "200",
+        })
+        self.assertEqual(rest.status_code, 302, rest.content[:400])
+        self.assertEqual(
+            Booking.customer_material_balances(self.customer.pk, [self.raw.pk])[self.raw.pk]["remaining"],
+            Decimal("0.000"),
+        )
+
+        gone = self.client.post("/bills/new/?kind=invoice&source=blank", {
+            **data, "lines-0-units": "1",
+        })
+        self.assertEqual(gone.status_code, 200)
+        self.assertContains(gone, "Book new raw material")
 
     @override_settings(REQUIRE_OWNER_2FA=False)
     def test_staff_with_purchases_can_read_ordered_copper(self):
