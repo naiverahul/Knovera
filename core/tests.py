@@ -1615,6 +1615,47 @@ class BookingReserveTests(TestCase):
         self.assertEqual(standing.status_code, 200)
         self.assertEqual(standing.json()["bookings"], [])
 
+    def test_full_sale_draw_down_and_standing_api(self):
+        from django.urls import reverse
+        from .models import Booking, Bill, BillLine
+
+        b = Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL,
+            lines=[{"product_id": self.sheet.pk, "qty": "6", "rate": "35"}],
+        )
+        bl = b.lines.get()
+        self.assertEqual(self.sheet.reserved_qty(), Decimal("0"))
+
+        self.client.force_login(self.user)
+        standing = self.client.get(
+            reverse("booking-standing"),
+            {"party_id": self.customer.pk, "kind": "sale"},
+        )
+        self.assertEqual(standing.status_code, 200)
+        rows = standing.json()["bookings"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(Decimal(rows[0]["lines"][0]["remaining"]), Decimal("6"))
+
+        Booking.validate_draws(
+            party=self.customer, kind=Booking.Kind.SALE,
+            items=[(bl, self.sheet, Decimal("2"))],
+            exclude_bill_id=None,
+        )
+        bill = Bill.objects.create(party=self.customer)
+        BillLine.objects.create(
+            bill=bill, product=self.sheet, description="Sheet",
+            units=Decimal("2"), rate=Decimal("40"), booking_line=bl,
+        )
+        Booking.refresh_status_ids([b.pk])
+        b.refresh_from_db()
+        self.assertEqual(bl.remaining_qty(), Decimal("4"))
+        self.assertEqual(b.status, Booking.Status.PARTIAL)
+
+        page = self.client.get("/bills/new/?source=blank")
+        self.assertContains(page, "Standing bookings")
+        self.assertContains(page, "apply-bk")
+        self.assertContains(page, "fifoStandingDraws")
+
     def test_purchase_draw_down_remaining(self):
         from django.urls import reverse
         from .models import Booking, Purchase, PurchaseLine

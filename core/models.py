@@ -2520,8 +2520,6 @@ class Booking(models.Model):
             .prefetch_related("lines__product", "lines__bill_draws", "lines__purchase_draws")
             .order_by("booking_date", "booking_no")
         )
-        if kind == cls.Kind.SALE:
-            bookings = bookings.filter(mode=cls.Mode.CUST_FG)
         rows = []
         for booking in bookings:
             lines = []
@@ -2578,10 +2576,6 @@ class Booking(models.Model):
                 raise ValidationError(f"Booking {bl.booking.booking_no} is not for this party.")
             if bl.booking.kind != kind:
                 raise ValidationError(f"Booking {bl.booking.booking_no} does not match this voucher.")
-            if kind == cls.Kind.SALE and bl.booking.mode != cls.Mode.CUST_FG:
-                raise ValidationError(
-                    f"Booking {bl.booking.booking_no} uses pooled raw material, not a bill line."
-                )
             if bl.booking.status == cls.Status.CANCELLED:
                 raise ValidationError(f"Booking {bl.booking.booking_no} is cancelled.")
             if bl.booking.status == cls.Status.DRAFT:
