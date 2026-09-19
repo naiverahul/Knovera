@@ -95,6 +95,7 @@ urlpatterns = [
     path("packaging/new/", views.packaging_type_new, name="packaging-type-new"),
     path("packaging/receive/", views.packaging_receive, name="packaging-receive"),
     path("packaging/<int:pk>/", views.packaging_type_edit, name="packaging-type-edit"),
+    path("packaging/<int:pk>/delete/", views.packaging_type_delete, name="packaging-type-delete"),
     path("reels/returns/", views.empty_return_list, name="empty-return-list"),
     path("reels/returns/new/", views.empty_return_form, name="empty-return-new"),
     path("reels/returns/<int:pk>/", views.empty_return_form, name="empty-return-edit"),

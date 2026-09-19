@@ -637,6 +637,8 @@ class ReturnablePackingTests(TestCase):
         r = self.client.get(reverse("empty-return-new"))
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "title: \"Packing type\"")
+        self.assertContains(r, "+ Add packing")
+        self.assertContains(r, "erline-remove")
         self.assertContains(r, '"code": "white"')
         self.assertContains(r, '"code": "black"')
         payload = json.loads(r.context["packing_types_json"])
@@ -708,6 +710,34 @@ class ReturnablePackingTests(TestCase):
         drum = PackingMaterial.objects.get(code="drum")
         self.assertEqual(drum.name, "Drum")
         self.assertEqual(drum.short_label, "Dr")
+
+    def test_packaging_type_delete_unused(self):
+        self.client.force_login(self.user)
+        drum = PackingMaterial.objects.create(code="drum", name="Drum", short_label="Dr")
+        r = self.client.get(reverse("packaging-type-list"))
+        self.assertContains(r, f'action="{reverse("packaging-type-delete", args=[drum.pk])}"')
+        r = self.client.get(reverse("packaging-type-delete", args=[drum.pk]))
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(PackingMaterial.objects.filter(pk=drum.pk).exists())
+        r = self.client.post(reverse("packaging-type-delete", args=[drum.pk]))
+        self.assertEqual(r.status_code, 302)
+        self.assertFalse(PackingMaterial.objects.filter(pk=drum.pk).exists())
+        self.client.get(reverse("packaging-type-list"))
+        self.assertFalse(PackingMaterial.objects.filter(code="drum").exists())
+
+    def test_packaging_type_delete_used_refuses(self):
+        self.client.force_login(self.user)
+        PackingTransaction.objects.create(
+            packing_material=self.white, party=None, quantity=Decimal("1"),
+            actual_weight_kg=Decimal("10"),
+            transaction_type=PackingTransaction.TransactionType.OPENING,
+        )
+        r = self.client.post(reverse("packaging-type-delete", args=[self.white.pk]))
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(PackingMaterial.objects.filter(pk=self.white.pk).exists())
+        follow = self.client.get(r.url)
+        self.assertContains(follow, "Cannot delete")
+        self.assertContains(follow, "packing ledger row")
 
     def test_bill_form_has_no_separate_packing_box(self):
         self.client.force_login(self.user)

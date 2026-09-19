@@ -945,6 +945,6 @@ class EmptyReturnLineForm(forms.ModelForm):
 EmptyReturnLineFormSet = inlineformset_factory(
     EmptyReturn, EmptyReturnLine,
     form=EmptyReturnLineForm,
-    extra=3,
+    extra=1,
     can_delete=True,
 )

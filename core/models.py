@@ -1817,8 +1817,30 @@ class PackingMaterial(models.Model):
             self.short_label = self.name[:8]
         super().save(*args, **kwargs)
 
+    def delete_blockers(self) -> list[str]:
+        """Cannot delete while any voucher or ledger row still points here."""
+        blockers = []
+
+        def _n(qs, singular, plural=None):
+            n = qs.count()
+            if n:
+                blockers.append(f"{n} {singular if n == 1 else (plural or singular + 's')}.")
+
+        _n(self.transactions.all(), "packing ledger row")
+        _n(self.dispatch_lines.all(), "dispatch packing line")
+        _n(self.purchase_lines.all(), "purchase line")
+        _n(self.bill_packing_rows.all(), "bill packing line")
+        _n(self.emptyreturnline_set.all(), "empty-return line")
+        return blockers
+
+    def can_delete(self) -> bool:
+        return not self.delete_blockers()
+
     @classmethod
     def ensure_defaults(cls):
+        codes = [spec["code"] for spec in cls.DEFAULTS]
+        if cls.objects.filter(code__in=codes).exists():
+            return
         for spec in cls.DEFAULTS:
             cls.objects.get_or_create(code=spec["code"], defaults=spec)
 

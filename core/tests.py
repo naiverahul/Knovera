@@ -1021,6 +1021,9 @@ class RateEngineViewTests(TestCase):
         self.assertNotContains(r, ">Formula</th>")
         self.assertContains(r, "This supplier's ordered copper")
         self.assertContains(r, 'id="bookedCopperHint"')
+        self.assertContains(r, 'id="eLineKind"')
+        self.assertContains(r, ">Packing material</option>")
+        self.assertNotContains(r, "— all products —")
         self.assertIn("fifoOrderedRate(MATERIAL_BALANCES", r.content.decode())
 
     def test_purchase_form_posts_rate_calc_snapshot(self):

@@ -20,7 +20,13 @@
     <td>{{ row.type.short_label }}</td>
     <td class="num">{{ row.qty|floatformat:"-3" }}</td>
     <td class="num">{{ row.weight|floatformat:"-3" }}</td>
-    <td><a class="btn small secondary" href="{% url 'packaging-type-edit' row.type.pk %}">Edit</a></td>
+    <td style="white-space:nowrap">
+      <a class="btn small secondary" href="{% url 'packaging-type-edit' row.type.pk %}">Edit</a>
+      <form method="post" action="{% url 'packaging-type-delete' row.type.pk %}" style="display:inline"
+            onsubmit="return confirm('Delete packing item {{ row.type.name }}?')">
+        {% csrf_token %}<button class="btn small danger" type="submit">Delete</button>
+      </form>
+    </td>
   </tr>
   {% endfor %}
   </tbody>

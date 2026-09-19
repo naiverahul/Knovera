@@ -152,6 +152,7 @@ URL_FEATURES = {
     "packaging-type-list": "products",
     "packaging-type-new": "products",
     "packaging-type-edit": "products",
+    "packaging-type-delete": "products",
     "packaging-receive": "products",
     "empty-return-list": "dispatch",
     "empty-return-new": "dispatch",

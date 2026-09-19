@@ -2170,7 +2170,23 @@ def packaging_type_edit(request, pk):
         form.save()
         messages.success(request, f"Saved {ptype.name}.")
         return redirect("packaging-type-list")
-    return render(request, "core/packaging_type_form.html", {"form": form, "ptype": ptype})
+    return render(request, "core/packaging_type_form.html", {
+        "form": form, "ptype": ptype, "blockers": ptype.delete_blockers(),
+    })
+
+
+@office
+def packaging_type_delete(request, pk):
+    ptype = get_object_or_404(PackingMaterial, pk=pk)
+    name, code = ptype.name, ptype.code
+    return _safe_delete(
+        request, ptype,
+        blockers=ptype.delete_blockers(),
+        fail_url=reverse("packaging-type-edit", args=[pk]),
+        ok_url="packaging-type-list",
+        ok_message=f"Deleted packing item {name} ({code}).",
+        label=f"{name} ({code})",
+    )
 
 
 @office
