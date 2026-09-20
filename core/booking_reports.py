@@ -1,8 +1,7 @@
 """Customer raw-material booking reports: party-wise, product-wise, age.
 
-Running remaining uses the same weighted-average + FIFO lots as
-``Booking.customer_material_balances``. Last booked qty is remaining in the
-newest rate layer after each booking or bill draw.
+FIFO lots match ``Booking.customer_material_balances``, but each booking stays
+its own lot so the ledger can show which bills reduced that booking.
 """
 
 from collections import defaultdict, deque
@@ -25,7 +24,8 @@ def _snap(qty, value, last_rate, lots):
     avg = (value / qty) if qty else (last_rate or ZERO)
     last_qty = ZERO
     if last_rate is not None and lots:
-        for lot_qty, rate, _day in reversed(lots):
+        for lot in reversed(lots):
+            lot_qty, rate = lot[0], lot[1]
             if rate == last_rate:
                 last_qty += lot_qty
             else:
@@ -38,7 +38,7 @@ def _snap(qty, value, last_rate, lots):
     }
 
 
-def _apply_book(rec, lots, deficit, qty, rate, day):
+def _apply_book(rec, lots, deficit, qty, rate, day, booking_id, booking_no):
     if rec["qty"] <= 0:
         rec["qty"] += qty
         rec["value"] = rec["qty"] * rate
@@ -52,10 +52,10 @@ def _apply_book(rec, lots, deficit, qty, rate, day):
         add -= take
         deficit[0] = owed - take
     if add > 0:
-        if lots and lots[-1][1] == rate:
+        if lots and lots[-1][1] == rate and lots[-1][3] == booking_id:
             lots[-1][0] += add
         else:
-            lots.append([add, rate, day])
+            lots.append([add, rate, day, booking_id, booking_no])
 
 
 def _apply_use(rec, lots, deficit, qty):
@@ -63,14 +63,21 @@ def _apply_use(rec, lots, deficit, qty):
     rec["qty"] += -qty
     rec["value"] += (-qty) * avg
     need = qty
+    allocations = []
     while need > 0 and lots:
         take = lots[0][0] if lots[0][0] < need else need
         lots[0][0] -= take
         need -= take
+        allocations.append({
+            "booking_id": lots[0][3],
+            "booking_no": lots[0][4],
+            "qty": take,
+        })
         if lots[0][0] == 0:
             lots.popleft()
     if need:
         deficit[0] += need
+    return allocations
 
 
 def _events(party_id=None, product_id=None):
@@ -133,11 +140,34 @@ def _events(party_id=None, product_id=None):
     return merge(book_events, use_events)
 
 
+def _stmt_key(booking_id, prod_id):
+    return (booking_id, prod_id)
+
+
+def _add_draw(stmt, *, bill_id, doc, date, qty, remaining):
+    qty = _q(qty, QTY)
+    remaining = _q(remaining, QTY)
+    for draw in stmt["draws"]:
+        if draw["bill_id"] == bill_id:
+            draw["qty"] += qty
+            draw["remaining"] = remaining
+            return
+    stmt["draws"].append({
+        "kind": "bill",
+        "bill_id": bill_id,
+        "doc": doc,
+        "date": date,
+        "qty": qty,
+        "remaining": remaining,
+    })
+
+
 def _walk(party_id=None, product_id=None, date_from=None, date_to=None):
-    """Yield (key, opening_or_None, in-range rows, closing snap, lots)."""
+    """Yield party/product groups with booking statements and FIFO lots."""
     state = {}
-    grouped = defaultdict(list)
+    statements = defaultdict(dict)
     openings = {}
+    leftovers = {}
     for day, _created, kind, _pk, pid, prod_id, qty, rate, meta in _events(
         party_id, product_id,
     ):
@@ -151,11 +181,55 @@ def _walk(party_id=None, product_id=None, date_from=None, date_to=None):
         if after:
             continue
         if kind == 0:
-            _apply_book(rec, lots, deficit, qty, rate, day)
+            _apply_book(
+                rec, lots, deficit, qty, rate, day,
+                meta["booking_id"], meta["doc"],
+            )
             last_rate = rate
             state[key][2] = last_rate
+            sk = _stmt_key(meta["booking_id"], prod_id)
+            stmt = statements[key].get(sk)
+            if stmt is None:
+                stmt = {
+                    "booking_id": meta["booking_id"],
+                    "doc": meta["doc"],
+                    "date": day,
+                    "qty": ZERO,
+                    "rate": _q(rate, RATE),
+                    "remaining": ZERO,
+                    "draws": [],
+                    "party": meta["party"],
+                    "product": meta["product"],
+                    "visible": False,
+                }
+                statements[key][sk] = stmt
+            stmt["qty"] += qty
+            stmt["rate"] = _q(rate, RATE)
+            leftovers[sk] = leftovers.get(sk, ZERO) + qty
+            stmt["remaining"] = _q(leftovers[sk], QTY)
+            stmt["qty"] = _q(stmt["qty"], QTY)
+            if not before:
+                stmt["visible"] = True
         else:
-            _apply_use(rec, lots, deficit, qty)
+            allocations = _apply_use(rec, lots, deficit, qty)
+            for alloc in allocations:
+                sk = _stmt_key(alloc["booking_id"], prod_id)
+                left = leftovers.get(sk, ZERO) - alloc["qty"]
+                leftovers[sk] = left
+                stmt = statements[key].get(sk)
+                if stmt is None:
+                    continue
+                stmt["remaining"] = _q(left, QTY)
+                if not before:
+                    stmt["visible"] = True
+                    _add_draw(
+                        stmt,
+                        bill_id=meta["bill_id"],
+                        doc=meta["doc"],
+                        date=day,
+                        qty=alloc["qty"],
+                        remaining=left,
+                    )
         snap = _snap(rec["qty"], rec["value"], last_rate, lots)
         if before:
             openings[key] = {
@@ -163,21 +237,19 @@ def _walk(party_id=None, product_id=None, date_from=None, date_to=None):
                 "product": meta["product"],
                 **snap,
             }
-            continue
-        grouped[key].append({
-            "date": day,
-            **meta,
-            **snap,
-        })
 
     out = []
     for key, (rec, lots, last_rate, _deficit) in state.items():
         snap = _snap(rec["qty"], rec["value"], last_rate, lots)
-        rows = grouped.get(key) or []
         opening = openings.get(key)
-        party = (rows[0]["party"] if rows else None) or (opening["party"] if opening else None)
+        stmts = [s for s in statements[key].values() if s["visible"]]
+        stmts.sort(key=lambda s: (s["date"], s["doc"], s["booking_id"]))
+        party = (
+            (stmts[0]["party"] if stmts else None)
+            or (opening["party"] if opening else None)
+        )
         product = (
-            (rows[0]["product"] if rows else None)
+            (stmts[0]["product"] if stmts else None)
             or (opening["product"] if opening else None)
         )
         if party is None or product is None:
@@ -186,7 +258,7 @@ def _walk(party_id=None, product_id=None, date_from=None, date_to=None):
             "party": party,
             "product": product,
             "opening": opening,
-            "rows": rows,
+            "statements": stmts,
             "closing": snap,
             "lots": list(lots),
         })
@@ -231,7 +303,8 @@ def age_rows(as_of, buckets, *, party_id=None, product_id=None, summary=False):
                 "cells": empty_cells(),
                 "total": ZERO,
             })
-            for qty, _rate, day in g["lots"]:
+            for lot in g["lots"]:
+                qty, day = lot[0], lot[2]
                 i = bucket_index((as_of - day).days, buckets)
                 rec["cells"][i] += qty
                 rec["total"] += qty
@@ -246,7 +319,8 @@ def age_rows(as_of, buckets, *, party_id=None, product_id=None, summary=False):
         for g in groups:
             cells = empty_cells()
             total = ZERO
-            for qty, _rate, day in g["lots"]:
+            for lot in g["lots"]:
+                qty, day = lot[0], lot[2]
                 i = bucket_index((as_of - day).days, buckets)
                 cells[i] += qty
                 total += qty

@@ -3,7 +3,7 @@
 {% block content %}
 <h1>Booking Report — Product Wise {{ date_from|date:"d/m/Y" }} To {{ date_to|date:"d/m/Y" }}</h1>
 <p style="color:var(--muted);margin:-6px 0 14px">
-  Same running remaining as party wise, grouped by raw material.
+  Same booking-and-bills statement as party wise, grouped by raw material.
 </p>
 {% include "core/_booking_report_nav.html" %}
 
@@ -40,54 +40,39 @@
 <thead>
 <tr>
   <th>Date</th><th>Party</th><th>Particular</th>
-  <th class="num">Qty in</th><th class="num">Qty out</th>
-  <th class="num">Avg Rate ₹</th><th class="num">Total Qty left</th>
-  <th class="num">Last booked rate ₹</th><th class="num">Last booked qty left</th>
+  <th class="num">Qty</th><th class="num">Left</th>
 </tr>
 </thead>
 <tbody>
 {% for g in block.parties %}
 <tr class="total">
-  <td colspan="9">{{ g.party.name }}{% if g.party.code %} · {{ g.party.code }}{% endif %}</td>
+  <td colspan="5">{{ g.party.name }}{% if g.party.code %} · {{ g.party.code }}{% endif %}</td>
 </tr>
-{% if g.opening %}
-<tr>
-  <td>{{ date_from|date:"d/m/Y" }}</td>
+{% for s in g.statements %}
+<tr class="total">
+  <td>{{ s.date|date:"d/m/Y" }}</td>
   <td>{{ g.party.name }}</td>
-  <td>Opening</td>
-  <td class="num"></td><td class="num"></td>
-  <td class="num">{{ g.opening.average_rate }}</td>
-  <td class="num">{{ g.opening.remaining }}</td>
-  <td class="num">{{ g.opening.last_rate }}</td>
-  <td class="num">{{ g.opening.last_qty }}</td>
-</tr>
-{% endif %}
-{% for r in g.rows %}
-<tr>
-  <td>{{ r.date|date:"d/m/Y" }}</td>
-  <td>{{ r.party.name }}</td>
   <td>
-    {% if r.kind == "booking" and r.booking_id %}
-      <a href="{% url 'booking-detail' r.booking_id %}"><b>{{ r.doc }}</b></a>
-    {% elif r.kind == "bill" and r.bill_id %}
-      <a href="{% url 'bill-edit' r.bill_id %}">Bill {{ r.doc }}</a>
-    {% else %}{{ r.doc }}{% endif %}
+    <a href="{% url 'booking-detail' s.booking_id %}"><b>{{ s.doc }}</b></a>
+    · {{ s.qty }} {{ block.product.unit.code }} @ ₹{{ s.rate }}
   </td>
-  <td class="num">{% if r.qty_in %}{{ r.qty_in }}{% endif %}</td>
-  <td class="num">{% if r.qty_out %}{{ r.qty_out }}{% endif %}</td>
-  <td class="num">{{ r.average_rate }}</td>
-  <td class="num">{{ r.remaining }}</td>
-  <td class="num">{{ r.last_rate }}</td>
-  <td class="num">{{ r.last_qty }}</td>
+  <td class="num">{{ s.qty }}</td>
+  <td class="num">{{ s.qty }}</td>
+</tr>
+{% for d in s.draws %}
+<tr>
+  <td>{{ d.date|date:"d/m/Y" }}</td>
+  <td>{{ g.party.name }}</td>
+  <td>
+    {% if d.bill_id %}
+      <a href="{% url 'bill-edit' d.bill_id %}">Bill {{ d.doc }}</a>
+    {% else %}{{ d.doc }}{% endif %}
+  </td>
+  <td class="num">{{ d.qty }}</td>
+  <td class="num">{{ d.remaining }}</td>
 </tr>
 {% endfor %}
-<tr class="subtotal">
-  <td colspan="5">Closing {{ g.party.name }}</td>
-  <td class="num">{{ g.closing.average_rate }}</td>
-  <td class="num">{{ g.closing.remaining }}</td>
-  <td class="num">{{ g.closing.last_rate }}</td>
-  <td class="num">{{ g.closing.last_qty }}</td>
-</tr>
+{% endfor %}
 {% endfor %}
 </tbody>
 </table>

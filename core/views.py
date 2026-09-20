@@ -2864,30 +2864,27 @@ def _booking_product(request):
 def _booking_csv_rows(groups, *, include_party=True):
     buf = io.StringIO()
     writer = csv.writer(buf)
-    headers = ["date", "particular", "qty_in", "qty_out", "avg_rate",
-               "qty_left", "last_booked_rate", "last_booked_qty_left", "product"]
+    headers = ["date", "particular", "qty", "left", "rate", "product"]
     if include_party:
         headers.insert(1, "party")
     writer.writerow(headers)
     for g in groups:
-        if g.get("opening"):
+        for s in g.get("statements") or []:
             row = [
-                "", "Opening", "", "", g["opening"]["average_rate"],
-                g["opening"]["remaining"], g["opening"]["last_rate"],
-                g["opening"]["last_qty"], g["product"].name,
-            ]
-            if include_party:
-                row.insert(1, g["party"].name)
-            writer.writerow(row)
-        for r in g["rows"]:
-            row = [
-                r["date"], r["doc"], r["qty_in"] or "", r["qty_out"] or "",
-                r["average_rate"], r["remaining"], r["last_rate"], r["last_qty"],
+                s["date"], s["doc"], s["qty"], s["qty"], s["rate"],
                 g["product"].name,
             ]
             if include_party:
                 row.insert(1, g["party"].name)
             writer.writerow(row)
+            for d in s["draws"]:
+                row = [
+                    d["date"], d["doc"], d["qty"], d["remaining"], s["rate"],
+                    g["product"].name,
+                ]
+                if include_party:
+                    row.insert(1, g["party"].name)
+                writer.writerow(row)
     return buf.getvalue()
 
 
