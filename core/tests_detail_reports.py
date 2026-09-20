@@ -202,6 +202,51 @@ class DetailedReportTests(TestCase):
         self.assertEqual(totals["gw"], Decimal("101.350"))
         self.assertEqual(totals["value"], Decimal("141291.76"))
 
+    def test_split_line_takes_drawing_from_sibling_mill_row(self):
+        """Same bill, later mill row has drawing 25. Split slices must show
+        rod = billed − 25 (1531→1506, 1545→1520), not dump the whole rate
+        in the rod column."""
+        charak = PackingMaterial.objects.get(code=PackingMaterial.CODE_CHARAK)
+        bill = Bill.objects.create(
+            party=self.cust, bill_date=self.today, bill_no="26-27/000054",
+        )
+        first = BillLine.objects.create(
+            bill=bill, product=self.prod, description="Copper 265",
+            units=Decimal("82.660"), rate=Decimal("1531"), sort_order=0,
+        )
+        BillPackingLine.objects.create(
+            bill=bill, bill_line=first, packaging_type=charak,
+            qty=Decimal("1"), actual_weight_kg=Decimal("9.150"),
+        )
+        BillLine.objects.create(
+            bill=bill, product=self.prod, description="Copper 265",
+            units=Decimal("9.540"), rate=Decimal("1545"), sort_order=1,
+        )
+        BillLine.objects.create(
+            bill=bill, product=self.prod, description="Copper 265",
+            units=Decimal("112.700"), rate=Decimal("1545"), sort_order=2,
+            rate_calc={
+                "category": self.cat.pk,
+                "inputs": {
+                    "gross_weight": "118.400", "reels_sr": "1",
+                    "rod_rate": "1520", "drawing": "25",
+                },
+            },
+        )
+        rows = detail_reports.customer_rows(self.today, self.today, party=self.cust)
+        self.assertEqual(rows[0]["rod_rate"], Decimal("1506"))
+        self.assertEqual(rows[0]["drawing_rate"], Decimal("25"))
+        self.assertEqual(rows[0]["total_rate"], Decimal("1531"))
+        self.assertEqual(rows[0]["rb_lines"], ["1506"])
+        self.assertEqual(rows[0]["drawing_value"], Decimal("2066.50"))
+        self.assertEqual(rows[1]["rod_rate"], Decimal("1520"))
+        self.assertEqual(rows[1]["drawing_rate"], Decimal("25"))
+        self.assertEqual(rows[1]["total_rate"], Decimal("1545"))
+        self.assertEqual(rows[1]["rb_lines"], ["1520"])
+        self.assertEqual(rows[1]["drawing_value"], Decimal("238.50"))
+        self.assertEqual(rows[2]["rod_rate"], Decimal("1520"))
+        self.assertEqual(rows[2]["drawing_rate"], Decimal("25"))
+
     def test_packing_column_is_name_only(self):
         white = PackingMaterial.objects.get(code=PackingMaterial.CODE_WHITE)
         bill = Bill.objects.create(party=self.cust, bill_date=self.today, bill_no="26-27/000033")

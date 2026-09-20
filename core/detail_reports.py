@@ -166,7 +166,7 @@ def rod_rate_lines(values: dict, line, processing_rate=None) -> list[str]:
     return [""]
 
 
-def _code_rate(values, calc, codes):
+def _code_rate_found(values, calc, codes):
     found = _first(values, codes)
     if found is not None:
         return found
@@ -175,7 +175,43 @@ def _code_rate(values, calc, codes):
             value = to_dec(row.get("value"))
             if value is not None:
                 return value
-    return ZERO
+    return None
+
+
+def _code_rate(values, calc, codes):
+    found = _code_rate_found(values, calc, codes)
+    return found if found is not None else ZERO
+
+
+def sibling_processing(voucher, line):
+    """Drawing/bunching from another same-product line on this voucher.
+
+    FIFO split slices stored no mill snapshot, so those add-ons never
+    landed on the row. A later mill line on the same bill still has them.
+    """
+    product_id = getattr(line, "product_id", None)
+    manager = getattr(voucher, "lines", None)
+    if manager is None:
+        return None, None
+    cache = getattr(voucher, "_prefetched_objects_cache", None) or {}
+    items = cache.get("lines")
+    if items is None:
+        items = manager.all()
+    for other in items:
+        if other.pk == getattr(line, "pk", None):
+            continue
+        if product_id and other.product_id != product_id:
+            continue
+        other_calc = getattr(other, "rate_calc", None) or {}
+        if not other_calc:
+            continue
+        other_values = calc_values(other_calc)
+        draw = _code_rate_found(other_values, other_calc, DRAW_CODES)
+        bunch = _code_rate_found(other_values, other_calc, BUNCH_CODES)
+        if draw is None and bunch is None:
+            continue
+        return draw or ZERO, bunch or ZERO
+    return None, None
 
 
 def drawing_rate(calc, values):
@@ -276,8 +312,14 @@ def _line_row(*, doc_no, date, party, line, voucher, voucher_kind, url_name):
     if gw is None and nw is not None:
         gw = nw + packing_weight(line)
     pcs = nos_from_packing(line) or pcs_from_calc(values, calc)
-    draw = drawing_rate(calc, values)
-    bunch = bunching_rate(calc, values)
+    draw = _code_rate_found(values, calc, DRAW_CODES)
+    bunch = _code_rate_found(values, calc, BUNCH_CODES)
+    if draw is None and bunch is None:
+        inferred = sibling_processing(voucher, line)
+        if inferred != (None, None):
+            draw, bunch = inferred
+    draw = draw or ZERO
+    bunch = bunch or ZERO
     process_rate = draw + bunch
     qty = nw if nw is not None else ZERO
     rod = _first(values, ROD_CODES)
@@ -355,7 +397,11 @@ def totals_of(rows, groups=None) -> dict:
 def customer_rows(date_from, date_to, party=None):
     qs = (
         BillLine.objects.select_related("bill", "bill__party", "product")
-        .prefetch_related("packing_items__packaging_type", "bill__charges__charge_account")
+        .prefetch_related(
+            "packing_items__packaging_type",
+            "bill__charges__charge_account",
+            "bill__lines",
+        )
         .filter(
             bill__bill_date__gte=date_from,
             bill__bill_date__lte=date_to,
@@ -379,7 +425,7 @@ def customer_rows(date_from, date_to, party=None):
 def supplier_rows(date_from, date_to, party=None):
     qs = (
         PurchaseLine.objects.select_related("purchase", "purchase__party", "product")
-        .prefetch_related("purchase__charges__charge_account")
+        .prefetch_related("purchase__charges__charge_account", "purchase__lines")
         .filter(
             purchase__purchase_date__gte=date_from,
             purchase__purchase_date__lte=date_to,
