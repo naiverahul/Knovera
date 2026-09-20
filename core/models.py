@@ -2334,17 +2334,17 @@ class Booking(models.Model):
                 else:
                     rec["qty"] += delta
                     rec["value"] += delta * rate
-                add = delta
-                owed = deficit.get(pid) or Decimal("0")
-                if owed:
-                    take = add if add < owed else owed
-                    add -= take
-                    deficit[pid] = owed - take
-                if add > 0:
-                    if dq and dq[-1][1] == rate:
-                        dq[-1][0] += add
-                    else:
-                        dq.append([add, rate])
+                # A booking's full qty always enters the FIFO deque — never
+                # silently diverted to repay an earlier over-draw. Billing
+                # more than what is currently booked is a legitimate spot
+                # draw with nothing behind it; it must not quietly consume
+                # whatever booking happens to arrive next. ``deficit`` stays
+                # a purely informational running total, tracked below, never
+                # spent here.
+                if dq and dq[-1][1] == rate:
+                    dq[-1][0] += delta
+                else:
+                    dq.append([delta, rate])
             else:
                 avg = rec["value"] / rec["qty"] if rec["qty"] else Decimal("0")
                 rec["qty"] += delta

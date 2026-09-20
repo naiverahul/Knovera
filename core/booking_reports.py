@@ -39,23 +39,23 @@ def _snap(qty, value, last_rate, lots):
 
 
 def _apply_book(rec, lots, deficit, qty, rate, day, booking_id, booking_no):
+    """A booking's full qty always enters the visible FIFO lots — never
+    silently diverted to repay an earlier over-draw (``deficit``). Billing
+    more than what is currently booked is a legitimate spot draw (see
+    ``Booking.validate_customer_material_cap``); that excess has nothing
+    behind it and must not quietly attach itself to whatever booking happens
+    to arrive next. ``deficit`` is carried forward purely as an informational
+    running total of unmatched spot draws, never consumed here."""
     if rec["qty"] <= 0:
         rec["qty"] += qty
         rec["value"] = rec["qty"] * rate
     else:
         rec["qty"] += qty
         rec["value"] += qty * rate
-    add = qty
-    owed = deficit[0]
-    if owed:
-        take = add if add < owed else owed
-        add -= take
-        deficit[0] = owed - take
-    if add > 0:
-        if lots and lots[-1][1] == rate and lots[-1][3] == booking_id:
-            lots[-1][0] += add
-        else:
-            lots.append([add, rate, day, booking_id, booking_no])
+    if lots and lots[-1][1] == rate and lots[-1][3] == booking_id:
+        lots[-1][0] += qty
+    else:
+        lots.append([qty, rate, day, booking_id, booking_no])
 
 
 def _apply_use(rec, lots, deficit, qty):

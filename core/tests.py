@@ -1915,8 +1915,12 @@ class CustomBookingWorkflowTests(TestCase):
             self.customer.pk, [self.raw.pk],
         )[self.raw.pk]
         self.assertEqual(balance["remaining"], Decimal("-20.000"))
-        self.assertEqual(balance["fifo_rate"], Decimal("0.00"))
-        self.assertEqual(balance["fifo_qty"], Decimal("0.000"))
+        # 220 drawn overdraws the first two bookings' combined 200 by 20 — a
+        # legitimate spot draw with nothing behind it. That overdraw must
+        # not silently consume the second booking's own 100 kg: it stays
+        # the fully visible next-FIFO lot at its own rate.
+        self.assertEqual(balance["fifo_rate"], Decimal("20.00"))
+        self.assertEqual(balance["fifo_qty"], Decimal("100.000"))
 
         Booking.create_reserved(
             party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
@@ -2016,6 +2020,80 @@ class CustomBookingWorkflowTests(TestCase):
         self.assertEqual(age[0]["total"], Decimal("110.000"))
         self.assertEqual(age[0]["last_qty"], Decimal("100.000"))
         self.assertEqual(age[0]["cells"][-1], Decimal("110.000"))
+
+    def test_overdraw_deficit_does_not_swallow_next_booking(self):
+        """Billing more than one booking covers (a legitimate spot draw, see
+        test_invoice_can_bill_more_than_booked_copper_as_spot) must not
+        silently eat the NEXT booking's qty to "repay" that overdraw. This
+        regressed: a bill drawing 150 against a 100 booking used to leave a
+        50 deficit that got invisibly subtracted from the following
+        booking, making that booking (and anything billed against it)
+        disappear from both the ledger report and the FIFO rate hint."""
+        from datetime import date
+
+        from . import booking_reports
+        from .models import Bill, BillLine, BomLine, Booking
+
+        BomLine.objects.create(
+            finished_product=self.fg, raw_material=self.raw, qty_per_unit=Decimal("1"),
+        )
+        first = Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "100", "rate": "10"}],
+        )
+        bill = Bill.objects.create(party=self.customer)
+        BillLine.objects.create(
+            bill=bill, product=self.fg, description=self.fg.name,
+            units=Decimal("150"), rate=Decimal("100"),
+        )
+        bill.sync_customer_material_usage()
+
+        # Aggregate balance: the 50 over-draw must not touch the next booking.
+        balance = Booking.customer_material_balances(
+            self.customer.pk, [self.raw.pk],
+        )[self.raw.pk]
+        self.assertEqual(balance["remaining"], Decimal("-50.000"))
+
+        second = Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "80", "rate": "20"}],
+        )
+        balance = Booking.customer_material_balances(
+            self.customer.pk, [self.raw.pk],
+        )[self.raw.pk]
+        self.assertEqual(balance["remaining"], Decimal("30.000"))
+        # The second booking's full 80 kg is the visible FIFO lot — not
+        # silently reduced to 30 by repaying the first booking's overdraw.
+        self.assertEqual(balance["fifo_qty"], Decimal("80.000"))
+        self.assertEqual(balance["fifo_rate"], Decimal("20.00"))
+
+        # Ledger report: the second booking's own statement must show its
+        # full qty and remaining, and must still be reachable by a further
+        # bill (proving it did not vanish from the FIFO queue).
+        groups = booking_reports.party_groups(
+            date(2000, 1, 1), date(2099, 12, 31), party_id=self.customer.pk,
+        )
+        stmts = groups[0]["statements"]
+        second_stmt = next(s for s in stmts if s["doc"] == second.booking_no)
+        self.assertEqual(second_stmt["qty"], Decimal("80.000"))
+        self.assertEqual(second_stmt["remaining"], Decimal("80.000"))
+
+        bill2 = Bill.objects.create(party=self.customer)
+        BillLine.objects.create(
+            bill=bill2, product=self.fg, description=self.fg.name,
+            units=Decimal("30"), rate=Decimal("100"),
+        )
+        bill2.sync_customer_material_usage()
+        groups = booking_reports.party_groups(
+            date(2000, 1, 1), date(2099, 12, 31), party_id=self.customer.pk,
+        )
+        second_stmt = next(
+            s for s in groups[0]["statements"] if s["doc"] == second.booking_no
+        )
+        self.assertEqual(len(second_stmt["draws"]), 1)
+        self.assertEqual(second_stmt["draws"][0]["doc"], bill2.bill_no)
+        self.assertEqual(second_stmt["draws"][0]["qty"], Decimal("30.000"))
+        self.assertEqual(second_stmt["remaining"], Decimal("50.000"))
 
     def test_raw_only_print_list_ledger_show_qty_cost_and_rates(self):
         from django.urls import reverse
@@ -2197,6 +2275,52 @@ class CustomBookingWorkflowTests(TestCase):
         # The oldest lot still backs Apply / the FIFO rate hint — untouched.
         self.assertEqual(Decimal(row["fifo_qty"]), Decimal("80"))
         self.assertEqual(Decimal(row["fifo_rate"]), Decimal("14.50"))
+
+    def test_unsaved_finished_good_reduces_booked_copper_qty_left(self):
+        """Qty left on the bill form drops when a no-BOM finished good is
+        added, before save. Same FIFO draw as material_need_for_lines."""
+        import json
+        import subprocess
+        from pathlib import Path
+
+        src = Path("core/templates/core/bill_form.html").read_text()
+        start = src.index("function materialLotsSnapshot")
+        end = src.index("function standingVisibleRows")
+        script = """
+        function bomRawId(raw){ return String((raw && (raw.raw_id || raw.product_id)) || ""); }
+        let STANDING = [{lines: [
+          {source: "material", product_id: 1, remaining: 337.91, booked_rate: 1481},
+          {source: "material", product_id: 1, remaining: 3662.09, booked_rate: 1500},
+        ]}];
+        let PRODUCTS = [
+          {id: 2, bom: []},
+          {id: 3, bom: [{product_id: 1, qty_per_unit: "1"}]},
+        ];
+        let MATERIAL_BALANCES = {"1": {remaining: 4000, fifo_qty: 337.91, fifo_rate: 1481}};
+        let lines = [{DELETE: false, product: 2, units: "337.910"}];
+        %s
+        const noBom = {
+          used: localCopperUsed(1),
+          headQty: liveFifoHead(1).qty,
+          headRate: liveFifoHead(1).rate,
+        };
+        lines = [{DELETE: false, product: 3, units: "10"}];
+        const bom = localCopperUsed(1);
+        lines = [{DELETE: true, product: 2, units: "337.910"}];
+        const deleted = localCopperUsed(1);
+        console.log(JSON.stringify({noBom, bom, deleted}));
+        """ % src[start:end]
+        proc = subprocess.run(
+            ["node", "-e", script],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        got = json.loads(proc.stdout)
+        self.assertAlmostEqual(got["noBom"]["used"], 337.91, places=3)
+        self.assertAlmostEqual(got["noBom"]["headQty"], 3662.09, places=2)
+        self.assertEqual(got["noBom"]["headRate"], 1500)
+        self.assertAlmostEqual(got["bom"], 10, places=3)
+        self.assertEqual(got["deleted"], 0)
 
     def test_invoice_zero_leftover_still_needs_a_booking(self):
         """Billing more than what remains booked is fine (the excess bills at
