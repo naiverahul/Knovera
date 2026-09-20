@@ -2012,6 +2012,17 @@ class CustomBookingWorkflowTests(TestCase):
         self.assertEqual(stmts[1]["remaining"], Decimal("100.000"))
         self.assertEqual(groups[0]["closing"]["remaining"], Decimal("110.000"))
 
+        from django.urls import reverse
+        self.client.force_login(self.user)
+        page = self.client.get(reverse("report-booking-ledger"), {
+            "party": self.customer.pk, "all": "1",
+        })
+        self.assertContains(
+            page,
+            f"<b>{first.booking_no}</b></a> {first.booking_date.strftime('%d/%m/%Y')}",
+            html=False,
+        )
+
         labels, age, *_rest = booking_reports.age_rows(
             date(2099, 12, 31), (7, 14, 21, 28), party_id=self.customer.pk,
         )

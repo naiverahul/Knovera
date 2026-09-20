@@ -51,7 +51,7 @@
 {% for s in g.statements %}
 <tr class="total">
   <td>
-    <a href="{% url 'booking-detail' s.booking_id %}"><b>{{ s.doc }}</b></a>
+    <a href="{% url 'booking-detail' s.booking_id %}"><b>{{ s.doc }}</b></a> {{ s.date|date:"d/m/Y" }}
   </td>
   <td class="num" style="text-align:center;white-space:nowrap">
     {{ s.qty }} {{ g.product.unit.code }} @ ₹{{ s.rate }}
