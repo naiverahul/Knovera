@@ -181,9 +181,9 @@ button.ibar{font-family:inherit}
             <tr>
               <th>Material</th>
               <th class="num">Average ₹</th>
-              <th class="num">Qty left</th>
-              <th class="num">Last booked ₹</th>
-              <th class="num">Last booked qty</th>
+              <th class="num" title="Total across every open booking lot">Qty left</th>
+              <th class="num" title="Rate of the oldest still-open lot — what Apply fills">Next FIFO ₹</th>
+              <th class="num" title="Qty left on that oldest lot">Next FIFO qty</th>
               <th></th>
             </tr>
           </thead>
@@ -667,15 +667,10 @@ function renderMaterialBalances(){
     paintBookedCopperHints();
     return;
   }
-  const firstLot = standingVisibleRows()[0];
-  let rows = Object.values(MATERIAL_BALANCES).filter(d => d && d.product_id);
-  if(firstLot){
-    rows = rows.filter(d => String(d.product_id) === String(firstLot.product_id)).map(d => Object.assign({}, d, {
-      remaining: firstLot.remaining,
-      fifo_rate: firstLot.booked_rate,
-      fifo_qty: firstLot.remaining,
-    }));
-  }
+  // Always the server's true total across every open lot — never narrowed to
+  // just the oldest lot. That FIFO-head lot still drives the Apply-rate
+  // button (fifo_rate/fifo_qty below), just not the "Qty left" total.
+  const rows = Object.values(MATERIAL_BALANCES).filter(d => d && d.product_id);
   if(!rows.length){
     empty.style.display = "";
     table.style.display = "none";
@@ -686,9 +681,7 @@ function renderMaterialBalances(){
   empty.style.display = "none";
   table.style.display = "";
   bodyEl.innerHTML = rows.map(d => {
-    const rem = firstLot
-      ? Number(d.remaining || 0)
-      : Math.max(0, Number(d.remaining || 0) - localCopperUsed(d.product_id));
+    const rem = Math.max(0, Number(d.remaining || 0) - localCopperUsed(d.product_id));
     const fifo = Number(d.fifo_rate || 0);
     const fifoQty = Number(d.fifo_qty || 0);
     const avg = Number(d.average_rate || 0);

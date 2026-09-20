@@ -2101,8 +2101,8 @@ class CustomBookingWorkflowTests(TestCase):
         bill = self.client.get("/bills/new/?source=blank")
         self.assertEqual(bill.status_code, 200)
         self.assertContains(bill, "This customer's booked copper")
-        self.assertContains(bill, "Last booked ₹")
-        self.assertContains(bill, "Last booked qty")
+        self.assertContains(bill, "Next FIFO ₹")
+        self.assertContains(bill, "Next FIFO qty")
         self.assertContains(bill, "Qty left")
         self.assertContains(bill, "Average ₹")
         self.assertNotContains(bill, "Value ₹")
@@ -2154,6 +2154,12 @@ class CustomBookingWorkflowTests(TestCase):
         self.assertContains(page, "applyFifoRate")
         self.assertContains(page, "fifoCopperDraws")
 
+        bal = self.client.get(reverse("booking-material-balances"), {
+            "party_id": self.customer.pk,
+        })
+        row = bal.json()["materials"][0]
+        self.assertEqual(Decimal(row["remaining"]), Decimal("80"))
+
         bill = Bill.objects.create(party=self.customer)
         BillLine.objects.create(
             bill=bill, product=self.raw, description=self.raw.name,
@@ -2164,6 +2170,33 @@ class CustomBookingWorkflowTests(TestCase):
             self.customer.pk, [self.raw.pk],
         )[self.raw.pk]
         self.assertEqual(balance["remaining"], Decimal("50.000"))
+
+    def test_bill_form_material_balance_is_the_total_not_just_the_oldest_lot(self):
+        """Two open bookings on the same raw material: the bill form's 'Qty
+        left' must be their sum, not the oldest lot's leftover alone — this
+        regressed once (Qty left showed one lot while the true total, and
+        every later invoice, ran thousands of kg ahead)."""
+        from django.urls import reverse
+        from .models import Booking
+
+        Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "80", "rate": "14.50"}],
+            booking_date=timezone.localdate() - timedelta(days=10),
+        )
+        Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "120", "rate": "16.00"}],
+        )
+        self.client.force_login(self.user)
+        bal = self.client.get(reverse("booking-material-balances"), {
+            "party_id": self.customer.pk,
+        })
+        row = bal.json()["materials"][0]
+        self.assertEqual(Decimal(row["remaining"]), Decimal("200"))
+        # The oldest lot still backs Apply / the FIFO rate hint — untouched.
+        self.assertEqual(Decimal(row["fifo_qty"]), Decimal("80"))
+        self.assertEqual(Decimal(row["fifo_rate"]), Decimal("14.50"))
 
     def test_invoice_zero_leftover_still_needs_a_booking(self):
         """Billing more than what remains booked is fine (the excess bills at
