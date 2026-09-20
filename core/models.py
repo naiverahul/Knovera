@@ -2630,9 +2630,26 @@ class Booking(models.Model):
         return rows
 
     @classmethod
-    def material_need_for_lines(cls, items):
-        """``items`` = [(product, qty), …] → {raw_product_id: required qty}."""
+    def material_need_for_lines(cls, items, party=None, *, exclude_bill_id=None):
+        """``items`` = [(product, qty), …] → {raw_product_id: required qty}.
+
+        BOM explode when present. Else, if this customer still has leftover
+        booked copper lots, the billed kg is FIFO copper — not the FG SKU.
+        """
         need = {}
+        lots = None
+        if party is not None:
+            lots = [
+                {"product_id": lot["product_id"], "remaining": lot["remaining"]}
+                for lot in cls.remaining_material_lots(
+                    party.pk, exclude_bill_id=exclude_bill_id,
+                )
+            ]
+
+        def _add(pid, add):
+            if add > 0:
+                need[pid] = need.get(pid, Decimal("0")) + add
+
         for product, qty in items:
             if not product:
                 continue
@@ -2645,28 +2662,47 @@ class Booking(models.Model):
             boms = list(product.bom_lines.all())
             if boms:
                 for bom in boms:
-                    add = (qty * bom.qty_per_unit).quantize(Decimal("0.0001"))
-                    if add > 0:
-                        need[bom.raw_material_id] = need.get(bom.raw_material_id, Decimal("0")) + add
+                    _add(bom.raw_material_id, (qty * bom.qty_per_unit).quantize(Decimal("0.0001")))
+                continue
+            left = qty
+            if lots:
+                for lot in lots:
+                    if left <= 0:
+                        break
+                    take = lot["remaining"] if lot["remaining"] < left else left
+                    if take <= 0:
+                        continue
+                    lot["remaining"] -= take
+                    _add(lot["product_id"], take)
+                    left -= take
+                if left > 0:
+                    _add(lots[0]["product_id"], left)
             else:
-                need[product.pk] = need.get(product.pk, Decimal("0")) + qty
+                _add(product.pk, qty)
         return need
 
     @classmethod
     def validate_customer_material_cap(cls, party, items, *, exclude_bill_id=None):
         """Invoice may consume leftover booked RM only — never more than FIFO left."""
-        need = cls.material_need_for_lines(items)
+        need = cls.material_need_for_lines(
+            items, party=party, exclude_bill_id=exclude_bill_id,
+        )
         if not need:
             return
         balances = cls.customer_material_balances(
             party.pk, list(need), exclude_bill_id=exclude_bill_id,
         )
+        lots = cls.remaining_material_lots(party.pk, exclude_bill_id=exclude_bill_id)
+        lot_pids = {lot["product_id"] for lot in lots}
         for pid, qty in need.items():
             bal = balances.get(pid)
-            if not bal:
+            rem = (bal or {}).get("remaining") or Decimal("0")
+            tracked = pid in lot_pids or (bal is not None and (
+                rem or bal.get("last_rate") or bal.get("fifo_rate")
+            ))
+            if not tracked:
                 continue
-            rem = bal["remaining"]
-            name = bal.get("code") or bal.get("name") or str(pid)
+            name = (bal or {}).get("code") or (bal or {}).get("name") or str(pid)
             if rem <= 0:
                 raise ValidationError(
                     "No leftover booked raw material. Book new raw material "
@@ -5184,12 +5220,30 @@ class Bill(models.Model):
                         rows.append(CustomerMaterialUsage(
                             bill_line=line, product_id=bom.raw_material_id, qty=qty,
                         ))
-            else:
-                qty = (line.units or Decimal("0")).quantize(Decimal("0.0001"))
-                if qty > 0:
+                continue
+            qty = (line.units or Decimal("0")).quantize(Decimal("0.0001"))
+            if qty <= 0:
+                continue
+            lots = Booking.remaining_material_lots(
+                self.party_id, exclude_bill_id=self.pk,
+            )
+            if lots:
+                left = qty
+                for lot in lots:
+                    if left <= 0:
+                        break
+                    take = lot["remaining"] if lot["remaining"] < left else left
+                    if take <= 0:
+                        continue
+                    lot["remaining"] -= take
+                    left -= take
                     rows.append(CustomerMaterialUsage(
-                        bill_line=line, product_id=line.product_id, qty=qty,
+                        bill_line=line, product_id=lot["product_id"], qty=take,
                     ))
+            else:
+                rows.append(CustomerMaterialUsage(
+                    bill_line=line, product_id=line.product_id, qty=qty,
+                ))
         CustomerMaterialUsage.objects.bulk_create(rows)
 
     def delete_blockers(self) -> list[str]:

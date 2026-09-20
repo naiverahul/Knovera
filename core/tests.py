@@ -2239,6 +2239,58 @@ class CustomBookingWorkflowTests(TestCase):
         self.assertEqual(gone.status_code, 200)
         self.assertContains(gone, "Book new raw material")
 
+    def test_invoice_caps_fifo_copper_when_fg_has_no_bom(self):
+        from .models import Bill, Booking
+
+        Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "500", "rate": "1478"}],
+        )
+        self.client.force_login(self.user)
+        data = {
+            "party": str(self.customer.pk),
+            "bill_date": timezone.localdate().isoformat(),
+            "bill_no": "",
+            "tax_amount": "0",
+            "doc_type": Bill.DocType.INVOICE,
+            "kind": "invoice",
+            "sales_account": "SALE A/C",
+            "apply_round_off": "on",
+            "declared_amount": "0",
+            "supply_type": "B2B",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+            "lines-0-description": self.fg.name,
+            "lines-0-product": str(self.fg.pk),
+            "lines-0-units": "700",
+            "lines-0-unit_label": "KG",
+            "lines-0-rate": "1478",
+            "lines-0-discount_percent": "0",
+            "lines-0-gst_percent": "0",
+            "lines-0-hsn_code": "",
+            "lines-0-sort_order": "0",
+            "lines-0-components": "[]",
+            "lines-0-rate_calc": "",
+        }
+        over = self.client.post("/bills/new/?kind=invoice&source=blank", data)
+        self.assertEqual(over.status_code, 200)
+        self.assertContains(over, "exceeds leftover booked")
+        self.assertFalse(Bill.objects.exists())
+
+        data["lines-0-units"] = "200"
+        ok = self.client.post("/bills/new/?kind=invoice&source=blank", data)
+        self.assertEqual(ok.status_code, 302, ok.content[:400])
+        self.assertEqual(
+            Booking.customer_material_balances(self.customer.pk, [self.raw.pk])[self.raw.pk]["remaining"],
+            Decimal("300.000"),
+        )
+
     @override_settings(REQUIRE_OWNER_2FA=False)
     def test_staff_with_purchases_can_read_ordered_copper(self):
         from django.contrib.auth.models import User

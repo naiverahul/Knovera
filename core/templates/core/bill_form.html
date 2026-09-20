@@ -528,7 +528,7 @@ function localCopperUsed(pid){
     if(String(l.product) === String(pid)) used += qty;
     const p = PRODUCTS.find(x => String(x.id) === String(l.product));
     (p?.bom || []).forEach(raw => {
-      if(String(raw.product_id) === String(pid)){
+      if(bomRawId(raw) === String(pid)){
         used += qty * (Number(raw.qty_per_unit) || 0);
       }
     });
@@ -604,12 +604,12 @@ function fifoBookedRate(balance){
 function bookedCopperRows(product){
   const usedIds = [];
   const bom = product?.bom || [];
-  bom.forEach(raw => usedIds.push(String(raw.product_id)));
+  bom.forEach(raw => usedIds.push(bomRawId(raw)));
   const ids = new Set([...Object.keys(MATERIAL_BALANCES), ...usedIds]);
   return [...ids].map(pid => {
     const balance = MATERIAL_BALANCES[pid] || {};
-    const raw = bom.find(r => String(r.product_id) === pid)
-      || PRODUCTS.flatMap(p => p.bom || []).find(r => String(r.product_id) === pid)
+    const raw = bom.find(r => bomRawId(r) === pid)
+      || PRODUCTS.flatMap(p => p.bom || []).find(r => bomRawId(r) === pid)
       || {};
     return {
       product_id: pid,
@@ -752,17 +752,31 @@ async function loadMaterialBalances(){
   }
 }
 
+function bomRawId(raw){
+  return String(raw?.raw_id || raw?.product_id || "");
+}
+
+function hasBookedCopper(){
+  return Object.values(MATERIAL_BALANCES).some(b => Number(b?.remaining) > 0)
+    || standingVisibleRows().length > 0;
+}
+
 function copperNeedForProduct(productId, qty){
   const p = PRODUCTS.find(x => String(x.id) === String(productId));
   const n = Number(qty) || 0;
   if(!p || n <= 0) return [];
   if(p.bom && p.bom.length){
-    return p.bom.map(raw => ({
-      pid: String(raw.product_id),
+    const rows = p.bom.map(raw => ({
+      pid: bomRawId(raw),
       need: n * (Number(raw.qty_per_unit) || 0),
-    }));
+    })).filter(row => row.pid);
+    if(rows.some(row => MATERIAL_BALANCES[row.pid])) return rows;
   }
   if(MATERIAL_BALANCES[String(p.id)]) return [{pid: String(p.id), need: n}];
+  const hit = standingVisibleRows()[0];
+  if(hit) return [{pid: String(hit.product_id), need: n}];
+  const first = Object.values(MATERIAL_BALANCES).find(b => leftoverPid(b.product_id) > 0);
+  if(first) return [{pid: String(first.product_id), need: n}];
   return [];
 }
 
@@ -771,19 +785,68 @@ function leftoverPid(pid){
   return Math.max(0, Number(bal.remaining || 0) - localCopperUsed(pid));
 }
 
+function leftoverKgForProduct(productId){
+  const n1 = copperNeedForProduct(productId, 1);
+  if(n1.length){
+    let maxFg = Infinity;
+    let any = false;
+    n1.forEach(row => {
+      if(!MATERIAL_BALANCES[row.pid] && !standingVisibleRows().some(r => String(r.product_id) === row.pid)) return;
+      any = true;
+      const per = row.need || 0;
+      if(per <= 0) return;
+      maxFg = Math.min(maxFg, leftoverPid(row.pid) / per);
+    });
+    if(any && maxFg !== Infinity) return Math.max(0, maxFg);
+  }
+  const hit = standingVisibleRows()[0];
+  if(hit) return Number(hit.remaining) || 0;
+  return Object.values(MATERIAL_BALANCES).reduce((m, b) => Math.max(m, leftoverPid(b.product_id)), 0);
+}
+
 function bookingCapForAdd(productId, qty){
-  const needs = copperNeedForProduct(productId, qty);
-  for(const row of needs){
-    if(!MATERIAL_BALANCES[row.pid]) continue;
-    const left = leftoverPid(row.pid);
-    if(left <= 0){
-      return {ok: false, msg: "No leftover booked raw material. Book new raw material before making this bill."};
-    }
-    if(row.need > left + 1e-9){
-      return {ok: false, msg: `Only ${left.toFixed(3)} leftover booked. Cannot bill ${row.need.toFixed(3)} at the booked rate.`};
-    }
+  if(!hasBookedCopper()) return {ok: true};
+  const left = leftoverKgForProduct(productId);
+  const need = Number(qty) || 0;
+  if(left <= 0){
+    return {ok: false, msg: "No leftover booked raw material. Book new raw material before making this bill."};
+  }
+  if(need > left + 1e-9){
+    return {ok: false, msg: `Only ${left.toFixed(3)} leftover booked. Cannot bill ${need.toFixed(3)} at the booked rate.`};
   }
   return {ok: true};
+}
+
+function fillBookedWeight(netKg){
+  const net = Math.max(0, Number(netKg) || 0);
+  const pack = packTotalKg();
+  const gw = Math.round((net + pack) * 1000) / 1000;
+  if(rp && rp.values){
+    const gwRow = millRowByCodes(MILL_GW);
+    if(gwRow) rp.values[gwRow.code] = gw;
+  }
+  document.querySelectorAll("#rpTable [data-code]").forEach(inp => {
+    if(MILL_GW.includes(inp.dataset.code)) inp.value = String(gw);
+  });
+  const eQty = document.getElementById("eQty");
+  if(eQty) eQty.value = net.toFixed(3);
+  if(typeof applyPackingNet === "function") applyPackingNet();
+  if(typeof updateRatePanel === "function") updateRatePanel();
+}
+
+function clampMillGross(){
+  const product = document.getElementById("eProduct")?.value;
+  if(!product || !hasBookedCopper()) return;
+  const maxNet = leftoverKgForProduct(product);
+  const maxGw = Math.round((maxNet + packTotalKg()) * 1000) / 1000;
+  const gwRow = rp && millRowByCodes(MILL_GW);
+  if(!gwRow) return;
+  const cur = Number(rp.values[gwRow.code]);
+  if(!Number.isFinite(cur) || cur <= maxGw + 1e-9) return;
+  rp.values[gwRow.code] = maxGw;
+  document.querySelectorAll("#rpTable [data-code]").forEach(inp => {
+    if(inp.dataset.code === gwRow.code) inp.value = String(maxGw);
+  });
 }
 
 function millAddonRate(){
@@ -815,22 +878,26 @@ function applyMillTotalRate(){
   syncEntryAmount();
 }
 
-function applyFifoRate(d){
+async function applyFifoRate(d){
   const sel = document.getElementById("eProduct");
   if(!sel || !sel.value){
-    alert("Pick a product first. Apply only sets the FIFO copper rate.");
+    alert("Pick a product first. Apply fills leftover booked kg and the FIFO rate.");
     return;
   }
   const rate = d.rate;
-  const leftover = Number(d.qty) || 0;
+  const leftover = Number(d.qty) > 0 ? Number(d.qty) : leftoverKgForProduct(sel.value);
+  if(!rp || String(rp.productId) !== String(sel.value)){
+    await loadRatePanel(sel.value);
+  }
   if(rp && rp.values) rp.values.rod_rate = Number(rate);
   const rateInp = document.querySelector("#rpTable [data-mill='rate']");
   if(rateInp) rateInp.value = money(rate);
+  fillBookedWeight(leftover);
   applyMillTotalRate();
   const hint = document.getElementById("lastRateHint");
   if(hint){
     hint.textContent = leftover > 0
-      ? `FIFO booked copper: ₹${money(rate)} · leftover ${leftover.toFixed(3)} (qty cannot exceed this)`
+      ? `FIFO booked copper: ₹${money(rate)} · leftover ${leftover.toFixed(3)} kg applied (qty cannot exceed this)`
       : "No leftover booked raw material. Book new raw material before making this bill.";
   }
 }
@@ -1400,6 +1467,31 @@ function draftPackingRows(){
   return [{type_id: draftPacking.typeId, qty: String(nos), weight: String(packTotalKg())}];
 }
 
+/* Divide the drafted packing NOS across booking split slices, same ratio as
+   qty. Largest-remainder rounding; the last slice absorbs whatever is left
+   so totals stay exact. Returns one packing-rows array per qty share. */
+function splitPackingByQty(qtyShares){
+  const rows = draftPackingRows();
+  if(!rows.length) return qtyShares.map(() => []);
+  const row = rows[0];
+  const totalNos = Number(row.qty) || 0;
+  const unitWt = Number(draftPacking.unitWt) || 0;
+  const totalQty = qtyShares.reduce((s, q) => s + (Number(q) || 0), 0);
+  if(totalNos <= 0 || totalQty <= 0) return qtyShares.map(() => []);
+  const raw = qtyShares.map(q => (Number(q) || 0) / totalQty * totalNos);
+  const floors = raw.map(Math.floor);
+  let left = totalNos - floors.reduce((s, n) => s + n, 0);
+  const order = raw.map((v, i) => ({i, frac: v - floors[i]}))
+    .sort((a, b) => b.frac - a.frac);
+  const nosOut = floors.slice();
+  for(let k = 0; k < order.length && left > 0; k++, left--){
+    nosOut[order[k].i] += 1;
+  }
+  return nosOut.map(nos => nos > 0
+    ? [{type_id: row.type_id, qty: String(nos), weight: String(Math.round(nos * unitWt * 1000) / 1000)}]
+    : []);
+}
+
 function renderPackNote(){
   const el = document.getElementById("rpPackNote");
   if(!el) return;
@@ -1510,6 +1602,7 @@ function bindMillInputs(root){
         rp.values[inp.dataset.code] = inp.value;
       }
       if(inp.dataset.code && MILL_GW.includes(inp.dataset.code)){
+        clampMillGross();
         applyPackingNet();
         updateRatePanel();
       }
@@ -1656,7 +1749,7 @@ function renderRatePanel(){
 function bookedRodRate(product){
   const bom = product?.bom || [];
   for(const raw of bom){
-    const rate = fifoBookedRate(MATERIAL_BALANCES[String(raw.product_id)]);
+    const rate = fifoBookedRate(MATERIAL_BALANCES[bomRawId(raw)]);
     if(rate != null) return rate;
   }
   const leftover = Object.values(MATERIAL_BALANCES).find(b => fifoBookedRate(b) != null);
@@ -1856,7 +1949,16 @@ document.addEventListener("DOMContentLoaded", () => {
   ["eQty","eRate","eDisc"].forEach(id => {
     document.getElementById(id)?.addEventListener("input", () => {
       syncEntryAmount();
-      if(id === "eQty") renderMaterialBalances();
+      if(id === "eQty"){
+        const product = document.getElementById("eProduct")?.value;
+        if(product && hasBookedCopper()){
+          const max = leftoverKgForProduct(product);
+          if(Number(document.getElementById("eQty").value) > max + 1e-9){
+            document.getElementById("eQty").value = max.toFixed(3);
+          }
+        }
+        renderMaterialBalances();
+      }
     });
   });
   ["cFactor","cRate"].forEach(id => {
@@ -1926,29 +2028,55 @@ document.addEventListener("DOMContentLoaded", () => {
     const usingEngine = rp && String(rp.productId) === String(product);
     const keepBooking = editIdx !== null && String(lines[editIdx].product) === String(product)
       ? (lines[editIdx].booking_line || "") : "";
-    const ln = {
-      id: editIdx !== null ? (lines[editIdx].id || "") : "",
-      product,
+    const baseFields = {
       description: description || (PRODUCTS.find(x => String(x.id) === String(product)) || {}).name || document.getElementById("eProduct").selectedOptions[0]?.textContent || "",
-      units,
       unit_label: document.getElementById("eUnit").value || "",
-      rate: document.getElementById("eRate").value || "0",
       discount_percent: document.getElementById("eDisc").value || "0",
       hsn_code: document.getElementById("eHsn").value || "",
       gst_percent: document.getElementById("eGst").value || "0",
-      components: usingEngine ? [] : draftComps.slice(),
-      rate_calc: usingEngine ? {
-        inputs: Object.assign({}, rp.values),
-        results: rp.rows.slice(),
-      } : null,
-      booking_line: keepBooking,
-      packing: BILL_FIRST
-        ? draftPackingRows()
-        : (editIdx !== null ? (lines[editIdx].packing || []) : []),
-      DELETE: false,
     };
-    if(editIdx !== null){ lines[editIdx] = ln; editIdx = null; updateAddBtn(); }
-    else { lines.push(ln); }
+    const typedRate = document.getElementById("eRate").value || "0";
+
+    // Split into one line per open booking (oldest first — tight FIFO
+    // averaging), plus a spot line for whatever is left over. Only on a
+    // fresh add; editing one existing line stays single.
+    const split = editIdx === null && product
+      ? fifoStandingDraws(product, units) : {draws: [], leftover: 0};
+    if(split.draws.length){
+      const qtyShares = split.draws.map(d => d.qty).concat(split.leftover > 0 ? [split.leftover] : []);
+      const packShares = splitPackingByQty(qtyShares);
+      split.draws.forEach((d, i) => {
+        lines.push(Object.assign({}, baseFields, {
+          id: "", product, units: Number(d.qty).toFixed(3), rate: money(d.rate),
+          components: [], rate_calc: null,
+          booking_line: d.id, packing: BILL_FIRST ? packShares[i] : [], DELETE: false,
+        }));
+      });
+      if(split.leftover > 0){
+        lines.push(Object.assign({}, baseFields, {
+          id: "", product, units: Number(split.leftover).toFixed(3), rate: typedRate,
+          components: usingEngine ? [] : draftComps.slice(),
+          rate_calc: usingEngine ? {inputs: Object.assign({}, rp.values), results: rp.rows.slice()} : null,
+          booking_line: "", packing: BILL_FIRST ? packShares[packShares.length - 1] : [], DELETE: false,
+        }));
+      }
+    } else {
+      const ln = Object.assign({}, baseFields, {
+        id: editIdx !== null ? (lines[editIdx].id || "") : "",
+        product, units, rate: typedRate,
+        components: usingEngine ? [] : draftComps.slice(),
+        rate_calc: usingEngine ? {
+          inputs: Object.assign({}, rp.values),
+          results: rp.rows.slice(),
+        } : null,
+        booking_line: keepBooking,
+        packing: BILL_FIRST
+          ? draftPackingRows()
+          : (editIdx !== null ? (lines[editIdx].packing || []) : []),
+      });
+      if(editIdx !== null){ lines[editIdx] = ln; editIdx = null; updateAddBtn(); }
+      else { lines.push(ln); }
+    }
     draftComps.length = 0;
     renderDraftComps();
     setDraftPacking([]);
