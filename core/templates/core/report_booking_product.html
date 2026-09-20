@@ -3,7 +3,7 @@
 {% block content %}
 <h1>Booking Report — Product Wise {{ date_from|date:"d/m/Y" }} To {{ date_to|date:"d/m/Y" }}</h1>
 <p style="color:var(--muted);margin:-6px 0 14px">
-  Same booking-and-bills statement as party wise, grouped by raw material.
+  Same lots as party wise: <b>qty @ rate</b>, then bills that drew that lot.
 </p>
 {% include "core/_booking_report_nav.html" %}
 
@@ -39,35 +39,36 @@
 <table class="grid">
 <thead>
 <tr>
-  <th>Date</th><th>Party</th><th>Particular</th>
-  <th class="num">Qty</th><th class="num">Left</th>
+  <th>Booking / Bill</th>
+  <th class="num" style="text-align:center">Qty @ Rate</th>
+  <th class="num">Drawn</th>
+  <th class="num">Left</th>
 </tr>
 </thead>
 <tbody>
 {% for g in block.parties %}
 <tr class="total">
-  <td colspan="5">{{ g.party.name }}{% if g.party.code %} · {{ g.party.code }}{% endif %}</td>
+  <td colspan="4">{{ g.party.name }}{% if g.party.code %} · {{ g.party.code }}{% endif %}</td>
 </tr>
 {% for s in g.statements %}
 <tr class="total">
-  <td>{{ s.date|date:"d/m/Y" }}</td>
-  <td>{{ g.party.name }}</td>
   <td>
     <a href="{% url 'booking-detail' s.booking_id %}"><b>{{ s.doc }}</b></a>
-    · {{ s.qty }} {{ block.product.unit.code }} @ ₹{{ s.rate }}
   </td>
-  <td class="num">{{ s.qty }}</td>
-  <td class="num">{{ s.qty }}</td>
+  <td class="num" style="text-align:center;white-space:nowrap">
+    {{ s.qty }} {{ block.product.unit.code }} @ ₹{{ s.rate }}
+  </td>
+  <td class="num">{{ s.drawn }}</td>
+  <td class="num">{{ s.remaining }}</td>
 </tr>
 {% for d in s.draws %}
 <tr>
-  <td>{{ d.date|date:"d/m/Y" }}</td>
-  <td>{{ g.party.name }}</td>
-  <td>
+  <td style="padding-left:28px">
     {% if d.bill_id %}
       <a href="{% url 'bill-edit' d.bill_id %}">Bill {{ d.doc }}</a>
     {% else %}{{ d.doc }}{% endif %}
   </td>
+  <td></td>
   <td class="num">{{ d.qty }}</td>
   <td class="num">{{ d.remaining }}</td>
 </tr>

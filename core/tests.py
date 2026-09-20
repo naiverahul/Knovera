@@ -1915,12 +1915,11 @@ class CustomBookingWorkflowTests(TestCase):
             self.customer.pk, [self.raw.pk],
         )[self.raw.pk]
         self.assertEqual(balance["remaining"], Decimal("-20.000"))
-        # 220 drawn overdraws the first two bookings' combined 200 by 20 — a
-        # legitimate spot draw with nothing behind it. That overdraw must
-        # not silently consume the second booking's own 100 kg: it stays
-        # the fully visible next-FIFO lot at its own rate.
-        self.assertEqual(balance["fifo_rate"], Decimal("20.00"))
-        self.assertEqual(balance["fifo_qty"], Decimal("100.000"))
+        # 220 against 200 leaves no leftover lot. Next FIFO is empty until
+        # another booking is added (and that new lot is then drawn by the
+        # same tight-averaging replay).
+        self.assertEqual(balance["fifo_rate"], Decimal("0.00"))
+        self.assertEqual(balance["fifo_qty"], Decimal("0.000"))
 
         Booking.create_reserved(
             party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
@@ -2021,14 +2020,11 @@ class CustomBookingWorkflowTests(TestCase):
         self.assertEqual(age[0]["last_qty"], Decimal("100.000"))
         self.assertEqual(age[0]["cells"][-1], Decimal("110.000"))
 
-    def test_overdraw_deficit_does_not_swallow_next_booking(self):
-        """Billing more than one booking covers (a legitimate spot draw, see
-        test_invoice_can_bill_more_than_booked_copper_as_spot) must not
-        silently eat the NEXT booking's qty to "repay" that overdraw. This
-        regressed: a bill drawing 150 against a 100 booking used to leave a
-        50 deficit that got invisibly subtracted from the following
-        booking, making that booking (and anything billed against it)
-        disappear from both the ledger report and the FIFO rate hint."""
+    def test_overdraw_replay_consumes_later_booking_and_stays_on_one_engine(self):
+        """Tight averaging: a bill that overdrew the then-open lot still
+        consumes the next booking once that booking exists. Ledger, balances,
+        and standing lots must all show the same leftover — this is the
+        1486-is-over / ledger-still-shows-1000 bug."""
         from datetime import date
 
         from . import booking_reports
@@ -2048,11 +2044,11 @@ class CustomBookingWorkflowTests(TestCase):
         )
         bill.sync_customer_material_usage()
 
-        # Aggregate balance: the 50 over-draw must not touch the next booking.
         balance = Booking.customer_material_balances(
             self.customer.pk, [self.raw.pk],
         )[self.raw.pk]
         self.assertEqual(balance["remaining"], Decimal("-50.000"))
+        self.assertEqual(balance["fifo_qty"], Decimal("0.000"))
 
         second = Booking.create_reserved(
             party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
@@ -2062,21 +2058,28 @@ class CustomBookingWorkflowTests(TestCase):
             self.customer.pk, [self.raw.pk],
         )[self.raw.pk]
         self.assertEqual(balance["remaining"], Decimal("30.000"))
-        # The second booking's full 80 kg is the visible FIFO lot — not
-        # silently reduced to 30 by repaying the first booking's overdraw.
-        self.assertEqual(balance["fifo_qty"], Decimal("80.000"))
+        self.assertEqual(balance["fifo_qty"], Decimal("30.000"))
         self.assertEqual(balance["fifo_rate"], Decimal("20.00"))
 
-        # Ledger report: the second booking's own statement must show its
-        # full qty and remaining, and must still be reachable by a further
-        # bill (proving it did not vanish from the FIFO queue).
+        lots = Booking.remaining_material_lots(self.customer.pk)
+        self.assertEqual(len(lots), 1)
+        self.assertEqual(lots[0]["booking_no"], second.booking_no)
+        self.assertEqual(lots[0]["remaining"], Decimal("30.000"))
+        self.assertEqual(lots[0]["booked_rate"], Decimal("20.00"))
+
         groups = booking_reports.party_groups(
             date(2000, 1, 1), date(2099, 12, 31), party_id=self.customer.pk,
         )
         stmts = groups[0]["statements"]
+        first_stmt = next(s for s in stmts if s["doc"] == first.booking_no)
         second_stmt = next(s for s in stmts if s["doc"] == second.booking_no)
+        self.assertEqual(first_stmt["remaining"], Decimal("0.000"))
+        self.assertEqual(first_stmt["draws"][0]["qty"], Decimal("100.000"))
         self.assertEqual(second_stmt["qty"], Decimal("80.000"))
-        self.assertEqual(second_stmt["remaining"], Decimal("80.000"))
+        self.assertEqual(second_stmt["remaining"], Decimal("30.000"))
+        self.assertEqual(len(second_stmt["draws"]), 1)
+        self.assertEqual(second_stmt["draws"][0]["doc"], bill.bill_no)
+        self.assertEqual(second_stmt["draws"][0]["qty"], Decimal("50.000"))
 
         bill2 = Bill.objects.create(party=self.customer)
         BillLine.objects.create(
@@ -2090,10 +2093,68 @@ class CustomBookingWorkflowTests(TestCase):
         second_stmt = next(
             s for s in groups[0]["statements"] if s["doc"] == second.booking_no
         )
-        self.assertEqual(len(second_stmt["draws"]), 1)
-        self.assertEqual(second_stmt["draws"][0]["doc"], bill2.bill_no)
-        self.assertEqual(second_stmt["draws"][0]["qty"], Decimal("30.000"))
-        self.assertEqual(second_stmt["remaining"], Decimal("50.000"))
+        self.assertEqual(second_stmt["remaining"], Decimal("0.000"))
+        self.assertEqual(
+            [d["doc"] for d in second_stmt["draws"]],
+            [bill.bill_no, bill2.bill_no],
+        )
+        self.assertEqual(second_stmt["draws"][1]["qty"], Decimal("30.000"))
+
+    def test_early_bill_draws_later_booking_like_1486_to_1481(self):
+        """Bill dated before the next copper booking still consumes that
+        booking (tight averaging). Ledger must list the bill under 1486/1481
+        instead of leaving those lots untouched."""
+        from datetime import date, timedelta
+
+        from . import booking_reports
+        from .models import Bill, BillLine, BomLine, Booking
+
+        BomLine.objects.create(
+            finished_product=self.fg, raw_material=self.raw, qty_per_unit=Decimal("1"),
+        )
+        day = timezone.localdate()
+        Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "189.070", "rate": "1469"}],
+            booking_date=day - timedelta(days=10),
+        )
+        later_1486 = Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "1000", "rate": "1486"}],
+            booking_date=day - timedelta(days=3),
+        )
+        later_1481 = Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "500", "rate": "1481"}],
+            booking_date=day,
+        )
+        bill = Bill.objects.create(party=self.customer, bill_date=day - timedelta(days=7))
+        BillLine.objects.create(
+            bill=bill, product=self.fg, description=self.fg.name,
+            units=Decimal("1351.160"), rate=Decimal("100"),
+        )
+        bill.sync_customer_material_usage()
+
+        balance = Booking.customer_material_balances(
+            self.customer.pk, [self.raw.pk],
+        )[self.raw.pk]
+        self.assertEqual(balance["remaining"], Decimal("337.910"))
+        self.assertEqual(balance["fifo_rate"], Decimal("1481.00"))
+        self.assertEqual(balance["fifo_qty"], Decimal("337.910"))
+
+        lots = Booking.remaining_material_lots(self.customer.pk)
+        self.assertEqual(lots[0]["booking_no"], later_1481.booking_no)
+        self.assertEqual(lots[0]["remaining"], Decimal("337.910"))
+        self.assertEqual(lots[0]["booked_rate"], Decimal("1481.00"))
+
+        groups = booking_reports.party_groups(
+            date(2000, 1, 1), date(2099, 12, 31), party_id=self.customer.pk,
+        )
+        stmts = {s["doc"]: s for s in groups[0]["statements"]}
+        self.assertEqual(stmts[later_1486.booking_no]["remaining"], Decimal("0.000"))
+        self.assertEqual(stmts[later_1486.booking_no]["draws"][0]["qty"], Decimal("1000.000"))
+        self.assertEqual(stmts[later_1481.booking_no]["remaining"], Decimal("337.910"))
+        self.assertEqual(stmts[later_1481.booking_no]["draws"][0]["qty"], Decimal("162.090"))
 
     def test_raw_only_print_list_ledger_show_qty_cost_and_rates(self):
         from django.urls import reverse
@@ -2127,6 +2188,7 @@ class CustomBookingWorkflowTests(TestCase):
         self.assertContains(ledger, b.booking_no)
         self.assertContains(ledger, "500")
         self.assertContains(ledger, "@ ₹10.00")
+        self.assertContains(ledger, "Qty @ Rate")
         self.assertContains(ledger, ">Left<")
         self.assertNotContains(ledger, "Customer raw-material bookings")
         product_page = self.client.get(reverse("report-booking-product"), {"all": "1"})

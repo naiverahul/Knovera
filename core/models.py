@@ -2267,127 +2267,21 @@ class Booking(models.Model):
     def customer_material_balances(
         cls, party_id, product_ids=None, *, exclude_bill_id=None, exclude_booking_id=None,
     ) -> dict:
-        """Pooled customer RM qty/rate in document-date order.
+        """Pooled customer RM qty/rate from the single FIFO walk.
 
-        Remaining + average stay weighted-average. ``fifo_rate`` / ``fifo_qty``
-        are the oldest remaining layer (consecutive same-rate lots pooled).
-        ``last_rate`` is still the newest booking rate.
+        Every open booking lot enters first, then every invoice draws the
+        oldest leftover — same leftovers the ledger and standing picker use.
+        ``fifo_rate`` / ``fifo_qty`` are the oldest remaining layer
+        (consecutive same-rate lots pooled). ``last_rate`` is the newest
+        booking rate.
         """
-        from collections import deque
-        from heapq import merge
+        from .booking_fifo import material_balances
 
-        wanted = set(product_ids or [])
-        materials = BookingMaterial.objects.filter(
-            booking__party_id=party_id,
-        ).exclude(
-            booking__status=cls.Status.DRAFT,
-        ).select_related("booking", "product", "product__unit").order_by(
-            "booking__booking_date", "booking__created_at", "pk",
+        return material_balances(
+            party_id, product_ids,
+            exclude_bill_id=exclude_bill_id,
+            exclude_booking_id=exclude_booking_id,
         )
-        if wanted:
-            materials = materials.filter(product_id__in=wanted)
-        if exclude_booking_id:
-            materials = materials.exclude(booking_id=exclude_booking_id)
-
-        usages = CustomerMaterialUsage.objects.filter(
-            bill_line__bill__party_id=party_id,
-            bill_line__bill__doc_type=Bill.DocType.INVOICE,
-        ).select_related("bill_line__bill", "product").order_by(
-            "bill_line__bill__bill_date", "bill_line__bill__created_at", "pk",
-        )
-        if wanted:
-            usages = usages.filter(product_id__in=wanted)
-        if exclude_bill_id:
-            usages = usages.exclude(bill_line__bill_id=exclude_bill_id)
-
-        book_events = []
-        last_rates = {}
-        names = {}
-        for row in materials:
-            last_rates[row.product_id] = row.rate
-            names[row.product_id] = row.product
-            if row.booking.status in cls.COMMITTED_STATUSES:
-                book_events.append((
-                    row.booking.booking_date, row.booking.created_at, 0, row.pk,
-                    row.product_id, row.qty, row.rate,
-                ))
-        use_events = []
-        for row in usages:
-            names[row.product_id] = row.product
-            use_events.append((
-                row.bill_line.bill.bill_date, row.bill_line.bill.created_at,
-                1, row.pk, row.product_id, -row.qty, Decimal("0"),
-            ))
-
-        state = {}
-        lots = {}
-        deficit = {}
-        for _day, _created, event_kind, _pk, pid, delta, rate in merge(
-            book_events, use_events,
-        ):
-            rec = state.setdefault(pid, {"qty": Decimal("0"), "value": Decimal("0")})
-            dq = lots.setdefault(pid, deque())
-            if event_kind == 0:
-                if rec["qty"] <= 0:
-                    rec["qty"] += delta
-                    rec["value"] = rec["qty"] * rate
-                else:
-                    rec["qty"] += delta
-                    rec["value"] += delta * rate
-                # A booking's full qty always enters the FIFO deque — never
-                # silently diverted to repay an earlier over-draw. Billing
-                # more than what is currently booked is a legitimate spot
-                # draw with nothing behind it; it must not quietly consume
-                # whatever booking happens to arrive next. ``deficit`` stays
-                # a purely informational running total, tracked below, never
-                # spent here.
-                if dq and dq[-1][1] == rate:
-                    dq[-1][0] += delta
-                else:
-                    dq.append([delta, rate])
-            else:
-                avg = rec["value"] / rec["qty"] if rec["qty"] else Decimal("0")
-                rec["qty"] += delta
-                rec["value"] += delta * avg
-                need = -delta
-                while need > 0 and dq:
-                    take = dq[0][0] if dq[0][0] < need else need
-                    dq[0][0] -= take
-                    need -= take
-                    if dq[0][0] == 0:
-                        dq.popleft()
-                if need:
-                    deficit[pid] = (deficit.get(pid) or Decimal("0")) + need
-
-        zero = Decimal("0")
-        out = {}
-        for pid in set(state) | wanted | set(last_rates):
-            rec = state.get(pid, {"qty": zero, "value": zero})
-            if rec["qty"]:
-                avg = rec["value"] / rec["qty"]
-            elif pid in last_rates:
-                avg = last_rates[pid]
-            else:
-                avg = zero
-            product = names.get(pid)
-            head = lots.get(pid) or ()
-            fifo_qty = head[0][0] if head else zero
-            fifo_rate = head[0][1] if head else zero
-            out[pid] = {
-                "product_id": pid,
-                "name": product.name if product else "",
-                "code": product.code if product else "",
-                "unit": product.unit.code if product and product.unit_id else "",
-                "remaining": rec["qty"].quantize(Decimal("0.001")),
-                "average_rate": avg.quantize(Decimal("0.01")),
-                "last_rate": (
-                    last_rates[pid].quantize(Decimal("0.01"))
-                    if pid in last_rates else zero
-                ),
-                "fifo_rate": fifo_rate.quantize(Decimal("0.01")),
-                "fifo_qty": fifo_qty.quantize(Decimal("0.001")),
-            }
-        return out
 
     @classmethod
     def supplier_material_balances(
@@ -2512,48 +2406,9 @@ class Booking(models.Model):
     @classmethod
     def remaining_material_lots(cls, party_id, *, exclude_bill_id=None):
         """FIFO leftover customer RM lots still open after billed usage."""
-        materials = list(
-            BookingMaterial.objects.filter(
-                booking__party_id=party_id,
-                booking__kind=cls.Kind.SALE,
-                booking__status__in=cls.COMMITTED_STATUSES,
-            )
-            .select_related("booking", "product")
-            .order_by("booking__booking_date", "booking__created_at", "pk")
-        )
-        usages = CustomerMaterialUsage.objects.filter(
-            bill_line__bill__party_id=party_id,
-            bill_line__bill__doc_type=Bill.DocType.INVOICE,
-        )
-        if exclude_bill_id:
-            usages = usages.exclude(bill_line__bill_id=exclude_bill_id)
-        leftover = {}
-        for row in usages:
-            leftover[row.product_id] = leftover.get(row.product_id, Decimal("0")) + row.qty
-        lots = []
-        for row in materials:
-            used = leftover.get(row.product_id) or Decimal("0")
-            if used >= row.qty:
-                leftover[row.product_id] = used - row.qty
-                continue
-            leftover[row.product_id] = Decimal("0")
-            rem = row.qty - used
-            lots.append({
-                "id": row.pk,
-                "source": "material",
-                "booking_id": row.booking_id,
-                "booking_no": row.booking.booking_no,
-                "booking_date": row.booking.booking_date,
-                "notes": row.booking.notes,
-                "product_id": row.product_id,
-                "code": row.product.code,
-                "name": row.product.name,
-                "qty": row.qty,
-                "drawn": used,
-                "remaining": rem,
-                "booked_rate": row.rate,
-            })
-        return lots
+        from .booking_fifo import remaining_lots
+
+        return remaining_lots(party_id, exclude_bill_id=exclude_bill_id)
 
     @classmethod
     def standing_for(cls, party_id, kind, *, exclude_bill_id=None, exclude_purchase_id=None):

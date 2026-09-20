@@ -2864,26 +2864,33 @@ def _booking_product(request):
 def _booking_csv_rows(groups, *, include_party=True):
     buf = io.StringIO()
     writer = csv.writer(buf)
-    headers = ["date", "particular", "qty", "left", "rate", "product"]
+    headers = ["booking", "qty_at_rate", "drawn", "left", "product"]
     if include_party:
-        headers.insert(1, "party")
+        headers.insert(0, "party")
     writer.writerow(headers)
     for g in groups:
+        unit = g["product"].unit.code if g["product"].unit_id else ""
         for s in g.get("statements") or []:
             row = [
-                s["date"], s["doc"], s["qty"], s["qty"], s["rate"],
+                s["doc"],
+                f"{s['qty']} {unit} @ {s['rate']}".strip(),
+                s.get("drawn", s["qty"] - s["remaining"]),
+                s["remaining"],
                 g["product"].name,
             ]
             if include_party:
-                row.insert(1, g["party"].name)
+                row.insert(0, g["party"].name)
             writer.writerow(row)
             for d in s["draws"]:
                 row = [
-                    d["date"], d["doc"], d["qty"], d["remaining"], s["rate"],
+                    d["doc"],
+                    "",
+                    d["qty"],
+                    d["remaining"],
                     g["product"].name,
                 ]
                 if include_party:
-                    row.insert(1, g["party"].name)
+                    row.insert(0, g["party"].name)
                 writer.writerow(row)
     return buf.getvalue()
 
