@@ -517,19 +517,81 @@ function fifoStandingDraws(productId, qty){
   return {draws, leftover: left};
 }
 
-function localCopperUsed(pid){
-  let used = 0;
-  lines.filter(l => !l.DELETE && l.product).forEach(l => {
-    const qty = Number(l.units) || 0;
-    if(String(l.product) === String(pid)) used += qty;
-    const p = PRODUCTS.find(x => String(x.id) === String(l.product));
-    (p?.bom || []).forEach(raw => {
-      if(bomRawId(raw) === String(pid)){
-        used += qty * (Number(raw.qty_per_unit) || 0);
-      }
+function materialLotsSnapshot(){
+  const lots = [];
+  STANDING.forEach(b => {
+    (b.lines || []).forEach(ln => {
+      if((ln.source || "line") !== "material") return;
+      lots.push({
+        product_id: String(ln.product_id),
+        remaining: Number(ln.remaining) || 0,
+        rate: Number(ln.booked_rate) || 0,
+      });
     });
   });
+  return lots;
+}
+
+/* Unsaved lines vs booked copper. BOM explodes. No BOM: billed kg draws
+   FIFO lots, same as Booking.material_need_for_lines on save. */
+function localCopperUsedMap(){
+  const used = {};
+  const lots = materialLotsSnapshot();
+  const add = (pid, qty) => {
+    if(!(qty > 0)) return;
+    const k = String(pid);
+    used[k] = (used[k] || 0) + qty;
+  };
+  lines.filter(l => !l.DELETE && l.product).forEach(l => {
+    const qty = Number(l.units) || 0;
+    if(qty <= 0) return;
+    const p = PRODUCTS.find(x => String(x.id) === String(l.product));
+    const boms = (p && p.bom) || [];
+    if(boms.length){
+      boms.forEach(raw => add(bomRawId(raw), qty * (Number(raw.qty_per_unit) || 0)));
+      return;
+    }
+    let left = qty;
+    for(let i = 0; i < lots.length && left > 0; i++){
+      const lot = lots[i];
+      if(lot.remaining <= 0) continue;
+      const take = Math.min(lot.remaining, left);
+      lot.remaining -= take;
+      add(lot.product_id, take);
+      left -= take;
+    }
+    if(left > 0) add(lots.length ? lots[0].product_id : l.product, left);
+  });
   return used;
+}
+
+function localCopperUsed(pid){
+  return localCopperUsedMap()[String(pid)] || 0;
+}
+
+function liveFifoHead(pid){
+  const layers = [];
+  materialLotsSnapshot().forEach(lot => {
+    if(String(lot.product_id) !== String(pid) || !(lot.remaining > 0)) return;
+    const last = layers[layers.length - 1];
+    if(last && last.rate === lot.rate) last.qty += lot.remaining;
+    else layers.push({qty: lot.remaining, rate: lot.rate});
+  });
+  let need = localCopperUsed(pid);
+  if(!layers.length){
+    const d = MATERIAL_BALANCES[String(pid)] || {};
+    return {
+      qty: Math.max(0, Number(d.fifo_qty || 0) - need),
+      rate: Number(d.fifo_rate || 0),
+    };
+  }
+  for(const layer of layers){
+    if(need <= 0) break;
+    const take = Math.min(layer.qty, need);
+    layer.qty -= take;
+    need -= take;
+  }
+  return layers.find(layer => layer.qty > 0) || {qty: 0, rate: 0};
 }
 
 function standingVisibleRows(){
@@ -583,6 +645,7 @@ async function loadStanding(){
     }
   } catch(e) { STANDING = []; }
   renderStanding();
+  renderMaterialBalances();
 }
 
 function selectedProduct(){
@@ -607,13 +670,14 @@ function bookedCopperRows(product){
     const raw = bom.find(r => bomRawId(r) === pid)
       || PRODUCTS.flatMap(p => p.bom || []).find(r => bomRawId(r) === pid)
       || {};
+    const head = liveFifoHead(pid);
     return {
       product_id: pid,
       name: balance.name || raw.name || pid,
       unit: balance.unit || raw.unit || "",
       remaining: Math.max(0, Number(balance.remaining || 0) - localCopperUsed(pid)),
-      fifo_rate: Number(balance.fifo_rate || 0),
-      fifo_qty: Number(balance.fifo_qty || 0),
+      fifo_rate: head.rate,
+      fifo_qty: head.qty,
       last_rate: Number(balance.last_rate || 0),
       average_rate: Number(balance.average_rate || 0),
     };
@@ -682,8 +746,9 @@ function renderMaterialBalances(){
   table.style.display = "";
   bodyEl.innerHTML = rows.map(d => {
     const rem = Math.max(0, Number(d.remaining || 0) - localCopperUsed(d.product_id));
-    const fifo = Number(d.fifo_rate || 0);
-    const fifoQty = Number(d.fifo_qty || 0);
+    const head = liveFifoHead(d.product_id);
+    const fifo = head.rate;
+    const fifoQty = head.qty;
     const avg = Number(d.average_rate || 0);
     const applyQty = fifoQty > 0 ? fifoQty : rem;
     const applyRate = fifo > 0 ? fifo : avg;
