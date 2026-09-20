@@ -1652,7 +1652,6 @@ class BookingReserveTests(TestCase):
         self.assertEqual(b.status, Booking.Status.PARTIAL)
 
         page = self.client.get("/bills/new/?source=blank")
-        self.assertContains(page, "FIFO copper booking")
         self.assertContains(page, "apply-bk")
         self.assertContains(page, "applyFifoRate")
 
@@ -2153,7 +2152,7 @@ class CustomBookingWorkflowTests(TestCase):
         page = self.client.get("/bills/new/?source=blank")
         self.assertContains(page, "apply-mat")
         self.assertContains(page, "applyFifoRate")
-        self.assertContains(page, "bookingCapForAdd")
+        self.assertContains(page, "fifoCopperDraws")
 
         bill = Bill.objects.create(party=self.customer)
         BillLine.objects.create(
@@ -2166,7 +2165,12 @@ class CustomBookingWorkflowTests(TestCase):
         )[self.raw.pk]
         self.assertEqual(balance["remaining"], Decimal("50.000"))
 
-    def test_invoice_cannot_exceed_leftover_booked_copper(self):
+    def test_invoice_zero_leftover_still_needs_a_booking(self):
+        """Billing more than what remains booked is fine (the excess bills at
+        the typed spot rate — see test_invoice_can_bill_more_than_booked_copper_as_spot).
+        What still blocks: once a tracked lot is fully drawn to zero, billing
+        that same raw material again with nothing left needs a fresh booking
+        first — a picked-the-wrong-product signal, not a split case."""
         from django.urls import reverse
         from .models import Bill, BillLine, BomLine, Booking
 
@@ -2199,7 +2203,7 @@ class CustomBookingWorkflowTests(TestCase):
             "charges-MAX_NUM_FORMS": "1000",
             "lines-0-description": self.fg.name,
             "lines-0-product": str(self.fg.pk),
-            "lines-0-units": "700",
+            "lines-0-units": "300",
             "lines-0-unit_label": "NOS",
             "lines-0-rate": "1478",
             "lines-0-discount_percent": "0",
@@ -2209,12 +2213,6 @@ class CustomBookingWorkflowTests(TestCase):
             "lines-0-components": "[]",
             "lines-0-rate_calc": "",
         }
-        over = self.client.post("/bills/new/?kind=invoice&source=blank", data)
-        self.assertEqual(over.status_code, 200)
-        self.assertContains(over, "exceeds leftover booked")
-        self.assertFalse(Bill.objects.exists())
-
-        data["lines-0-units"] = "300"
         ok = self.client.post("/bills/new/?kind=invoice&source=blank", data)
         self.assertEqual(ok.status_code, 302, ok.content[:400])
         bill = Bill.objects.get()
@@ -2238,6 +2236,64 @@ class CustomBookingWorkflowTests(TestCase):
         })
         self.assertEqual(gone.status_code, 200)
         self.assertContains(gone, "Book new raw material")
+
+    def test_invoice_can_bill_more_than_booked_copper_as_spot(self):
+        """120 kg booked, bill 200 kg: the 120 draws at the booked rate, the
+        remaining 80 bills at whatever rate was typed — no reject, no clamp."""
+        from .models import Bill, BomLine, Booking, CustomerMaterialUsage
+
+        BomLine.objects.create(
+            finished_product=self.fg, raw_material=self.raw, qty_per_unit=Decimal("1"),
+        )
+        Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "120", "rate": "1441"}],
+        )
+        self.client.force_login(self.user)
+        data = {
+            "party": str(self.customer.pk),
+            "bill_date": timezone.localdate().isoformat(),
+            "bill_no": "",
+            "tax_amount": "0",
+            "doc_type": Bill.DocType.INVOICE,
+            "kind": "invoice",
+            "sales_account": "SALE A/C",
+            "apply_round_off": "on",
+            "declared_amount": "0",
+            "supply_type": "B2B",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+            "lines-0-description": self.fg.name,
+            "lines-0-product": str(self.fg.pk),
+            "lines-0-units": "200",
+            "lines-0-unit_label": "NOS",
+            "lines-0-rate": "1600",
+            "lines-0-discount_percent": "0",
+            "lines-0-gst_percent": "0",
+            "lines-0-hsn_code": "",
+            "lines-0-sort_order": "0",
+            "lines-0-components": "[]",
+            "lines-0-rate_calc": "",
+        }
+        r = self.client.post("/bills/new/?kind=invoice&source=blank", data)
+        self.assertEqual(r.status_code, 302, r.content[:400])
+        bill = Bill.objects.get()
+        self.assertEqual(bill.lines.get().units, Decimal("200"))
+        # 120 came from the booked lot; the other 80 has nothing behind it —
+        # remaining goes negative on purpose, a visible over-consumption
+        # signal rather than a silently floored zero.
+        self.assertEqual(
+            Booking.customer_material_balances(self.customer.pk, [self.raw.pk])[self.raw.pk]["remaining"],
+            Decimal("-80.000"),
+        )
+        used = CustomerMaterialUsage.objects.filter(bill_line__bill=bill)
+        self.assertEqual(sum((u.qty for u in used), Decimal("0")), Decimal("200.0000"))
 
     def test_invoice_caps_fifo_copper_when_fg_has_no_bom(self):
         from .models import Bill, Booking
@@ -2278,17 +2334,14 @@ class CustomBookingWorkflowTests(TestCase):
             "lines-0-components": "[]",
             "lines-0-rate_calc": "",
         }
-        over = self.client.post("/bills/new/?kind=invoice&source=blank", data)
-        self.assertEqual(over.status_code, 200)
-        self.assertContains(over, "exceeds leftover booked")
-        self.assertFalse(Bill.objects.exists())
-
-        data["lines-0-units"] = "200"
-        ok = self.client.post("/bills/new/?kind=invoice&source=blank", data)
-        self.assertEqual(ok.status_code, 302, ok.content[:400])
+        # 700 needed, only 500 booked: bills anyway. 500 draws against the
+        # booked lot; the other 200 is a spot draw with nothing behind it —
+        # no reject.
+        r = self.client.post("/bills/new/?kind=invoice&source=blank", data)
+        self.assertEqual(r.status_code, 302, r.content[:400])
         self.assertEqual(
             Booking.customer_material_balances(self.customer.pk, [self.raw.pk])[self.raw.pk]["remaining"],
-            Decimal("300.000"),
+            Decimal("0.000"),
         )
 
     @override_settings(REQUIRE_OWNER_2FA=False)

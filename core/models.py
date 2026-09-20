@@ -2683,7 +2683,10 @@ class Booking(models.Model):
 
     @classmethod
     def validate_customer_material_cap(cls, party, items, *, exclude_bill_id=None):
-        """Invoice may consume leftover booked RM only — never more than FIFO left."""
+        """Invoice may bill more than the leftover booked RM — the excess is a
+        spot/open-rate line, priced outside any booking. What it may not do is
+        bill against a raw material this customer has never booked at all;
+        that is a picked-the-wrong-product signal, not a split case."""
         need = cls.material_need_for_lines(
             items, party=party, exclude_bill_id=exclude_bill_id,
         )
@@ -2702,17 +2705,10 @@ class Booking(models.Model):
             ))
             if not tracked:
                 continue
-            name = (bal or {}).get("code") or (bal or {}).get("name") or str(pid)
             if rem <= 0:
                 raise ValidationError(
                     "No leftover booked raw material. Book new raw material "
                     "before making this bill."
-                )
-            if qty > rem:
-                q3 = Decimal("0.001")
-                raise ValidationError(
-                    f"{name}: {qty.quantize(q3)} exceeds leftover booked "
-                    f"{rem.quantize(q3)}. Bill at most the leftover qty."
                 )
 
     @classmethod
@@ -5227,22 +5223,25 @@ class Bill(models.Model):
             lots = Booking.remaining_material_lots(
                 self.party_id, exclude_bill_id=self.pk,
             )
-            if lots:
-                left = qty
-                for lot in lots:
-                    if left <= 0:
-                        break
-                    take = lot["remaining"] if lot["remaining"] < left else left
-                    if take <= 0:
-                        continue
-                    lot["remaining"] -= take
-                    left -= take
-                    rows.append(CustomerMaterialUsage(
-                        bill_line=line, product_id=lot["product_id"], qty=take,
-                    ))
-            else:
+            left = qty
+            for lot in lots:
+                if left <= 0:
+                    break
+                take = lot["remaining"] if lot["remaining"] < left else left
+                if take <= 0:
+                    continue
+                lot["remaining"] -= take
+                left -= take
                 rows.append(CustomerMaterialUsage(
-                    bill_line=line, product_id=line.product_id, qty=qty,
+                    bill_line=line, product_id=lot["product_id"], qty=take,
+                ))
+            if left > 0:
+                # Bills for more than every open lot covers: the excess is a
+                # spot/open-rate draw, not tied to any booking. Still record
+                # it against the line's own product so usage always sums to
+                # the full billed qty.
+                rows.append(CustomerMaterialUsage(
+                    bill_line=line, product_id=line.product_id, qty=left,
                 ))
         CustomerMaterialUsage.objects.bulk_create(rows)
 
