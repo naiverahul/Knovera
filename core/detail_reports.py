@@ -82,14 +82,26 @@ def packing_pcs_codes() -> set[str]:
     return set(PCS_CODES)
 
 
-def nos_from_packing(line) -> Decimal | None:
+def _packing_items(line):
     if not isinstance(line, BillLine):
-        return None
+        return []
     items = getattr(line, "_prefetched_objects_cache", {}).get("packing_items")
     if items is None:
         items = line.packing_items.all()
-    total = sum((item.qty for item in items if item.qty), ZERO)
+    return items
+
+
+def nos_from_packing(line) -> Decimal | None:
+    total = sum((item.qty for item in _packing_items(line) if item.qty), ZERO)
     return total if total else None
+
+
+def packing_weight(line) -> Decimal:
+    return sum((item.actual_weight_kg or ZERO for item in _packing_items(line)), ZERO)
+
+
+def billed_qty(line):
+    return to_dec(getattr(line, "units", None)) or to_dec(getattr(line, "qty", None))
 
 
 def pcs_from_calc(values: dict, calc: dict | None) -> Decimal | None:
@@ -148,8 +160,9 @@ def rod_rate_lines(values: dict, line, processing_rate=None) -> list[str]:
     if rod is not None:
         return [fmt_rod(rod)]
     rate = getattr(line, "rate", None)
-    if rate is not None and processing_rate is None:
-        return [fmt_rod(Decimal(str(rate)))]
+    if rate is not None:
+        process = processing_rate or ZERO
+        return [fmt_rod(Decimal(str(rate)) - process)]
     return [""]
 
 
@@ -257,11 +270,16 @@ def _line_row(*, doc_no, date, party, line, voucher, voucher_kind, url_name):
     values = calc_values(calc)
     gw = _first(values, GW_CODES)
     nw = _first(values, NW_CODES)
+    billed = billed_qty(line)
+    if nw is None:
+        nw = billed
+    if gw is None and nw is not None:
+        gw = nw + packing_weight(line)
     pcs = nos_from_packing(line) or pcs_from_calc(values, calc)
     draw = drawing_rate(calc, values)
     bunch = bunching_rate(calc, values)
     process_rate = draw + bunch
-    qty = nw if nw is not None else to_dec(getattr(line, "units", None)) or ZERO
+    qty = nw if nw is not None else ZERO
     rod = _first(values, ROD_CODES)
     if rod is None:
         comps = list(getattr(line, "component_rows", None) or [])

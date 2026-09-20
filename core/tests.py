@@ -2384,6 +2384,50 @@ class CustomBookingWorkflowTests(TestCase):
         self.assertAlmostEqual(got["bom"], 10, places=3)
         self.assertEqual(got["deleted"], 0)
 
+    def test_copper_split_snapshot_keeps_slice_weights(self):
+        """Each FIFO copper slice must store its own GW/NW, not a null calc."""
+        import json
+        import subprocess
+        from pathlib import Path
+
+        src = Path("core/templates/core/bill_form.html").read_text()
+        start = src.index("function sliceMillCalc")
+        end = src.index("\nfunction ", start + 1)
+        script = """
+        const MILL_GW = ["gross_weight", "gross_wt", "gross"];
+        const MILL_NW = ["net_weight", "net_wt", "net"];
+        function millWeightRows(values){
+          return [
+            {code: "gross_weight", name: "Gross Weight", kind: "input", value: values.gross_weight},
+            {code: "net_weight", name: "Net Weight", kind: "result", is_qty: true, value: values.net_weight},
+          ];
+        }
+        let rp = {
+          values: {drawing: 25, bunching: 0, rod_rate: 1520, gross_weight: 200},
+          rows: millWeightRows({gross_weight: 200, net_weight: 190}),
+        };
+        %s
+        const a = sliceMillCalc(82.66, [{weight: 9.15}], 1531);
+        const b = sliceMillCalc(9.54, [], 1520);
+        console.log(JSON.stringify({
+          a: {gw: a.inputs.gross_weight, nw: a.inputs.net_weight, rod: a.inputs.rod_rate, draw: a.inputs.drawing},
+          b: {gw: b.inputs.gross_weight, nw: b.inputs.net_weight, rod: b.inputs.rod_rate},
+        }));
+        """ % src[start:end]
+        proc = subprocess.run(
+            ["node", "-e", script],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        got = json.loads(proc.stdout)
+        self.assertAlmostEqual(got["a"]["gw"], 91.81, places=3)
+        self.assertAlmostEqual(got["a"]["nw"], 82.66, places=3)
+        self.assertEqual(got["a"]["rod"], 1531)
+        self.assertEqual(got["a"]["draw"], 25)
+        self.assertAlmostEqual(got["b"]["gw"], 9.54, places=3)
+        self.assertAlmostEqual(got["b"]["nw"], 9.54, places=3)
+        self.assertEqual(got["b"]["rod"], 1520)
+
     def test_invoice_zero_leftover_still_needs_a_booking(self):
         """Billing more than what remains booked is fine (the excess bills at
         the typed spot rate — see test_invoice_can_bill_more_than_booked_copper_as_spot).

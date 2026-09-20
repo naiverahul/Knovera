@@ -1570,6 +1570,36 @@ function splitPackingByQty(qtyShares){
     : []);
 }
 
+/* One mill snapshot per FIFO slice. GW = this slice's net + its packing
+   kg; rod is the lot (or leftover) rod. Without this, split lines save
+   rate_calc=null and the detailed ledger shows empty GW/NW. */
+function sliceMillCalc(qty, packRows, rod){
+  if(!rp) return null;
+  const nw = Math.round((Number(qty) || 0) * 1000) / 1000;
+  const packWt = Math.round((packRows || []).reduce((s, r) => s + (Number(r.weight) || 0), 0) * 1000) / 1000;
+  const gw = Math.round((nw + packWt) * 1000) / 1000;
+  const draw = Number(rp.values && rp.values.drawing) || 0;
+  const bunch = Number(rp.values && rp.values.bunching) || 0;
+  const inputs = Object.assign({}, rp.values, {
+    gross_weight: gw, net_weight: nw, rod_rate: rod, drawing: draw, bunching: bunch,
+  });
+  const rows = (rp.rows && rp.rows.length) ? rp.rows : millWeightRows(inputs);
+  const results = rows.map(r => {
+    const copy = Object.assign({}, r);
+    if(MILL_GW.includes(r.code)) copy.value = gw;
+    else if(MILL_NW.includes(r.code) || r.is_qty) copy.value = nw;
+    else if(r.code === "rod_rate") copy.value = rod;
+    else if(r.code === "drawing") copy.value = draw;
+    else if(r.code === "bunching") copy.value = bunch;
+    else if(r.is_rate) copy.value = Number(rod || 0) + draw + bunch;
+    return copy;
+  });
+  if(!results.some(r => MILL_NW.includes(r.code) || r.is_qty)){
+    results.push({code: "net_weight", name: "Net Weight", kind: "result", is_qty: true, value: nw, unit: "kg"});
+  }
+  return {inputs, results};
+}
+
 function renderPackNote(){
   const el = document.getElementById("rpPackNote");
   if(!el) return;
@@ -2113,45 +2143,51 @@ document.addEventListener("DOMContentLoaded", () => {
     const copperSplitNeeded = copperSplit.draws.length > 1
       || (copperSplit.draws.length === 1 && copperSplit.leftover > 0.0005);
 
+    const drawVal = Number(document.querySelector("#rpTable [data-mill='drawing']")?.value)
+      || Number(rp && rp.values && rp.values.drawing) || 0;
+    const bunchVal = Number(document.querySelector("#rpTable [data-mill='bunching']")?.value)
+      || Number(rp && rp.values && rp.values.bunching) || 0;
+
     if(fgSplit.draws.length){
       const qtyShares = fgSplit.draws.map(d => d.qty).concat(fgSplit.leftover > 0 ? [fgSplit.leftover] : []);
       const packShares = splitPackingByQty(qtyShares);
       fgSplit.draws.forEach((d, i) => {
+        const pack = BILL_FIRST ? packShares[i] : [];
         lines.push(Object.assign({}, baseFields, {
           id: "", product, units: Number(d.qty).toFixed(3), rate: money(d.rate),
-          components: [], rate_calc: null,
-          booking_line: d.id, packing: BILL_FIRST ? packShares[i] : [], DELETE: false,
+          components: [],
+          rate_calc: usingEngine ? sliceMillCalc(d.qty, pack, Number(d.rate) - drawVal - bunchVal) : null,
+          booking_line: d.id, packing: pack, DELETE: false,
         }));
       });
       if(fgSplit.leftover > 0){
+        const pack = BILL_FIRST ? packShares[packShares.length - 1] : [];
         lines.push(Object.assign({}, baseFields, {
           id: "", product, units: Number(fgSplit.leftover).toFixed(3), rate: typedRate,
           components: usingEngine ? [] : draftComps.slice(),
-          rate_calc: usingEngine ? {inputs: Object.assign({}, rp.values), results: rp.rows.slice()} : null,
-          booking_line: "", packing: BILL_FIRST ? packShares[packShares.length - 1] : [], DELETE: false,
+          rate_calc: usingEngine ? sliceMillCalc(fgSplit.leftover, pack, Number(typedRate) - drawVal - bunchVal) : null,
+          booking_line: "", packing: pack, DELETE: false,
         }));
       }
     } else if(copperSplitNeeded){
-      // Copper lots carry different booked rates but feed one flat rate on
-      // the printed line (rod + drawing + bunching), same formula the mill
-      // panel already totals into eRate. Split lines skip the rate-sheet
-      // snapshot — each is a plain qty × rate line at that lot's rate.
-      const drawVal = Number(document.querySelector("#rpTable [data-mill='drawing']")?.value) || 0;
-      const bunchVal = Number(document.querySelector("#rpTable [data-mill='bunching']")?.value) || 0;
+      // Copper lots carry different booked rates; each slice keeps its own
+      // mill snapshot (GW/NW/rod/drawing) so the detailed ledger can total.
       const qtyShares = copperSplit.draws.map(d => d.qty).concat(copperSplit.leftover > 0 ? [copperSplit.leftover] : []);
       const packShares = splitPackingByQty(qtyShares);
       copperSplit.draws.forEach((d, i) => {
+        const pack = BILL_FIRST ? packShares[i] : [];
         lines.push(Object.assign({}, baseFields, {
           id: "", product, units: Number(d.qty).toFixed(3), rate: money(d.rate + drawVal + bunchVal),
-          components: [], rate_calc: null,
-          booking_line: "", packing: BILL_FIRST ? packShares[i] : [], DELETE: false,
+          components: [], rate_calc: sliceMillCalc(d.qty, pack, d.rate),
+          booking_line: "", packing: pack, DELETE: false,
         }));
       });
       if(copperSplit.leftover > 0){
+        const pack = BILL_FIRST ? packShares[packShares.length - 1] : [];
         lines.push(Object.assign({}, baseFields, {
           id: "", product, units: Number(copperSplit.leftover).toFixed(3), rate: typedRate,
-          components: [], rate_calc: null,
-          booking_line: "", packing: BILL_FIRST ? packShares[packShares.length - 1] : [], DELETE: false,
+          components: [], rate_calc: sliceMillCalc(copperSplit.leftover, pack, millBaseRate()),
+          booking_line: "", packing: pack, DELETE: false,
         }));
       }
     } else {

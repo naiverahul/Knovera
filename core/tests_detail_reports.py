@@ -170,6 +170,38 @@ class DetailedReportTests(TestCase):
         self.assertEqual(r["drawing_value"], Decimal("3250.50"))
         self.assertEqual(r["bunching_value"], Decimal("1182.00"))
 
+    def test_split_line_without_rate_calc_uses_units_and_packing_kg(self):
+        """FIFO copper split used to save qty×rate lines with packing and
+        no mill snapshot. Ledger must still show NW=units, GW=units+pack."""
+        charak = PackingMaterial.objects.get(code=PackingMaterial.CODE_CHARAK)
+        bill = Bill.objects.create(
+            party=self.cust, bill_date=self.today, bill_no="26-27/000054",
+        )
+        first = BillLine.objects.create(
+            bill=bill, product=self.prod, description="Copper 265",
+            units=Decimal("82.660"), rate=Decimal("1531"),
+        )
+        BillPackingLine.objects.create(
+            bill=bill, bill_line=first, packaging_type=charak,
+            qty=Decimal("1"), actual_weight_kg=Decimal("9.150"),
+        )
+        BillLine.objects.create(
+            bill=bill, product=self.prod, description="Copper 265",
+            units=Decimal("9.540"), rate=Decimal("1545"),
+        )
+        rows = detail_reports.customer_rows(self.today, self.today, party=self.cust)
+        self.assertEqual(rows[0]["nw"], Decimal("82.660"))
+        self.assertEqual(rows[0]["gw"], Decimal("91.810"))
+        self.assertEqual(rows[0]["pcs"], Decimal("1"))
+        self.assertEqual(rows[0]["rb_lines"], ["1531"])
+        self.assertEqual(rows[1]["nw"], Decimal("9.540"))
+        self.assertEqual(rows[1]["gw"], Decimal("9.540"))
+        self.assertEqual(rows[1]["rb_lines"], ["1545"])
+        totals = detail_reports.totals_of(rows)
+        self.assertEqual(totals["nw"], Decimal("92.200"))
+        self.assertEqual(totals["gw"], Decimal("101.350"))
+        self.assertEqual(totals["value"], Decimal("141291.76"))
+
     def test_packing_column_is_name_only(self):
         white = PackingMaterial.objects.get(code=PackingMaterial.CODE_WHITE)
         bill = Bill.objects.create(party=self.cust, bill_date=self.today, bill_no="26-27/000033")
