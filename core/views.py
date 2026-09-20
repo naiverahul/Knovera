@@ -3300,10 +3300,22 @@ def _detailed_csv(filename, rows):
         [
             "no", "bill_and_product", "packing_material", "nos", "gw_kg",
             "nw_kg", "rod_rate", "drawing", "bunching", "total_rate",
-            "drawing_amt", "bunching_amt", "to_value",
+            "drawing_amt", "bunching_amt", "other_charges", "other_charges_detail",
+            "to_value",
             "doc_no", "date", "party",
         ],
-        [[
+        _detailed_csv_rows(rows),
+    )
+
+
+def _detailed_csv_rows(rows):
+    seen = set()
+    out = []
+    for r in rows:
+        key = (r["party"].pk, r["doc_no"], r["date"])
+        first = key not in seen
+        seen.add(key)
+        out.append([
             r["no"], r["size"], r["packing_material"],
             detail_reports.fmt_num(r["pcs"]) if r["pcs"] is not None else "",
             detail_reports.fmt_num(r["gw"]) if r["gw"] is not None else "",
@@ -3313,9 +3325,11 @@ def _detailed_csv(filename, rows):
             detail_reports.fmt_rod(r["bunching_rate"]),
             detail_reports.fmt_rod(r["total_rate"]),
             r["drawing_value"], r["bunching_value"],
+            r.get("other_charges") or "" if first else "",
+            r.get("charges_label") or "" if first else "",
             r["value"], r["doc_no"], r["date"], r["party"].name,
-        ] for r in rows],
-    )
+        ])
+    return out
 
 
 @office
@@ -3328,13 +3342,14 @@ def report_customer_detailed(request):
     rows = detail_reports.customer_rows(date_from, date_to, party=party)
     if request.GET.get("csv") == "1":
         return _detailed_csv("customer-detailed.csv", rows)
+    groups = detail_reports.group_rows(rows)
     return render(request, "core/report_detailed.html", {
         "title": "Customer Detailed Report",
         "party": party, "parties": customers, "customers": customers,
         "date_from": date_from, "date_to": date_to,
         "prev_url": prev_url, "next_url": next_url,
-        "rows": rows, "groups": detail_reports.group_rows(rows),
-        "totals": detail_reports.totals_of(rows),
+        "rows": rows, "groups": groups,
+        "totals": detail_reports.totals_of(rows, groups),
         "alter_type": "customer",
         **_account_lookup_ctx(customers, autosubmit=True),
     })
@@ -3633,14 +3648,15 @@ def report_supplier_detailed(request):
     rows = detail_reports.supplier_rows(date_from, date_to, party=party)
     if request.GET.get("csv") == "1":
         return _detailed_csv("supplier-detailed.csv", rows)
+    groups = detail_reports.group_rows(rows)
     return render(request, "core/report_detailed.html", {
         **_ap_meta(),
         "title": "Supplier Detailed Report",
         "party": party, "parties": suppliers, "customers": suppliers,
         "date_from": date_from, "date_to": date_to,
         "prev_url": prev_url, "next_url": next_url,
-        "rows": rows, "groups": detail_reports.group_rows(rows),
-        "totals": detail_reports.totals_of(rows),
+        "rows": rows, "groups": groups,
+        "totals": detail_reports.totals_of(rows, groups),
         "alter_type": "supplier",
         **_account_lookup_ctx(suppliers, autosubmit=True),
     })

@@ -2,11 +2,14 @@
 
 Columns match the mill bill row:
 No.  Bill and Product  Packing Material  NOS  GW (kg)  NW (kg)
-Rod Rate  Drawing  Bunching  Total Rate  Drawing ₹  Bunching ₹  To Value
+Rod Rate  Drawing  Bunching  Total Rate  Drawing ₹  Bunching ₹
+Other Charges  To Value
 
 NOS is packing count (bill packing lines, else rate-calc reel/pcs).
 Drawing and bunching are per-kg add-ons stored on the line; money columns
 are rate × net kg so drawing/bunching income can be totaled.
+Other charges are bill-level (freight, bilti, …) and listed once under
+that bill; tax-flagged charge rows stay out.
 """
 
 from __future__ import annotations
@@ -202,6 +205,53 @@ def size_of(line) -> str:
     return (getattr(line, "description", None) or "").strip()
 
 
+def charge_rows(voucher) -> list[dict]:
+    """Non-tax other-charge rows on a bill or purchase."""
+    cache = getattr(voucher, "_prefetched_objects_cache", None) or {}
+    items = cache.get("charges")
+    if items is None:
+        manager = getattr(voucher, "charges", None)
+        if manager is None:
+            return []
+        items = manager.select_related("charge_account").all()
+    out = []
+    for ch in items:
+        if getattr(ch, "is_tax_line", False):
+            continue
+        acct = getattr(ch, "charge_account", None)
+        name = (acct.name if acct is not None else "") or ""
+        amount = money(ch.amount)
+        signed = money(ch.signed_amount)
+        if not amount and not signed:
+            continue
+        out.append({
+            "name": name,
+            "add_less": ch.add_less,
+            "amount": amount,
+            "signed": signed,
+        })
+    return out
+
+
+def other_charges_of(voucher, charges=None) -> Decimal:
+    stored = money(
+        (getattr(voucher, "other_charges_bt", None) or ZERO)
+        + (getattr(voucher, "other_charges_at", None) or ZERO)
+    )
+    if stored:
+        return stored
+    charges = charge_rows(voucher) if charges is None else charges
+    return money(sum((c["signed"] for c in charges), ZERO))
+
+
+def charges_label(charges) -> str:
+    parts = []
+    for c in charges:
+        verb = "Less" if c["add_less"] == "less" else "Add"
+        parts.append(f"{verb} {c['name']} {c['signed']}")
+    return "; ".join(parts)
+
+
 def _line_row(*, doc_no, date, party, line, voucher, voucher_kind, url_name):
     calc = getattr(line, "rate_calc", None) or {}
     values = calc_values(calc)
@@ -222,6 +272,7 @@ def _line_row(*, doc_no, date, party, line, voucher, voucher_kind, url_name):
     rod = rod if rod is not None else ZERO
     total_rate = rod + process_rate
     amount = line.amount
+    charges = charge_rows(voucher)
     return {
         "no": no_label(doc_no),
         "doc_no": doc_no,
@@ -240,6 +291,9 @@ def _line_row(*, doc_no, date, party, line, voucher, voucher_kind, url_name):
         "total_rate": total_rate,
         "drawing_value": money(draw * qty),
         "bunching_value": money(bunch * qty),
+        "other_charges": other_charges_of(voucher, charges),
+        "charges": charges,
+        "charges_label": charges_label(charges),
         "value": money(amount),
         "voucher": voucher,
         "voucher_kind": voucher_kind,
@@ -247,7 +301,7 @@ def _line_row(*, doc_no, date, party, line, voucher, voucher_kind, url_name):
     }
 
 
-def totals_of(rows) -> dict:
+def totals_of(rows, groups=None) -> dict:
     gw = nw = pcs = value = ZERO
     draw_amt = bunch_amt = rod_amt = ZERO
     for r in rows:
@@ -262,6 +316,9 @@ def totals_of(rows) -> dict:
         draw_amt += r.get("drawing_value") or ZERO
         bunch_amt += r.get("bunching_value") or ZERO
         rod_amt += money((r.get("rod_rate") or ZERO) * qty)
+    other = ZERO
+    if groups is not None:
+        other = sum((g.get("other_charges") or ZERO) for g in groups)
     return {
         "pcs": pcs,
         "gw": gw,
@@ -269,6 +326,7 @@ def totals_of(rows) -> dict:
         "value": value,
         "drawing_value": draw_amt,
         "bunching_value": bunch_amt,
+        "other_charges": other,
         "rod_rate": (rod_amt / nw) if nw else ZERO,
         "drawing_rate": (draw_amt / nw) if nw else ZERO,
         "bunching_rate": (bunch_amt / nw) if nw else ZERO,
@@ -279,7 +337,7 @@ def totals_of(rows) -> dict:
 def customer_rows(date_from, date_to, party=None):
     qs = (
         BillLine.objects.select_related("bill", "bill__party", "product")
-        .prefetch_related("packing_items__packaging_type")
+        .prefetch_related("packing_items__packaging_type", "bill__charges__charge_account")
         .filter(
             bill__bill_date__gte=date_from,
             bill__bill_date__lte=date_to,
@@ -303,6 +361,7 @@ def customer_rows(date_from, date_to, party=None):
 def supplier_rows(date_from, date_to, party=None):
     qs = (
         PurchaseLine.objects.select_related("purchase", "purchase__party", "product")
+        .prefetch_related("purchase__charges__charge_account")
         .filter(
             purchase__purchase_date__gte=date_from,
             purchase__purchase_date__lte=date_to,
@@ -332,6 +391,9 @@ def group_rows(rows):
     for r in rows:
         k = (r["party"].pk, r["doc_no"], r["date"])
         if k != key:
+            charges = r.get("charges")
+            if charges is None:
+                charges = charge_rows(r["voucher"])
             current = {
                 "party": r["party"],
                 "doc_no": r["doc_no"],
@@ -339,11 +401,17 @@ def group_rows(rows):
                 "voucher": r["voucher"],
                 "voucher_kind": r["voucher_kind"],
                 "url_name": r["url_name"],
+                "charges": charges,
+                "other_charges": r.get("other_charges"),
+                "charges_label": r.get("charges_label") or charges_label(charges),
                 "rows": [],
             }
+            if current["other_charges"] is None:
+                current["other_charges"] = other_charges_of(r["voucher"], charges)
             groups.append(current)
             key = k
         current["rows"].append(r)
     for g in groups:
         g["totals"] = totals_of(g["rows"])
+        g["totals"]["other_charges"] = g.get("other_charges") or ZERO
     return groups

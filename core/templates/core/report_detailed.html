@@ -57,13 +57,14 @@
   <th class="num">Total Rate</th>
   <th class="num">Drawing ₹</th>
   <th class="num">Bunching ₹</th>
+  <th class="num">Other Charges</th>
   <th class="num">To Value</th>
 </tr>
 </thead>
 {% for g in groups %}
 <tbody class="bill">
 <tr class="bill-head">
-  <td colspan="13">{{ g.date|date:"d/m/Y" }}
+  <td colspan="14">{{ g.date|date:"d/m/Y" }}
     · {% if g.voucher_kind == "purchase" %}<a href="{% url 'purchase-edit' g.voucher.pk %}">{{ g.doc_no }}</a>
       {% else %}<a href="{% url 'bill-edit' g.voucher.pk %}">{{ g.doc_no }}</a>{% endif %}
     {% if not party %} · {{ g.party.name }}{% endif %}
@@ -83,16 +84,26 @@
   <td class="num">{{ r.total_rate|floatformat:"-2" }}</td>
   <td class="num">{{ r.drawing_value|floatformat:2 }}</td>
   <td class="num">{{ r.bunching_value|floatformat:2 }}</td>
+  <td></td>
   <td class="num">{% if r.rb_lines|length < 2 %}{{ r.value|floatformat:2 }}{% endif %}</td>
 </tr>
 {% for extra in r.rb_lines|slice:"1:" %}
 <tr>
   <td></td><td></td><td></td><td></td><td></td><td></td>
   <td class="rb">{{ extra }}</td>
-  <td></td><td></td><td></td><td></td><td></td>
+  <td></td><td></td><td></td><td></td><td></td><td></td>
   <td class="num">{% if forloop.last %}{{ r.value|floatformat:2 }}{% endif %}</td>
 </tr>
 {% endfor %}
+{% endfor %}
+{% for c in g.charges %}
+<tr class="charge-detail">
+  <td></td>
+  <td class="size">{% if c.add_less == "less" %}Less{% else %}Add{% endif %} {{ c.name }}</td>
+  <td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>
+  <td class="num">{{ c.signed|floatformat:2 }}</td>
+  <td></td>
+</tr>
 {% endfor %}
 <tr class="total">
   <td colspan="3">Bill total</td>
@@ -105,12 +116,13 @@
   <td class="num">{% if g.totals.nw %}{{ g.totals.total_rate|floatformat:"-2" }}{% endif %}</td>
   <td class="num">{{ g.totals.drawing_value|floatformat:2 }}</td>
   <td class="num">{{ g.totals.bunching_value|floatformat:2 }}</td>
+  <td class="num">{% if g.totals.other_charges %}{{ g.totals.other_charges|floatformat:2 }}{% endif %}</td>
   <td class="num">{{ g.totals.value|floatformat:2 }}</td>
 </tr>
 </tbody>
 {% empty %}
 <tbody>
-<tr><td colspan="13">No invoice lines in this period.</td></tr>
+<tr><td colspan="14">No invoice lines in this period.</td></tr>
 </tbody>
 {% endfor %}
 {% if groups %}
@@ -126,6 +138,7 @@
   <td class="num">{% if totals.nw %}{{ totals.total_rate|floatformat:"-2" }}{% endif %}</td>
   <td class="num">{{ totals.drawing_value|floatformat:2 }}</td>
   <td class="num">{{ totals.bunching_value|floatformat:2 }}</td>
+  <td class="num">{% if totals.other_charges %}{{ totals.other_charges|floatformat:2 }}{% endif %}</td>
   <td class="num">{{ totals.value|floatformat:2 }}</td>
 </tr>
 </tbody>
