@@ -232,12 +232,13 @@ def dispatch_line_print_rows(line) -> list[dict]:
             }]
         rows = []
         for i, (ptype, qty, wt) in enumerate(entries):
+            unit_wt = (wt / qty) if qty > 0 and wt > 0 else ZERO
             rows.append({
                 "name": name if i == 0 else "",
                 "unit": unit if i == 0 else "",
                 "gross": format_qty(gross) if i == 0 else "",
                 "nos": format_qty(qty),
-                "pkg_wt": "",
+                "pkg_wt": format_qty(unit_wt) if unit_wt else "",
                 "pkg": packing_full_name(ptype),
                 "pkg_total": format_qty(wt) if wt else "",
                 "net": format_qty(net) if i == 0 else "",

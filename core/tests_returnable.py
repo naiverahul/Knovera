@@ -123,7 +123,7 @@ class ReturnablePackingTests(TestCase):
         self.assertEqual(rows[0]["unit"], "KGS")
         self.assertEqual(rows[0]["gross"], "100")
         self.assertEqual(rows[0]["nos"], "10")
-        self.assertEqual(rows[0]["pkg_wt"], "")
+        self.assertEqual(rows[0]["pkg_wt"], "1.5")
         self.assertEqual(rows[0]["pkg"], "Black Reel")
         self.assertEqual(rows[0]["pkg_total"], "15")
         self.assertEqual(rows[0]["net"], "85")
@@ -237,9 +237,12 @@ class ReturnablePackingTests(TestCase):
 
     def test_print_kg_packing_columns(self):
         self.client.force_login(self.user)
-        slip = _slip(self.party, self.fin, "100", {"white": "10"})
+        slip = _slip(
+            self.party, self.fin, "973.48", {"white": "204"},
+            packing_weight={"white": "26.52"},
+        )
         line = slip.lines.get()
-        line.weight_kg = Decimal("100")
+        line.weight_kg = Decimal("1000")
         line.save(update_fields=["weight_kg"])
         r = self.client.get(reverse("dispatch-print", args=[slip.pk]))
         self.assertEqual(r.status_code, 200)
@@ -251,9 +254,13 @@ class ReturnablePackingTests(TestCase):
         self.assertContains(r, "Net WT")
         self.assertContains(r, "White Reel")
         self.assertContains(r, "KGS")
-        self.assertContains(r, ">100<")
+        self.assertContains(r, ">1000<")
+        self.assertContains(r, ">0.13<")
+        self.assertContains(r, ">26.52<")
+        self.assertContains(r, ">973.48<")
         detail = self.client.get(reverse("dispatch-detail", args=[slip.pk]))
         self.assertContains(detail, "Pkg WT")
+        self.assertContains(detail, ">0.13<")
         self.assertNotContains(r, "Weight kg")
         self.assertNotContains(r, "38(W)")
 
