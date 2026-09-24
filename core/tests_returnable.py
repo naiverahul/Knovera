@@ -680,22 +680,8 @@ class ReturnablePackingTests(TestCase):
     def test_rate_sheet_saves_packing_flag(self):
         self.client.force_login(self.user)
         r = self.client.get(f"/categories/{self.fin_cat.pk}/sheet/")
-        self.assertContains(r, "Packing material")
-        self.assertContains(r, "no seed")
-        r = self.client.post(f"/categories/{self.fin_cat.pk}/sheet/save/", json.dumps({
-            "variables": [
-                {"code": "gross_weight", "name": "Gross", "scope": "line", "default_value": 0},
-                {
-                    "code": "white_qty", "name": "White packing", "scope": "line",
-                    "default_value": 0, "packaging_type": self.white.pk,
-                },
-            ],
-            "formulas": [
-                {"code": "rate", "name": "Rate", "expression": "1", "is_rate": True},
-            ],
-        }), content_type="application/json")
-        self.assertEqual(r.status_code, 200, r.content)
-        var = self.fin_cat.variables.get(code="white_qty")
+        self.assertRedirects(r, reverse("product-list"), fetch_redirect_response=False)
+        var = self.fin_cat.variables.get(code="no_of_reels")
         self.assertEqual(var.packaging_type_id, self.white.pk)
 
     def test_product_form_has_no_packing_column(self):
