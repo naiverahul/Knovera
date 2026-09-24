@@ -103,10 +103,17 @@ def is_owner(user) -> bool:
 
 
 def two_factor_required(user) -> bool:
-    """Owners must run Google Authenticator; other roles may opt in."""
+    """Every signed-in user must run Google Authenticator.
+
+    REQUIRE_OWNER_2FA=False (tests, or STOCKFLOW_REQUIRE_OWNER_2FA=0) turns
+    the requirement off for the whole company. Machine paths /api/scale/ and
+    /api/backup/ stay exempt in middleware.
+    """
     if not getattr(settings, "TWO_FACTOR_ENABLED", True):
         return False
-    return getattr(settings, "REQUIRE_OWNER_2FA", True) and is_owner(user)
+    if not getattr(settings, "REQUIRE_OWNER_2FA", True):
+        return False
+    return bool(user) and user.is_authenticated
 
 
 # ---------------------------------------------------------------- recovery codes

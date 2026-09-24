@@ -324,8 +324,8 @@ TRUSTED_DEVICE_DAYS = int(os.environ.get("STOCKFLOW_TRUSTED_DEVICE_DAYS", "30"))
 # to turn off. Env override: STOCKFLOW_TWO_FACTOR_ENABLED=0
 TWO_FACTOR_ENABLED = os.environ.get("STOCKFLOW_TWO_FACTOR_ENABLED", "1") == "1"
 
-# Owner accounts hold every screen in the company, so they must run Google
-# Authenticator. Staff with feature grants may switch it on themselves.
+# Every signed-in account must run Google Authenticator. Set
+# STOCKFLOW_REQUIRE_OWNER_2FA=0 to lift that for the whole company.
 REQUIRE_OWNER_2FA = os.environ.get("STOCKFLOW_REQUIRE_OWNER_2FA", "1") == "1"
 
 # Dev-branch override — file absent on main, so dev→main merges keep production 2FA.

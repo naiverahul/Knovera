@@ -271,7 +271,7 @@ def two_factor_disable(request):
     if not device:
         return redirect("security-home")
     if two_factor_policy.owner_mandatory(request.user):
-        messages.error(request, "Owner accounts must keep Google Authenticator switched on.")
+        messages.error(request, "This account must keep Google Authenticator switched on.")
         return redirect("security-home")
     if totp.verify(device.secret, request.POST.get("code", ""), after_counter=device.last_counter) is None:
         messages.error(request, "Enter a valid Authenticator code to switch 2FA off.")

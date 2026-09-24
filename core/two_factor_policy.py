@@ -20,14 +20,14 @@ def login_needs_verification(user) -> bool:
 
 
 def setup_mandatory(user) -> bool:
-    """Owner must scan QR before using the app."""
+    """Every account must scan the QR before using the app."""
     if not is_enabled():
         return False
     return security.two_factor_required(user)
 
 
 def owner_mandatory(user) -> bool:
-    """Owners cannot disable 2FA while the feature is on."""
+    """Nobody can disable 2FA while the requirement is on."""
     if not is_enabled():
         return False
     return security.two_factor_required(user)
