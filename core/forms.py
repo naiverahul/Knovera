@@ -22,7 +22,7 @@ from .models import (
     PartyVoucher,
     PartyVoucherBillAdjust,
     PartyVoucherLine,
-    PackagingType,
+    PackingMaterial,
     Product,
     ProductCategory,
     ProductionEntry,
@@ -89,13 +89,14 @@ class ProductForm(forms.ModelForm):
     class Meta:
         model = Product
         fields = [
-            "product_type", "party", "category", "name", "unit", "unit_weight_kg",
+            "product_type", "party", "category", "goods_type", "name", "unit", "unit_weight_kg",
             "hsn_code", "gst_percent", "is_active",
         ]
         labels = {
             "product_type": "Type",
             "party": "Linked party",
             "category": "Category",
+            "goods_type": "Goods Type",
             "unit_weight_kg": "Weight (kg)",
             "unit": "Unit",
             "hsn_code": "HSN",
@@ -118,7 +119,9 @@ class ProductForm(forms.ModelForm):
         self.fields["party"].empty_label = "— Select customer or supplier —"
         self.fields["category"].queryset = ProductCategory.objects.filter(is_active=True)
         self.fields["category"].required = False
-        self.fields["category"].empty_label = "— No category / plain product —"
+        self.fields["category"].widget = forms.HiddenInput()
+        self.fields["goods_type"].required = False
+        self.fields["goods_type"].choices = [("", "— select —")] + list(Product.GoodsType.choices)
         self.fields["unit"].queryset = Unit.objects.filter(is_active=True).order_by("code")
         self.fields["unit"].required = True
         self.fields["unit_weight_kg"].required = False
@@ -360,15 +363,33 @@ class PurchaseLineForm(forms.ModelForm):
     class Meta:
         model = PurchaseLine
         fields = [
-            "product", "qty", "rate", "discount_percent", "description",
-            "hsn_code", "gst_percent", "rate_calc", "booking_line",
+            "product", "packing_material", "qty", "actual_weight_kg", "rate",
+            "discount_percent", "description", "hsn_code", "gst_percent",
+            "rate_calc", "booking_line",
         ]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["product"].required = False
+        self.fields["packing_material"].required = False
         self.fields["qty"].required = False
         self.fields["rate"].required = False
+        self.fields["actual_weight_kg"].required = False
+        self.fields["packing_material"].queryset = PackingMaterial.objects.filter(
+            is_active=True,
+        ).order_by("sort_order", "name")
+
+    def clean_actual_weight_kg(self):
+        val = self.cleaned_data.get("actual_weight_kg")
+        return val if val is not None else Decimal("0")
+
+    def clean(self):
+        data = super().clean()
+        product = data.get("product")
+        packing = data.get("packing_material")
+        if product and packing:
+            raise forms.ValidationError("Set product or packing material, not both.")
+        return data
 
 
 PurchaseLineFormSet = inlineformset_factory(
@@ -450,15 +471,27 @@ class DispatchForm(forms.ModelForm):
         vehicle_number_validator(raw)
         return raw
 
+    def clean_party(self):
+        party = self.cleaned_data.get("party")
+        if self.instance and self.instance.pk and self.instance.gated_at:
+            if party is not None and party.pk != self.instance.party_id:
+                raise forms.ValidationError("Cannot change party after gate confirm.")
+            return self.instance.party
+        return party
+
 
 class DispatchLineForm(forms.ModelForm):
+    packing_payload = forms.CharField(
+        required=False,
+        widget=forms.HiddenInput(attrs={"class": "dline-packing"}),
+    )
+
     class Meta:
         model = DispatchLine
-        fields = ["product", "units", "weight_kg", "packing_qty"]
+        fields = ["product", "units", "weight_kg"]
         widgets = {
             "units": forms.NumberInput(attrs={"step": "0.001", "min": "0.001", "class": "dline-units"}),
             "weight_kg": forms.NumberInput(attrs={"step": "0.001", "min": "0", "class": "dline-weight"}),
-            "packing_qty": forms.HiddenInput(attrs={"class": "dline-packing"}),
         }
 
     def __init__(self, *args, **kwargs):
@@ -467,36 +500,36 @@ class DispatchLineForm(forms.ModelForm):
         self.fields["product"].empty_label = "— Select product —"
         self.fields["units"].required = False
         self.fields["weight_kg"].required = False
-        self.fields["packing_qty"].required = False
+        if self.instance and self.instance.pk:
+            from .returnable import format_qty
 
-    def _qty_map(self, raw):
-        from .returnable import normalize_packing_qty
+            payload = {}
+            for row in self.instance.packing_lines.select_related("packing_material"):
+                payload[row.packing_material.code] = {
+                    "qty": format_qty(row.qty),
+                    "weight": format_qty(row.actual_weight_kg),
+                }
+            self.fields["packing_payload"].initial = json.dumps(payload)
 
-        if raw in (None, "", {}, []):
-            return {}
-        if isinstance(raw, str):
-            try:
-                raw = json.loads(raw)
-            except (TypeError, ValueError):
-                return {}
-        if not isinstance(raw, dict):
-            return {}
-        return normalize_packing_qty(raw)
+    def _payload(self, raw):
+        from .returnable import parse_packing_payload
+
+        return parse_packing_payload(raw)
 
     def clean(self):
-        from .returnable import packing_tare_kg
+        from .returnable import packing_weight_from_payload
         from .stock import StockQty
 
         cleaned = super().clean()
         if cleaned.get("DELETE"):
-            cleaned["_packing_qty"] = {}
+            cleaned["_packing_payload"] = {}
             return cleaned
-        qty_map = self._qty_map(cleaned.get("packing_qty"))
+        payload = self._payload(cleaned.get("packing_payload"))
         product = cleaned.get("product")
         units = cleaned.get("units")
         weight = cleaned.get("weight_kg")
         if not product:
-            if qty_map:
+            if payload:
                 raise forms.ValidationError("Pick a product before entering packing qty.")
             if units in (None, "") and weight in (None, ""):
                 return cleaned
@@ -505,35 +538,40 @@ class DispatchLineForm(forms.ModelForm):
             gross = weight if weight not in (None, "") else units
             if gross in (None, "") or gross <= 0:
                 self.add_error("weight_kg", "Gross WT is required.")
-                cleaned["_packing_qty"] = {}
+                cleaned["_packing_payload"] = {}
                 return cleaned
-            tare = packing_tare_kg(qty_map)
+            tare = packing_weight_from_payload(payload)
             net = (gross - tare).quantize(Decimal("0.001"))
             if net <= 0:
                 raise forms.ValidationError("Net WT must be greater than zero.")
             cleaned["units"] = net
             cleaned["weight_kg"] = gross
-            cleaned["_packing_qty"] = qty_map
+            cleaned["_packing_payload"] = payload
             return cleaned
         if units in (None, "") or units <= 0:
             self.add_error("units", "Qty is required.")
-            cleaned["_packing_qty"] = {}
+            cleaned["_packing_payload"] = {}
             return cleaned
-        cleaned["_packing_qty"] = {}
+        cleaned["_packing_payload"] = {}
         return cleaned
 
     def save(self, commit=True):
+        from .returnable import packing_entries, replace_dispatch_line_packing
+
         instance = super().save(commit=False)
-        instance.packing_qty = self.cleaned_data.get("_packing_qty") or {}
+        payload = self.cleaned_data.get("_packing_payload") or {}
+        instance._packing_payload = payload
+        instance._packing_print = packing_entries(payload)
         if commit:
             instance.save()
+            replace_dispatch_line_packing(instance, payload)
         return instance
 
 
 DispatchLineFormSet = inlineformset_factory(
     Dispatch, DispatchLine,
     form=DispatchLineForm,
-    fields=["product", "units", "weight_kg", "packing_qty"],
+    fields=["product", "units", "weight_kg"],
     extra=1,
     can_delete=True,
 )
@@ -623,8 +661,60 @@ class BillForm(forms.ModelForm):
         return amt
 
 
+class BillLineForm(forms.ModelForm):
+    """Bill line. Packing is entered here only on a bill made without a slip.
+
+    The payload is ``{material_code: {qty, weight}}`` where ``weight`` is the
+    total kg (NOS × weight of one packing material), same shape as the
+    dispatch line. A bill fetched from a slip ignores it — the slip owns
+    packing and the bill only carries its snapshot.
+    """
+
+    packing_payload = forms.CharField(
+        required=False,
+        widget=forms.HiddenInput(attrs={"class": "bline-packing"}),
+    )
+
+    class Meta:
+        model = BillLine
+        fields = [
+            "product", "description", "units", "unit_label", "rate",
+            "discount_percent", "hsn_code", "gst_percent", "components", "rate_calc",
+            "sort_order", "booking_line",
+        ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance and self.instance.pk:
+            from .returnable import format_qty
+
+            self.fields["packing_payload"].initial = json.dumps({
+                row.packaging_type.code: {
+                    "qty": format_qty(row.qty),
+                    "weight": format_qty(row.actual_weight_kg),
+                }
+                for row in self.instance.packing_items.select_related("packaging_type")
+            })
+
+    def clean(self):
+        from .returnable import parse_packing_payload
+
+        cleaned = super().clean()
+        cleaned["_packing_payload"] = (
+            {} if cleaned.get("DELETE")
+            else parse_packing_payload(cleaned.get("packing_payload"))
+        )
+        return cleaned
+
+    def save(self, commit=True):
+        instance = super().save(commit=commit)
+        instance._packing_payload = self.cleaned_data.get("_packing_payload") or {}
+        return instance
+
+
 BillLineFormSet = inlineformset_factory(
     Bill, BillLine,
+    form=BillLineForm,
     fields=[
         "product", "description", "units", "unit_label", "rate",
         "discount_percent", "hsn_code", "gst_percent", "components", "rate_calc",
@@ -687,11 +777,10 @@ class ProductionEntryForm(forms.ModelForm):
 
 ProductionEntryLineFormSet = inlineformset_factory(
     ProductionEntry, ProductionEntryLine,
-    fields=["product", "qty", "remarks", "packing_qty", "sort_order"],
+    fields=["product", "qty", "remarks", "sort_order"],
     extra=0, can_delete=True,
     widgets={
         "remarks": forms.TextInput(attrs={"maxlength": "200"}),
-        "packing_qty": forms.HiddenInput(),
     },
 )
 
@@ -800,13 +889,10 @@ class UserManageForm(forms.Form):
         return user
 
 
-class PackagingTypeForm(forms.ModelForm):
+class PackingMaterialForm(forms.ModelForm):
     class Meta:
-        model = PackagingType
-        fields = ["code", "name", "short_label", "tare_kg", "rate_qty_code", "is_active"]
-        widgets = {
-            "tare_kg": forms.NumberInput(attrs={"step": "0.001", "min": "0"}),
-        }
+        model = PackingMaterial
+        fields = ["code", "name", "short_label", "sort_order", "is_active"]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -842,21 +928,23 @@ class EmptyReturnForm(forms.ModelForm):
 class EmptyReturnLineForm(forms.ModelForm):
     class Meta:
         model = EmptyReturnLine
-        fields = ["packaging_type", "qty"]
+        fields = ["packaging_type", "qty", "actual_weight_kg"]
         widgets = {
             "qty": forms.NumberInput(attrs={"step": "1", "min": "0.001"}),
+            "actual_weight_kg": forms.NumberInput(attrs={"step": "0.001", "min": "0"}),
         }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        PackagingType.ensure_defaults()
-        self.fields["packaging_type"].queryset = PackagingType.objects.filter(is_active=True)
+        PackingMaterial.ensure_defaults()
+        self.fields["packaging_type"].queryset = PackingMaterial.objects.filter(is_active=True)
         self.fields["packaging_type"].empty_label = "— packing type —"
+        self.fields["actual_weight_kg"].required = False
 
 
 EmptyReturnLineFormSet = inlineformset_factory(
     EmptyReturn, EmptyReturnLine,
     form=EmptyReturnLineForm,
-    extra=3,
+    extra=1,
     can_delete=True,
 )

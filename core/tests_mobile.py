@@ -1043,7 +1043,7 @@ class MobilePwaTests(TestCase):
     ALLOWED_HOSTS=["testserver", "app.voltxresources.com", "localhost"],
 )
 class MobileTwoFactorTests(TestCase):
-    """Same 2FA policy as desktop: owners must set up Authenticator; login still asks for the code."""
+    """Same 2FA policy as desktop: every account must set up Authenticator."""
 
     def setUp(self):
         from . import totp
@@ -1118,10 +1118,13 @@ class MobileTwoFactorTests(TestCase):
         r = self.client.get("/app/")
         self.assertEqual(r.status_code, 200)
 
-    def test_staff_without_2fa_still_uses_app(self):
+    def test_staff_without_2fa_is_sent_to_setup(self):
         self.client.force_login(self.gate)
-        self.assertEqual(self.client.get("/app/").status_code, 200)
-        self.assertEqual(self.client.get("/api/mobile/bootstrap/").status_code, 200)
+        r = self.client.get("/app/")
+        self.assertRedirects(r, "/security/2fa/setup/?next=/app/", fetch_redirect_response=False)
+        r = self.client.get("/api/mobile/bootstrap/")
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(r.json()["code"], "2fa_setup")
 
     def test_app_host_owner_without_2fa_is_sent_to_setup(self):
         fresh = User.objects.create_user("owner-host-m", password="pw-secret-123", is_superuser=True)

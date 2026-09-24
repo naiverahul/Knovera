@@ -36,9 +36,6 @@ CATALOG: tuple[AccessItem, ...] = (
     AccessItem("suppliers", "Suppliers", KIND_FEATURE, "party master"),
     AccessItem("products", "Products", KIND_FEATURE, "bom prices stock"),
     AccessItem("units", "Units", KIND_FEATURE, "nos kg"),
-    AccessItem("categories", "Product categories", KIND_FEATURE, "rate sheet list"),
-    AccessItem("rate_card", "Rate card", KIND_FEATURE, "copper pvc global rates"),
-    AccessItem("rate_sheets", "Rate sheet designer", KIND_FEATURE, "formulas category"),
     AccessItem("banks", "Banks", KIND_FEATURE, "accounts"),
     AccessItem("purchase_accounts", "Purchase accounts", KIND_FEATURE, "pur a/c"),
     AccessItem("purchase_charges", "Purchase other charges", KIND_FEATURE, "freight"),
@@ -95,7 +92,7 @@ CATALOG_BY_KEY = {item.key: item for item in CATALOG}
 OFFICE_KEYS = tuple(
     item.key
     for item in CATALOG
-    if item.key not in {"company", "users", "bill_formats", "rate_sheets", "devices"}
+    if item.key not in {"company", "users", "bill_formats", "devices"}
 )
 GATE_KEYS = ("gate", "notif.dispatch")
 
@@ -122,14 +119,13 @@ URL_FEATURES = {
     "product-price-add": "products",
     "product-print": "products",
     "unit-new": "units",
-    "product-category-list": "categories",
-    "product-category-new": "rate_sheets",
-    "product-category-delete": "rate_sheets",
-    "product-category-goods-type": "rate_sheets",
-    "product-category-packing": "rate_sheets",
-    "rate-sheet-design": "rate_sheets",
-    "rate-sheet-save": "rate_sheets",
-    "rate-card": "rate_card",
+    "product-category-list": "products",
+    "product-category-new": "products",
+    "product-category-delete": "products",
+    "product-category-goods-type": "products",
+    "rate-sheet-design": "products",
+    "rate-sheet-save": "products",
+    "rate-card": "products",
     "bank-list": "banks",
     "bank-new": "banks",
     "bank-edit": "banks",
@@ -156,6 +152,8 @@ URL_FEATURES = {
     "packaging-type-list": "products",
     "packaging-type-new": "products",
     "packaging-type-edit": "products",
+    "packaging-type-delete": "products",
+    "packaging-receive": "products",
     "empty-return-list": "dispatch",
     "empty-return-new": "dispatch",
     "empty-return-edit": "dispatch",
@@ -201,6 +199,7 @@ URL_FEATURES = {
     "report-purchase-journal-credit": "report.purchase",
     "report-stock": "report.stock",
     "report-reels": "report.stock",
+    "report-reel-ledger": "report.stock",
     "report-reel-statement": "report.stock",
     "report-stock-ledger": "report.stock_ledger",
     "report-negative-stock": "report.negative_stock",
@@ -301,7 +300,7 @@ URL_FEATURES = {
 
 NOTIF_URLS = frozenset({"notifications", "notifications-mark-all", "notification-read"})
 NOTIF_KEYS = frozenset(item.key for item in CATALOG if item.kind == KIND_NOTIF)
-RATE_EVAL_KEYS = frozenset({"bills", "purchases", "rate_card", "rate_sheets", "products", "bookings"})
+RATE_EVAL_KEYS = frozenset({"bills", "purchases", "products", "bookings"})
 
 
 def grouped_catalog() -> list[tuple[str, str, list[AccessItem]]]:

@@ -929,54 +929,31 @@ class RateEngineViewTests(TestCase):
         self.assertNotEqual(key_before, key_after)
         self.assertIsNone(rate_eval_cache.get_result(key_after))
 
-    def test_product_and_bill_forms_show_formula_column(self):
+    def test_product_and_bill_forms_drop_rate_sheet(self):
         r = self.client.get("/products/new/")
-        self.assertContains(r, ">Formula</th>")
+        self.assertContains(r, "Goods Type")
+        self.assertContains(r, "Raw Material")
+        self.assertContains(r, "Finished Goods")
+        self.assertNotContains(r, ">Formula</th>")
+        self.assertNotContains(r, "Masters → Product Categories")
         r = self.client.get("/bills/new/?source=blank")
         html = r.content.decode()
         self.assertIn("core/entry.css", html)
         self.assertIn('class="rp-mill"', html)
-        self.assertIn('millTh("Product", "Product name"', html)
-        self.assertIn('millTh("Pack", "Packing material")', html)
-        self.assertIn('millTh("P.WT", "Packing material wt"', html)
-        self.assertIn('millTh("GW", "Gross wt", "num", gw && gw.code)', html)
-        self.assertIn('millTh("Rod", "Rod rate", "num", rod && rod.code)', html)
-        self.assertIn('millTh("Drw", "Drawing / Processing", "num", procCodes.join(","))', html)
-        self.assertIn('millTh("NW", "Net wt", "num", nw && nw.code)', html)
-        self.assertIn('millTh("N.Rt", "Net rate", "num", rateRow && rateRow.code)', html)
-        self.assertIn('millTh("Dis", "Discount %"', html)
-        self.assertIn('millTh("Amt", "Amount"', html)
-        self.assertIn("millPrintCb", html)
-        self.assertIn("rp-print-cb", html)
-        self.assertIn("tick to print on bill", html)
-        self.assertIn("o.textContent = p.name;", html)
-        self.assertNotIn("${p.name} (${p.code})", html)
-        self.assertIn("rp-pack-sel", html)
-        self.assertIn("applyPackType", html)
-        self.assertIn('PACK_SHORT', html)
-        self.assertIn("White Reel", html)
-        self.assertIn("Black Reel", html)
-        self.assertIn("rp-name rp-prod", html)
-        self.assertIn("rp-amount", html)
-        self.assertIn("collectRpShow", html)
-        self.assertIn("tr.tabIndex = -1", html)
-        self.assertIn('e.target.closest("#rpBody tr")', html)
+        self.assertIn('millTh("P.WT", "Packing Weight (kg) — reduced from Gross Weight"', html)
+        self.assertIn("function applyPackingNet", html)
+        self.assertIn("gw - packTotalKg()", html)
+        self.assertNotIn("tick to print on bill", html)
         self.assertNotIn(">Formula</th>", html)
-        self.assertNotIn(">Print</th>", html)
-        from pathlib import Path
-        css = Path(__file__).resolve().parent.joinpath("static/core/entry.css").read_text()
-        self.assertIn("tr:focus-within td", css)
+        self.assertNotContains(r, "Product Categories")
         r = self.client.get("/purchases/new/")
-        self.assertContains(r, "tr.tabIndex = -1")
-        self.assertContains(r, 'e.target.closest("#rpBody tr")')
-        self.assertContains(r, ">Formula</th>")
+        self.assertNotContains(r, "Category (optional)")
+        self.assertNotContains(r, ">Formula</th>")
 
-    def test_bill_and_purchase_forms_update_qty_on_sheet_recalc(self):
-        for url in ("/bills/new/?source=blank", "/purchases/new/"):
-            html = self.client.get(url).content.decode()
-            self.assertIn("if(el && (!rebuild || !Number(el.value)))", html, url)
-            self.assertIn("el.value = Number(rp.qty).toFixed(3)", html, url)
-            self.assertNotIn("if(el && !Number(el.value) && n)", html, url)
+    def test_bill_form_nets_packing_from_gross(self):
+        html = self.client.get("/bills/new/?source=blank").content.decode()
+        self.assertIn("function applyPackingNet", html)
+        self.assertIn("gw - packTotalKg()", html)
 
     def test_entry_screens_include_bold_amount_styles(self):
         urls = [
@@ -1037,30 +1014,17 @@ class RateEngineViewTests(TestCase):
             r"renderMaterialBalances\(\);\s*\}\);",
         )
 
-    def test_purchase_form_shows_optional_category_and_vendor_inputs(self):
+    def test_purchase_form_has_no_rate_sheet(self):
         r = self.client.get("/purchases/new/")
         self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "Category (optional)")
-        self.assertContains(r, ">From</th>")
-        self.assertContains(r, "Vendor = type from this invoice")
-        self.assertContains(r, ">Formula</th>")
+        self.assertNotContains(r, "Category (optional)")
+        self.assertNotContains(r, ">Formula</th>")
         self.assertContains(r, "This supplier's ordered copper")
-        self.assertContains(r, "Last ordered ₹")
-        self.assertContains(r, "Last ordered qty")
-        self.assertContains(r, "FIFO ordered leftover")
         self.assertContains(r, 'id="bookedCopperHint"')
-        self.assertContains(r, 'id="rpBookedCopper"')
-        self.assertContains(r, 'kind: "purchase"')
-        html = r.content.decode()
-        row_i = html.find(">Row</th>")
-        val_i = html.find(">Value</th>", row_i)
-        form_i = html.find(">Formula</th>", val_i)
-        self.assertNotEqual(row_i, -1)
-        self.assertNotEqual(val_i, -1)
-        self.assertNotEqual(form_i, -1)
-        self.assertLess(row_i, val_i)
-        self.assertLess(val_i, form_i)
-        self.assertIn("fifoOrderedRate(MATERIAL_BALANCES", html)
+        self.assertContains(r, 'id="eLineKind"')
+        self.assertContains(r, ">Packing material</option>")
+        self.assertNotContains(r, "— all products —")
+        self.assertIn("fifoOrderedRate(MATERIAL_BALANCES", r.content.decode())
 
     def test_purchase_form_posts_rate_calc_snapshot(self):
         from .models import PurchaseLine
@@ -1152,97 +1116,31 @@ class RateEngineViewTests(TestCase):
         self.assertEqual(r.json()["rate"], 30.0)
         self.assertEqual(r.json()["qty"], 4.0)
 
-    def test_rate_sheet_save_roundtrip(self):
-        r = self.client.post(f"/categories/{self.cat.pk}/sheet/save/", json.dumps({
-            "variables": [
-                {"code": "gross_weight", "name": "Gross Weight", "scope": "line", "default_value": 0},
-                {
-                    "code": "rod_rate", "name": "Rod Rate", "scope": "global",
-                    "default_value": 1382,
-                },
-                {
-                    "code": "drawing", "name": "Drawing", "scope": "product",
-                    "default_value": 28, "is_processing_cost": True,
-                },
-                {
-                    "code": "bunching", "name": "Bunching", "scope": "product",
-                    "default_value": 12, "is_processing_cost": True,
-                },
-            ],
-            "formulas": [
-                {"code": "rate", "name": "Rate", "expression": "rod_rate", "is_rate": True},
-            ],
-        }), content_type="application/json")
-        self.assertEqual(r.status_code, 200, r.content)
-        self.assertTrue(r.json()["ok"])
-        self.assertEqual(self.cat.variables.count(), 4)
-        self.assertEqual(self.cat.formulas.count(), 1)
-        self.assertTrue(self.cat.variables.get(code="drawing").is_processing_cost)
-        self.assertTrue(self.cat.variables.get(code="bunching").is_processing_cost)
-        self.assertFalse(self.cat.variables.get(code="rod_rate").is_processing_cost)
-        # Removed variables are gone; kept codes updated in place.
-        self.assertFalse(self.cat.variables.filter(code="reels_sr").exists())
+    def test_rate_sheet_pages_redirect_to_products(self):
+        for url in (
+            "/categories/",
+            "/categories/new/",
+            f"/categories/{self.cat.pk}/sheet/",
+            "/rate-card/",
+        ):
+            r = self.client.get(url)
+            self.assertEqual(r.status_code, 302, url)
+            self.assertEqual(r["Location"], "/products/")
 
-    def test_rate_sheet_save_persists_row_order(self):
-        r = self.client.post(f"/categories/{self.cat.pk}/sheet/save/", json.dumps({
-            "variables": [
-                {"code": "drawing", "name": "Drawing", "scope": "product", "default_value": 28, "show_on_bill": True},
-                {"code": "rod_rate", "name": "Rod Rate", "scope": "global", "default_value": 1382, "show_on_bill": True},
-                {"code": "gross_weight", "name": "Gross Weight", "scope": "line", "default_value": 0},
-            ],
-            "formulas": [
-                {"code": "rate", "name": "Rate / kg", "expression": "rod_rate + drawing", "is_rate": True},
-                {"code": "net_weight", "name": "Net Weight", "expression": "gross_weight", "is_qty": True},
-            ],
-        }), content_type="application/json")
-        self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(
-            list(self.cat.variables.order_by("sort_order", "id").values_list("code", flat=True)),
-            ["drawing", "rod_rate", "gross_weight"],
-        )
-        self.assertEqual(
-            list(self.cat.formulas.order_by("sort_order", "id").values_list("code", flat=True)),
-            ["rate", "net_weight"],
-        )
-        self.assertTrue(self.cat.formulas.get(code="net_weight").is_qty)
-        self.assertFalse(self.cat.formulas.get(code="net_weight").show_on_bill)
-        self.assertFalse(self.cat.variables.get(code="drawing").show_on_bill)
-        party = Party.objects.create(name="Buyer save-order", state_code="27")
-        product = Product.objects.create(name="Ordered Wire", category=self.cat)
-        bill = Bill.objects.create(party=party)
-        line = BillLine.objects.create(
-            bill=bill, product=product, description="Ordered Wire",
-            units=Decimal("1"), rate=Decimal("0"),
-            rate_calc={
-                "category": self.cat.pk,
-                "inputs": {"gross_weight": 10},
-                "show": {"drawing": True, "rod_rate": True, "net_weight": True, "rate": True},
-            },
-        )
-        line.refresh_from_db()
-        self.assertEqual(
-            [r["code"] for r in line.rate_calc_rows],
-            ["drawing", "rod_rate", "rate", "net_weight"],
-        )
-
-    def test_rate_sheet_designer_has_drag_reorder(self):
-        r = self.client.get(f"/categories/{self.cat.pk}/sheet/")
-        self.assertEqual(r.status_code, 200)
-        self.assertContains(r, 'data-drag="1"')
-        self.assertContains(r, "same sequence on the bill")
-        self.assertContains(r, "Packing material")
-        self.assertContains(r, "wireSort")
-        self.assertContains(r, ">Qty<")
-        self.assertNotContains(r, 'data-k="show_on_bill"')
-        self.assertNotContains(r, 'data-fk="show_on_bill"')
-
-    def test_rate_sheet_save_rejects_bad_formula(self):
+    def test_rate_sheet_save_is_retired(self):
+        before = self.cat.variables.count()
         r = self.client.post(f"/categories/{self.cat.pk}/sheet/save/", json.dumps({
             "variables": [],
-            "formulas": [{"code": "rate", "name": "R", "expression": "nope + 1", "is_rate": True}],
+            "formulas": [],
         }), content_type="application/json")
-        self.assertEqual(r.status_code, 400)
-        self.assertIn("unknown", " ".join(r.json()["errors"]).lower())
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(r["Location"], "/products/")
+        self.assertEqual(self.cat.variables.count(), before)
+
+    def test_rate_sheet_designer_is_retired(self):
+        r = self.client.get(f"/categories/{self.cat.pk}/sheet/")
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(r["Location"], "/products/")
 
     def test_seed_command_idempotent(self):
         from django.core.management import call_command
@@ -1258,64 +1156,16 @@ class RateEngineViewTests(TestCase):
         })
         self.assertAlmostEqual(payload["rate"], 520.4612, places=4)
 
-    def test_category_list_separates_create_button_and_search(self):
-        r = self.client.get("/categories/")
-        self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "+ New category")
-        self.assertContains(r, "Search name / code")
-        self.assertNotContains(r, "New category name")
-        self.assertNotContains(r, 'placeholder="New category name')
-
-    def test_category_new_get_shows_form_not_list(self):
-        r = self.client.get("/categories/new/")
-        self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "New product category")
-        self.assertContains(r, "Create + open Rate Sheet")
+    def test_product_saves_goods_type(self):
+        unit = Unit.get_nos()
+        prod = Product.objects.create(
+            name="Copper Rod", unit=unit, goods_type=Product.GoodsType.RAW_MATERIAL,
+        )
+        self.assertEqual(prod.effective_goods_type(), Product.GoodsType.RAW_MATERIAL)
+        r = self.client.get("/products/new/")
         self.assertContains(r, "Goods Type")
         self.assertContains(r, "Raw Material")
         self.assertContains(r, "Finished Goods")
-
-    def test_category_new_post_opens_rate_sheet(self):
-        r = self.client.post("/categories/new/", {"name": "Aluminium Rod"})
-        self.assertEqual(r.status_code, 302)
-        cat = ProductCategory.objects.get(name="Aluminium Rod")
-        self.assertEqual(r["Location"], f"/categories/{cat.pk}/sheet/")
-        self.assertEqual(cat.goods_type, ProductCategory.GoodsType.RAW_MATERIAL)
-
-    def test_category_new_post_rejects_duplicate_name(self):
-        r = self.client.post("/categories/new/", {"name": self.cat.name})
-        self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "already exists")
-        self.assertEqual(ProductCategory.objects.filter(name=self.cat.name).count(), 1)
-
-    def test_category_new_saves_finished_goods_type(self):
-        r = self.client.post("/categories/new/", {
-            "name": "Copper Finished",
-            "goods_type": ProductCategory.GoodsType.FINISHED_GOODS,
-        })
-        self.assertEqual(r.status_code, 302)
-        cat = ProductCategory.objects.get(name="Copper Finished")
-        self.assertEqual(cat.goods_type, ProductCategory.GoodsType.FINISHED_GOODS)
-
-    def test_category_list_shows_goods_type(self):
-        self.cat.goods_type = ProductCategory.GoodsType.RAW_MATERIAL
-        self.cat.save(update_fields=["goods_type"])
-        r = self.client.get("/categories/")
-        self.assertContains(r, "Goods Type")
-        self.assertContains(r, "Raw Material")
-
-    def test_goods_type_save_leaves_rate_sheet(self):
-        expr = self.cat.formulas.get(code="rate").expression
-        var_n = self.cat.variables.count()
-        r = self.client.post(
-            f"/categories/{self.cat.pk}/goods-type/",
-            {"goods_type": ProductCategory.GoodsType.FINISHED_GOODS},
-        )
-        self.assertEqual(r.status_code, 302)
-        self.cat.refresh_from_db()
-        self.assertEqual(self.cat.goods_type, ProductCategory.GoodsType.FINISHED_GOODS)
-        self.assertEqual(self.cat.formulas.get(code="rate").expression, expr)
-        self.assertEqual(self.cat.variables.count(), var_n)
 
     def test_eval_payload_exposes_goods_type_without_changing_rate(self):
         self.cat.goods_type = ProductCategory.GoodsType.RAW_MATERIAL
@@ -1338,18 +1188,14 @@ class RateEngineViewTests(TestCase):
         self.assertEqual(ProductCategory.proposed_goods_type("PVC Compound"), "")
         self.assertEqual(ProductCategory.proposed_goods_type("Copper Charak"), "")
 
-    def test_products_queryable_by_category_goods_type(self):
-        self.cat.goods_type = ProductCategory.GoodsType.RAW_MATERIAL
-        self.cat.save(update_fields=["goods_type"])
-        product = Product.objects.create(name="Rod", category=self.cat)
-        qs = Product.objects.filter(
-            category__goods_type=ProductCategory.GoodsType.RAW_MATERIAL,
+    def test_products_queryable_by_goods_type(self):
+        product = Product.objects.create(
+            name="Rod", goods_type=Product.GoodsType.RAW_MATERIAL,
         )
+        qs = Product.objects.filter(Product.goods_type_q(Product.GoodsType.RAW_MATERIAL))
         self.assertIn(product, qs)
         self.assertFalse(
-            Product.objects.filter(
-                category__goods_type=ProductCategory.GoodsType.FINISHED_GOODS,
-            ).exists()
+            Product.objects.filter(Product.goods_type_q(Product.GoodsType.FINISHED_GOODS)).exists()
         )
 
     def test_booking_quote_exposes_category_goods_type(self):
@@ -1769,6 +1615,46 @@ class BookingReserveTests(TestCase):
         self.assertEqual(standing.status_code, 200)
         self.assertEqual(standing.json()["bookings"], [])
 
+    def test_full_sale_draw_down_and_standing_api(self):
+        from django.urls import reverse
+        from .models import Booking, Bill, BillLine
+
+        b = Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL,
+            lines=[{"product_id": self.sheet.pk, "qty": "6", "rate": "35"}],
+        )
+        bl = b.lines.get()
+        self.assertEqual(self.sheet.reserved_qty(), Decimal("0"))
+
+        self.client.force_login(self.user)
+        standing = self.client.get(
+            reverse("booking-standing"),
+            {"party_id": self.customer.pk, "kind": "sale"},
+        )
+        self.assertEqual(standing.status_code, 200)
+        rows = standing.json()["bookings"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(Decimal(rows[0]["lines"][0]["remaining"]), Decimal("6"))
+
+        Booking.validate_draws(
+            party=self.customer, kind=Booking.Kind.SALE,
+            items=[(bl, self.sheet, Decimal("2"))],
+            exclude_bill_id=None,
+        )
+        bill = Bill.objects.create(party=self.customer)
+        BillLine.objects.create(
+            bill=bill, product=self.sheet, description="Sheet",
+            units=Decimal("2"), rate=Decimal("40"), booking_line=bl,
+        )
+        Booking.refresh_status_ids([b.pk])
+        b.refresh_from_db()
+        self.assertEqual(bl.remaining_qty(), Decimal("4"))
+        self.assertEqual(b.status, Booking.Status.PARTIAL)
+
+        page = self.client.get("/bills/new/?source=blank")
+        self.assertContains(page, "apply-bk")
+        self.assertContains(page, "applyFifoRate")
+
     def test_purchase_draw_down_remaining(self):
         from django.urls import reverse
         from .models import Booking, Purchase, PurchaseLine
@@ -1901,7 +1787,7 @@ class BookingReserveTests(TestCase):
         self.assertContains(ledger, "Age Analysis")
         csv_resp = self.client.get(reverse("report-booking-ledger"), {"csv": "1"})
         self.assertEqual(csv_resp.status_code, 200)
-        self.assertIn("last_booked_rate", csv_resp.content.decode())
+        self.assertIn("left", csv_resp.content.decode())
         product_page = self.client.get(reverse("report-booking-product"))
         self.assertEqual(product_page.status_code, 200)
         age_page = self.client.get(reverse("report-booking-age"))
@@ -2029,6 +1915,9 @@ class CustomBookingWorkflowTests(TestCase):
             self.customer.pk, [self.raw.pk],
         )[self.raw.pk]
         self.assertEqual(balance["remaining"], Decimal("-20.000"))
+        # 220 against 200 leaves no leftover lot. Next FIFO is empty until
+        # another booking is added (and that new lot is then drawn by the
+        # same tight-averaging replay).
         self.assertEqual(balance["fifo_rate"], Decimal("0.00"))
         self.assertEqual(balance["fifo_qty"], Decimal("0.000"))
 
@@ -2109,19 +1998,30 @@ class CustomBookingWorkflowTests(TestCase):
             date(2000, 1, 1), date(2099, 12, 31), party_id=self.customer.pk,
         )
         self.assertEqual(len(groups), 1)
-        rows = groups[0]["rows"]
-        self.assertEqual(rows[0]["doc"], first.booking_no)
-        self.assertEqual(rows[0]["remaining"], Decimal("100.000"))
-        self.assertEqual(rows[0]["last_qty"], Decimal("100.000"))
-        self.assertEqual(rows[1]["remaining"], Decimal("200.000"))
-        self.assertEqual(rows[1]["average_rate"], Decimal("15.00"))
-        self.assertEqual(rows[1]["last_rate"], Decimal("20.00"))
-        self.assertEqual(rows[1]["last_qty"], Decimal("100.000"))
-        bill_row = next(r for r in rows if r["kind"] == "bill")
-        self.assertEqual(bill_row["remaining"], Decimal("110.000"))
-        self.assertEqual(bill_row["last_rate"], Decimal("20.00"))
-        self.assertEqual(bill_row["last_qty"], Decimal("100.000"))
+        stmts = groups[0]["statements"]
+        self.assertEqual(len(stmts), 2)
+        self.assertEqual(stmts[0]["doc"], first.booking_no)
+        self.assertEqual(stmts[0]["qty"], Decimal("100.000"))
+        self.assertEqual(stmts[0]["rate"], Decimal("10.00"))
+        self.assertEqual(len(stmts[0]["draws"]), 1)
+        self.assertEqual(stmts[0]["draws"][0]["qty"], Decimal("90.000"))
+        self.assertEqual(stmts[0]["draws"][0]["remaining"], Decimal("10.000"))
+        self.assertEqual(stmts[1]["qty"], Decimal("100.000"))
+        self.assertEqual(stmts[1]["rate"], Decimal("20.00"))
+        self.assertEqual(stmts[1]["draws"], [])
+        self.assertEqual(stmts[1]["remaining"], Decimal("100.000"))
         self.assertEqual(groups[0]["closing"]["remaining"], Decimal("110.000"))
+
+        from django.urls import reverse
+        self.client.force_login(self.user)
+        page = self.client.get(reverse("report-booking-ledger"), {
+            "party": self.customer.pk, "all": "1",
+        })
+        self.assertContains(
+            page,
+            f"<b>{first.booking_no}</b></a> {first.booking_date.strftime('%d/%m/%Y')}",
+            html=False,
+        )
 
         labels, age, *_rest = booking_reports.age_rows(
             date(2099, 12, 31), (7, 14, 21, 28), party_id=self.customer.pk,
@@ -2130,6 +2030,142 @@ class CustomBookingWorkflowTests(TestCase):
         self.assertEqual(age[0]["total"], Decimal("110.000"))
         self.assertEqual(age[0]["last_qty"], Decimal("100.000"))
         self.assertEqual(age[0]["cells"][-1], Decimal("110.000"))
+
+    def test_overdraw_replay_consumes_later_booking_and_stays_on_one_engine(self):
+        """Tight averaging: a bill that overdrew the then-open lot still
+        consumes the next booking once that booking exists. Ledger, balances,
+        and standing lots must all show the same leftover — this is the
+        1486-is-over / ledger-still-shows-1000 bug."""
+        from datetime import date
+
+        from . import booking_reports
+        from .models import Bill, BillLine, BomLine, Booking
+
+        BomLine.objects.create(
+            finished_product=self.fg, raw_material=self.raw, qty_per_unit=Decimal("1"),
+        )
+        first = Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "100", "rate": "10"}],
+        )
+        bill = Bill.objects.create(party=self.customer)
+        BillLine.objects.create(
+            bill=bill, product=self.fg, description=self.fg.name,
+            units=Decimal("150"), rate=Decimal("100"),
+        )
+        bill.sync_customer_material_usage()
+
+        balance = Booking.customer_material_balances(
+            self.customer.pk, [self.raw.pk],
+        )[self.raw.pk]
+        self.assertEqual(balance["remaining"], Decimal("-50.000"))
+        self.assertEqual(balance["fifo_qty"], Decimal("0.000"))
+
+        second = Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "80", "rate": "20"}],
+        )
+        balance = Booking.customer_material_balances(
+            self.customer.pk, [self.raw.pk],
+        )[self.raw.pk]
+        self.assertEqual(balance["remaining"], Decimal("30.000"))
+        self.assertEqual(balance["fifo_qty"], Decimal("30.000"))
+        self.assertEqual(balance["fifo_rate"], Decimal("20.00"))
+
+        lots = Booking.remaining_material_lots(self.customer.pk)
+        self.assertEqual(len(lots), 1)
+        self.assertEqual(lots[0]["booking_no"], second.booking_no)
+        self.assertEqual(lots[0]["remaining"], Decimal("30.000"))
+        self.assertEqual(lots[0]["booked_rate"], Decimal("20.00"))
+
+        groups = booking_reports.party_groups(
+            date(2000, 1, 1), date(2099, 12, 31), party_id=self.customer.pk,
+        )
+        stmts = groups[0]["statements"]
+        first_stmt = next(s for s in stmts if s["doc"] == first.booking_no)
+        second_stmt = next(s for s in stmts if s["doc"] == second.booking_no)
+        self.assertEqual(first_stmt["remaining"], Decimal("0.000"))
+        self.assertEqual(first_stmt["draws"][0]["qty"], Decimal("100.000"))
+        self.assertEqual(second_stmt["qty"], Decimal("80.000"))
+        self.assertEqual(second_stmt["remaining"], Decimal("30.000"))
+        self.assertEqual(len(second_stmt["draws"]), 1)
+        self.assertEqual(second_stmt["draws"][0]["doc"], bill.bill_no)
+        self.assertEqual(second_stmt["draws"][0]["qty"], Decimal("50.000"))
+
+        bill2 = Bill.objects.create(party=self.customer)
+        BillLine.objects.create(
+            bill=bill2, product=self.fg, description=self.fg.name,
+            units=Decimal("30"), rate=Decimal("100"),
+        )
+        bill2.sync_customer_material_usage()
+        groups = booking_reports.party_groups(
+            date(2000, 1, 1), date(2099, 12, 31), party_id=self.customer.pk,
+        )
+        second_stmt = next(
+            s for s in groups[0]["statements"] if s["doc"] == second.booking_no
+        )
+        self.assertEqual(second_stmt["remaining"], Decimal("0.000"))
+        self.assertEqual(
+            [d["doc"] for d in second_stmt["draws"]],
+            [bill.bill_no, bill2.bill_no],
+        )
+        self.assertEqual(second_stmt["draws"][1]["qty"], Decimal("30.000"))
+
+    def test_early_bill_draws_later_booking_like_1486_to_1481(self):
+        """Bill dated before the next copper booking still consumes that
+        booking (tight averaging). Ledger must list the bill under 1486/1481
+        instead of leaving those lots untouched."""
+        from datetime import date, timedelta
+
+        from . import booking_reports
+        from .models import Bill, BillLine, BomLine, Booking
+
+        BomLine.objects.create(
+            finished_product=self.fg, raw_material=self.raw, qty_per_unit=Decimal("1"),
+        )
+        day = timezone.localdate()
+        Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "189.070", "rate": "1469"}],
+            booking_date=day - timedelta(days=10),
+        )
+        later_1486 = Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "1000", "rate": "1486"}],
+            booking_date=day - timedelta(days=3),
+        )
+        later_1481 = Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "500", "rate": "1481"}],
+            booking_date=day,
+        )
+        bill = Bill.objects.create(party=self.customer, bill_date=day - timedelta(days=7))
+        BillLine.objects.create(
+            bill=bill, product=self.fg, description=self.fg.name,
+            units=Decimal("1351.160"), rate=Decimal("100"),
+        )
+        bill.sync_customer_material_usage()
+
+        balance = Booking.customer_material_balances(
+            self.customer.pk, [self.raw.pk],
+        )[self.raw.pk]
+        self.assertEqual(balance["remaining"], Decimal("337.910"))
+        self.assertEqual(balance["fifo_rate"], Decimal("1481.00"))
+        self.assertEqual(balance["fifo_qty"], Decimal("337.910"))
+
+        lots = Booking.remaining_material_lots(self.customer.pk)
+        self.assertEqual(lots[0]["booking_no"], later_1481.booking_no)
+        self.assertEqual(lots[0]["remaining"], Decimal("337.910"))
+        self.assertEqual(lots[0]["booked_rate"], Decimal("1481.00"))
+
+        groups = booking_reports.party_groups(
+            date(2000, 1, 1), date(2099, 12, 31), party_id=self.customer.pk,
+        )
+        stmts = {s["doc"]: s for s in groups[0]["statements"]}
+        self.assertEqual(stmts[later_1486.booking_no]["remaining"], Decimal("0.000"))
+        self.assertEqual(stmts[later_1486.booking_no]["draws"][0]["qty"], Decimal("1000.000"))
+        self.assertEqual(stmts[later_1481.booking_no]["remaining"], Decimal("337.910"))
+        self.assertEqual(stmts[later_1481.booking_no]["draws"][0]["qty"], Decimal("162.090"))
 
     def test_raw_only_print_list_ledger_show_qty_cost_and_rates(self):
         from django.urls import reverse
@@ -2162,9 +2198,9 @@ class CustomBookingWorkflowTests(TestCase):
         ledger = self.client.get(reverse("report-booking-ledger"), {"party": self.customer.pk, "all": "1"})
         self.assertContains(ledger, b.booking_no)
         self.assertContains(ledger, "500")
-        self.assertContains(ledger, "Avg Rate")
-        self.assertContains(ledger, "Last booked rate")
-        self.assertContains(ledger, "Last booked qty left")
+        self.assertContains(ledger, "@ ₹10.00")
+        self.assertContains(ledger, "Qty @ Rate")
+        self.assertContains(ledger, ">Left<")
         self.assertNotContains(ledger, "Customer raw-material bookings")
         product_page = self.client.get(reverse("report-booking-product"), {"all": "1"})
         self.assertContains(product_page, "Kraft Paper")
@@ -2216,8 +2252,8 @@ class CustomBookingWorkflowTests(TestCase):
         bill = self.client.get("/bills/new/?source=blank")
         self.assertEqual(bill.status_code, 200)
         self.assertContains(bill, "This customer's booked copper")
-        self.assertContains(bill, "Last booked ₹")
-        self.assertContains(bill, "Last booked qty")
+        self.assertContains(bill, "Next FIFO ₹")
+        self.assertContains(bill, "Next FIFO qty")
         self.assertContains(bill, "Qty left")
         self.assertContains(bill, "Average ₹")
         self.assertNotContains(bill, "Value ₹")
@@ -2241,6 +2277,346 @@ class CustomBookingWorkflowTests(TestCase):
             "party_id": self.customer.pk,
         })
         self.assertEqual(denied.status_code, 403)
+
+    def test_standing_lists_remaining_copper_lots(self):
+        from django.urls import reverse
+        from .models import Bill, BillLine, Booking
+
+        Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "80", "rate": "14.50"}],
+        )
+        self.client.force_login(self.user)
+        standing = self.client.get(
+            reverse("booking-standing"),
+            {"party_id": self.customer.pk, "kind": "sale"},
+        )
+        self.assertEqual(standing.status_code, 200)
+        rows = standing.json()["bookings"]
+        self.assertEqual(len(rows), 1)
+        lot = rows[0]["lines"][0]
+        self.assertEqual(lot["source"], "material")
+        self.assertEqual(int(lot["product_id"]), self.raw.pk)
+        self.assertEqual(Decimal(lot["remaining"]), Decimal("80"))
+        self.assertEqual(Decimal(lot["booked_rate"]), Decimal("14.50"))
+
+        page = self.client.get("/bills/new/?source=blank")
+        self.assertContains(page, "apply-mat")
+        self.assertContains(page, "applyFifoRate")
+        self.assertContains(page, "fifoCopperDraws")
+
+        bal = self.client.get(reverse("booking-material-balances"), {
+            "party_id": self.customer.pk,
+        })
+        row = bal.json()["materials"][0]
+        self.assertEqual(Decimal(row["remaining"]), Decimal("80"))
+
+        bill = Bill.objects.create(party=self.customer)
+        BillLine.objects.create(
+            bill=bill, product=self.raw, description=self.raw.name,
+            units=Decimal("30"), rate=Decimal("14.50"),
+        )
+        bill.sync_customer_material_usage()
+        balance = Booking.customer_material_balances(
+            self.customer.pk, [self.raw.pk],
+        )[self.raw.pk]
+        self.assertEqual(balance["remaining"], Decimal("50.000"))
+
+    def test_bill_form_material_balance_is_the_total_not_just_the_oldest_lot(self):
+        """Two open bookings on the same raw material: the bill form's 'Qty
+        left' must be their sum, not the oldest lot's leftover alone — this
+        regressed once (Qty left showed one lot while the true total, and
+        every later invoice, ran thousands of kg ahead)."""
+        from django.urls import reverse
+        from .models import Booking
+
+        Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "80", "rate": "14.50"}],
+            booking_date=timezone.localdate() - timedelta(days=10),
+        )
+        Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "120", "rate": "16.00"}],
+        )
+        self.client.force_login(self.user)
+        bal = self.client.get(reverse("booking-material-balances"), {
+            "party_id": self.customer.pk,
+        })
+        row = bal.json()["materials"][0]
+        self.assertEqual(Decimal(row["remaining"]), Decimal("200"))
+        # The oldest lot still backs Apply / the FIFO rate hint — untouched.
+        self.assertEqual(Decimal(row["fifo_qty"]), Decimal("80"))
+        self.assertEqual(Decimal(row["fifo_rate"]), Decimal("14.50"))
+
+    def test_unsaved_finished_good_reduces_booked_copper_qty_left(self):
+        """Qty left on the bill form drops when a no-BOM finished good is
+        added, before save. Same FIFO draw as material_need_for_lines."""
+        import json
+        import subprocess
+        from pathlib import Path
+
+        src = Path("core/templates/core/bill_form.html").read_text()
+        start = src.index("function materialLotsSnapshot")
+        end = src.index("function standingVisibleRows")
+        script = """
+        function bomRawId(raw){ return String((raw && (raw.raw_id || raw.product_id)) || ""); }
+        let STANDING = [{lines: [
+          {source: "material", product_id: 1, remaining: 337.91, booked_rate: 1481},
+          {source: "material", product_id: 1, remaining: 3662.09, booked_rate: 1500},
+        ]}];
+        let PRODUCTS = [
+          {id: 2, bom: []},
+          {id: 3, bom: [{product_id: 1, qty_per_unit: "1"}]},
+        ];
+        let MATERIAL_BALANCES = {"1": {remaining: 4000, fifo_qty: 337.91, fifo_rate: 1481}};
+        let lines = [{DELETE: false, product: 2, units: "337.910"}];
+        %s
+        const noBom = {
+          used: localCopperUsed(1),
+          headQty: liveFifoHead(1).qty,
+          headRate: liveFifoHead(1).rate,
+        };
+        lines = [{DELETE: false, product: 3, units: "10"}];
+        const bom = localCopperUsed(1);
+        lines = [{DELETE: true, product: 2, units: "337.910"}];
+        const deleted = localCopperUsed(1);
+        console.log(JSON.stringify({noBom, bom, deleted}));
+        """ % src[start:end]
+        proc = subprocess.run(
+            ["node", "-e", script],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        got = json.loads(proc.stdout)
+        self.assertAlmostEqual(got["noBom"]["used"], 337.91, places=3)
+        self.assertAlmostEqual(got["noBom"]["headQty"], 3662.09, places=2)
+        self.assertEqual(got["noBom"]["headRate"], 1500)
+        self.assertAlmostEqual(got["bom"], 10, places=3)
+        self.assertEqual(got["deleted"], 0)
+
+    def test_copper_split_snapshot_keeps_slice_weights(self):
+        """Each FIFO copper slice must store its own GW/NW, not a null calc."""
+        import json
+        import subprocess
+        from pathlib import Path
+
+        src = Path("core/templates/core/bill_form.html").read_text()
+        start = src.index("function sliceMillCalc")
+        end = src.index("\nfunction ", start + 1)
+        script = """
+        const MILL_GW = ["gross_weight", "gross_wt", "gross"];
+        const MILL_NW = ["net_weight", "net_wt", "net"];
+        function millWeightRows(values){
+          return [
+            {code: "gross_weight", name: "Gross Weight", kind: "input", value: values.gross_weight},
+            {code: "net_weight", name: "Net Weight", kind: "result", is_qty: true, value: values.net_weight},
+          ];
+        }
+        let rp = {
+          values: {drawing: 25, bunching: 0, rod_rate: 1520, gross_weight: 200},
+          rows: millWeightRows({gross_weight: 200, net_weight: 190}),
+        };
+        %s
+        const a = sliceMillCalc(82.66, [{weight: 9.15}], 1531);
+        const b = sliceMillCalc(9.54, [], 1520);
+        console.log(JSON.stringify({
+          a: {gw: a.inputs.gross_weight, nw: a.inputs.net_weight, rod: a.inputs.rod_rate, draw: a.inputs.drawing},
+          b: {gw: b.inputs.gross_weight, nw: b.inputs.net_weight, rod: b.inputs.rod_rate},
+        }));
+        """ % src[start:end]
+        proc = subprocess.run(
+            ["node", "-e", script],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        got = json.loads(proc.stdout)
+        self.assertAlmostEqual(got["a"]["gw"], 91.81, places=3)
+        self.assertAlmostEqual(got["a"]["nw"], 82.66, places=3)
+        self.assertEqual(got["a"]["rod"], 1531)
+        self.assertEqual(got["a"]["draw"], 25)
+        self.assertAlmostEqual(got["b"]["gw"], 9.54, places=3)
+        self.assertAlmostEqual(got["b"]["nw"], 9.54, places=3)
+        self.assertEqual(got["b"]["rod"], 1520)
+
+    def test_invoice_zero_leftover_still_needs_a_booking(self):
+        """Billing more than what remains booked is fine (the excess bills at
+        the typed spot rate — see test_invoice_can_bill_more_than_booked_copper_as_spot).
+        What still blocks: once a tracked lot is fully drawn to zero, billing
+        that same raw material again with nothing left needs a fresh booking
+        first — a picked-the-wrong-product signal, not a split case."""
+        from django.urls import reverse
+        from .models import Bill, BillLine, BomLine, Booking
+
+        BomLine.objects.create(
+            finished_product=self.fg, raw_material=self.raw, qty_per_unit=Decimal("1"),
+        )
+        Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "500", "rate": "1478"}],
+        )
+        self.client.force_login(self.user)
+        data = {
+            "party": str(self.customer.pk),
+            "bill_date": timezone.localdate().isoformat(),
+            "bill_no": "",
+            "tax_amount": "0",
+            "doc_type": Bill.DocType.INVOICE,
+            "kind": "invoice",
+            "sales_account": "SALE A/C",
+            "apply_round_off": "on",
+            "declared_amount": "0",
+            "supply_type": "B2B",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+            "lines-0-description": self.fg.name,
+            "lines-0-product": str(self.fg.pk),
+            "lines-0-units": "300",
+            "lines-0-unit_label": "NOS",
+            "lines-0-rate": "1478",
+            "lines-0-discount_percent": "0",
+            "lines-0-gst_percent": "0",
+            "lines-0-hsn_code": "",
+            "lines-0-sort_order": "0",
+            "lines-0-components": "[]",
+            "lines-0-rate_calc": "",
+        }
+        ok = self.client.post("/bills/new/?kind=invoice&source=blank", data)
+        self.assertEqual(ok.status_code, 302, ok.content[:400])
+        bill = Bill.objects.get()
+        self.assertEqual(bill.lines.get().units, Decimal("300"))
+        self.assertEqual(
+            Booking.customer_material_balances(self.customer.pk, [self.raw.pk])[self.raw.pk]["remaining"],
+            Decimal("200.000"),
+        )
+
+        rest = self.client.post("/bills/new/?kind=invoice&source=blank", {
+            **data, "lines-0-units": "200",
+        })
+        self.assertEqual(rest.status_code, 302, rest.content[:400])
+        self.assertEqual(
+            Booking.customer_material_balances(self.customer.pk, [self.raw.pk])[self.raw.pk]["remaining"],
+            Decimal("0.000"),
+        )
+
+        gone = self.client.post("/bills/new/?kind=invoice&source=blank", {
+            **data, "lines-0-units": "1",
+        })
+        self.assertEqual(gone.status_code, 200)
+        self.assertContains(gone, "Book new raw material")
+
+    def test_invoice_can_bill_more_than_booked_copper_as_spot(self):
+        """120 kg booked, bill 200 kg: the 120 draws at the booked rate, the
+        remaining 80 bills at whatever rate was typed — no reject, no clamp."""
+        from .models import Bill, BomLine, Booking, CustomerMaterialUsage
+
+        BomLine.objects.create(
+            finished_product=self.fg, raw_material=self.raw, qty_per_unit=Decimal("1"),
+        )
+        Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "120", "rate": "1441"}],
+        )
+        self.client.force_login(self.user)
+        data = {
+            "party": str(self.customer.pk),
+            "bill_date": timezone.localdate().isoformat(),
+            "bill_no": "",
+            "tax_amount": "0",
+            "doc_type": Bill.DocType.INVOICE,
+            "kind": "invoice",
+            "sales_account": "SALE A/C",
+            "apply_round_off": "on",
+            "declared_amount": "0",
+            "supply_type": "B2B",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+            "lines-0-description": self.fg.name,
+            "lines-0-product": str(self.fg.pk),
+            "lines-0-units": "200",
+            "lines-0-unit_label": "NOS",
+            "lines-0-rate": "1600",
+            "lines-0-discount_percent": "0",
+            "lines-0-gst_percent": "0",
+            "lines-0-hsn_code": "",
+            "lines-0-sort_order": "0",
+            "lines-0-components": "[]",
+            "lines-0-rate_calc": "",
+        }
+        r = self.client.post("/bills/new/?kind=invoice&source=blank", data)
+        self.assertEqual(r.status_code, 302, r.content[:400])
+        bill = Bill.objects.get()
+        self.assertEqual(bill.lines.get().units, Decimal("200"))
+        # 120 came from the booked lot; the other 80 has nothing behind it —
+        # remaining goes negative on purpose, a visible over-consumption
+        # signal rather than a silently floored zero.
+        self.assertEqual(
+            Booking.customer_material_balances(self.customer.pk, [self.raw.pk])[self.raw.pk]["remaining"],
+            Decimal("-80.000"),
+        )
+        used = CustomerMaterialUsage.objects.filter(bill_line__bill=bill)
+        self.assertEqual(sum((u.qty for u in used), Decimal("0")), Decimal("200.0000"))
+
+    def test_invoice_caps_fifo_copper_when_fg_has_no_bom(self):
+        from .models import Bill, Booking
+
+        Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "500", "rate": "1478"}],
+        )
+        self.client.force_login(self.user)
+        data = {
+            "party": str(self.customer.pk),
+            "bill_date": timezone.localdate().isoformat(),
+            "bill_no": "",
+            "tax_amount": "0",
+            "doc_type": Bill.DocType.INVOICE,
+            "kind": "invoice",
+            "sales_account": "SALE A/C",
+            "apply_round_off": "on",
+            "declared_amount": "0",
+            "supply_type": "B2B",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+            "lines-0-description": self.fg.name,
+            "lines-0-product": str(self.fg.pk),
+            "lines-0-units": "700",
+            "lines-0-unit_label": "KG",
+            "lines-0-rate": "1478",
+            "lines-0-discount_percent": "0",
+            "lines-0-gst_percent": "0",
+            "lines-0-hsn_code": "",
+            "lines-0-sort_order": "0",
+            "lines-0-components": "[]",
+            "lines-0-rate_calc": "",
+        }
+        # 700 needed, only 500 booked: bills anyway. 500 draws against the
+        # booked lot; the other 200 is a spot draw with nothing behind it —
+        # no reject.
+        r = self.client.post("/bills/new/?kind=invoice&source=blank", data)
+        self.assertEqual(r.status_code, 302, r.content[:400])
+        self.assertEqual(
+            Booking.customer_material_balances(self.customer.pk, [self.raw.pk])[self.raw.pk]["remaining"],
+            Decimal("0.000"),
+        )
 
     @override_settings(REQUIRE_OWNER_2FA=False)
     def test_staff_with_purchases_can_read_ordered_copper(self):
@@ -2361,6 +2737,8 @@ class CustomBookingWorkflowTests(TestCase):
         self.assertEqual(edit.status_code, 200)
         self.assertContains(edit, 'class="ibar save"')
         self.assertContains(edit, 'id="booking_date"')
+        self.assertContains(edit, "bookingNamedUrl(BOOKING_EDIT_TPL")
+        self.assertNotContains(edit, "location.href = `/booking/${d.id}/edit/`")
 
         listing = self.client.get(reverse("booking-list"))
         self.assertContains(listing, b.booking_no)
@@ -2775,9 +3153,36 @@ class UserAccessGrantTests(TestCase):
         self.assertEqual(self.client.get("/reports/stock/").status_code, 200)
         self.assertEqual(self.client.get("/reports/stock-summary/").status_code, 200)
         self.assertEqual(self.client.get("/reports/stock-value/").status_code, 200)
+        self.assertEqual(self.client.get("/reports/reels/ledger/").status_code, 200)
         self.assertEqual(self.client.get("/reports/stock-ledger/").status_code, 302)
         self.assertEqual(self.client.get("/reports/negative-stock/").status_code, 302)
         self.assertEqual(self.client.get("/reports/sales/").status_code, 302)
+
+    def test_office_packing_urls_use_products_and_stock_grants(self):
+        from django.contrib.auth.models import User
+
+        from .models import UserAccess
+
+        clerk = User.objects.create_user("packing-office", password="x")
+        UserAccess.objects.create(user=clerk, keys=["products", "report.stock"])
+        self.client.force_login(clerk)
+        ledger = self.client.get("/reports/reels/ledger/")
+        self.assertEqual(ledger.status_code, 200)
+        receive = self.client.get("/packaging/receive/")
+        self.assertNotEqual(receive.status_code, 403)
+        self.assertEqual(receive.status_code, 302)
+        self.assertEqual(receive.url, "/packaging/")
+
+        denied = User.objects.create_user("packing-denied", password="x")
+        UserAccess.objects.create(user=denied, keys=["dashboard"])
+        self.client.force_login(denied)
+        blocked_ledger = self.client.get("/reports/reels/ledger/")
+        self.assertNotEqual(blocked_ledger.status_code, 200)
+        self.assertNotEqual(blocked_ledger.status_code, 403)
+        blocked_receive = self.client.get("/packaging/receive/")
+        self.assertNotEqual(blocked_receive.status_code, 403)
+        self.assertEqual(blocked_receive.status_code, 302)
+        self.assertNotEqual(blocked_receive.url, "/packaging/")
 
     def test_notifications_only_show_granted_kinds(self):
         from .models import AppNotification
@@ -3541,9 +3946,9 @@ class StockQtyUnitConsistencyTests(TestCase):
 
     def test_stock_ledger_shows_dispatch_packing_material(self):
         from django.urls import reverse
-        from .models import Dispatch, DispatchLine, PackagingType, Purchase, PurchaseLine
+        from .models import Dispatch, DispatchLine, DispatchPackingLine, PackingMaterial, Purchase, PurchaseLine
 
-        PackagingType.ensure_defaults()
+        PackingMaterial.ensure_defaults()
         PurchaseLine.objects.create(
             purchase=Purchase.objects.create(party=self.supplier),
             product=self.fin, qty=Decimal("100"), rate=Decimal("10"),
@@ -3552,9 +3957,17 @@ class StockQtyUnitConsistencyTests(TestCase):
             party=self.customer, transport_name="Self", vehicle_number="MH12AB1234",
         )
         slip.save()
-        DispatchLine.objects.create(
+        line = DispatchLine.objects.create(
             dispatch=slip, product=self.fin, units=Decimal("20"),
-            packing_qty={"white": "38", "black": "12"},
+        )
+        types = {t.code: t for t in PackingMaterial.objects.all()}
+        DispatchPackingLine.objects.create(
+            dispatch_line=line, packing_material=types["white"],
+            qty=Decimal("38"), actual_weight_kg=Decimal("0"),
+        )
+        DispatchPackingLine.objects.create(
+            dispatch_line=line, packing_material=types["black"],
+            qty=Decimal("12"), actual_weight_kg=Decimal("0"),
         )
         slip.gate_scan(user=self.user)
 
@@ -3866,6 +4279,9 @@ class ProductionAndLookupTests(TestCase):
         self.assertContains(r, "Current Stock")
         self.assertNotContains(r, "Actual kg")
         self.assertNotContains(r, "Weighing machine")
+        self.assertNotContains(r, "Packing (NOS)")
+        self.assertNotContains(r, 'id="ePackWrap"')
+        self.assertNotContains(r, "packing_qty")
         self.assertNotContains(r, 'id="eRate"')
         self.assertNotContains(r, 'id="eActual"')
         self.assertNotContains(r, "Saving increases finished stock")

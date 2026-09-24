@@ -19,6 +19,8 @@ from .models import (
     Dispatch,
     DispatchLine,
     EntryBatch,
+    PackingMaterial,
+    PackingTransaction,
     Party,
     PartyVoucher,
     PartyVoucherBillAdjust,
@@ -238,6 +240,30 @@ class BillAdmin(admin.ModelAdmin):
 class BillFormatAdmin(admin.ModelAdmin):
     list_display = ("name", "is_default", "header_height_mm", "footer_height_mm", "updated_at")
     readonly_fields = ("updated_at",)
+
+
+@admin.register(PackingMaterial)
+class PackingMaterialAdmin(admin.ModelAdmin):
+    list_display = ("code", "name", "short_label", "sort_order", "is_active")
+    list_filter = ("is_active",)
+    search_fields = ("code", "name", "short_label")
+
+
+@admin.register(PackingTransaction)
+class PackingTransactionAdmin(admin.ModelAdmin):
+    list_display = (
+        "created_at", "packing_material", "party", "quantity",
+        "actual_weight_kg", "transaction_type",
+    )
+    list_filter = ("transaction_type", "packing_material")
+    search_fields = ("note", "packing_material__code", "party__name")
+    readonly_fields = [f.name for f in PackingTransaction._meta.fields]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(StockLedger)

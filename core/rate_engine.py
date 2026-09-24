@@ -414,6 +414,17 @@ def snapshot_bill_line(line, write_back: bool = True) -> None:
 
     calc = dict(line.rate_calc or {})
     calc.pop("error", None)
+    posted = calc.get("inputs") or {}
+    mill = {k: posted[k] for k in ("rod_rate", "drawing", "bunching") if k in posted}
+
+    def _mill_total(values):
+        if "drawing" not in mill or "bunching" not in mill:
+            return None
+        rod = _as_float(values.get("rod_rate"), fallback=0) or 0
+        draw = _as_float(values.get("drawing"), fallback=0) or 0
+        bunch = _as_float(values.get("bunching"), fallback=0) or 0
+        return Decimal(str(rod + draw + bunch)).quantize(Decimal("0.01"))
+
     category_id = calc.get("category")
     category = (
         ProductCategory.objects.prefetch_related("variables__packaging_type", "formulas")
@@ -421,7 +432,13 @@ def snapshot_bill_line(line, write_back: bool = True) -> None:
         .first()
     )
     if category is None:
-        line.rate_calc = {**calc, "error": "Product category missing."}
+        if mill:
+            line.rate_calc = calc
+            total = _mill_total(posted)
+            if total is not None:
+                line.rate = total
+        else:
+            line.rate_calc = {**calc, "error": "Product category missing."}
         return
 
     snap, rate, meta = build_snapshot(
@@ -431,8 +448,15 @@ def snapshot_bill_line(line, write_back: bool = True) -> None:
     )
     if write_back:
         _write_back_product_values(line.product, category, meta)
+    inputs = dict(snap.get("inputs") or {})
+    for key, val in mill.items():
+        inputs.setdefault(key, _as_float(val, fallback=val))
+    snap["inputs"] = inputs
     line.rate_calc = snap
-    if rate is not None:
+    total = _mill_total(inputs)
+    if total is not None:
+        line.rate = total
+    elif rate is not None:
         line.rate = Decimal(str(rate)).quantize(Decimal("0.01"))
     qty = _flagged_value(snap.get("results") or [], "is_qty")
     _apply_line_qty(line, qty)

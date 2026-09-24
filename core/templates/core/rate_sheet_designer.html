@@ -53,28 +53,10 @@
   </select>
   <button class="btn small secondary" type="submit">Save Goods Type</button>
 </form>
-<form method="post" action="{% url 'product-category-packing' category.pk %}" class="rs-meta">{% csrf_token %}
-  <label>
-    <input type="checkbox" name="tracks_returnable_packaging" value="1"
-           {% if category.tracks_returnable_packaging %}checked{% endif %}>
-    Track returnable packing material (optional)
-  </label>
-  {% for t in packaging_types %}
-  <label>
-    <input type="checkbox" name="packaging_type" value="{{ t.pk }}"
-           {% if t.pk in category_type_ids %}checked{% endif %}>
-    {{ t.name }}
-  </label>
-  {% endfor %}
-  <button class="btn small secondary" type="submit">Save packing</button>
-</form>
 <p class="rs-hint" style="margin-top:-6px">
-  Off for raw copper (no packing). Copper Finished → White + Black packing.
-  Copper Charak Finished → Charak. This only counts empties at plant and with the customer.
-  <b>Packing material</b> items are the master (White / Black / Charak — add more under Masters).
-  On the <b>bill</b>, No. of reels on this sheet posts to the customer packing account.
-  Pick <b>Seed from bill packing</b> to mark which input is White / Black / Charak —
-  tare uses that qty.
+  Dispatch packing lists every active <b>Packing material</b> (White / Black / Charak — add more under Masters).
+  Pick <b>Seed from bill packing</b> on an input so the rate formula can read that packing count.
+  It does not restrict which packing a dispatch line may enter.
 </p>
 <p class="rs-hint">
   Works like your Excel price sheet, but rows have <b>names</b> instead of cell numbers
@@ -85,7 +67,7 @@
   becomes the bill quantity (net weight) and <b>Rate</b> on the row that becomes the bill
   rate — both can still be typed on the voucher. Drag ⋮⋮ to set row order —
   same sequence on the bill (inputs, then calculated rows).
-  Tick <b>Processing</b> on drawing, bunching, etc. — detailed reports add them.
+  Drawing and bunching on the bill are their own columns. Tick <b>Processing</b> only if a sheet input still feeds those codes.
   Test values recalculate instantly.
 </p>
 

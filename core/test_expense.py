@@ -158,8 +158,8 @@ class PurchaseExpenseTests(ExpenseBase):
 class ElectricityTests(ExpenseBase):
     def test_bill_posts_to_ledger(self):
         b = ElectricityBill.objects.create(
-            bill_date=date(2026, 9, 1), bill_number="MSEB-1",
-            bill_amount=Decimal("32000"), due_date=date(2026, 9, 20),
+            bill_date=timezone.localdate(), bill_number="MSEB-1",
+            bill_amount=Decimal("32000"), due_date=timezone.localdate() + timedelta(days=10),
             provider="MSEDCL",
         )
         row = self.ledger(category=ExpenseCategory.ELECTRICITY).get()

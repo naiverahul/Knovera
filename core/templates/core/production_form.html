@@ -21,7 +21,6 @@ button.ibar{font-family:inherit}
 .entry-strip > .strip-prod{flex:1.6 1 180px;min-width:0}
 .entry-strip > .strip-copy{flex:1.2 1 140px;min-width:0}
 .entry-strip > .strip-qty{flex:0 0 140px}
-.entry-strip > #ePackWrap{flex:0 1 auto}
 .entry-strip > .strip-rmk{flex:1.4 1 140px;min-width:0}
 .entry-strip > .strip-clear{flex:0 0 36px}
 .strip-x{width:32px;height:32px;padding:0;border:1px solid var(--danger);background:var(--danger-bg, color-mix(in srgb, var(--danger) 12%, var(--bg)));color:var(--danger);border-radius:var(--radius-sm);font:700 16px/1 var(--font-display);cursor:pointer}
@@ -131,7 +130,6 @@ button.ibar{font-family:inherit}
           <tr>
             <th>Product</th>
             <th class="num" style="width:120px">Qty</th>
-            <th style="width:130px">Packing</th>
             <th>Line remarks</th>
             {% if not readonly %}<th style="width:150px"></th>{% endif %}
           </tr>
@@ -160,10 +158,6 @@ button.ibar{font-family:inherit}
               <input type="number" id="eQty" step="0.001" min="0"{% if readonly %} disabled{% endif %}>
               <span class="unit-tag" id="eQtyUnit"></span>
             </div>
-          </div>
-          <div id="ePackWrap" style="display:none">
-            <label>Packing (NOS)</label>
-            <div id="ePacking" style="display:flex;gap:8px;align-items:center"></div>
           </div>
           {% if not readonly %}
           <div class="strip-rmk">
@@ -201,7 +195,7 @@ button.ibar{font-family:inherit}
       {{ formset.management_form }}
       {% for f in formset %}
         <div class="line-form" data-index="{{ forloop.counter0 }}">
-          {{ f.id }}{{ f.DELETE }}{{ f.product }}{{ f.qty }}{{ f.remarks }}{{ f.packing_qty }}{{ f.sort_order }}
+          {{ f.id }}{{ f.DELETE }}{{ f.product }}{{ f.qty }}{{ f.remarks }}{{ f.sort_order }}
         </div>
       {% endfor %}
     </div>
@@ -247,7 +241,6 @@ button.ibar{font-family:inherit}
 <script>
 const PRODUCTS = {{ products_json|safe }};
 const COPY = {{ copy_docs_json|safe }};
-const PACK_EMPTY = {{ packing_empty_json|default:"{}"|safe }};
 const READONLY = {{ readonly|yesno:"true,false" }};
 const PROFILE_URL = "{% url 'production-profile' 0 %}";
 const stockLines = [];
@@ -266,39 +259,6 @@ function qtyf(n, places){
   return String(Number(x.toFixed(p)));
 }
 function productOf(id){ return PRODUCTS.find(x => String(x.id) === String(id)) || {}; }
-
-function packLabel(productId, code){
-  const t = (productOf(productId).packing || []).find(t => t.code === code);
-  return t ? t.label : code;
-}
-function fmtPack(packing, productId){
-  return Object.entries(packing || {})
-    .filter(([, q]) => Number(q) > 0)
-    .map(([c, q]) => `${Number(q)}(${escAttr(packLabel(productId, c))})`)
-    .join(" ");
-}
-function renderPackInputs(productId, values){
-  const wrap = document.getElementById("ePackWrap");
-  const box = document.getElementById("ePacking");
-  if(!wrap || !box) return;
-  const types = productOf(productId).packing || [];
-  if(!types.length){ wrap.style.display = "none"; box.innerHTML = ""; return; }
-  wrap.style.display = "";
-  box.innerHTML = types.map(t => `
-    <label style="display:flex;align-items:center;gap:4px;font-size:12px;margin:0">${escAttr(t.label)}
-      <input type="number" step="1" min="0" style="width:72px" data-pack="${escAttr(t.code)}"
-        title="${escAttr(t.name)} — empty store: ${escAttr(PACK_EMPTY[t.code] || "0")}"
-        value="${escAttr((values || {})[t.code] || "")}"${READONLY ? " disabled" : ""}>
-    </label>`).join("");
-}
-function readPackInputs(){
-  const out = {};
-  document.querySelectorAll("#ePacking [data-pack]").forEach(inp => {
-    const q = Number(inp.value);
-    if(q > 0) out[inp.getAttribute("data-pack")] = inp.value;
-  });
-  return out;
-}
 
 function fillProductSelect(){
   const sel = document.getElementById("eProduct");
@@ -344,14 +304,11 @@ function loadFromHidden(){
     const get = name => box.querySelector(`[name$="-${name}"]`);
     const product = get("product")?.value;
     if(!product && !get("id")?.value) return;
-    let packing = {};
-    try { packing = JSON.parse(get("packing_qty")?.value || "{}") || {}; } catch (e) {}
     stockLines.push({
       id: get("id")?.value || "",
       product,
       qty: get("qty")?.value || "",
       remarks: get("remarks")?.value || "",
-      packing,
       DELETE: !!(get("DELETE") && get("DELETE").checked),
     });
   });
@@ -410,7 +367,7 @@ function renderStockLines(){
   if(!body) return;
   const alive = stockLines.map((l, i) => ({l, i})).filter(x => !x.l.DELETE && x.l.product);
   if(!alive.length){
-    body.innerHTML = `<tr><td colspan="${READONLY ? 4 : 5}" style="color:var(--muted)">No products yet — pick a product and click Add product.</td></tr>`;
+    body.innerHTML = `<tr><td colspan="${READONLY ? 3 : 4}" style="color:var(--muted)">No products yet — pick a product and click Add product.</td></tr>`;
     return;
   }
   body.innerHTML = "";
@@ -420,7 +377,6 @@ function renderStockLines(){
     if(i === focusIdx || i === editIdx) tr.className = "active";
     tr.innerHTML = `<td>${escAttr(p.name || l.product)} <span style="color:var(--meta);font-size:11px">${escAttr(p.code || "")}</span></td>
       <td class="num">${escAttr(l.qty)} <span class="unit-cell">${escAttr(p.unit || "")}</span></td>
-      <td>${fmtPack(l.packing, l.product)}</td>
       <td class="line-rmk">${escAttr(l.remarks || "")}</td>
       ${READONLY ? "" : `<td style="white-space:nowrap">
         <button type="button" class="btn-mini" data-edit="${i}" title="Edit this line">Edit</button>
@@ -469,7 +425,6 @@ function editLine(i){
   if(qty) qty.value = ln.qty || "";
   const rmk = document.getElementById("eLineRemarks");
   if(rmk) rmk.value = ln.remarks || "";
-  renderPackInputs(ln.product, ln.packing);
   setQtyUnit();
   updateAddBtn();
   renderStockLines();
@@ -487,7 +442,6 @@ function clearStrip(){
   if(qty) qty.value = "";
   const rmk = document.getElementById("eLineRemarks");
   if(rmk) rmk.value = "";
-  renderPackInputs("", {});
   setQtyUnit();
 }
 
@@ -503,7 +457,6 @@ function addStripLine(){
   const product = document.getElementById("eProduct")?.value || "";
   const qty = document.getElementById("eQty")?.value || "";
   const remarks = (document.getElementById("eLineRemarks")?.value || "").trim();
-  const packing = readPackInputs();
   if(!product){ alert("Select a product."); return false; }
   if(!qty || Number(qty) <= 0){ alert("Enter quantity."); return false; }
   if(editIdx !== null && stockLines[editIdx] && !stockLines[editIdx].DELETE){
@@ -513,14 +466,13 @@ function addStripLine(){
       product,
       qty,
       remarks,
-      packing,
       DELETE: false,
     };
     focusIdx = editIdx;
     editIdx = null;
     updateAddBtn();
   } else {
-    stockLines.push({id: "", product, qty, remarks, packing, DELETE: false});
+    stockLines.push({id: "", product, qty, remarks, DELETE: false});
     focusIdx = stockLines.length - 1;
   }
   clearStrip();
@@ -542,7 +494,6 @@ function writeHidden(){
     html += `<input type="hidden" name="lines-${idx}-product" value="${escAttr(ln.product || "")}">`;
     html += `<input type="hidden" name="lines-${idx}-qty" value="${escAttr(ln.qty || "")}">`;
     html += `<input type="hidden" name="lines-${idx}-remarks" value="${escAttr(ln.remarks || "")}">`;
-    html += `<input type="hidden" name="lines-${idx}-packing_qty" value="${escAttr(JSON.stringify(ln.packing || {}))}">`;
     html += `<input type="hidden" name="lines-${idx}-sort_order" value="${idx}">`;
     if(ln.DELETE) html += `<input type="hidden" name="lines-${idx}-DELETE" value="on">`;
   });
@@ -561,7 +512,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.getElementById("eProduct")?.addEventListener("change", () => {
     setQtyUnit();
-    renderPackInputs(document.getElementById("eProduct")?.value || "", readPackInputs());
     renderBom();
   });
   document.getElementById("eQty")?.addEventListener("input", renderBom);
@@ -578,7 +528,7 @@ document.addEventListener("DOMContentLoaded", () => {
     doc.lines.forEach(ln => {
       stockLines.push({
         id: "", product: String(ln.product || ""), qty: ln.qty || "",
-        remarks: ln.remarks || "", packing: ln.packing || {}, DELETE: false,
+        remarks: ln.remarks || "", DELETE: false,
       });
     });
     const remarks = document.getElementById("id_remarks");

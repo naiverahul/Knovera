@@ -966,16 +966,14 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
       </div>
     </div>
 
-    {% if access_keys|has_any:"customers,report.customer_ledger,suppliers,report.supplier_ledger,products,categories,rate_card,units,purchase_charges,purchase_accounts,banks" %}
+    {% if access_keys|has_any:"customers,report.customer_ledger,suppliers,report.supplier_ledger,products,units,purchase_charges,purchase_accounts,banks" %}
     <div class="menu">
       <button type="button">Masters ▾</button>
       <div class="menu-panel">
         {% if "customers" in access_keys or "report.customer_ledger" in access_keys %}<a href="{% url 'party-list' %}?type=customer">Customer</a>{% endif %}
         {% if "suppliers" in access_keys or "report.supplier_ledger" in access_keys %}<a href="{% url 'party-list' %}?type=supplier">Supplier</a>{% endif %}
         {% if "products" in access_keys %}<a href="{% url 'product-list' %}">Product</a>{% endif %}
-        {% if "categories" in access_keys %}<a href="{% url 'product-category-list' %}">Product Categories</a>{% endif %}
         {% if "products" in access_keys %}<a href="{% url 'packaging-type-list' %}">Packing material</a>{% endif %}
-        {% if "rate_card" in access_keys %}<a href="{% url 'rate-card' %}">Rate Card</a>{% endif %}
         {% if "units" in access_keys %}<a href="{% url 'unit-new' %}">Add Unit</a>{% endif %}
         {% if "purchase_charges" in access_keys %}<a href="{% url 'purchase-charges' %}">Purchase Other Charges</a>{% endif %}
         {% if "purchase_accounts" in access_keys %}<a href="{% url 'purchase-accounts' %}">Purchase Accounts (PUR A/c)</a>{% endif %}

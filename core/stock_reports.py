@@ -13,7 +13,7 @@ from .models import (
     CompanyProfile,
     Dispatch,
     DispatchLine,
-    PackagingType,
+    PackingMaterial,
     Product,
     ProductCategory,
     Purchase,
@@ -364,15 +364,20 @@ def _dispatch_packing(dispatch_ids):
     if not dispatch_ids:
         return {}
     out = {}
-    for ln in DispatchLine.objects.filter(dispatch_id__in=dispatch_ids).only(
-        "dispatch_id", "product_id", "packing_qty",
-    ):
-        out[(ln.dispatch_id, ln.product_id)] = ln.packing_qty or {}
+    qs = DispatchLine.objects.filter(dispatch_id__in=dispatch_ids).prefetch_related(
+        "packing_lines__packing_material",
+    )
+    for ln in qs:
+        qty_map = {}
+        for pl in ln.packing_lines.all():
+            if pl.qty and pl.qty > 0:
+                qty_map[pl.packing_material.code] = format(pl.qty.normalize(), "f")
+        out[(ln.dispatch_id, ln.product_id)] = qty_map
     return out
 
 
 def _packaging_type_index():
-    return {t.code: t for t in PackagingType.objects.all()}
+    return {t.code: t for t in PackingMaterial.objects.all()}
 
 
 def _sorted_packing_items(raw, types):
@@ -413,11 +418,9 @@ def _packing_rows(raw, types):
 
 
 def _row_packing_qty(row, dispatch_packing):
+    """Only dispatch moves packing — production carries none."""
     if row.dispatch_id:
         return dispatch_packing.get((row.dispatch_id, row.product_id)) or {}
-    pline = getattr(row, "production_line", None) if row.production_line_id else None
-    if pline is not None:
-        return pline.packing_qty or {}
     return {}
 
 

@@ -7,6 +7,12 @@
 <link rel="stylesheet" href="{% static 'core/entry.css' %}">
 <style>
 #emptyReturnForm .grid .lk-field{min-width:220px;max-width:420px;padding:4px 6px}
+.erline-del{display:none}
+.erline-act{width:52px;text-align:center}
+.erline-remove{width:32px;height:32px;padding:0;border:1px solid var(--danger);
+  background:var(--danger-bg, color-mix(in srgb, var(--danger) 12%, var(--bg)));
+  color:var(--danger);border-radius:var(--radius-sm);font:700 16px/1 var(--font-display);cursor:pointer}
+.erline-remove:hover{background:color-mix(in srgb, var(--danger) 22%, var(--bg))}
 </style>
 {% endblock %}
 {% block content %}
@@ -19,19 +25,28 @@
   {% endfor %}
   <h2>Packing returned</h2>
   {{ formset.management_form }}
-  <table class="grid">
-    <thead><tr><th>Packing type</th><th class="num">Qty</th><th></th></tr></thead>
-    <tbody>
+  <table class="grid" id="emptyReturnLines">
+    <thead><tr><th>Packing type</th><th class="num">Qty</th><th class="num">Weight kg</th><th></th></tr></thead>
+    <tbody id="emptyReturnBody">
     {% for f in formset %}
-    <tr>
+    <tr class="erline-row{% if f.instance.pk %} has-id{% endif %}">
       <td>{% for hidden in f.hidden_fields %}{{ hidden }}{% endfor %}{{ f.packaging_type }}{{ f.packaging_type.errors }}
-        <span style="display:none">{{ f.DELETE }}</span></td>
+        <span class="erline-del">{{ f.DELETE }}</span></td>
       <td>{{ f.qty }}{{ f.qty.errors }}</td>
-      <td>{% if not posted %}<label>{{ f.DELETE }} remove</label>{% endif %}</td>
+      <td>{{ f.actual_weight_kg }}{{ f.actual_weight_kg.errors }}</td>
+      <td class="erline-act">{% if not posted %}<button type="button" class="erline-remove" title="Remove" aria-label="Remove">✕</button>{% endif %}</td>
     </tr>
     {% endfor %}
     </tbody>
   </table>
+  {% if not posted %}
+  <div style="margin-top:8px">
+    <button type="button" class="btn secondary" id="erlineAdd">+ Add packing</button>
+  </div>
+  <p style="color:var(--muted);font-size:12px;margin:10px 0 0">
+    Packing type opens a search pane — type name or code, ↑↓ Enter to pick. Add a row per packing item.
+  </p>
+  {% endif %}
   {% if not posted %}
   <div style="margin-top:14px">
     <button class="btn" type="submit">Post empty return</button>
@@ -73,15 +88,25 @@
   }
   function packingRows() {
     const held = (party && party.value && OUTSTANDING[String(party.value)]) || {};
-    return PACK_TYPES.map(t => ({
-      value: String(t.id),
-      code: t.code || "",
-      name: t.name || "",
-      label: t.label || "",
-      held: held[String(t.id)] || "",
-    }));
+    return PACK_TYPES.map(t => {
+      const cell = held[String(t.id)];
+      let shown = "";
+      if (cell && typeof cell === "object") {
+        shown = cell.weight ? `${cell.qty} / ${cell.weight} kg` : (cell.qty || "");
+      } else if (cell) {
+        shown = cell;
+      }
+      return {
+        value: String(t.id),
+        code: t.code || "",
+        name: t.name || "",
+        label: t.label || "",
+        held: shown,
+      };
+    });
   }
-  document.querySelectorAll("#emptyReturnForm select[name$='-packaging_type']").forEach(sel => {
+  function attachPackingLookup(sel) {
+    if (!sel || !window.Lookup) return;
     Lookup.attach(sel, {
       title: "Packing type",
       placeholder: "— packing type —",
@@ -94,7 +119,72 @@
       ],
       rows: packingRows,
     });
-  });
+  }
+
+  const body = document.getElementById("emptyReturnBody");
+  const addBtn = document.getElementById("erlineAdd");
+  const firstSel = body && body.querySelector("select[name$='-packaging_type']");
+  const prefixMatch = firstSel && firstSel.name.match(/^(.*)-\d+-packaging_type$/);
+  const prefix = prefixMatch ? prefixMatch[1] : "lines";
+  const totalEl = document.getElementById(`id_${prefix}-TOTAL_FORMS`);
+
+  function wireRow(row) {
+    attachPackingLookup(row.querySelector("select[name$='-packaging_type']"));
+    const rm = row.querySelector(".erline-remove");
+    if (!rm || rm.dataset.bound) return;
+    rm.dataset.bound = "1";
+    rm.addEventListener("click", () => {
+      const del = row.querySelector(`input[name$="-DELETE"]`);
+      if (del) del.checked = true;
+      row.style.display = "none";
+      row.querySelectorAll("select, input[type='number'], input[type='text']").forEach(el => {
+        if (el.tagName === "SELECT") el.selectedIndex = 0;
+        else el.value = "";
+      });
+      const sel = row.querySelector("select[name$='-packaging_type']");
+      if (sel && window.Lookup) Lookup.sync(sel);
+    });
+  }
+
+  if (body) body.querySelectorAll(".erline-row").forEach(wireRow);
+
+  if (body && addBtn && totalEl) {
+    addBtn.addEventListener("click", () => {
+      const rows = [...body.querySelectorAll(".erline-row")];
+      const proto = rows.findLast(r => r.style.display !== "none") || rows[rows.length - 1];
+      if (!proto) return;
+      const idx = parseInt(totalEl.value, 10);
+      const re = new RegExp(`${prefix}-(\\d+)-`, "g");
+      const reId = new RegExp(`id_${prefix}-(\\d+)`, "g");
+      const html = proto.outerHTML
+        .replace(re, `${prefix}-${idx}-`)
+        .replace(reId, `id_${prefix}-${idx}`);
+      const wrap = document.createElement("tbody");
+      wrap.innerHTML = html.trim();
+      const neu = wrap.firstElementChild;
+      neu.classList.remove("has-id");
+      neu.style.display = "";
+      neu.querySelectorAll(".lk-field").forEach(el => el.remove());
+      neu.querySelectorAll("[data-bound]").forEach(el => { delete el.dataset.bound; });
+      neu.querySelectorAll("input, select").forEach(el => {
+        if (el.type === "checkbox") el.checked = false;
+        else if (el.type === "hidden" && el.name && el.name.endsWith("-id")) el.value = "";
+        else if (el.tagName === "SELECT") {
+          el.classList.remove("lk-hidden");
+          el.selectedIndex = 0;
+        }
+        else if (el.name && el.name.endsWith("-DELETE")) { /* keep */ }
+        else if (el.name && el.name.endsWith("-actual_weight_kg")) el.value = "0";
+        else el.value = "";
+      });
+      body.appendChild(neu);
+      totalEl.value = idx + 1;
+      wireRow(neu);
+      const sel = neu.querySelector("select[name$='-packaging_type']");
+      if (sel && window.Lookup) Lookup.focus(sel);
+      else if (sel) sel.focus();
+    });
+  }
 })();
 </script>
 {% endblock %}

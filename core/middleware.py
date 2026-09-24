@@ -84,7 +84,7 @@ class AccessControlMiddleware:
 
 
 class TwoFactorSetupMiddleware:
-    """Owners cannot use the app until Google Authenticator is set up.
+    """Signed-in users cannot use the app until Google Authenticator is set up.
 
     Machine agents (scale / backup) stay exempt. Browser APIs — including
     /api/mobile/ and /api/gate/ used by the PWA — must not skip this check.
@@ -126,8 +126,7 @@ class TwoFactorSetupMiddleware:
             return JsonResponse(
                 {
                     "detail": (
-                        "Owner accounts must set up Google Authenticator "
-                        "before using this app."
+                        "Set up Google Authenticator before using this app."
                     ),
                     "code": "2fa_setup",
                 },
@@ -135,7 +134,7 @@ class TwoFactorSetupMiddleware:
             )
         messages.warning(
             request,
-            "Owner accounts must protect this company data with Google Authenticator. "
+            "Protect this company data with Google Authenticator. "
             "Scan the QR code to finish.",
         )
         if chosen_experience(request) == MOBILE or request.path.startswith("/app/"):

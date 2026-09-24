@@ -284,7 +284,10 @@ def _line_qs(
     if category_id:
         qs = qs.filter(product__category_id=category_id)
     if goods_type in ProductCategory.GoodsType.values:
-        qs = qs.filter(product__category__goods_type=goods_type)
+        qs = qs.filter(
+            Q(product__goods_type=goods_type)
+            | Q(product__goods_type="", product__category__goods_type=goods_type)
+        )
     return qs
 
 

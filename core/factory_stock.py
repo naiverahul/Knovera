@@ -240,9 +240,7 @@ def classify_products(products: Iterable[Product]) -> dict[int, str]:
     )
     out = {}
     for p in products:
-        gt = ""
-        if p.category_id:
-            gt = p.category.goods_type or ""
+        gt = p.effective_goods_type()
         if gt == ProductCategory.GoodsType.RAW_MATERIAL:
             out[p.pk] = "rm"
             continue

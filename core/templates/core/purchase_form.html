@@ -17,7 +17,7 @@ button.ibar{font-family:inherit}
 .pur-row input,.pur-row select{flex:1;min-width:0;padding:4px 6px;font-size:13px}
 .pur-flags{display:flex;flex-direction:column;gap:4px;font-size:12.5px;padding-top:2px}
 .pur-flags label{display:flex;align-items:center;gap:6px;min-width:0}
-.entry-strip{display:grid;grid-template-columns:2.2fr 84px 84px 84px 110px auto;gap:6px;align-items:end;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px;margin-bottom:8px}
+.entry-strip{display:grid;grid-template-columns:148px 1.6fr 84px 88px 84px 84px 110px auto;gap:6px;align-items:end;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px;margin-bottom:8px}
 .entry-strip label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}
 .entry-strip input,.entry-strip select{width:100%;padding:4px 6px}
 .entry-meta{display:grid;grid-template-columns:1fr 120px;gap:8px;margin:0 0 8px;padding:0 2px}
@@ -192,22 +192,24 @@ button.ibar{font-family:inherit}
 
       {% if show_lines %}
       {% if not readonly %}
-      <div class="entry-meta" id="catFilterRow" style="grid-template-columns:240px 1fr;align-items:end;margin-bottom:8px">
-        <div>
-          <label>Category (optional)</label>
-          <select id="eCategory"><option value="">— all products —</option></select>
-        </div>
-        <p style="margin:0 0 4px;font-size:12px;color:var(--muted)">
-          Optional filter by rate-sheet family. Pick a product to see vendor inputs
-          (same sheet as a bill — <b>Vendor</b> rows come from the supplier invoice).
-        </p>
-      </div>
       <div class="entry-strip" id="entryStrip">
         <div>
+          <label>Line</label>
+          <select id="eLineKind">
+            <option value="product">Product</option>
+            <option value="packing">Packing material</option>
+          </select>
+        </div>
+        <div id="eProductWrap">
           <label>Product</label>
           <select id="eProduct"><option value="">— select product —</option></select>
         </div>
+        <div id="ePackingWrap" hidden>
+          <label>Packing material</label>
+          <select id="ePacking"><option value="">— select packing —</option></select>
+        </div>
         <div><label>Qty</label><input type="number" id="eQty" step="0.001" min="0" value=""></div>
+        <div><label>Weight kg</label><input type="number" id="eWeight" step="0.001" min="0" value=""></div>
         <div><label>Rate</label><input type="number" id="eRate" step="0.01" min="0" value=""></div>
         {% if not is_challan %}
         <div><label>Disc %</label><input type="number" id="eDisc" step="0.01" min="0" value="0"></div>
@@ -221,14 +223,13 @@ button.ibar{font-family:inherit}
       </div>
       <div id="lastRateHint" style="font-size:12px;font-weight:600;margin:3px 0 8px"></div>
       <div id="bookedCopperHint" class="comp-box" style="display:none;margin:6px 0 8px;font-size:13px;font-weight:600;line-height:1.45"></div>
-      <div class="comp-box" id="ratePanel" style="display:none">
-        <h4>Rate calculation — <span id="rpCatName"></span>
-          <span style="font-weight:500;color:var(--muted)">(Vendor = type from this invoice; rest come from product / rate card)</span></h4>
+      <div class="comp-box" id="ratePanel" style="display:none" hidden>
+        <h4>Rate calculation — <span id="rpCatName"></span></h4>
         <p id="rpBookedCopper" style="margin:6px 0 8px;font-size:13px;font-weight:600;line-height:1.45"></p>
         <table id="rpTable">
           <thead><tr>
             <th style="width:88px">From</th><th>Row</th><th style="width:140px;text-align:right">Value</th>
-            <th>Formula</th><th style="width:70px">Unit</th>
+            <th>Unit</th>
           </tr></thead>
           <tbody id="rpBody"></tbody>
         </table>
@@ -241,7 +242,8 @@ button.ibar{font-family:inherit}
 
       <table class="lines-grid" id="linesTable">
         <thead>
-          <tr><th style="width:40px">S.No</th><th>Product</th><th class="num" style="width:80px">Qty</th>
+          <tr><th style="width:40px">S.No</th><th>Item</th><th class="num" style="width:80px">Qty</th>
+              <th class="num" style="width:80px">Kg</th>
               <th class="num" style="width:80px">Rate</th>{% if not is_challan %}<th class="num" style="width:70px">Disc</th>{% endif %}
               <th class="num" style="width:100px">Amount</th>{% if not readonly %}<th style="width:52px"></th>{% endif %}</tr>
         </thead>
@@ -317,7 +319,7 @@ button.ibar{font-family:inherit}
       {{ formset.management_form }}
       {% for f in formset %}
         <div class="line-form" data-index="{{ forloop.counter0 }}">
-          {{ f.id }}{{ f.DELETE }}{{ f.product }}{{ f.qty }}{{ f.rate }}{{ f.discount_percent }}{{ f.description }}{{ f.hsn_code }}{{ f.gst_percent }}{{ f.booking_line }}{{ f.rate_calc }}
+          {{ f.id }}{{ f.DELETE }}{{ f.product }}{{ f.packing_material }}{{ f.qty }}{{ f.actual_weight_kg }}{{ f.rate }}{{ f.discount_percent }}{{ f.description }}{{ f.hsn_code }}{{ f.gst_percent }}{{ f.booking_line }}{{ f.rate_calc }}
         </div>
       {% endfor %}
       {{ charge_formset.management_form }}
@@ -378,6 +380,7 @@ button.ibar{font-family:inherit}
 <script src="{% static 'core/lookup.js' %}"></script>
 <script>
 const PRODUCTS = {{ products_json|safe }};
+const PACKING = {{ packing_json|safe }};
 const CATEGORIES = {{ categories_json|safe }};
 const CHARGES = {{ charges_json|safe }};
 const PUR_ACCOUNTS = {{ pur_accounts_json|safe }};
@@ -652,16 +655,6 @@ function applyPurAccount(fromUser){
   recompute();
 }
 
-function fillCategorySelect(){
-  const sel = document.getElementById("eCategory");
-  if(!sel) return;
-  CATEGORIES.forEach(c => {
-    const o = document.createElement("option");
-    o.value = c.id;
-    o.textContent = c.name;
-    sel.appendChild(o);
-  });
-}
 function fillProductSelect(){
   const sel = document.getElementById("eProduct");
   if(!sel) return;
@@ -675,10 +668,41 @@ function fillProductSelect(){
     sel.appendChild(o);
   });
 }
-function productMatchesCategory(p){
-  const cat = document.getElementById("eCategory")?.value;
-  if(!cat) return true;
-  return String(p.category_id || "") === String(cat);
+function fillPackingSelect(){
+  const sel = document.getElementById("ePacking");
+  if(!sel) return;
+  PACKING.forEach(m => {
+    const o = document.createElement("option");
+    o.value = m.id;
+    o.textContent = `${m.name} (${m.code})`;
+    sel.appendChild(o);
+  });
+}
+function lineKind(){
+  return document.getElementById("eLineKind")?.value || "product";
+}
+function setLineKind(kind, clear){
+  const sel = document.getElementById("eLineKind");
+  if(sel) sel.value = kind;
+  const isPack = kind === "packing";
+  const prodWrap = document.getElementById("eProductWrap");
+  const packWrap = document.getElementById("ePackingWrap");
+  if(prodWrap) prodWrap.hidden = isPack;
+  if(packWrap) packWrap.hidden = !isPack;
+  if(!clear) return;
+  const prodSel = document.getElementById("eProduct");
+  const packSel = document.getElementById("ePacking");
+  if(isPack && prodSel){
+    prodSel.value = "";
+    if(window.Lookup) Lookup.sync(prodSel);
+    hideRatePanel();
+    const hintEl = document.getElementById("lastRateHint");
+    if(hintEl) hintEl.textContent = "";
+  }
+  if(!isPack && packSel){
+    packSel.value = "";
+    if(window.Lookup) Lookup.sync(packSel);
+  }
 }
 function fillChargeSelect(){
   const sel = document.getElementById("cAcct");
@@ -740,20 +764,6 @@ function attachLookups(){
     })),
   });
 
-  const catSel = document.getElementById("eCategory");
-  if(catSel) Lookup.attach(catSel, {
-    title: "Category",
-    placeholder: "— all products —",
-    searchHint: "name / code",
-    columns: [
-      {key:"name", label:"Category"},
-      {key:"code", label:"Code", width:"140px", cls:"muted"},
-    ],
-    rows: rowsFor(catSel, index(CATEGORIES), (c, o) => ({
-      value: o.value, name: c.name || o.textContent.trim(), code: c.code || "",
-    })),
-  });
-
   const prod = document.getElementById("eProduct");
   const pmap = index(PRODUCTS);
   if(prod) Lookup.attach(prod, {
@@ -771,12 +781,27 @@ function attachLookups(){
     rows: () => Array.from(prod.options)
       .filter(o => o.value)
       .map(o => pmap[o.value])
-      .filter(p => p && productMatchesCategory(p))
+      .filter(p => p)
       .map(p => ({
         value: String(p.id), code: p.code || "", name: p.name || "",
         cat: p.category__name || "",
         unit: p.unit__code || "", hsn: p.hsn_code || "", gst: num(p.gst_percent),
       })),
+  });
+
+  const pack = document.getElementById("ePacking");
+  const mmap = index(PACKING);
+  if(pack) Lookup.attach(pack, {
+    title: "Packing material",
+    placeholder: "— select packing —",
+    searchHint: "name / code",
+    columns: [
+      {key:"code", label:"Code", width:"120px"},
+      {key:"name", label:"Packing"},
+    ],
+    rows: rowsFor(pack, mmap, (m, o) => ({
+      value: o.value, code: m.code || "", name: m.name || o.textContent.trim(),
+    })),
   });
 
   const chg = document.getElementById("cAcct");
@@ -817,6 +842,15 @@ function rateCalcSubRows(ln){
     .join("");
 }
 
+function lineItemLabel(ln){
+  if(ln.packing_material){
+    const m = PACKING.find(x => String(x.id) === String(ln.packing_material)) || {};
+    return `${m.name || "Packing"} <span style="color:var(--meta);font-size:11px">${m.code||""} packing</span>`;
+  }
+  const p = PRODUCTS.find(x => String(x.id) === String(ln.product)) || {};
+  return `${p.name || ln.product} <span style="color:var(--meta);font-size:11px">${p.code||""}</span>${ln.booking_line ? ` <span style="color:var(--fg);font-size:11px">booking</span>` : ""}${rateCalcSubRows(ln)}`;
+}
+
 function renderLines(){
   const body = document.getElementById("linesBody");
   if(!body) return;
@@ -827,13 +861,14 @@ function renderLines(){
     if(ln.DELETE) return;
     sn += 1;
     tqty += Number(ln.qty)||0;
-    const p = PRODUCTS.find(x => String(x.id) === String(ln.product)) || {};
     const tr = document.createElement("tr");
     if(i === editIdx) tr.style.background = "color-mix(in srgb, var(--accent) 10%, var(--bg))";
     const discCell = IS_CHALLAN ? "" : `<td class="num">${money(ln.discount_percent)}</td>`;
+    const wt = ln.packing_material ? Number(ln.actual_weight_kg || 0).toFixed(3) : "—";
     tr.innerHTML = `<td>${sn}</td>
-      <td>${p.name || ln.product} <span style="color:var(--meta);font-size:11px">${p.code||""}</span>${ln.booking_line ? ` <span style="color:var(--fg);font-size:11px">booking</span>` : ""}${rateCalcSubRows(ln)}</td>
+      <td>${lineItemLabel(ln)}</td>
       <td class="num">${Number(ln.qty).toFixed(2)}</td>
+      <td class="num">${wt}</td>
       <td class="num">${rupee(ln.rate)}</td>
       ${discCell}
       <td class="num">${rupee(lineAmount(ln.qty, ln.rate, ln.discount_percent))}</td>
@@ -868,11 +903,19 @@ function editLine(i){
   const ln = lines[i];
   if(!ln || ln.DELETE) return;
   editIdx = i;
+  setLineKind(ln.packing_material ? "packing" : "product", false);
   const prodSel = document.getElementById("eProduct");
+  const packSel = document.getElementById("ePacking");
   prodSel.value = ln.product || "";
-  if(window.Lookup) Lookup.sync(prodSel);
+  if(packSel) packSel.value = ln.packing_material || "";
+  if(window.Lookup){
+    Lookup.sync(prodSel);
+    if(packSel) Lookup.sync(packSel);
+  }
   document.getElementById("eDesc").value = ln.description || "";
   document.getElementById("eQty").value = ln.qty || "";
+  const wEl = document.getElementById("eWeight");
+  if(wEl) wEl.value = ln.actual_weight_kg || "";
   document.getElementById("eRate").value = ln.rate || "";
   document.getElementById("eDisc") && (document.getElementById("eDisc").value = ln.discount_percent || "0");
   document.getElementById("eHsn").value = ln.hsn_code || "";
@@ -1151,7 +1194,8 @@ async function loadRatePanel(productId){
 function loadFromHidden(){
   document.querySelectorAll(".line-form").forEach(div => {
     const product = div.querySelector("[name$='-product']")?.value;
-    if(!product && !div.querySelector("[name$='-id']")?.value) return;
+    const packing_material = div.querySelector("[name$='-packing_material']")?.value;
+    if(!product && !packing_material && !div.querySelector("[name$='-id']")?.value) return;
     let rateCalc = null;
     try {
       const raw = div.querySelector("[name$='-rate_calc']")?.value || "";
@@ -1160,7 +1204,9 @@ function loadFromHidden(){
     lines.push({
       id: div.querySelector("[name$='-id']")?.value || "",
       product,
+      packing_material: packing_material || "",
       qty: div.querySelector("[name$='-qty']")?.value || "0",
+      actual_weight_kg: div.querySelector("[name$='-actual_weight_kg']")?.value || "0",
       rate: div.querySelector("[name$='-rate']")?.value || "0",
       discount_percent: div.querySelector("[name$='-discount_percent']")?.value || "0",
       description: div.querySelector("[name$='-description']")?.value || "",
@@ -1197,8 +1243,10 @@ function writeHidden(){
   html += `<input type="hidden" name="lines-MAX_NUM_FORMS" value="1000">`;
   activeLines.forEach((ln, i) => {
     html += `<input type="hidden" name="lines-${i}-id" value="${ln.id||""}">`;
-    html += `<input type="hidden" name="lines-${i}-product" value="${ln.product}">`;
+    html += `<input type="hidden" name="lines-${i}-product" value="${ln.product||""}">`;
+    html += `<input type="hidden" name="lines-${i}-packing_material" value="${ln.packing_material||""}">`;
     html += `<input type="hidden" name="lines-${i}-qty" value="${ln.qty}">`;
+    html += `<input type="hidden" name="lines-${i}-actual_weight_kg" value="${ln.actual_weight_kg||0}">`;
     html += `<input type="hidden" name="lines-${i}-rate" value="${ln.rate}">`;
     html += `<input type="hidden" name="lines-${i}-discount_percent" value="${ln.discount_percent||0}">`;
     html += `<input type="hidden" name="lines-${i}-description" value="${(ln.description||"").replace(/"/g,"&quot;")}">`;
@@ -1225,10 +1273,11 @@ function writeHidden(){
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  fillCategorySelect();
   fillProductSelect();
+  fillPackingSelect();
   fillChargeSelect();
   attachLookups();
+  setLineKind("product", false);
   loadFromHidden();
   renderLines();
   renderCharges();
@@ -1248,6 +1297,10 @@ document.addEventListener("DOMContentLoaded", () => {
       if(id === "eQty") renderMaterialBalances();
     });
   });
+  document.getElementById("eLineKind")?.addEventListener("change", () => {
+    setLineKind(lineKind(), true);
+    renderMaterialBalances();
+  });
   document.getElementById("eProduct")?.addEventListener("change", e => {
     const opt = e.target.selectedOptions[0];
     const hintEl = document.getElementById("lastRateHint");
@@ -1258,14 +1311,6 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
     document.getElementById("eHsn").value = opt.dataset.hsn || "";
-    const p = PRODUCTS.find(x => String(x.id) === String(opt.value));
-    if(p && p.category_id){
-      const catSel = document.getElementById("eCategory");
-      if(catSel && !catSel.value){
-        catSel.value = p.category_id;
-        if(window.Lookup) Lookup.sync(catSel);
-      }
-    }
     // Default rate: FIFO open PO leftover, else leave blank for vendor typing.
     const booked = fifoOrderedRate(MATERIAL_BALANCES[opt.value]);
     if(booked != null) document.getElementById("eRate").value = money(booked);
@@ -1276,14 +1321,11 @@ document.addEventListener("DOMContentLoaded", () => {
     loadRatePanel(opt.value);
     renderMaterialBalances();
   });
-  document.getElementById("eCategory")?.addEventListener("change", () => {
-    const sel = document.getElementById("eProduct");
-    const p = PRODUCTS.find(x => String(x.id) === String(sel?.value));
-    if(p && !productMatchesCategory(p)){
-      sel.value = "";
-      if(window.Lookup) Lookup.sync(sel);
-      hideRatePanel();
-    }
+  document.getElementById("ePacking")?.addEventListener("change", () => {
+    hideRatePanel();
+    const hintEl = document.getElementById("lastRateHint");
+    if(hintEl) hintEl.textContent = "";
+    renderMaterialBalances();
   });
   document.getElementById("cAcct")?.addEventListener("change", e => {
     const opt = e.target.selectedOptions[0];
@@ -1303,14 +1345,24 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.getElementById("btnAddLine")?.addEventListener("click", () => {
-    const product = document.getElementById("eProduct").value;
+    const kind = lineKind();
+    const product = kind === "product" ? document.getElementById("eProduct").value : "";
+    const packing_material = kind === "packing" ? (document.getElementById("ePacking")?.value || "") : "";
     const qty = document.getElementById("eQty").value;
     const rate = document.getElementById("eRate").value;
-    if(!product || !qty){ alert("Select product and enter qty."); return; }
-    const usingEngine = rp && String(rp.productId) === String(product);
+    const actual_weight_kg = document.getElementById("eWeight")?.value || "0";
+    if((!product && !packing_material) || !qty){
+      alert(kind === "packing"
+        ? "Select packing material and enter qty."
+        : "Select a product and enter qty.");
+      return;
+    }
+    const usingEngine = product && rp && String(rp.productId) === String(product);
     const ln = {
       id: editIdx !== null ? (lines[editIdx].id || "") : "",
-      product, qty, rate,
+      product: packing_material ? "" : product,
+      packing_material: packing_material || "",
+      qty, rate, actual_weight_kg,
       discount_percent: document.getElementById("eDisc")?.value || "0",
       description: document.getElementById("eDesc").value || "",
       hsn_code: document.getElementById("eHsn").value || "",
@@ -1328,6 +1380,7 @@ document.addEventListener("DOMContentLoaded", () => {
     else { lines.push(ln); }
     document.getElementById("eQty").value = "";
     document.getElementById("eRate").value = "";
+    if(document.getElementById("eWeight")) document.getElementById("eWeight").value = "";
     if(document.getElementById("eDisc")) document.getElementById("eDisc").value = "0";
     document.getElementById("eAmt").value = "";
     document.getElementById("eDesc").value = "";
@@ -1335,7 +1388,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if(hintEl) hintEl.textContent = "";
     hideRatePanel();
     renderLines(); recompute(); renderStanding(); renderMaterialBalances();
-    Lookup.focus(document.getElementById("eProduct"));
+    Lookup.focus(document.getElementById(kind === "packing" ? "ePacking" : "eProduct"));
   });
 
   document.getElementById("btnAddChg")?.addEventListener("click", () => {
@@ -1422,7 +1475,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const alive = lines.filter(l => !l.DELETE);
     if(SHOW_LINES && !alive.length){
       e.preventDefault();
-      alert("Add at least one product line.");
+      alert("Add at least one product or packing line.");
       return;
     }
     if(AMOUNT_ONLY && !alive.length){

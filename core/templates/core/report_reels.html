@@ -7,7 +7,7 @@
 {% endblock %}
 {% block content %}
 <h1>Returnable packing material</h1>
-<p style="color:var(--muted)">Plant empty store starts at 0 and falls when production uses packing. Customer = packing they still hold (issued − returned). Finished product qty is stock ledger, not this report.</p>
+<p style="color:var(--muted)">Plant stock falls when a dispatch issues packing. Customer = packing they still hold (issued − returned), in both NOS and KG. Finished product qty is the stock ledger, not this report.</p>
 
 <form method="get" class="actions" style="gap:10px;align-items:end">
   <div>
@@ -26,14 +26,13 @@
 
 <h2>At plant</h2>
 <table class="grid">
-  <thead><tr><th>Packing type</th><th class="num">Empty store</th><th class="num">Loaded on stock</th><th class="num">Total</th></tr></thead>
+  <thead><tr><th>Packing type</th><th class="num">Qty (NOS)</th><th class="num">Weight (KG)</th></tr></thead>
   <tbody>
   {% for row in plant %}
   <tr>
     <td>{{ row.type.name }}</td>
-    <td class="num">{{ row.empty|floatformat:0 }}</td>
-    <td class="num">{{ row.loaded|floatformat:0 }}</td>
-    <td class="num">{{ row.qty|floatformat:0 }}</td>
+    <td class="num">{{ row.qty|floatformat:"-3" }}</td>
+    <td class="num">{{ row.weight|floatformat:"-3" }}</td>
   </tr>
   {% endfor %}
   </tbody>
@@ -41,18 +40,19 @@
 
 <h2>With customers</h2>
 <table class="grid">
-  <thead><tr><th>Customer</th><th>Code</th><th>Packing type</th><th class="num">Outstanding</th><th></th></tr></thead>
+  <thead><tr><th>Customer</th><th>Code</th><th>Packing type</th><th class="num">Outstanding (NOS)</th><th class="num">Outstanding (KG)</th><th></th></tr></thead>
   <tbody>
   {% for row in customers %}
   <tr>
     <td>{{ row.party_name }}</td>
     <td>{{ row.party_code }}</td>
     <td>{{ row.type.name }}</td>
-    <td class="num">{{ row.qty|floatformat:0 }}</td>
+    <td class="num">{{ row.qty|floatformat:"-3" }}</td>
+    <td class="num">{{ row.weight|floatformat:"-3" }}</td>
     <td><a href="{% url 'report-reel-statement' row.party_id %}">Statement</a></td>
   </tr>
   {% empty %}
-  <tr><td colspan="5" style="color:var(--muted)">No packing outstanding with customers.</td></tr>
+  <tr><td colspan="6" style="color:var(--muted)">No packing outstanding with customers.</td></tr>
   {% endfor %}
   </tbody>
 </table>

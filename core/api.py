@@ -708,6 +708,7 @@ def booking_standing(request):
                 "lines": [
                     {
                         "id": ln["id"],
+                        "source": ln.get("source") or "line",
                         "product_id": ln["product_id"],
                         "code": ln["code"],
                         "name": ln["name"],

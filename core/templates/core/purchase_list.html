@@ -44,7 +44,7 @@
   {% if kind == 'debit' %}
   <td>{% with lines=p.lines.all %}{% if lines %}
     <details class="return-drop">
-      <summary>{% if lines|length == 1 %}{{ lines.0.product.name|default:lines.0.description|default:"1 item" }}{% else %}{{ lines|length }} items{% endif %}</summary>
+      <summary>{% if lines|length == 1 %}{{ lines.0.packing_material.name|default:lines.0.product.name|default:lines.0.description|default:"1 item" }}{% else %}{{ lines|length }} items{% endif %}</summary>
       <table class="return-lines">
         <thead><tr>
           <th>Date returned</th><th class="num">Quantity</th>
@@ -55,7 +55,7 @@
         <tr>
           <td>{{ p.purchase_date|date:"d/m/Y" }}</td>
           <td class="num">{{ ln.qty|floatformat:3 }}</td>
-          <td>{% if ln.product %}{% if ln.product.code %}{{ ln.product.code }} · {% endif %}{{ ln.product.name }}{% if ln.product.unit %} · {{ ln.product.unit.code }}{% endif %}{% endif %}{% if ln.description %}{% if ln.product %} · {% endif %}{{ ln.description }}{% endif %}</td>
+          <td>{% if ln.packing_material %}{{ ln.packing_material.code }} · {{ ln.packing_material.name }} · packing{% elif ln.product %}{% if ln.product.code %}{{ ln.product.code }} · {% endif %}{{ ln.product.name }}{% if ln.product.unit %} · {{ ln.product.unit.code }}{% endif %}{% endif %}{% if ln.description %}{% if ln.product or ln.packing_material %} · {% endif %}{{ ln.description }}{% endif %}</td>
           <td class="num">{{ ln.rate|floatformat:2 }}</td>
         </tr>
         {% endfor %}

@@ -3,8 +3,7 @@
 {% block content %}
 <h1>Booking Report — Party Wise {{ date_from|date:"d/m/Y" }} To {{ date_to|date:"d/m/Y" }}</h1>
 <p style="color:var(--muted);margin:-6px 0 14px">
-  Running remaining after each booking and each bill draw:
-  average rate, total qty left, last booked rate, last booked qty left.
+  Each lot is <b>qty @ rate</b>. Bills under that lot draw it. Left is what remains on that lot.
 </p>
 {% include "core/_booking_report_nav.html" %}
 {% if party %}<p><b>{{ party.name }}</b>{% if party.code %} · {{ party.code }}{% endif %}</p>{% endif %}
@@ -42,51 +41,39 @@
 <table class="grid">
 <thead>
 <tr>
-  <th>Date</th><th>Particular</th>
-  <th class="num">Qty in</th><th class="num">Qty out</th>
-  <th class="num">Avg Rate ₹</th><th class="num">Total Qty left</th>
-  <th class="num">Last booked rate ₹</th><th class="num">Last booked qty left</th>
+  <th>Booking / Bill</th>
+  <th class="num" style="text-align:center">Qty @ Rate</th>
+  <th class="num">Drawn</th>
+  <th class="num">Left</th>
 </tr>
 </thead>
 <tbody>
-{% if g.opening %}
-<tr>
-  <td>{{ date_from|date:"d/m/Y" }}</td>
-  <td>Opening</td>
-  <td class="num"></td><td class="num"></td>
-  <td class="num">{{ g.opening.average_rate }}</td>
-  <td class="num">{{ g.opening.remaining }}</td>
-  <td class="num">{{ g.opening.last_rate }}</td>
-  <td class="num">{{ g.opening.last_qty }}</td>
-</tr>
-{% endif %}
-{% for r in g.rows %}
-<tr>
-  <td>{{ r.date|date:"d/m/Y" }}</td>
-  <td>
-    {% if r.kind == "booking" and r.booking_id %}
-      <a href="{% url 'booking-detail' r.booking_id %}"><b>{{ r.doc }}</b></a>
-    {% elif r.kind == "bill" and r.bill_id %}
-      <a href="{% url 'bill-edit' r.bill_id %}">Bill {{ r.doc }}</a>
-    {% else %}{{ r.doc }}{% endif %}
-  </td>
-  <td class="num">{% if r.qty_in %}{{ r.qty_in }}{% endif %}</td>
-  <td class="num">{% if r.qty_out %}{{ r.qty_out }}{% endif %}</td>
-  <td class="num">{{ r.average_rate }}</td>
-  <td class="num">{{ r.remaining }}</td>
-  <td class="num">{{ r.last_rate }}</td>
-  <td class="num">{{ r.last_qty }}</td>
-</tr>
-{% empty %}
-<tr><td colspan="8">No booking or bill movement in this range.</td></tr>
-{% endfor %}
+{% for s in g.statements %}
 <tr class="total">
-  <td colspan="4">Closing</td>
-  <td class="num">{{ g.closing.average_rate }}</td>
-  <td class="num">{{ g.closing.remaining }}</td>
-  <td class="num">{{ g.closing.last_rate }}</td>
-  <td class="num">{{ g.closing.last_qty }}</td>
+  <td>
+    <a href="{% url 'booking-detail' s.booking_id %}"><b>{{ s.doc }}</b></a> {{ s.date|date:"d/m/Y" }}
+  </td>
+  <td class="num" style="text-align:center;white-space:nowrap">
+    {{ s.qty }} {{ g.product.unit.code }} @ ₹{{ s.rate }}
+  </td>
+  <td class="num">{{ s.drawn }}</td>
+  <td class="num">{{ s.remaining }}</td>
 </tr>
+{% for d in s.draws %}
+<tr>
+  <td style="padding-left:28px">
+    {% if d.bill_id %}
+      <a href="{% url 'bill-edit' d.bill_id %}">Bill {{ d.doc }}</a>
+    {% else %}{{ d.doc }}{% endif %}
+  </td>
+  <td></td>
+  <td class="num">{{ d.qty }}</td>
+  <td class="num">{{ d.remaining }}</td>
+</tr>
+{% endfor %}
+{% empty %}
+<tr><td colspan="4">No booking or bill movement in this range.</td></tr>
+{% endfor %}
 </tbody>
 </table>
 {% empty %}
@@ -97,8 +84,8 @@
 <thead>
 <tr>
   <th>Party</th><th>Product</th>
-  <th class="num">Avg Rate ₹</th><th class="num">Total Qty left</th>
-  <th class="num">Last booked rate ₹</th><th class="num">Last booked qty left</th>
+  <th class="num">Qty left</th>
+  <th class="num" style="text-align:center">Open lot</th>
   <th class="no-print"></th>
 </tr>
 </thead>
@@ -107,14 +94,14 @@
 <tr>
   <td>{{ g.party.name }}</td>
   <td>{{ g.product.name }}</td>
-  <td class="num">{{ g.closing.average_rate }}</td>
   <td class="num">{{ g.closing.remaining }}</td>
-  <td class="num">{{ g.closing.last_rate }}</td>
-  <td class="num">{{ g.closing.last_qty }}</td>
+  <td class="num" style="text-align:center;white-space:nowrap">
+    {% if g.closing.fifo_qty %}{{ g.closing.fifo_qty }} @ ₹{{ g.closing.fifo_rate }}{% else %}—{% endif %}
+  </td>
   <td class="no-print"><a href="?party={{ g.party.pk }}&amp;from={{ date_from|date:'Y-m-d' }}&amp;to={{ date_to|date:'Y-m-d' }}{% if product_id %}&amp;product={{ product_id }}{% endif %}">Ledger</a></td>
 </tr>
 {% empty %}
-<tr><td colspan="7">No raw-material bookings in this range.</td></tr>
+<tr><td colspan="5">No raw-material bookings in this range.</td></tr>
 {% endfor %}
 </tbody>
 </table>

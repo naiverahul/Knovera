@@ -5,7 +5,7 @@ Qty identity is Product.unit — see core.stock.StockQty. Writers fill one ledge
 column; readers expose a single qty + unit. Rows are never rewritten.
 Entry: weigh lines add finished stock and auto-consume raw materials per BOM.
 Dispatch: gate QR scan (or auto from bill) removes stock in the product's unit.
-Returnable packing material is optional per category — see PackagingType.
+Returnable packing material is optional per category — see PackingMaterial.
 """
 
 from datetime import datetime, time, timedelta
@@ -186,14 +186,18 @@ class Unit(models.Model):
 class Product(models.Model):
     """SKU master. Standard (catalog) or customised (linked to one customer/supplier).
 
-    Any product can be produced and/or purchased. Raw vs finished lives on
-    ``ProductCategory.goods_type``, not on the SKU.
+    Any product can be produced and/or purchased. Raw vs finished is
+    ``Product.goods_type`` (set on the SKU).
     Unique business key is ``code``: SPRO######## or CPRO######## (immutable, up to 1 crore each).
     """
 
     class ProductType(models.TextChoices):
         STANDARD = "standard", "Standard"
         CUSTOMISED = "customised", "Customised"
+
+    class GoodsType(models.TextChoices):
+        RAW_MATERIAL = "raw_material", "Raw Material"
+        FINISHED_GOODS = "finished_goods", "Finished Goods"
 
     CODE_DIGITS = 8  # SPRO/CPRO + 8 digits → up to 1 crore each
     CODE_PREFIX = {
@@ -217,7 +221,15 @@ class Product(models.Model):
     category = models.ForeignKey(
         "ProductCategory", null=True, blank=True, on_delete=models.PROTECT,
         related_name="products",
-        help_text="Rate-engine family (Copper Cable, PVC Compound…). Optional.",
+        help_text="Legacy rate-engine family. Unused in the office UI.",
+    )
+    goods_type = models.CharField(
+        max_length=20,
+        choices=GoodsType.choices,
+        blank=True,
+        default="",
+        db_index=True,
+        help_text="Raw Material or Finished Goods. Set on the product, not a category.",
     )
     unit_weight_kg = models.DecimalField(
         max_digits=10, decimal_places=3, null=True, blank=True,
@@ -248,6 +260,22 @@ class Product(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.code})" if self.code else self.name
+
+    def effective_goods_type(self) -> str:
+        if self.goods_type:
+            return self.goods_type
+        if self.category_id:
+            return self.category.goods_type or ""
+        return ""
+
+    @classmethod
+    def goods_type_q(cls, goods_type: str):
+        from django.db.models import Q
+        if not goods_type:
+            return Q()
+        return Q(goods_type=goods_type) | (
+            Q(goods_type="") & Q(category__goods_type=goods_type)
+        )
 
     @classmethod
     def code_prefix(cls, product_type: str) -> str:
@@ -1266,9 +1294,6 @@ class ProductionEntry(models.Model):
 
     @transaction.atomic
     def delete(self, *args, **kwargs):
-        from .returnable import sync_production_packing
-
-        sync_production_packing(self, desired_override={})
         self.reverse_stock()
         super().delete(*args, **kwargs)
 
@@ -1283,10 +1308,6 @@ class ProductionEntryLine(models.Model):
         validators=[MinValueValidator(Decimal("0.001"))],
     )
     remarks = models.CharField(max_length=200, blank=True)
-    packing_qty = models.JSONField(
-        default=dict, blank=True,
-        help_text='Packing loaded for this product, by type code, e.g. {"white": "22"}.',
-    )
     stock_posted = models.BooleanField(default=False)
     sort_order = models.PositiveSmallIntegerField(default=0)
 
@@ -1295,12 +1316,6 @@ class ProductionEntryLine(models.Model):
 
     def __str__(self):
         return f"{self.product.code} × {self.qty}"
-
-    @property
-    def packing_display(self) -> str:
-        from .returnable import format_packing
-
-        return format_packing(self.packing_qty)
 
     def _stock_deltas(self):
         from .stock import StockQty
@@ -1698,23 +1713,45 @@ class DispatchLine(models.Model):
     weight_kg = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
     # Optional; not entered on the dispatch form — used only if converting slip → bill.
     rate = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
-    packing_qty = models.JSONField(
-        default=dict, blank=True,
-        help_text='Returnable packing counts by type code, e.g. {"white": "38", "black": "12"}.',
-    )
 
     def __str__(self):
         return f"{self.product.code} × {self.units}"
 
     def packing_display(self) -> str:
-        from .returnable import format_packing
+        from .returnable import format_dispatch_line_packing
 
-        return format_packing(self.packing_qty)
+        return format_dispatch_line_packing(self)
 
     def print_rows(self) -> list:
         from .returnable import dispatch_line_print_rows
 
         return dispatch_line_print_rows(self)
+
+
+class DispatchPackingLine(models.Model):
+    """Entered packing qty and weight on one dispatch line. Weight is a fact, not qty × tare."""
+
+    dispatch_line = models.ForeignKey(
+        DispatchLine, on_delete=models.CASCADE, related_name="packing_lines",
+    )
+    packing_material = models.ForeignKey(
+        "PackingMaterial", on_delete=models.PROTECT, related_name="dispatch_lines",
+    )
+    qty = models.DecimalField(
+        max_digits=12, decimal_places=3, validators=[MinValueValidator(Decimal("0.001"))],
+    )
+    actual_weight_kg = models.DecimalField(max_digits=12, decimal_places=3, default=Decimal("0"))
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["dispatch_line", "packing_material"],
+                name="uniq_dispatch_packing_line_material",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.packing_material.code} × {self.qty}"
 
 
 class GateScanEvent(models.Model):
@@ -1743,10 +1780,10 @@ class GateScanEvent(models.Model):
         return f"{self.idempotency_key} {self.result}"
 
 
-class PackagingType(models.Model):
+class PackingMaterial(models.Model):
     """Returnable packing material: White, Black, Charak, later drums.
 
-    Counted in NOS. Not a sale SKU. Optional — only categories that opt in use these.
+    Counted in NOS. Not a sale SKU. Any active material can go on a dispatch line.
     """
 
     CODE_WHITE = "white"
@@ -1754,18 +1791,9 @@ class PackagingType(models.Model):
     CODE_CHARAK = "charak"
 
     DEFAULTS = (
-        {
-            "code": CODE_WHITE, "name": "White", "short_label": "W",
-            "tare_kg": Decimal("0.130"), "rate_qty_code": "no_of_reels", "sort_order": 10,
-        },
-        {
-            "code": CODE_BLACK, "name": "Black", "short_label": "B",
-            "tare_kg": Decimal("0.190"), "rate_qty_code": "no_of_black_reels", "sort_order": 20,
-        },
-        {
-            "code": CODE_CHARAK, "name": "Charak", "short_label": "Charak",
-            "tare_kg": Decimal("0"), "rate_qty_code": "no_of_charak", "sort_order": 30,
-        },
+        {"code": CODE_WHITE, "name": "White", "short_label": "W", "sort_order": 10},
+        {"code": CODE_BLACK, "name": "Black", "short_label": "B", "sort_order": 20},
+        {"code": CODE_CHARAK, "name": "Charak", "short_label": "Charak", "sort_order": 30},
     )
 
     code = models.SlugField(max_length=40, unique=True)
@@ -1773,14 +1801,6 @@ class PackagingType(models.Model):
     short_label = models.CharField(
         max_length=16, blank=True,
         help_text="Print shorthand, e.g. W / B / Charak.",
-    )
-    tare_kg = models.DecimalField(
-        max_digits=10, decimal_places=3, default=Decimal("0"),
-        help_text="Typical empty weight. Billing tare still lives on the rate sheet.",
-    )
-    rate_qty_code = models.SlugField(
-        max_length=40, blank=True,
-        help_text="Optional. Fallback rate-sheet input to seed from bill packing qty.",
     )
     sort_order = models.PositiveSmallIntegerField(default=0)
     is_active = models.BooleanField(default=True)
@@ -1797,49 +1817,67 @@ class PackagingType(models.Model):
             self.short_label = self.name[:8]
         super().save(*args, **kwargs)
 
+    def delete_blockers(self) -> list[str]:
+        """Cannot delete while any voucher or ledger row still points here."""
+        blockers = []
+
+        def _n(qs, singular, plural=None):
+            n = qs.count()
+            if n:
+                blockers.append(f"{n} {singular if n == 1 else (plural or singular + 's')}.")
+
+        _n(self.transactions.all(), "packing ledger row")
+        _n(self.dispatch_lines.all(), "dispatch packing line")
+        _n(self.purchase_lines.all(), "purchase line")
+        _n(self.bill_packing_rows.all(), "bill packing line")
+        _n(self.emptyreturnline_set.all(), "empty-return line")
+        return blockers
+
+    def can_delete(self) -> bool:
+        return not self.delete_blockers()
+
     @classmethod
     def ensure_defaults(cls):
+        codes = [spec["code"] for spec in cls.DEFAULTS]
+        if cls.objects.filter(code__in=codes).exists():
+            return
         for spec in cls.DEFAULTS:
             cls.objects.get_or_create(code=spec["code"], defaults=spec)
 
 
-class ReturnableLedger(models.Model):
+class PackingTransaction(models.Model):
     """Append-only packing-material movements. party=null is plant; party set is at-customer stock."""
 
-    class Reason(models.TextChoices):
+    class TransactionType(models.TextChoices):
         OPENING = "opening", "Opening"
-        PURCHASE = "purchase", "Packaging received"
-        PRODUCTION = "production", "Used in production"
-        ISSUE = "issue", "Issued with dispatch"
+        PURCHASE = "purchase", "Purchase"
+        DISPATCH_ISSUE = "dispatch_issue", "Issued with dispatch"
         EMPTY_RETURN = "empty_return", "Empty return"
         ADJUSTMENT = "adjustment", "Adjustment"
         SCRAP = "scrap", "Scrap / lost"
 
-    class Location(models.TextChoices):
-        EMPTY = "empty", "Empty store"
-        LOADED = "loaded", "Loaded on stock"
-
-    packaging_type = models.ForeignKey(
-        PackagingType, on_delete=models.PROTECT, related_name="ledger_rows",
+    packing_material = models.ForeignKey(
+        PackingMaterial, on_delete=models.PROTECT, related_name="transactions",
     )
     party = models.ForeignKey(
-        Party, null=True, blank=True, on_delete=models.PROTECT, related_name="reel_ledger",
+        Party, null=True, blank=True, on_delete=models.PROTECT, related_name="packing_transactions",
         help_text="Blank = plant. Set = packing account at this customer.",
     )
-    delta_qty = models.DecimalField(max_digits=12, decimal_places=3)
-    location = models.CharField(
-        max_length=10, choices=Location.choices, default=Location.EMPTY,
-        help_text="Plant bucket only: empty store vs loaded onto finished stock. Ignored for customer rows.",
-    )
-    reason = models.CharField(max_length=20, choices=Reason.choices)
+    quantity = models.DecimalField(max_digits=12, decimal_places=3)
+    actual_weight_kg = models.DecimalField(max_digits=12, decimal_places=3)
+    transaction_type = models.CharField(max_length=20, choices=TransactionType.choices)
     dispatch = models.ForeignKey(
-        Dispatch, null=True, blank=True, on_delete=models.SET_NULL, related_name="reel_rows",
+        Dispatch, null=True, blank=True, on_delete=models.SET_NULL, related_name="packing_transactions",
     )
     empty_return = models.ForeignKey(
-        "EmptyReturn", null=True, blank=True, on_delete=models.SET_NULL, related_name="ledger_rows",
+        "EmptyReturn", null=True, blank=True, on_delete=models.SET_NULL, related_name="packing_transactions",
     )
-    production = models.ForeignKey(
-        ProductionEntry, null=True, blank=True, on_delete=models.SET_NULL, related_name="packing_rows",
+    purchase = models.ForeignKey(
+        "Purchase", null=True, blank=True, on_delete=models.SET_NULL, related_name="packing_transactions",
+    )
+    bill = models.ForeignKey(
+        "Bill", null=True, blank=True, on_delete=models.SET_NULL, related_name="packing_transactions",
+        help_text="Set on credit-note reversals. Dispatch sync ignores these rows.",
     )
     note = models.CharField(max_length=200, blank=True)
     created_by = models.ForeignKey(
@@ -1850,13 +1888,13 @@ class ReturnableLedger(models.Model):
     class Meta:
         ordering = ["-created_at"]
         indexes = [
-            models.Index(fields=["packaging_type", "party"]),
+            models.Index(fields=["packing_material", "party"]),
             models.Index(fields=["dispatch"]),
         ]
 
     def __str__(self):
         loc = self.party.code if self.party_id else "PLANT"
-        return f"{self.packaging_type.code} {self.delta_qty:+} @ {loc} ({self.reason})"
+        return f"{self.packing_material.code} {self.quantity:+} @ {loc} ({self.transaction_type})"
 
 
 class EmptyReturn(models.Model):
@@ -1896,7 +1934,7 @@ class EmptyReturn(models.Model):
 
     @property
     def is_posted(self) -> bool:
-        return self.pk is not None and self.ledger_rows.exists()
+        return self.pk is not None and self.packing_transactions.exists()
 
     @transaction.atomic
     def post(self, user=None) -> bool:
@@ -1907,10 +1945,11 @@ class EmptyReturn(models.Model):
 
 class EmptyReturnLine(models.Model):
     empty_return = models.ForeignKey(EmptyReturn, on_delete=models.CASCADE, related_name="lines")
-    packaging_type = models.ForeignKey(PackagingType, on_delete=models.PROTECT)
+    packaging_type = models.ForeignKey(PackingMaterial, on_delete=models.PROTECT)
     qty = models.DecimalField(
         max_digits=12, decimal_places=3, validators=[MinValueValidator(Decimal("0.001"))],
     )
+    actual_weight_kg = models.DecimalField(max_digits=12, decimal_places=3, default=Decimal("0"))
 
     def __str__(self):
         return f"{self.packaging_type.code} × {self.qty}"
@@ -2228,127 +2267,21 @@ class Booking(models.Model):
     def customer_material_balances(
         cls, party_id, product_ids=None, *, exclude_bill_id=None, exclude_booking_id=None,
     ) -> dict:
-        """Pooled customer RM qty/rate in document-date order.
+        """Pooled customer RM qty/rate from the single FIFO walk.
 
-        Remaining + average stay weighted-average. ``fifo_rate`` / ``fifo_qty``
-        are the oldest remaining layer (consecutive same-rate lots pooled).
-        ``last_rate`` is still the newest booking rate.
+        Every open booking lot enters first, then every invoice draws the
+        oldest leftover — same leftovers the ledger and standing picker use.
+        ``fifo_rate`` / ``fifo_qty`` are the oldest remaining layer
+        (consecutive same-rate lots pooled). ``last_rate`` is the newest
+        booking rate.
         """
-        from collections import deque
-        from heapq import merge
+        from .booking_fifo import material_balances
 
-        wanted = set(product_ids or [])
-        materials = BookingMaterial.objects.filter(
-            booking__party_id=party_id,
-        ).exclude(
-            booking__status=cls.Status.DRAFT,
-        ).select_related("booking", "product", "product__unit").order_by(
-            "booking__booking_date", "booking__created_at", "pk",
+        return material_balances(
+            party_id, product_ids,
+            exclude_bill_id=exclude_bill_id,
+            exclude_booking_id=exclude_booking_id,
         )
-        if wanted:
-            materials = materials.filter(product_id__in=wanted)
-        if exclude_booking_id:
-            materials = materials.exclude(booking_id=exclude_booking_id)
-
-        usages = CustomerMaterialUsage.objects.filter(
-            bill_line__bill__party_id=party_id,
-            bill_line__bill__doc_type=Bill.DocType.INVOICE,
-        ).select_related("bill_line__bill", "product").order_by(
-            "bill_line__bill__bill_date", "bill_line__bill__created_at", "pk",
-        )
-        if wanted:
-            usages = usages.filter(product_id__in=wanted)
-        if exclude_bill_id:
-            usages = usages.exclude(bill_line__bill_id=exclude_bill_id)
-
-        book_events = []
-        last_rates = {}
-        names = {}
-        for row in materials:
-            last_rates[row.product_id] = row.rate
-            names[row.product_id] = row.product
-            if row.booking.status in cls.COMMITTED_STATUSES:
-                book_events.append((
-                    row.booking.booking_date, row.booking.created_at, 0, row.pk,
-                    row.product_id, row.qty, row.rate,
-                ))
-        use_events = []
-        for row in usages:
-            names[row.product_id] = row.product
-            use_events.append((
-                row.bill_line.bill.bill_date, row.bill_line.bill.created_at,
-                1, row.pk, row.product_id, -row.qty, Decimal("0"),
-            ))
-
-        state = {}
-        lots = {}
-        deficit = {}
-        for _day, _created, event_kind, _pk, pid, delta, rate in merge(
-            book_events, use_events,
-        ):
-            rec = state.setdefault(pid, {"qty": Decimal("0"), "value": Decimal("0")})
-            dq = lots.setdefault(pid, deque())
-            if event_kind == 0:
-                if rec["qty"] <= 0:
-                    rec["qty"] += delta
-                    rec["value"] = rec["qty"] * rate
-                else:
-                    rec["qty"] += delta
-                    rec["value"] += delta * rate
-                add = delta
-                owed = deficit.get(pid) or Decimal("0")
-                if owed:
-                    take = add if add < owed else owed
-                    add -= take
-                    deficit[pid] = owed - take
-                if add > 0:
-                    if dq and dq[-1][1] == rate:
-                        dq[-1][0] += add
-                    else:
-                        dq.append([add, rate])
-            else:
-                avg = rec["value"] / rec["qty"] if rec["qty"] else Decimal("0")
-                rec["qty"] += delta
-                rec["value"] += delta * avg
-                need = -delta
-                while need > 0 and dq:
-                    take = dq[0][0] if dq[0][0] < need else need
-                    dq[0][0] -= take
-                    need -= take
-                    if dq[0][0] == 0:
-                        dq.popleft()
-                if need:
-                    deficit[pid] = (deficit.get(pid) or Decimal("0")) + need
-
-        zero = Decimal("0")
-        out = {}
-        for pid in set(state) | wanted | set(last_rates):
-            rec = state.get(pid, {"qty": zero, "value": zero})
-            if rec["qty"]:
-                avg = rec["value"] / rec["qty"]
-            elif pid in last_rates:
-                avg = last_rates[pid]
-            else:
-                avg = zero
-            product = names.get(pid)
-            head = lots.get(pid) or ()
-            fifo_qty = head[0][0] if head else zero
-            fifo_rate = head[0][1] if head else zero
-            out[pid] = {
-                "product_id": pid,
-                "name": product.name if product else "",
-                "code": product.code if product else "",
-                "unit": product.unit.code if product and product.unit_id else "",
-                "remaining": rec["qty"].quantize(Decimal("0.001")),
-                "average_rate": avg.quantize(Decimal("0.01")),
-                "last_rate": (
-                    last_rates[pid].quantize(Decimal("0.01"))
-                    if pid in last_rates else zero
-                ),
-                "fifo_rate": fifo_rate.quantize(Decimal("0.01")),
-                "fifo_qty": fifo_qty.quantize(Decimal("0.001")),
-            }
-        return out
 
     @classmethod
     def supplier_material_balances(
@@ -2471,6 +2404,13 @@ class Booking(models.Model):
         return out
 
     @classmethod
+    def remaining_material_lots(cls, party_id, *, exclude_bill_id=None):
+        """FIFO leftover customer RM lots still open after billed usage."""
+        from .booking_fifo import remaining_lots
+
+        return remaining_lots(party_id, exclude_bill_id=exclude_bill_id)
+
+    @classmethod
     def standing_for(cls, party_id, kind, *, exclude_bill_id=None, exclude_purchase_id=None):
         """Reserved bookings for this party still having remaining qty."""
         bookings = (
@@ -2481,9 +2421,8 @@ class Booking(models.Model):
             .prefetch_related("lines__product", "lines__bill_draws", "lines__purchase_draws")
             .order_by("booking_date", "booking_no")
         )
-        if kind == cls.Kind.SALE:
-            bookings = bookings.filter(mode=cls.Mode.CUST_FG)
         rows = []
+        by_id = {}
         for booking in bookings:
             lines = []
             for ln in booking.lines.all():
@@ -2495,6 +2434,7 @@ class Booking(models.Model):
                     continue
                 lines.append({
                     "id": ln.pk,
+                    "source": "line",
                     "product_id": ln.product_id,
                     "code": ln.product.code,
                     "name": ln.product.name,
@@ -2504,14 +2444,127 @@ class Booking(models.Model):
                     "booked_rate": ln.booked_rate,
                 })
             if lines:
-                rows.append({
+                row = {
                     "id": booking.pk,
                     "booking_no": booking.booking_no,
                     "booking_date": booking.booking_date,
                     "notes": booking.notes,
                     "lines": lines,
-                })
+                }
+                rows.append(row)
+                by_id[booking.pk] = row
+        if kind == cls.Kind.SALE:
+            for lot in cls.remaining_material_lots(
+                party_id, exclude_bill_id=exclude_bill_id,
+            ):
+                rec = by_id.get(lot["booking_id"])
+                item = {
+                    "id": lot["id"],
+                    "source": "material",
+                    "product_id": lot["product_id"],
+                    "code": lot["code"],
+                    "name": lot["name"],
+                    "qty": lot["qty"],
+                    "drawn": lot["drawn"],
+                    "remaining": lot["remaining"],
+                    "booked_rate": lot["booked_rate"],
+                }
+                if rec is None:
+                    rec = {
+                        "id": lot["booking_id"],
+                        "booking_no": lot["booking_no"],
+                        "booking_date": lot["booking_date"],
+                        "notes": lot["notes"],
+                        "lines": [item],
+                    }
+                    rows.append(rec)
+                    by_id[lot["booking_id"]] = rec
+                else:
+                    rec["lines"].append(item)
+            rows.sort(key=lambda r: (r["booking_date"], r["booking_no"]))
         return rows
+
+    @classmethod
+    def material_need_for_lines(cls, items, party=None, *, exclude_bill_id=None):
+        """``items`` = [(product, qty), …] → {raw_product_id: required qty}.
+
+        BOM explode when present. Else, if this customer still has leftover
+        booked copper lots, the billed kg is FIFO copper — not the FG SKU.
+        """
+        need = {}
+        lots = None
+        if party is not None:
+            lots = [
+                {"product_id": lot["product_id"], "remaining": lot["remaining"]}
+                for lot in cls.remaining_material_lots(
+                    party.pk, exclude_bill_id=exclude_bill_id,
+                )
+            ]
+
+        def _add(pid, add):
+            if add > 0:
+                need[pid] = need.get(pid, Decimal("0")) + add
+
+        for product, raw_qty in items:
+            if not product:
+                continue
+            try:
+                qty = Decimal(str(raw_qty or "0"))
+            except (InvalidOperation, ValueError, TypeError):
+                qty = None
+            if qty is None or qty <= 0:
+                continue
+            boms = list(product.bom_lines.all())
+            if boms:
+                for bom in boms:
+                    _add(bom.raw_material_id, (qty * bom.qty_per_unit).quantize(Decimal("0.0001")))
+                continue
+            left = qty
+            if lots:
+                for lot in lots:
+                    if left <= 0:
+                        break
+                    take = lot["remaining"] if lot["remaining"] < left else left
+                    if take <= 0:
+                        continue
+                    lot["remaining"] -= take
+                    _add(lot["product_id"], take)
+                    left -= take
+                if left > 0:
+                    _add(lots[0]["product_id"], left)
+            else:
+                _add(product.pk, qty)
+        return need
+
+    @classmethod
+    def validate_customer_material_cap(cls, party, items, *, exclude_bill_id=None):
+        """Invoice may bill more than the leftover booked RM — the excess is a
+        spot/open-rate line, priced outside any booking. What it may not do is
+        bill against a raw material this customer has never booked at all;
+        that is a picked-the-wrong-product signal, not a split case."""
+        need = cls.material_need_for_lines(
+            items, party=party, exclude_bill_id=exclude_bill_id,
+        )
+        if not need:
+            return
+        balances = cls.customer_material_balances(
+            party.pk, list(need), exclude_bill_id=exclude_bill_id,
+        )
+        lots = cls.remaining_material_lots(party.pk, exclude_bill_id=exclude_bill_id)
+        lot_pids = {lot["product_id"] for lot in lots}
+        for pid, qty in need.items():
+            bal = balances.get(pid)
+            rem = (bal or {}).get("remaining") or Decimal("0")
+            tracked = pid in lot_pids or (bal is not None and (
+                rem or bal.get("last_rate") or bal.get("fifo_rate")
+            ))
+            if not tracked:
+                continue
+            if rem <= 0:
+                raise ValidationError(
+                    "No leftover booked raw material. Book new raw material "
+                    "before making this bill."
+                )
 
     @classmethod
     def validate_draws(cls, *, party, kind, items, exclude_bill_id=None, exclude_purchase_id=None):
@@ -2539,10 +2592,6 @@ class Booking(models.Model):
                 raise ValidationError(f"Booking {bl.booking.booking_no} is not for this party.")
             if bl.booking.kind != kind:
                 raise ValidationError(f"Booking {bl.booking.booking_no} does not match this voucher.")
-            if kind == cls.Kind.SALE and bl.booking.mode != cls.Mode.CUST_FG:
-                raise ValidationError(
-                    f"Booking {bl.booking.booking_no} uses pooled raw material, not a bill line."
-                )
             if bl.booking.status == cls.Status.CANCELLED:
                 raise ValidationError(f"Booking {bl.booking.booking_no} is cancelled.")
             if bl.booking.status == cls.Status.DRAFT:
@@ -3836,9 +3885,16 @@ class Purchase(models.Model):
 class PurchaseLine(models.Model):
     purchase = models.ForeignKey(Purchase, on_delete=models.CASCADE, related_name="lines")
     product = models.ForeignKey(Product, null=True, blank=True, on_delete=models.PROTECT)
+    packing_material = models.ForeignKey(
+        PackingMaterial, null=True, blank=True, on_delete=models.PROTECT,
+        related_name="purchase_lines",
+    )
     qty = models.DecimalField(
         max_digits=12, decimal_places=3,
         validators=[MinValueValidator(Decimal("0.001"))],
+    )
+    actual_weight_kg = models.DecimalField(
+        max_digits=12, decimal_places=3, default=Decimal("0"),
     )
     rate = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0"))
     discount_percent = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal("0"))
@@ -3855,6 +3911,17 @@ class PurchaseLine(models.Model):
     # product-scope values back to the master (buy rate ≠ sale rate).
     rate_calc = models.JSONField(null=True, blank=True)
 
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(product__isnull=True)
+                    | models.Q(packing_material__isnull=True)
+                ),
+                name="purchaseline_product_xor_packing",
+            ),
+        ]
+
     @property
     def amount(self) -> Decimal:
         gross = self.qty * self.rate
@@ -3862,8 +3929,18 @@ class PurchaseLine(models.Model):
         return (gross * (Decimal("1") - disc)).quantize(Decimal("0.01"))
 
     def __str__(self):
-        code = self.product.code if self.product_id else (self.description or "line")
+        if self.packing_material_id:
+            code = self.packing_material.code
+        elif self.product_id:
+            code = self.product.code
+        else:
+            code = self.description or "line"
         return f"{code} × {self.qty}"
+
+    def clean(self):
+        super().clean()
+        if self.product_id and self.packing_material_id:
+            raise ValidationError("Set product or packing material, not both.")
 
     def _stock_deltas(self):
         """Map qty into units and/or kg based on product unit."""
@@ -3871,11 +3948,35 @@ class PurchaseLine(models.Model):
 
         return StockQty.to_deltas(self.product, self.qty)
 
+    def _packing_signed(self):
+        qty = self.qty
+        weight = self.actual_weight_kg or Decimal("0")
+        if self.purchase.posts_stock_out:
+            qty, weight = -qty, -weight
+        return qty, weight
+
     def post_stock(self):
-        if self.stock_posted or not self.product_id:
+        if self.stock_posted:
             return
         purchase = self.purchase
         if not purchase.posts_stock:
+            return
+        if self.packing_material_id:
+            qty, weight = self._packing_signed()
+            PackingTransaction.objects.create(
+                packing_material_id=self.packing_material_id,
+                party=None,
+                quantity=qty,
+                actual_weight_kg=weight,
+                transaction_type=PackingTransaction.TransactionType.PURCHASE,
+                purchase=purchase,
+                created_by=purchase.created_by,
+                note=f"{purchase.voucher_title} {purchase.purchase_no}",
+            )
+            self.stock_posted = True
+            type(self).objects.filter(pk=self.pk).update(stock_posted=True)
+            return
+        if not self.product_id:
             return
         du, dk = self._stock_deltas()
         if purchase.posts_stock_out:
@@ -3899,9 +4000,26 @@ class PurchaseLine(models.Model):
         type(self).objects.filter(pk=self.pk).update(stock_posted=True)
 
     def reverse_stock(self, user=None):
-        if not self.stock_posted or not self.product_id:
+        if not self.stock_posted:
             return
         purchase = self.purchase
+        if self.packing_material_id:
+            qty, weight = self._packing_signed()
+            PackingTransaction.objects.create(
+                packing_material_id=self.packing_material_id,
+                party=None,
+                quantity=-qty,
+                actual_weight_kg=-weight,
+                transaction_type=PackingTransaction.TransactionType.ADJUSTMENT,
+                purchase=purchase,
+                created_by=user or purchase.created_by,
+                note=f"Reverse {purchase.voucher_title} {purchase.purchase_no}",
+            )
+            self.stock_posted = False
+            type(self).objects.filter(pk=self.pk).update(stock_posted=False)
+            return
+        if not self.product_id:
+            return
         du, dk = self._stock_deltas()
         if purchase.posts_stock_out:
             du, dk = -du, -dk
@@ -3928,16 +4046,25 @@ class PurchaseLine(models.Model):
 
             snapshot_bill_line(self, write_back=False)
         was_posted = False
-        old_product_id = old_qty = None
+        old_product_id = old_packing_id = old_qty = old_weight = None
         if self.pk:
             prev = type(self).objects.filter(pk=self.pk).values(
-                "stock_posted", "product_id", "qty",
+                "stock_posted", "product_id", "packing_material_id", "qty",
+                "actual_weight_kg",
             ).first()
             if prev:
                 was_posted = prev["stock_posted"]
                 old_product_id = prev["product_id"]
+                old_packing_id = prev["packing_material_id"]
                 old_qty = prev["qty"]
-        if was_posted and (old_product_id != self.product_id or old_qty != self.qty):
+                old_weight = prev["actual_weight_kg"]
+        changed = (
+            old_product_id != self.product_id
+            or old_packing_id != self.packing_material_id
+            or old_qty != self.qty
+            or old_weight != self.actual_weight_kg
+        )
+        if was_posted and changed:
             # reverse using old values
             old = type(self).objects.get(pk=self.pk)
             old.reverse_stock()
@@ -4244,6 +4371,20 @@ class Bill(models.Model):
         return self.doc_type in self.STOCK_OUT_TYPES
 
     @property
+    def is_bill_first(self) -> bool:
+        """True when this invoice was typed directly, not fetched from a slip.
+
+        Bill-first invoices own their packing entry; the slip they create is
+        rebuilt from the bill on every save. Slip-first invoices only carry the
+        slip's packing snapshot and ignore any packing posted on the bill.
+        """
+        if not self.needs_dispatch:
+            return False
+        if not self.dispatch_id:
+            return True
+        return (self.dispatch.notes or "").startswith(Dispatch.STUB_NOTE_PREFIX)
+
+    @property
     def affects_stock_in(self) -> bool:
         return self.doc_type in self.STOCK_IN_TYPES
 
@@ -4413,6 +4554,12 @@ class Bill(models.Model):
             self.against_bill_no = orig.bill_no
             if not self.against_bill_date:
                 self.against_bill_date = orig.bill_date
+        if self.dispatch_id and self.needs_dispatch:
+            # Challan details follow the slip the bill was made from.
+            if not self.challan_no:
+                self.challan_no = self.dispatch.slip_no
+            if not self.challan_date:
+                self.challan_date = timezone.localdate(self.dispatch.created_at)
         # Stock-out invoices still get a stub slip (blank-bill / tests).
         # Service and financial-only vouchers must not create dispatch rows.
         if not self.dispatch_id and self.needs_dispatch:
@@ -4599,7 +4746,7 @@ class Bill(models.Model):
         dlines = list(
             dispatch.lines.select_related(
                 "product", "product__unit", "product__category",
-            ).prefetch_related("product__bom_lines")
+            ).prefetch_related("product__bom_lines", "packing_lines__packing_material")
         )
         last_by_product = {}
         booked_rod = {}
@@ -4640,11 +4787,15 @@ class Bill(models.Model):
                 and row.get("scope") in ("line", "product")
                 and row.get("value") is not None
             }
-            from .returnable import merge_packing_into_inputs, set_line_packing_from_qty
+            from .returnable import (
+                copy_dispatch_packing_to_bill_line, merge_packing_into_inputs,
+                packing_qty_from_dispatch_line,
+            )
 
+            pack_qty = packing_qty_from_dispatch_line(line)
             if product.category_id:
                 seed_inputs = merge_packing_into_inputs(
-                    product.category, seed_inputs, line.packing_qty,
+                    product.category, seed_inputs, pack_qty,
                 )
             fifo_rod = booked_rod.get(product.pk)
             if fifo_rod:
@@ -4674,7 +4825,7 @@ class Bill(models.Model):
                 hsn_code=product.hsn_code or "",
                 rate_calc=rate_calc,
             )
-            set_line_packing_from_qty(bline, line.packing_qty)
+            copy_dispatch_packing_to_bill_line(line, bline)
         bill.recompute_totals()
         dispatch.mark_billed()  # billed ⇒ always published
         return bill
@@ -4691,9 +4842,6 @@ class Bill(models.Model):
         product_lines = list(
             self.lines.filter(product__isnull=False).select_related(
                 "product", "product__unit", "product__category",
-            ).prefetch_related(
-                "packing_items__packaging_type",
-                "product__category__variables__packaging_type",
             )
         )
         if not product_lines:
@@ -4725,19 +4873,56 @@ class Bill(models.Model):
         dispatch.save()
         from .stock import StockQty
 
-        dispatch.lines.all().delete()
-        from .returnable import sync_line_packing_with_rate_calc
+        from .returnable import copy_dispatch_packing_to_bill_line
 
+        # Packing entered on the bill wins; fall back to what the slip already
+        # carried (a slip rebuilt from a bill that was saved before packing UI).
+        saved_packing = [
+            (
+                line.product_id,
+                [
+                    (r.packaging_type_id, r.qty, r.actual_weight_kg)
+                    for r in line.packing_items.all()
+                    if r.qty and r.qty > 0
+                ],
+            )
+            for line in product_lines
+        ]
+        if not any(rows for _pid, rows in saved_packing):
+            saved_packing = [
+                (
+                    d.product_id,
+                    [
+                        (pl.packing_material_id, pl.qty, pl.actual_weight_kg)
+                        for pl in d.packing_lines.all()
+                        if pl.qty and pl.qty > 0
+                    ],
+                )
+                for d in dispatch.lines.prefetch_related("packing_lines").order_by("id")
+            ]
+        dispatch.lines.all().delete()
+        unused = set(range(len(saved_packing)))
         for line in product_lines:
             weight_kg = line.units if StockQty.is_weight(line.product) else None
-            DispatchLine.objects.create(
+            dline = DispatchLine.objects.create(
                 dispatch=dispatch,
                 product=line.product,
                 units=line.units,
                 weight_kg=weight_kg,
                 rate=line.rate,
-                packing_qty=sync_line_packing_with_rate_calc(line),
             )
+            idx = next(
+                (i for i in unused if saved_packing[i][0] == line.product_id),
+                None,
+            )
+            if idx is not None:
+                unused.discard(idx)
+                for mid, qty, wt in saved_packing[idx][1]:
+                    DispatchPackingLine.objects.create(
+                        dispatch_line=dline, packing_material_id=mid,
+                        qty=qty, actual_weight_kg=wt or Decimal("0"),
+                    )
+            copy_dispatch_packing_to_bill_line(dline, line)
         was_ungated = dispatch.gated_at is None
         if was_ungated:
             dispatch.gate_scan(
@@ -4761,20 +4946,18 @@ class Bill(models.Model):
 
     @transaction.atomic
     def sync_returnable_packing(self, user=None) -> bool:
-        """Copy bill packing rows onto the slip, then align the packing ledger."""
+        """Copy dispatch packing onto the bill (snapshot), then align the packing ledger."""
         if not self.dispatch_id or not self.needs_dispatch:
             return False
         dispatch = self.dispatch
-        from .returnable import sync_dispatch_issue, sync_line_packing_with_rate_calc
+        from .returnable import copy_dispatch_packing_to_bill_line, sync_dispatch_issue
 
-        dlines = list(dispatch.lines.select_related("product").order_by("id"))
+        dlines = list(dispatch.lines.select_related("product").prefetch_related(
+            "packing_lines__packing_material",
+        ).order_by("id"))
         blines = list(
             self.lines.filter(product__isnull=False)
-            .select_related("product", "product__category")
-            .prefetch_related(
-                "packing_items__packaging_type",
-                "product__category__variables__packaging_type",
-            )
+            .select_related("product")
             .order_by("sort_order", "id")
         )
         if len(dlines) == len(blines):
@@ -4794,10 +4977,7 @@ class Bill(models.Model):
         for dline, bline in pairs:
             if dline.product_id != bline.product_id:
                 continue
-            qty = sync_line_packing_with_rate_calc(bline)
-            if dline.packing_qty != qty:
-                dline.packing_qty = qty
-                dline.save(update_fields=["packing_qty"])
+            copy_dispatch_packing_to_bill_line(dline, bline)
         if dispatch.gated_at:
             return sync_dispatch_issue(dispatch, user=user or self.created_by)
         return False
@@ -4866,6 +5046,10 @@ class Bill(models.Model):
             delta = desired.get(pid, Decimal("0")) - current.get(pid, Decimal("0"))
             if delta and pid in products:
                 self._post_return_delta(products[pid], delta, user=user)
+        from .returnable import copy_return_packing_from_original, sync_return_packing
+
+        copy_return_packing_from_original(self)
+        sync_return_packing(self, user=user)
 
     @transaction.atomic
     def sync_customer_material_usage(self):
@@ -4877,14 +5061,43 @@ class Bill(models.Model):
         for line in self.lines.filter(product__isnull=False).prefetch_related(
             "product__bom_lines",
         ):
-            for bom in line.product.bom_lines.all():
-                qty = (
-                    (line.units or Decimal("0")) * bom.qty_per_unit
-                ).quantize(Decimal("0.0001"))
-                if qty > 0:
-                    rows.append(CustomerMaterialUsage(
-                        bill_line=line, product_id=bom.raw_material_id, qty=qty,
-                    ))
+            boms = list(line.product.bom_lines.all())
+            if boms:
+                for bom in boms:
+                    qty = (
+                        (line.units or Decimal("0")) * bom.qty_per_unit
+                    ).quantize(Decimal("0.0001"))
+                    if qty > 0:
+                        rows.append(CustomerMaterialUsage(
+                            bill_line=line, product_id=bom.raw_material_id, qty=qty,
+                        ))
+                continue
+            qty = (line.units or Decimal("0")).quantize(Decimal("0.0001"))
+            if qty <= 0:
+                continue
+            lots = Booking.remaining_material_lots(
+                self.party_id, exclude_bill_id=self.pk,
+            )
+            left = qty
+            for lot in lots:
+                if left <= 0:
+                    break
+                take = lot["remaining"] if lot["remaining"] < left else left
+                if take <= 0:
+                    continue
+                lot["remaining"] -= take
+                left -= take
+                rows.append(CustomerMaterialUsage(
+                    bill_line=line, product_id=lot["product_id"], qty=take,
+                ))
+            if left > 0:
+                # Bills for more than every open lot covers: the excess is a
+                # spot/open-rate draw, not tied to any booking. Still record
+                # it against the line's own product so usage always sums to
+                # the full billed qty.
+                rows.append(CustomerMaterialUsage(
+                    bill_line=line, product_id=line.product_id, qty=left,
+                ))
         CustomerMaterialUsage.objects.bulk_create(rows)
 
     def delete_blockers(self) -> list[str]:
@@ -4901,6 +5114,9 @@ class Bill(models.Model):
         )
         if self.affects_stock_in:
             self.reverse_return_stock()
+        from .returnable import reverse_bill_packing
+
+        reverse_bill_packing(self, user=self.created_by)
         super().delete(*args, **kwargs)
         Booking.refresh_status_ids(booking_ids)
 
@@ -5085,16 +5301,17 @@ class CustomerMaterialUsage(models.Model):
 
 
 class BillPackingLine(models.Model):
-    """Packing items leaving with a billed product line. Ledger source of truth."""
+    """Frozen packing snapshot copied from DispatchPackingLine. Not a ledger write."""
 
     bill = models.ForeignKey(Bill, on_delete=models.CASCADE, related_name="packing_lines")
     bill_line = models.ForeignKey(BillLine, on_delete=models.CASCADE, related_name="packing_items")
     packaging_type = models.ForeignKey(
-        PackagingType, on_delete=models.PROTECT, related_name="bill_packing_rows",
+        PackingMaterial, on_delete=models.PROTECT, related_name="bill_packing_rows",
     )
     qty = models.DecimalField(
         max_digits=12, decimal_places=3, validators=[MinValueValidator(Decimal("0.001"))],
     )
+    actual_weight_kg = models.DecimalField(max_digits=12, decimal_places=3, default=Decimal("0"))
 
     class Meta:
         constraints = [
@@ -5371,16 +5588,6 @@ class ProductCategory(models.Model):
         db_index=True,
         help_text="Raw Material or Finished Goods. Unused by the rate engine.",
     )
-    tracks_returnable_packaging = models.BooleanField(
-        default=False,
-        help_text="Optional. When set, dispatch/gate tracks packing-material counts for this family.",
-    )
-    packaging_types = models.ManyToManyField(
-        "PackagingType",
-        blank=True,
-        related_name="categories",
-        help_text="Allowed packing types when tracks_returnable_packaging is on.",
-    )
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -5408,25 +5615,6 @@ class ProductCategory(models.Model):
         if key in {"COPER", "COPPER"}:
             return ProductCategory.GoodsType.RAW_MATERIAL
         return ""
-
-    # Live copper families → packing. Unknown categories stay off (optional).
-    PACKING_BY_CODE = {
-        "copper": (False, ()),
-        "copper-finished": (True, ("white", "black")),
-        "copper-charak-finished": (True, ("charak",)),
-    }
-
-    @classmethod
-    def apply_known_packing_defaults(cls):
-        PackagingType.ensure_defaults()
-        types = {t.code: t for t in PackagingType.objects.all()}
-        for code, (tracks, type_codes) in cls.PACKING_BY_CODE.items():
-            cat = cls.objects.filter(code=code).first()
-            if cat is None:
-                continue
-            cat.tracks_returnable_packaging = tracks
-            cat.save(update_fields=["tracks_returnable_packaging"])
-            cat.packaging_types.set([types[c] for c in type_codes if c in types])
 
     def delete_blockers(self) -> list[str]:
         count = self.products.count()
@@ -5487,7 +5675,7 @@ class RateVariable(models.Model):
         help_text="Include this input in Processing / Drawing Rate on detailed reports (summed).",
     )
     packaging_type = models.ForeignKey(
-        "PackagingType",
+        "PackingMaterial",
         null=True,
         blank=True,
         on_delete=models.SET_NULL,

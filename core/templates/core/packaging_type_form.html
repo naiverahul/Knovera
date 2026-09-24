@@ -10,5 +10,15 @@
   <button class="btn" type="submit">Save</button>
   <a class="btn secondary" href="{% url 'packaging-type-list' %}">Back</a>
 </form>
-<p style="color:var(--muted);font-size:12.5px">Tare here is typical empty weight. Invoice net weight still uses the rate sheet. On the bill, No. of reels on the rate sheet posts to the customer packing account.</p>
+{% if ptype %}
+<form method="post" action="{% url 'packaging-type-delete' ptype.pk %}" style="margin-top:12px"
+      onsubmit="return confirm('Delete packing item {{ ptype.name }}?')">
+  {% csrf_token %}
+  {% if blockers %}
+  <p style="color:var(--danger,#b42318);font-size:13px">Cannot delete yet: {{ blockers|join:" " }}</p>
+  {% endif %}
+  <button class="btn danger" type="submit">Delete</button>
+</form>
+{% endif %}
+<p style="color:var(--muted);font-size:12.5px">On the bill, No. of reels on the rate sheet posts to the customer packing account. Weight is entered on the voucher, not on this master.</p>
 {% endblock %}

@@ -27,7 +27,7 @@ from core.models import (
     BillFormatAsset,
     BillLine,
     CompanyProfile,
-    PackagingType,
+    PackingMaterial,
     Party,
     Product,
     ProductCategory,
@@ -61,7 +61,7 @@ KEEP_TABLES = frozenset({
     RateVariable._meta.db_table,
     RateFormula._meta.db_table,
     RateCardEntry._meta.db_table,
-    PackagingType._meta.db_table,
+    PackingMaterial._meta.db_table,
     BankAccount._meta.db_table,
 })
 
@@ -113,13 +113,13 @@ COPPER_SKUS = [
 ]
 
 EXTRA_PACKING = [
-    ("wooden-reel", "Wooden reel", "WR", "1.200"),
-    ("steel-drum", "Steel drum", "SD", "8.500"),
-    ("plastic-drum", "Plastic drum", "PD", "3.200"),
-    ("pallet", "Pallet", "PLT", "12.000"),
-    ("carton", "Carton", "CTN", "0.450"),
-    ("hdpe-bag", "HDPE bag", "BAG", "0.080"),
-    ("jumbo-bag", "Jumbo bag", "JMB", "1.800"),
+    ("wooden-reel", "Wooden reel", "WR"),
+    ("steel-drum", "Steel drum", "SD"),
+    ("plastic-drum", "Plastic drum", "PD"),
+    ("pallet", "Pallet", "PLT"),
+    ("carton", "Carton", "CTN"),
+    ("hdpe-bag", "HDPE bag", "BAG"),
+    ("jumbo-bag", "Jumbo bag", "JMB"),
 ]
 
 
@@ -220,19 +220,16 @@ class Command(BaseCommand):
 
     def _seed_masters(self):
         Unit.ensure_standards()
-        PackagingType.ensure_defaults()
+        PackingMaterial.ensure_defaults()
         call_command("seed_rate_categories", verbosity=0)
         call_command("bootstrap_roles", verbosity=0)
         for spec in EXTRA_PACKING:
-            code, name, short, tare = spec
-            PackagingType.objects.get_or_create(
+            code, name, short = spec
+            PackingMaterial.objects.get_or_create(
                 code=code,
-                defaults={
-                    "name": name, "short_label": short,
-                    "tare_kg": Decimal(tare), "sort_order": 40,
-                },
+                defaults={"name": name, "short_label": short, "sort_order": 40},
             )
-        if PackagingType.objects.filter(is_active=True).count() < 10:
+        if PackingMaterial.objects.filter(is_active=True).count() < 10:
             raise CommandError("Need 10 packing types after seed.")
 
     def _seed_masters_rows(self):
@@ -357,7 +354,7 @@ class Command(BaseCommand):
             f"  customers={Party.objects.filter(party_type=Party.Type.CUSTOMER).count()}\n"
             f"  suppliers={Party.objects.filter(party_type=Party.Type.SUPPLIER).count()}\n"
             f"  products={Product.objects.count()}\n"
-            f"  packing={PackagingType.objects.filter(is_active=True).count()}\n"
+            f"  packing={PackingMaterial.objects.filter(is_active=True).count()}\n"
             f"  purchases={Purchase.objects.count()}\n"
             f"  bills={Bill.objects.count()}\n"
             f"USERNAME={username}\n"

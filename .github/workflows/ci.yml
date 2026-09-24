@@ -90,7 +90,7 @@ jobs:
         run: pip-audit -r requirements.txt
 
       - name: Bandit
-        run: bandit -q -r core stockflow -x core/tests.py,core/tests_mobile.py,core/tests_qr.py,core/tests_gate_cache.py,core/tests_gate_event.py,core/tests_detail_reports.py,core/tests_returnable.py,core/test_expense.py,core/test_factory_stock.py,core/test_inr.py,core/tests_party_balance.py,core/tests_print_pdf.py,core/tests_cached_stock.py,core/tests_report_perf.py,core/tests_booking_position_perf.py,core/tests_chat.py,core/tests_hot_cache.py,core/tests_report_caps.py,core/tests_report_engine.py --severity-level low --confidence-level medium
+        run: bandit -q -r core stockflow -x core/tests.py,core/tests_mobile.py,core/tests_qr.py,core/tests_gate_cache.py,core/tests_gate_event.py,core/tests_detail_reports.py,core/tests_returnable.py,core/test_expense.py,core/test_factory_stock.py,core/test_inr.py,core/tests_party_balance.py,core/tests_print_pdf.py,core/tests_cached_stock.py,core/tests_report_perf.py,core/tests_booking_position_perf.py,core/tests_chat.py,core/tests_hot_cache.py,core/tests_report_caps.py,core/tests_report_engine.py,core/tests_js_syntax.py,core/tests_packing_acceptance.py,core/tests_qa_phase7.py --severity-level low --confidence-level medium
 
       - name: Django deployment check
         run: python manage.py check --deploy --fail-level WARNING

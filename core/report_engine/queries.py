@@ -1129,9 +1129,9 @@ def mobile_products(user, filters: dict, *, mode: str = "rows") -> dict:
         qs = qs.filter(Q(name__icontains=q) | Q(code__icontains=q) | Q(hsn_code__icontains=q))
     goods = str(filters.get("goods") or "").strip()
     if goods == "raw":
-        qs = qs.filter(category__goods_type=ProductCategory.GoodsType.RAW_MATERIAL)
+        qs = qs.filter(Product.goods_type_q(ProductCategory.GoodsType.RAW_MATERIAL))
     elif goods == "finished":
-        qs = qs.filter(category__goods_type=ProductCategory.GoodsType.FINISHED_GOODS)
+        qs = qs.filter(Product.goods_type_q(ProductCategory.GoodsType.FINISHED_GOODS))
     if str(filters.get("active") or "") == "1":
         qs = qs.filter(is_active=True)
     total = qs.count()

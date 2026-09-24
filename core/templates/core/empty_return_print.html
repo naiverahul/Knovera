@@ -23,10 +23,14 @@
   <p><b>Slip:</b> {{ obj.slip_no }} &nbsp; <b>Date:</b> {{ obj.return_date|date:"d/m/Y" }}</p>
   <p><b>From (customer):</b> {{ obj.party.name }}<br>{{ obj.party.address|linebreaksbr }}</p>
   <table>
-    <thead><tr><th>Packing type</th><th class="num">Qty returned</th></tr></thead>
+    <thead><tr><th>Packing type</th><th class="num">Qty returned</th><th class="num">Weight kg</th></tr></thead>
     <tbody>
     {% for ln in obj.lines.all %}
-    <tr><td>{{ ln.packaging_type.name }}</td><td class="num">{{ ln.qty|floatformat:0 }}</td></tr>
+    <tr>
+      <td>{{ ln.packaging_type.name }}</td>
+      <td class="num">{{ ln.qty|floatformat:0 }}</td>
+      <td class="num">{{ ln.actual_weight_kg|floatformat:3 }}</td>
+    </tr>
     {% endfor %}
     </tbody>
   </table>
