@@ -2505,14 +2505,14 @@ class Booking(models.Model):
             if add > 0:
                 need[pid] = need.get(pid, Decimal("0")) + add
 
-        for product, qty in items:
+        for product, raw_qty in items:
             if not product:
                 continue
             try:
-                qty = Decimal(str(qty or "0"))
-            except Exception:
-                continue
-            if qty <= 0:
+                qty = Decimal(str(raw_qty or "0"))
+            except (InvalidOperation, ValueError, TypeError):
+                qty = None
+            if qty is None or qty <= 0:
                 continue
             boms = list(product.bom_lines.all())
             if boms:
