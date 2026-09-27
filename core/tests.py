@@ -3649,6 +3649,58 @@ class DispatchPublishFlowTests(TestCase):
         pending = self.client.get("/reports/pending-slips/")
         self.assertContains(pending, slip.slip_no)
 
+    def test_edit_slip_date_moves_slip_gate_and_stock(self):
+        slip = Dispatch.objects.create(
+            party=self.party, transport_name="Om Logistics", vehicle_number="MH12AB1234",
+        )
+        line = DispatchLine.objects.create(
+            dispatch=slip, product=self.product, units=Decimal("4"),
+        )
+        slip.gate_scan(user=self.user, confirm_method=Dispatch.GateConfirm.SLIP_NO)
+        slip_no = slip.slip_no
+        page = self.client.get(f"/dispatch/{slip.pk}/edit/")
+        self.assertContains(page, 'name="slip_date"')
+        self.assertContains(page, 'type="date"')
+        r = self.client.post(f"/dispatch/{slip.pk}/edit/", {
+            "slip_date": "2026-01-15",
+            "party": str(self.party.pk),
+            "transport_name": "Om Logistics",
+            "vehicle_number": "MH12AB1234",
+            "notes": "",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "1",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-id": str(line.pk),
+            "lines-0-product": str(self.product.pk),
+            "lines-0-units": "4",
+        })
+        self.assertEqual(r.status_code, 302, r.content[:500])
+        slip.refresh_from_db()
+        self.assertEqual(timezone.localtime(slip.created_at).date().isoformat(), "2026-01-15")
+        self.assertEqual(timezone.localtime(slip.gated_at).date().isoformat(), "2026-01-15")
+        self.assertEqual(slip.slip_no, slip_no)
+        row = StockLedger.objects.get(dispatch=slip, reason=StockLedger.Reason.DISPATCH)
+        self.assertEqual(timezone.localtime(row.created_at).date().isoformat(), "2026-01-15")
+        kept = slip.created_at
+        r = self.client.post(f"/dispatch/{slip.pk}/edit/", {
+            "slip_date": "2026-01-15",
+            "party": str(self.party.pk),
+            "transport_name": "Om Logistics",
+            "vehicle_number": "MH12AB1234",
+            "notes": "",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "1",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-id": str(line.pk),
+            "lines-0-product": str(self.product.pk),
+            "lines-0-units": "4",
+        })
+        self.assertEqual(r.status_code, 302, r.content[:500])
+        slip.refresh_from_db()
+        self.assertEqual(slip.created_at, kept)
+
     def test_gate_scan_then_bill_are_independent_steps(self):
         slip = Dispatch.objects.create(
             party=self.party, transport_name="Om", vehicle_number="MH12AB1234",
