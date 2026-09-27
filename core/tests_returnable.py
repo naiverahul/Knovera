@@ -608,7 +608,9 @@ class ReturnablePackingTests(TestCase):
         r = self.client.get(reverse("report-reel-ledger"), {"type": str(self.white.pk)})
         self.assertTrue(r.context["rows"])
         self.assertFalse(any(row.cancelled for row in r.context["rows"]))
-        self.assertContains(r, "Adjust")
+        self.assertContains(r, "Issued with dispatch")
+        self.assertNotContains(r, "Adjust")
+        self.assertEqual(r.context["rows"][0].out_qty, Decimal("2"))
 
     def test_bill_delete_nets_packing_to_zero(self):
         slip = _slip(
@@ -633,6 +635,32 @@ class ReturnablePackingTests(TestCase):
         slip.gate_scan(user=self.user)
         self.assertEqual(PackingTransaction.objects.filter(dispatch=slip).count(), 1)
 
+    def test_packing_qty_edit_rewrites_issue_and_drops_adjust(self):
+        slip = _slip(
+            self.party, self.fin, "10",
+            {"white": "378"}, packing_weight={"white": "49.140"},
+        )
+        slip.gate_scan(user=self.user)
+        issue = PackingTransaction.objects.get(dispatch=slip)
+        PackingTransaction.objects.create(
+            packing_material=self.white, party=self.party,
+            quantity=Decimal("4"), actual_weight_kg=Decimal("0.520"),
+            transaction_type=PackingTransaction.TransactionType.ADJUSTMENT,
+            dispatch=slip, note=f"Adjust {slip.slip_no} packing",
+        )
+        pl = slip.lines.get().packing_lines.get()
+        pl.qty = Decimal("374")
+        pl.actual_weight_kg = Decimal("48.620")
+        pl.save(update_fields=["qty", "actual_weight_kg"])
+        returnable.sync_dispatch_issue(slip, user=self.user)
+        rows = PackingTransaction.objects.filter(dispatch=slip)
+        self.assertEqual(rows.count(), 1)
+        row = rows.get()
+        self.assertEqual(row.pk, issue.pk)
+        self.assertEqual(row.transaction_type, PackingTransaction.TransactionType.DISPATCH_ISSUE)
+        self.assertEqual((row.quantity, row.actual_weight_kg), (Decimal("-374"), Decimal("-48.620")))
+        self.assertEqual(row.note, f"Issue {slip.slip_no}")
+
     def test_packing_report_and_empty_return_pages(self):
         self.client.force_login(self.user)
         self.assertEqual(self.client.get(reverse("report-reels")).status_code, 200)
@@ -654,12 +682,13 @@ class ReturnablePackingTests(TestCase):
         pl = line.packing_lines.get()
         pl.qty = Decimal("1")
         pl.save(update_fields=["qty"])
+        pk = PackingTransaction.objects.get(dispatch=slip).pk
         returnable.sync_dispatch_issue(slip, user=self.user)
-        adj = PackingTransaction.objects.get(
-            dispatch=slip, transaction_type=PackingTransaction.TransactionType.ADJUSTMENT,
-            party=self.party,
-        )
-        self.assertEqual(adj.created_at, slip.created_at)
+        issue = PackingTransaction.objects.get(dispatch=slip)
+        self.assertEqual(issue.pk, pk)
+        self.assertEqual(issue.transaction_type, PackingTransaction.TransactionType.DISPATCH_ISSUE)
+        self.assertEqual(issue.quantity, Decimal("-1"))
+        self.assertEqual(issue.created_at, slip.created_at)
         r = self.client.get(reverse("report-reel-ledger"), {
             "type": str(self.white.pk), "party": str(self.party.pk),
         })
