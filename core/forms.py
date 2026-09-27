@@ -942,7 +942,7 @@ class EmptyReturnLineForm(forms.ModelForm):
         model = EmptyReturnLine
         fields = ["packaging_type", "qty", "actual_weight_kg"]
         widgets = {
-            "qty": forms.NumberInput(attrs={"step": "1", "min": "0.001"}),
+            "qty": forms.NumberInput(attrs={"step": "0.001", "min": "0.001"}),
             "actual_weight_kg": forms.NumberInput(attrs={"step": "0.001", "min": "0"}),
         }
 
