@@ -27,7 +27,6 @@
     {% if d.status != 'cancelled' %}
     <a href="{% url 'dispatch-edit' d.pk %}"><b>edit</b></a> ·
     <a href="{% url 'dispatch-print' d.pk %}">print</a>
-    {% if not d.is_billed %}{% if "bills" in access_keys %} · <a href="{% url 'dispatch-link-bill' d.pk %}"><b>link bill</b></a>{% endif %}{% endif %}
      · <a href="{% url 'dispatch-cancel' d.pk %}" style="color:var(--danger)">cancel</a>
     {% else %}
     <span class="pill cancelled">Cancelled</span>

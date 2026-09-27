@@ -1707,61 +1707,91 @@ def dispatch_print(request, pk, doc=None):
     })
 
 
-def _bill_link_rows():
-    """Recent sales bills for the link-bill search pane."""
-    rows = []
-    bills = (
-        Bill.objects.select_related("party")
-        .exclude(doc_type__in=Bill.NOTE_TYPES)
-        .order_by("-bill_date", "-id")[:1500]
+def _linkable_slip(pk):
+    """Real unbilled challan. Stubs and already-billed slips are not link targets."""
+    if pk is None or not str(pk).strip().isdigit():
+        return None
+    return (
+        Dispatch.objects.filter(pk=int(pk))
+        .exclude(status=Dispatch.Status.CANCELLED)
+        .exclude(notes__startswith=Dispatch.STUB_NOTE_PREFIX)
+        .filter(Dispatch.unbilled_q())
+        .select_related("party")
+        .first()
     )
-    for b in bills:
+
+
+def _claim_existing_slip(bill, raw):
+    """Point this unsaved bill at the challan. Does not copy lines or make a second slip."""
+    if raw is None or not str(raw).strip().isdigit():
+        return None
+    slip = _linkable_slip(raw)
+    if slip is None:
+        raise ValidationError("That dispatch slip cannot be linked.")
+    bill.dispatch = slip
+    return slip
+
+
+def remove_auto_slips_beside_linked_challans():
+    """One bill, one slip. Drop the auto slip when a real challan is already linked."""
+    from .notify import on_dispatch_billed
+    from .returnable import reverse_dispatch_issue
+
+    removed = 0
+    bills = Bill.objects.exclude(dispatch_id=None).select_related("dispatch")
+    for bill in bills:
+        auto = bill.dispatch
+        if auto is None:
+            continue
+        notes = auto.notes or ""
+        if not (notes.startswith("Auto from bill") or notes.startswith(Dispatch.STUB_NOTE_PREFIX)):
+            continue
+        reals = list(
+            Dispatch.objects.filter(linked_bill_id=bill.pk).exclude(pk=auto.pk)
+        )
+        if len(reals) != 1:
+            continue
+        real = reals[0]
+        challan = real.slip_no or ""
+        Bill.objects.filter(pk=bill.pk).update(dispatch_id=real.pk, challan_no=challan)
+        Dispatch.objects.filter(pk=real.pk).update(linked_bill_id=None)
+        if auto.gated_at:
+            reverse_dispatch_issue(auto)
+        StockLedger.objects.filter(
+            dispatch_id=auto.pk,
+            reason__in=[StockLedger.Reason.DISPATCH, StockLedger.Reason.RAW_CONSUMPTION],
+        ).delete()
+        auto.delete()
+        on_dispatch_billed(real.pk)
+        removed += 1
+    return removed
+
+
+def _slip_link_rows():
+    slips = (
+        Dispatch.objects.filter(Dispatch.unbilled_q())
+        .exclude(status=Dispatch.Status.CANCELLED)
+        .exclude(notes__startswith=Dispatch.STUB_NOTE_PREFIX)
+        .select_related("party")
+        .order_by("-created_at")[:500]
+    )
+    rows = []
+    for slip in slips:
+        when = timezone.localtime(slip.created_at) if slip.created_at else None
         rows.append({
-            "id": b.pk,
-            "code": b.bill_no or "",
-            "name": b.party.name,
-            "date": b.bill_date.strftime("%d/%m/%Y") if b.bill_date else "",
-            "amount": str(b.grand_total or 0),
+            "id": slip.pk,
+            "code": slip.slip_no or "",
+            "name": slip.party.name,
+            "date": when.strftime("%d/%m/%Y") if when else "",
+            "vehicle": slip.vehicle_number or "",
         })
     return rows
 
 
 @office
 def dispatch_link_bill(request, pk):
-    """Mark a slip billed by storing an existing bill number. Does not copy lines."""
-    from .notify import on_dispatch_billed
-
-    dispatch = get_object_or_404(
-        Dispatch.objects.select_related("party", "linked_bill"),
-        pk=pk,
-    )
-    if dispatch.status == Dispatch.Status.CANCELLED:
-        messages.error(request, f"Slip {dispatch.slip_no} is cancelled.")
-        return redirect("report-dispatch")
-    if dispatch.owned_bill is not None:
-        messages.info(request, f"Slip {dispatch.slip_no} already has bill {dispatch.owned_bill.bill_no}.")
-        return redirect("dispatch-detail", pk=pk)
-    if dispatch.linked_bill_id and request.method != "POST":
-        messages.info(request, f"Slip {dispatch.slip_no} is already linked to {dispatch.linked_bill.bill_no}.")
-        return redirect("dispatch-detail", pk=pk)
-
-    if request.method == "POST":
-        raw = (request.POST.get("bill") or "").strip()
-        bill = Bill.objects.filter(pk=raw).first() if raw.isdigit() else None
-        if bill is None:
-            messages.error(request, "Pick a bill number.")
-        else:
-            dispatch.linked_bill = bill
-            dispatch.save(update_fields=["linked_bill"])
-            on_dispatch_billed(dispatch.pk)
-            messages.success(request, f"Slip {dispatch.slip_no} linked to bill {bill.bill_no}.")
-            return redirect("report-dispatch")
-
-    rows = _bill_link_rows()
-    return render(request, "core/dispatch_link_bill.html", {
-        "dispatch": dispatch,
-        "bills_json": json.dumps(rows),
-    })
+    """Old slip action. Billing now starts from the sales voucher."""
+    return redirect(f"{reverse('bill-new')}?source=blank&slip={pk}")
 
 
 # ---------------------------------------------------------------- billing
@@ -1805,9 +1835,9 @@ def bill_list(request):
 def bill_form(request, pk=None):
     """INTAC Sales Voucher: New / Modify / Delete / Save / Print / Exit.
 
-    Inventory invoices open as a blank voucher. A dispatch slip is billed by
-    linking an existing bill number, not by copying the slip onto a new bill.
-    Service, credit, and debit notes do not create a dispatch slip.
+    Inventory invoices start with two choices: link a dispatch slip, or bill
+    directly. Linking stores the bill number on the slip and does not copy lines.
+    Service, credit, and debit notes skip the choice.
     """
     PurchaseChargeAccount.ensure_defaults()
     bill = get_object_or_404(
@@ -1815,6 +1845,17 @@ def bill_form(request, pk=None):
         pk=pk,
     ) if pk else None
     kind = _sales_kind(request, bill)
+
+    if bill is None and request.method == "GET" and kind in ("invoice", "export"):
+        source = (request.GET.get("source") or "").strip()
+        slip_raw = (request.GET.get("slip") or "").strip()
+        if source not in ("blank", "link") and not slip_raw:
+            return render(request, "core/bill_new_choice.html", {"kind": kind})
+        if source == "link" and not slip_raw:
+            return render(request, "core/bill_link_slip.html", {
+                "kind": kind,
+                "slips_json": json.dumps(_slip_link_rows()),
+            })
 
     mode = request.GET.get("mode") or ("edit" if bill is None else "view")
     if bill and "mode" not in request.GET and request.method == "GET":
@@ -1867,6 +1908,7 @@ def bill_form(request, pk=None):
                 try:
                     with transaction.atomic():
                         obj = form.save(commit=False)
+                        claimed = None
                         if bill is None:
                             obj.created_by = request.user
                             obj.doc_type = Bill.kind_to_doc_type(kind)
@@ -1874,6 +1916,7 @@ def bill_form(request, pk=None):
                                 obj.supply_type = Bill.SupplyType.EXPWP
                             if not obj.sales_account:
                                 obj.sales_account = Bill.default_sales_account(kind)
+                            claimed = _claim_existing_slip(obj, request.POST.get("link_slip"))
                         obj.save()
                         formset.instance = obj
                         charge_formset.instance = obj
@@ -1910,7 +1953,15 @@ def bill_form(request, pk=None):
                         if obj.grand_total <= 0:
                             raise ValidationError("Voucher amount must be greater than zero.")
                         Booking.refresh_status_ids(set(prev_ids) | set(touched))
-                        if obj.needs_dispatch and obj.dispatch_id:
+                        if claimed is not None:
+                            from .notify import on_dispatch_billed
+
+                            on_dispatch_billed(claimed.pk)
+                            messages.info(
+                                request,
+                                f"Slip {claimed.slip_no} linked to bill {obj.bill_no}.",
+                            )
+                        elif obj.needs_dispatch and obj.dispatch_id:
                             was_stub = (obj.dispatch.notes or "").startswith(Dispatch.STUB_NOTE_PREFIX)
                             if was_stub and obj.lines.filter(product__isnull=False).exists():
                                 slip = obj.ensure_dispatch_slip(user=request.user)
@@ -2028,6 +2079,10 @@ def bill_form(request, pk=None):
         "packing_types_json": json.dumps(packing_types_json),
         "packing_by_line_json": json.dumps(packing_by_line),
         "from_blank": bill is None and kind in ("invoice", "export"),
+        "link_slip": (
+            _linkable_slip((request.POST.get("link_slip") or request.GET.get("slip") or "").strip())
+            if bill is None else None
+        ),
         "bill_first": bill.is_bill_first if bill else kind in ("invoice", "export"),
         "standing_url": reverse("booking-standing"),
         "blockers": bill.delete_blockers() if bill else [],

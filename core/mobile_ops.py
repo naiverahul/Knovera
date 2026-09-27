@@ -753,7 +753,12 @@ def mobile_bill_save(request):
                 bill.bill_date = bill_date
             if kind == "export":
                 bill.supply_type = Bill.SupplyType.EXPWP
-            if dispatch:
+            claimed = None
+            if data.get("link_slip") and not dispatch:
+                from .views import _claim_existing_slip
+
+                claimed = _claim_existing_slip(bill, data.get("link_slip"))
+            elif dispatch:
                 bill.dispatch = dispatch
                 bill.transporter = bill.transporter or dispatch.transport_name
                 bill.vehicle_number = bill.vehicle_number or dispatch.vehicle_number
@@ -783,7 +788,11 @@ def mobile_bill_save(request):
             bill.recompute_totals()
             if bill.grand_total <= 0:
                 raise ValidationError("Voucher amount must be greater than zero.")
-            if bill.needs_dispatch and bill.dispatch_id:
+            if claimed is not None:
+                from .notify import on_dispatch_billed
+
+                on_dispatch_billed(claimed.pk)
+            elif bill.needs_dispatch and bill.dispatch_id:
                 was_stub = (bill.dispatch.notes or "").startswith(Dispatch.STUB_NOTE_PREFIX)
                 if was_stub and bill.lines.filter(product__isnull=False).exists():
                     bill.ensure_dispatch_slip(user=request.user)

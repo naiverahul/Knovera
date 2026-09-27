@@ -6,9 +6,6 @@
   {% if dispatch.status != 'cancelled' %}
   <a class="btn dark" href="{% url 'dispatch-edit' dispatch.pk %}">Edit</a>
   <a class="btn secondary" href="{% url 'dispatch-print' dispatch.pk %}">Print</a>
-  {% if not dispatch.is_billed %}
-  {% if "bills" in access_keys %}<a class="btn secondary" href="{% url 'dispatch-link-bill' dispatch.pk %}">Link bill</a>{% endif %}
-  {% endif %}
   <a class="btn secondary danger" href="{% url 'dispatch-cancel' dispatch.pk %}">Cancel slip</a>
   {% endif %}
 </div>

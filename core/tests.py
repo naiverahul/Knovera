@@ -3683,34 +3683,66 @@ class DispatchPublishFlowTests(TestCase):
         )
         self.assertFalse(Dispatch.pending_bill().filter(pk=slip.pk).exists())
 
-    def test_link_bill_stores_number_only(self):
+    def test_bill_links_slip_number_without_copying_lines(self):
         slip = Dispatch.objects.create(
             party=self.party, transport_name="Om", vehicle_number="MH12AB1234",
         )
         DispatchLine.objects.create(dispatch=slip, product=self.product, units=Decimal("2"), rate=Decimal("50"))
-        bill = Bill.objects.create(party=self.party, created_by=self.user)
-        stub_id = bill.dispatch_id
-        page = self.client.get(f"/dispatch/{slip.pk}/link-bill/")
-        self.assertEqual(page.status_code, 200)
-        self.assertContains(page, "attachBillLookup")
-        self.assertContains(page, bill.bill_no)
-        self.assertNotContains(page, "Fetch from Dispatch")
+        choice = self.client.get("/bills/new/")
+        self.assertContains(choice, "Link to a dispatch slip")
+        self.assertContains(choice, "Bill directly")
+        self.assertNotContains(choice, "Fetch from Dispatch")
         report = self.client.get("/reports/dispatch/")
-        self.assertContains(report, "link bill")
+        self.assertNotContains(report, "link bill")
         self.assertNotContains(report, "create bill")
-        r = self.client.post(f"/dispatch/{slip.pk}/link-bill/", {"bill": str(bill.pk)})
-        self.assertEqual(r.status_code, 302)
+        search = self.client.get("/bills/new/?source=link")
+        self.assertContains(search, slip.slip_no)
+        self.assertContains(search, "Lookup.attach")
+        form = self.client.get(f"/bills/new/?source=blank&slip={slip.pk}")
+        self.assertContains(form, slip.slip_no)
+        self.assertContains(form, 'name="link_slip"')
+        from core.views import _claim_existing_slip
+
+        bill = Bill(party=self.party, created_by=self.user)
+        claimed = _claim_existing_slip(bill, str(slip.pk))
+        bill.save()
         slip.refresh_from_db()
-        bill.refresh_from_db()
-        self.assertEqual(slip.linked_bill_id, bill.pk)
-        self.assertEqual(slip.billing_bill.bill_no, bill.bill_no)
-        self.assertTrue(slip.is_billed)
-        self.assertEqual(bill.dispatch_id, stub_id)
+        self.assertEqual(claimed.pk, slip.pk)
+        self.assertEqual(bill.dispatch_id, slip.pk)
+        self.assertIsNone(slip.linked_bill_id)
         self.assertEqual(bill.lines.count(), 0)
-        self.assertFalse(Dispatch.pending_bill().filter(pk=slip.pk).exists())
-        billed = self.client.get("/reports/dispatch/?billing=billed")
-        self.assertContains(billed, bill.bill_no)
-        self.assertNotContains(billed, "link bill")
+        self.assertEqual(slip.lines.count(), 1)
+        self.assertFalse(Dispatch.objects.filter(notes__startswith="Auto from bill").exists())
+
+    def test_auto_slip_beside_linked_challan_is_deleted(self):
+        from core.views import remove_auto_slips_beside_linked_challans
+
+        real = Dispatch.objects.create(
+            party=self.party, transport_name="Om", vehicle_number="MH12AB1234",
+        )
+        DispatchLine.objects.create(
+            dispatch=real, product=self.product, units=Decimal("2"), rate=Decimal("50"),
+        )
+        bill = Bill.objects.create(party=self.party, created_by=self.user)
+        BillLine.objects.create(
+            bill=bill, product=self.product, description="Sheet",
+            units=Decimal("2"), rate=Decimal("50"), gst_percent=Decimal("18"),
+        )
+        auto = bill.ensure_dispatch_slip(user=self.user)
+        self.assertNotEqual(auto.pk, real.pk)
+        self.assertLess(self.product.on_hand, Decimal("0"))
+        real.linked_bill = bill
+        real.save(update_fields=["linked_bill"])
+        removed = remove_auto_slips_beside_linked_challans()
+        self.assertEqual(removed, 1)
+        self.assertFalse(Dispatch.objects.filter(pk=auto.pk).exists())
+        bill.refresh_from_db()
+        real.refresh_from_db()
+        self.product.refresh_from_db()
+        self.assertEqual(bill.dispatch_id, real.pk)
+        self.assertIsNone(real.linked_bill_id)
+        self.assertEqual(real.lines.count(), 1)
+        self.assertEqual(self.product.on_hand, Decimal("0"))
 
     def test_backfill_sets_bill_number_on_old_slips(self):
         owned = Dispatch.objects.create(

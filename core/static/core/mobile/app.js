@@ -1464,47 +1464,6 @@
     });
     await loadList();
   }
-  async function renderLinkBill(id) {
-    navOn("dispatch");
-    root.innerHTML = top("Link bill", { fallback: "/dispatch/" + id }) + skel();
-    async function load(qval) {
-      const d = await api("/api/mobile/lookups/?kind=bills&q=" + encodeURIComponent(qval || ""));
-      const items = d.items || [];
-      const box = document.getElementById("linkList");
-      if (!box) return;
-      box.innerHTML = items.map((b) => `<button type="button" class="card" data-id="${esc(b.id)}" style="display:block;width:100%;text-align:left">
-        <div class="num">${esc(b.bill_no)}</div>
-        <div class="h3" style="margin-top:4px">${esc(b.party)}</div>
-        <div class="kv"><span class="k">${esc(b.date)}</span><span class="v num">${esc(b.amount)}</span></div>
-      </button>`).join("") || empty("No bills match");
-      box.querySelectorAll("button").forEach((btn) => {
-        btn.onclick = async () => {
-          btn.disabled = true;
-          try {
-            await api("/api/mobile/dispatch/" + id + "/link-bill/", { method: "POST", body: { bill_id: btn.getAttribute("data-id") } });
-            toast("Linked");
-            go("/dispatch/" + id, { replace: true });
-          } catch (e) {
-            btn.disabled = false;
-            toast(e.message || "Could not link");
-          }
-        };
-      });
-    }
-    root.innerHTML = `${top("Link bill", { fallback: "/dispatch/" + id })}
-    <main class="page">
-      <p class="muted">Pick the bill number. The slip stores that number only. Lines on the bill stay as they are.</p>
-      ${searchBarHtml({ id: "linkQ", placeholder: "Bill no or party…" })}
-      <div id="linkList"></div>
-    </main>`;
-    let t = 0;
-    bindSearchBar(document.getElementById("linkQ"), () => {
-      clearTimeout(t);
-      t = setTimeout(() => { load((document.getElementById("linkQ") || {}).value || "").catch((e) => toast(e.message || "Search failed")); }, 220);
-    });
-    try { await load(""); }
-    catch (e) { root.innerHTML = top("Link bill", { fallback: "/dispatch/" + id }) + `<main class="page">${failBox(e)}</main>`; }
-  }
   async function renderDispatch(id) {
     navOn("dispatch");
     if (id === "new") return renderDispatchNew();
@@ -1512,7 +1471,6 @@
     let d;
     try { d = await api("/api/mobile/dispatch/" + id + "/"); }
     catch (e) { root.innerHTML = top("Dispatch") + `<main class="page">${failBox(e)}</main>`; bindRetry(() => renderDispatch(id)); return; }
-    const bill = can("bills") && !d.is_billed;
     root.innerHTML = `${top(d.slip_no, { fallback: "/dispatches", right: iconShare("shareQr") })}
     <main class="page">
       <div class="card">${slipCard(d, "", { showCode: true })}${impactHtml(d)}
@@ -1521,7 +1479,6 @@
         <div class="kv"><span class="k">Transport</span><span class="v">${esc(d.transport || "—")}</span></div>
       </div>
       <div class="stack-actions">
-        ${bill ? `<a class="btn" href="#/dispatch/${d.id}/link">Link bill</a>` : ""}
         ${d.party_id && can("customers") ? `<a class="btn secondary" href="#/customers/${d.party_id}">Customer</a>` : ""}
         ${can("dispatch") && !d.is_billed && d.can_dispatch ? `<button class="btn danger" id="cancelDisp">Cancel</button>` : ""}
       </div>
@@ -1964,12 +1921,14 @@
     root.innerHTML = `${top("New Sales Invoice", { fallback: "/sales" })}
     <main class="page">
       ${cust ? `<div class="flash">Customer preselected</div>` : ""}
-      <p class="muted">Invoice opens as a blank voucher. To mark a challan billed, open the slip and link a bill number.</p>
-      <button class="mode-card" id="blankBill"><div class="ttl">Make new bill</div><div class="muted" style="margin-top:4px">Blank voucher · creates stub slip</div></button>
+      <p class="muted">Link a challan, or bill with no slip.</p>
+      <button class="mode-card" id="linkSlip"><div class="ttl">Link to a dispatch slip</div><div class="muted" style="margin-top:4px">Search a challan, then continue. Number only.</div></button>
+      <button class="mode-card" id="blankBill"><div class="ttl">Bill directly</div><div class="muted" style="margin-top:4px">Blank voucher · no challan link</div></button>
       <div class="sec">Other kinds</div>
       <a class="more-link" href="#${withQuery("/sales/new", Object.assign({ kind: "service" }, cq))}"><span>Service Charges Invoice</span><span class="arrow">›</span></a>
       <a class="more-link" href="#${withQuery("/sales/new", Object.assign({ kind: "credit" }, cq))}"><span>Credit Note</span><span class="arrow">›</span></a>
     </main>`;
+    document.getElementById("linkSlip").onclick = () => go(withQuery("/sales/new/fetch", cq));
     document.getElementById("blankBill").onclick = () => {
       resetDraft();
       state.draft.source = "blank";
@@ -1979,14 +1938,15 @@
   }
   async function renderFetchDispatch() {
     const q = qs();
-    root.innerHTML = top("Fetch Dispatch", { fallback: "/sales/new/choice" }) + skel();
+    root.innerHTML = top("Link dispatch slip", { fallback: "/sales/new/choice" }) + skel();
     let d;
     try { d = await api("/api/mobile/lookups/?kind=unbilled" + (q.customer ? "&party=" + q.customer : "")); }
-    catch (e) { root.innerHTML = top("Fetch Dispatch") + `<main class="page">${failBox(e)}</main>`; return; }
+    catch (e) { root.innerHTML = top("Link dispatch slip") + `<main class="page">${failBox(e)}</main>`; return; }
     const items = d.items || [];
-    root.innerHTML = `${top("Fetch Dispatch", { fallback: "/sales/new/choice" })}
+    root.innerHTML = `${top("Link dispatch slip", { fallback: "/sales/new/choice" })}
     <main class="page">
-      ${searchBarHtml({ id: "fetchQ", placeholder: "Name or number…" })}
+      <p class="muted">Search a challan, then continue the bill. Lines are not copied.</p>
+      ${searchBarHtml({ id: "fetchQ", placeholder: "Slip no or party…" })}
       <div id="fetchList"></div>
     </main>`;
     function paintFetch(qval) {
@@ -2004,10 +1964,10 @@
       box.querySelectorAll("[data-fetch]").forEach((b) => {
         b.onclick = () => {
           resetDraft();
-          state.draft.source = "dispatch";
-          state.draft.dispatchId = b.dataset.fetch;
+          state.draft.source = "blank";
+          state.draft.linkSlipId = b.dataset.fetch;
           state.draft.partyId = q.customer || b.dataset.party;
-          go(withQuery("/sales/new", { source: "dispatch", dispatch: b.dataset.fetch, customer: state.draft.partyId }));
+          go(withQuery("/sales/new", { source: "blank", slip: b.dataset.fetch, customer: state.draft.partyId }));
         };
       });
     }
@@ -2019,18 +1979,14 @@
     if (!state.draft) resetDraft();
     if (q.kind) state.draft.kind = q.kind;
     if (q.customer) state.draft.partyId = q.customer;
-    if (q.dispatch) { state.draft.dispatchId = q.dispatch; state.draft.source = "dispatch"; }
+    if (q.slip || q.dispatch) state.draft.linkSlipId = q.slip || q.dispatch;
     if (q.source) state.draft.source = q.source;
-    if (state.draft.dispatchId && !state.draft.lines.length) {
+    if (state.draft.linkSlipId && !state.draft.linkSlipNo) {
       try {
-        const d = await api("/api/mobile/dispatch/" + state.draft.dispatchId + "/");
+        const d = await api("/api/mobile/dispatch/" + state.draft.linkSlipId + "/");
+        state.draft.linkSlipNo = d.slip_no;
         state.draft.partyId = state.draft.partyId || d.party_id;
-        state.draft.partyName = d.party;
-        state.draft.partyCode = d.party_code || "";
-        state.draft.lines = (d.lines || []).map((ln) => productLine(
-          { id: ln.product_id, name: ln.product, code: ln.code, unit: ln.unit },
-          { qty: ln.units, rate: "", disc: "0", gst: "" },
-        ));
+        state.draft.partyName = state.draft.partyName || d.party;
       } catch (e) { toast(e.message); }
     }
     if (state.draft.partyId && !state.draft.partyName) {
@@ -2043,7 +1999,7 @@
       <main class="page">
         <div class="field"><label>Customer *</label>
           ${pickHtml({ id: "pickCust", name: state.draft.partyName, code: state.draft.partyCode, placeholder: "Select customer" })}</div>
-        ${state.draft.dispatchId ? `<div class="flash">From dispatch</div>` : ""}
+        ${state.draft.linkSlipNo ? `<div class="flash">Linked to ${esc(state.draft.linkSlipNo)}. Enter lines here.</div>` : ""}
         <div class="sec">Lines</div>
         <div id="lines">${lineCardsHtml(lines, ["qty", "rate", "disc", "gst"])}</div>
         <button class="btn secondary" id="addLine">Add product</button>
@@ -2073,7 +2029,7 @@
         const res = await api("/api/mobile/bill/", { method: "POST", body: {
           kind: state.draft.kind || "invoice",
           party_id: state.draft.partyId,
-          dispatch_id: state.draft.dispatchId || "",
+          link_slip: state.draft.linkSlipId || "",
           salesman: state.draft.salesman,
           lines: lines,
         }});
@@ -2754,7 +2710,6 @@
       else if (head === "scan") await renderScan();
       else if (head === "stock") await renderStock(p[1]);
       else if (head === "dispatches") await renderDispatches();
-      else if (head === "dispatch" && p[2] === "link") await renderLinkBill(p[1]);
       else if (head === "dispatch") await renderDispatch(p[1]);
       else if (head === "more") renderMore();
       else if (head === "customers") await (p[1] ? renderPartyDetail("customers", p[1], p[2]) : renderPartyList("customers"));

@@ -1,0 +1,79 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block topbar_title %}Link dispatch slip{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'core/lookup.css' %}">
+<style>
+.panel .lk-field{min-width:280px;max-width:520px}
+</style>
+{% endblock %}
+{% block content %}
+<div class="panel" style="max-width:640px">
+  <h1 style="margin-top:0">Link to a dispatch slip</h1>
+  <p style="color:var(--muted);margin-top:-4px">
+    Search the challan, then continue. The slip will store this bill's number only.
+    Item lines are not copied.
+  </p>
+  <form method="get" action="{% url 'bill-new' %}" id="linkSlipForm">
+    <input type="hidden" name="source" value="blank">
+    {% if kind and kind != 'invoice' %}<input type="hidden" name="kind" value="{{ kind }}">{% endif %}
+    <div class="frow">
+      <label for="id_slip">Dispatch slip</label>
+      <div>
+        <select name="slip" id="id_slip">
+          <option value="">— Select slip —</option>
+        </select>
+      </div>
+    </div>
+    <div class="frow"><label></label><div>
+      <button class="btn" type="submit">Continue</button>
+      <a class="btn secondary" href="{% url 'bill-new' %}{% if kind and kind != 'invoice' %}?kind={{ kind }}{% endif %}">Back</a>
+    </div></div>
+  </form>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'core/lookup.js' %}"></script>
+<script>
+(function () {
+  const slips = {{ slips_json|safe }};
+  const sel = document.getElementById("id_slip");
+  slips.forEach(function (s) {
+    const opt = document.createElement("option");
+    opt.value = s.id;
+    opt.textContent = s.code + (s.name ? " · " + s.name : "");
+    sel.appendChild(opt);
+  });
+  Lookup.attach(sel, {
+    title: "Dispatch slip",
+    placeholder: "— Select slip —",
+    searchHint: "slip no / party / vehicle",
+    columns: [
+      {key: "code", label: "Slip", width: "130px"},
+      {key: "name", label: "Party"},
+      {key: "date", label: "Date", width: "110px", cls: "muted"},
+      {key: "vehicle", label: "Vehicle", width: "120px", cls: "muted"},
+    ],
+    rows: function () {
+      return slips.map(function (s) {
+        return {
+          value: s.id,
+          code: s.code || "",
+          name: s.name || "",
+          date: s.date || "",
+          vehicle: s.vehicle || "",
+          search: [s.code, s.name, s.date, s.vehicle].join(" "),
+        };
+      });
+    },
+  });
+  Lookup.open(sel);
+  document.getElementById("linkSlipForm").addEventListener("submit", function (e) {
+    if (!sel.value) {
+      e.preventDefault();
+      Lookup.open(sel);
+    }
+  });
+})();
+</script>
+{% endblock %}
