@@ -1,9 +1,10 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block topbar_title %}Products — View{% endblock %}
 {% block content %}
 <h1>Products</h1>
 <div class="actions no-print">
-  <a class="btn" href="{% url 'product-new' %}">+ New product (F2)</a>
+  <a class="btn" id="productNew" href="{% url 'product-new' %}">+ New product (F2)</a>
   {% if "bookings" in access_keys %}<a class="btn secondary" href="{% url 'booking-new' %}">+ Book order</a>{% endif %}
   <a class="btn secondary" href="{% url 'product-print' %}?format=pdf{% if type_filter %}&amp;type={{ type_filter }}{% endif %}" target="_blank">Print list</a>
   <a class="btn {% if type_filter == '' %}{% else %}secondary{% endif %}" href="{% url 'product-list' %}">All</a>
@@ -32,7 +33,14 @@
 {% empty %}<tr><td colspan="9">No products yet.</td></tr>{% endfor %}
 </tbody>
 </table>
+<div id="tutorialPhase" hidden data-phase="3" data-page="list" data-role="product"
+     data-steps="{% static 'core/tutorial/phase-3.json' %}"
+     data-new="{% url 'product-new' %}"
+     data-list="{% url 'product-list' %}"
+     data-home="{% url 'dashboard' %}"></div>
 {% endblock %}
 {% block scripts %}<script>
 document.addEventListener("keydown", e => { if (e.key === "F2") location.href = "{% url 'product-new' %}"; });
-</script>{% endblock %}
+</script>
+<script src="{% static 'core/tutorial.js' %}"></script>
+{% endblock %}

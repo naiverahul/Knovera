@@ -949,6 +949,8 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
     <div class="menu">
       <button type="button">Company ▾</button>
       <div class="menu-panel">
+        <a href="{% url 'tutorial-picker' %}">Tutorial</a>
+        <div class="sep"></div>
         {% if "company" in access_keys %}<a href="{% url 'company-settings' %}">Company Information</a>{% endif %}
         {% if "bill_formats" in access_keys %}<a href="{% url 'bill-format-list' %}">Bill PDF Formats</a>{% endif %}
         {% if "users" in access_keys %}<a href="{% url 'user-list' %}">User Manager</a>{% endif %}
@@ -1213,8 +1215,8 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
   </nav>
 
   <div class="toolbar" aria-label="Quick buttons">
-    {% if "customers" in access_keys or "report.customer_ledger" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'party-list' %}?type=customer"><span class="ico">CU</span><span class="lbl">Customer</span></a>{% endif %}
-    {% if "suppliers" in access_keys or "report.supplier_ledger" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'party-list' %}?type=supplier"><span class="ico">SU</span><span class="lbl">Supplier</span></a>{% endif %}
+    {% if "customers" in access_keys or "report.customer_ledger" in access_keys %}<a class="tbtn" id="toolbarCustomer" data-morph-src href="{% url 'party-list' %}?type=customer"><span class="ico">CU</span><span class="lbl">Customer</span></a>{% endif %}
+    {% if "suppliers" in access_keys or "report.supplier_ledger" in access_keys %}<a class="tbtn" id="toolbarSupplier" data-morph-src href="{% url 'party-list' %}?type=supplier"><span class="ico">SU</span><span class="lbl">Supplier</span></a>{% endif %}
     {% if "products" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'product-list' %}"><span class="ico">PR</span><span class="lbl">Product</span></a>{% endif %}
     {% if "purchases" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'purchase-list' %}"><span class="ico">PU</span><span class="lbl">Purchase</span></a>{% endif %}
     {% if "bills" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'bill-list' %}"><span class="ico">SA</span><span class="lbl">Sales</span></a>{% endif %}

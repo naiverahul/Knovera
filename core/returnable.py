@@ -35,6 +35,7 @@ FULL_NAME = {
 
 
 def _qty(value) -> Decimal:
+    """Positive packing-line qty. Ledger signs use `_signed`."""
     if value in (None, "", False):
         return ZERO
     try:
@@ -42,6 +43,15 @@ def _qty(value) -> Decimal:
     except (InvalidOperation, ValueError, TypeError):
         return ZERO
     return q if q > 0 else ZERO
+
+
+def _signed(value) -> Decimal:
+    if value in (None, "", False):
+        return ZERO
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError):
+        return ZERO
 
 
 def normalize_packing_qty(raw) -> dict[str, str]:
@@ -469,6 +479,28 @@ def _nets_zero(rows) -> bool:
     return qty == 0 and wt == 0
 
 
+def _rows_as_cancel_group(rows) -> list[dict]:
+    out = []
+    for row in rows:
+        status = None
+        dispatch = getattr(row, "dispatch", None)
+        if dispatch is not None:
+            status = dispatch.status
+        out.append({
+            "id": row.id,
+            "quantity": row.quantity,
+            "actual_weight_kg": row.actual_weight_kg,
+            "note": row.note,
+            "dispatch__status": status,
+        })
+    return out
+
+
+def _live_issue_rows(all_rows, issues):
+    cancelled = _cancelled_ids_for_group(_rows_as_cancel_group(all_rows))
+    return [row for row in issues if row.pk not in cancelled]
+
+
 def _cancelled_ids_for_group(rows) -> set[int]:
     """Cancel each delete/cancel slice that nets to zero.
 
@@ -797,8 +829,12 @@ def align_dispatch_ledger(dispatch, when):
 
 
 @transaction.atomic
-def sync_dispatch_issue(dispatch, user=None) -> bool:
-    """Rewrite each packing ISSUE row to the current slip qty. No extra Adjust line."""
+def sync_dispatch_issue(dispatch, user=None, *, reissue=True) -> bool:
+    """Rewrite live packing ISSUE rows to the slip qty. No extra Adjust line.
+
+    ``reissue=False`` (data fold): collapse extras only. Do not post a new
+    Issue on a slip whose bill was deleted.
+    """
     Tx = PackingTransaction.TransactionType
     desired = _totals_from_dispatch(dispatch)
     when = dispatch_ledger_when(dispatch)
@@ -810,31 +846,46 @@ def sync_dispatch_issue(dispatch, user=None) -> bool:
         row.delete()
         changed = True
 
+    all_by_mid = defaultdict(list)
     issues_by_mid = defaultdict(list)
     for row in (
         dispatch_rows(dispatch)
-        .filter(transaction_type=Tx.DISPATCH_ISSUE)
-        .select_related("packing_material")
+        .select_related("packing_material", "dispatch")
         .order_by("id")
     ):
-        issues_by_mid[row.packing_material_id].append(row)
+        all_by_mid[row.packing_material_id].append(row)
+        if row.transaction_type == Tx.DISPATCH_ISSUE:
+            issues_by_mid[row.packing_material_id].append(row)
 
     created = []
     issue_note = f"Issue {dispatch.slip_no}"
     posted = _posted_by_material(dispatch_rows(dispatch))
     for ptype, (qty, weight) in desired.items():
         want_qty, want_wt = -_qty(qty), -_qty(weight)
+        group = all_by_mid.get(ptype.pk, [])
         rows = issues_by_mid.pop(ptype.pk, [])
-        has_other = dispatch_rows(dispatch).filter(packing_material=ptype).exclude(
-            transaction_type=Tx.DISPATCH_ISSUE,
-        ).exists()
-        if has_other:
+        others = [r for r in group if r.transaction_type != Tx.DISPATCH_ISSUE]
+        if others:
+            live = _live_issue_rows(group, rows)
             have_qty, have_wt = posted.get(ptype.pk, [ZERO, ZERO])
-            dq = want_qty - _qty(have_qty)
-            dw = want_wt - _qty(have_wt)
-            if dq != 0 or dw != 0:
+            if live:
+                row = live[0]
+                if _signed(row.quantity) != want_qty or _signed(row.actual_weight_kg) != want_wt:
+                    row.quantity = want_qty
+                    row.actual_weight_kg = want_wt
+                    row.save(update_fields=["quantity", "actual_weight_kg"])
+                    changed = True
+                for extra in live[1:]:
+                    extra.delete()
+                    changed = True
+            elif reissue and (
+                _signed(have_qty) != want_qty or _signed(have_wt) != want_wt
+            ):
                 created.extend(_create_movement(
-                    dispatch, ptype, dq, dw, Tx.DISPATCH_ISSUE, issue_note, user,
+                    dispatch, ptype,
+                    want_qty - _signed(have_qty),
+                    want_wt - _signed(have_wt),
+                    Tx.DISPATCH_ISSUE, issue_note, user,
                 ))
                 changed = True
             continue
@@ -845,7 +896,7 @@ def sync_dispatch_issue(dispatch, user=None) -> bool:
             changed = True
             continue
         row = rows[0]
-        if _qty(row.quantity) != want_qty or _qty(row.actual_weight_kg) != want_wt:
+        if _signed(row.quantity) != want_qty or _signed(row.actual_weight_kg) != want_wt:
             row.quantity = want_qty
             row.actual_weight_kg = want_wt
             row.save(update_fields=["quantity", "actual_weight_kg"])
@@ -855,11 +906,9 @@ def sync_dispatch_issue(dispatch, user=None) -> bool:
             changed = True
     for leftover in issues_by_mid.values():
         mid = leftover[0].packing_material_id
-        if dispatch_rows(dispatch).filter(packing_material_id=mid).exclude(
-            transaction_type=Tx.DISPATCH_ISSUE,
-        ).exists():
-            continue
-        for row in leftover:
+        group = all_by_mid.get(mid, leftover)
+        live = _live_issue_rows(group, leftover)
+        for row in live:
             row.delete()
             changed = True
     if created:
@@ -878,6 +927,38 @@ def fold_dispatch_packing_issues() -> int:
     for slip in slips:
         if sync_dispatch_issue(slip):
             n += 1
+    return n
+
+
+def fold_duplicate_dispatch_issues() -> int:
+    """One live Issue per material. Unbilled slips with a delete-bill reverse
+    keep that cancelled pair only — do not re-issue packing 0083 invented.
+    """
+    n = 0
+    slips = Dispatch.objects.filter(gated_at__isnull=False).exclude(
+        status=Dispatch.Status.CANCELLED,
+    ).select_related("party")
+    for slip in slips:
+        billed = slip.is_billed
+        if sync_dispatch_issue(slip, reissue=False):
+            n += 1
+        if billed:
+            continue
+        Tx = PackingTransaction.TransactionType
+        by_mid = defaultdict(list)
+        for row in (
+            dispatch_rows(slip).select_related("dispatch").order_by("id")
+        ):
+            by_mid[row.packing_material_id].append(row)
+        dropped = False
+        for group in by_mid.values():
+            issues = [r for r in group if r.transaction_type == Tx.DISPATCH_ISSUE]
+            for row in _live_issue_rows(group, issues):
+                row.delete()
+                dropped = True
+        if dropped:
+            n += 1
+            align_dispatch_ledger(slip, dispatch_ledger_when(slip))
     return n
 
 

@@ -1,0 +1,17 @@
+{
+  "phase": 4,
+  "pages": {
+    "list": [
+      {"target": "#packGrid", "text": "These types — reel, drum, coil — go out on a dispatch and come back on an empty return. Look at the real types. Do not change them."},
+      {"target": "#packEdit", "text": "Edit changes one type. Leave the real types alone."},
+      {"target": "#packDelete", "text": "Delete removes one unused type. Here it only drops the practice copy."},
+      {"target": "#packReceive", "text": "Opening, adjustment, and scrap post real stock. Leave this form alone."},
+      {"target": "#packNew", "text": "New opens a blank packing type.", "go": "new"}
+    ],
+    "form": [
+      {"target": "#packSave", "text": "Save would write the packing type. Here it checks the practice name and stores nothing."},
+      {"target": "#packBack", "text": "Back returns to the list. It does not end the course."},
+      {"target": "#id_name", "text": "Enter name Tutorial reel, then press Save.", "check": "packing"}
+    ]
+  }
+}

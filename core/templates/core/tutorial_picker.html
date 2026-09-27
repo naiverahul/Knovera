@@ -1,0 +1,19 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block topbar_title %}Tutorial{% endblock %}
+{% block content %}
+<h1>Tutorial</h1>
+<p>Pick one feature. Finish returns here. Exit closes the course and stays logged in.</p>
+<p>Exit on this page is not Company → Exit / Logout.</p>
+<ul>
+  {% for row in rows %}
+  <li><a data-tutorial-start href="{{ row.url }}">{{ row.label }}</a></li>
+  {% empty %}
+  <li>No features for this login.</li>
+  {% endfor %}
+</ul>
+<p><button type="button" data-tutorial-exit data-home="{% url 'dashboard' %}">Exit</button></p>
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'core/tutorial.js' %}"></script>
+{% endblock %}

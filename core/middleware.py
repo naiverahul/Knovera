@@ -220,3 +220,46 @@ class PdfRenderMiddleware:
             title = match.group(1).decode(response.charset, "replace")
         slug = slugify(title.split("|")[0]) or slugify(request.path) or "document"
         return f"{slug[:80]}.pdf"
+
+
+# Write routes the tutorial cookie must not reach. GET stays open.
+_TUTORIAL_WRITE_PREFIXES = (
+    "/parties/",
+    "/products/",
+    "/units/",
+    "/categories/",
+    "/banks/",
+    "/vouchers/",
+    "/purchases/",
+    "/production/",
+    "/dispatch/",
+    "/packaging/",
+    "/reels/",
+    "/booking/",
+    "/bills/",
+    "/expenses/",
+    "/api/mobile/party/",
+    "/api/mobile/bill",
+    "/api/mobile/purchase",
+    "/api/mobile/booking",
+    "/api/mobile/production",
+    "/api/mobile/voucher",
+    "/api/mobile/dispatch",
+    "/api/mobile/expenses",
+)
+
+
+class TutorialLockMiddleware:
+    """Cookie knovera_tutorial=1 blocks writes. No session key, no log."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if (
+            request.COOKIES.get("knovera_tutorial") == "1"
+            and request.method in ("POST", "PUT", "PATCH", "DELETE")
+            and request.path.startswith(_TUTORIAL_WRITE_PREFIXES)
+        ):
+            return HttpResponse("Tutorial practice is not saved.", status=409)
+        return self.get_response(request)

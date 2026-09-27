@@ -8,18 +8,22 @@
 
 ## Current-state map (what exists today)
 
-| Concept | Model / field today | Problem per audit |
-|---|---|---|
-| Packing master | `PackagingType` (code, name, `tare_kg`, `rate_qty_code`) | `tare_kg` is used as `weight = qty × tare_kg` on dispatch print (`returnable.dispatch_line_print_rows`) — the exact anti-pattern the target doc forbids |
-| Movement ledger | `ReturnableLedger` (packaging_type, party, delta_qty, `location` EMPTY/LOADED, reason, dispatch/empty_return/production FK) | No weight column at all. `location=LOADED` is written nowhere (dead bucket). Plant and customer never reconcile (B1) |
-| Category gate | `ProductCategory.tracks_returnable_packaging` + M2M `packaging_types` | Auto-flips on rate-variable save, inconsistent with dispatch-time filtering, skipped once a bill exists (R5, R6) |
-| Dispatch packing | `DispatchLine.packing_qty` JSONField `{code: qty}` | No weight; gated-slip edits bypass `sync_dispatch_issue` (B4) |
-| Bill packing | `BillPackingLine` (bill_line, packaging_type, qty) | No weight; rate-sheet reel count silently overrides entered payload (R4) |
-| Packing purchase | `views.packaging_receive` → bare `ReturnableLedger(reason=PURCHASE)` | Not linked to `Purchase`, no supplier/date/GST (R1); URL unmapped → superuser-only (B2) |
-| Production consumption | `ProductionEntryLine.packing_qty` → `sync_production_packing` decrements `EMPTY` only | This is the root cause of B1: dispatch never debits plant, so plant and customer accounts are two disconnected ledgers |
-| Empty return | `EmptyReturnLine` (qty only) → `post_empty_return` | No weight; no cap against outstanding (R2); `Dispatch.cancel` after a return drives customer qty negative (B3) |
+
+| Concept                | Model / field today                                                                                                         | Problem per audit                                                                                                                                       |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Packing master         | `PackagingType` (code, name, `tare_kg`, `rate_qty_code`)                                                                    | `tare_kg` is used as `weight = qty × tare_kg` on dispatch print (`returnable.dispatch_line_print_rows`) — the exact anti-pattern the target doc forbids |
+| Movement ledger        | `ReturnableLedger` (packaging_type, party, delta_qty, `location` EMPTY/LOADED, reason, dispatch/empty_return/production FK) | No weight column at all. `location=LOADED` is written nowhere (dead bucket). Plant and customer never reconcile (B1)                                    |
+| Category gate          | `ProductCategory.tracks_returnable_packaging` + M2M `packaging_types`                                                       | Auto-flips on rate-variable save, inconsistent with dispatch-time filtering, skipped once a bill exists (R5, R6)                                        |
+| Dispatch packing       | `DispatchLine.packing_qty` JSONField `{code: qty}`                                                                          | No weight; gated-slip edits bypass `sync_dispatch_issue` (B4)                                                                                           |
+| Bill packing           | `BillPackingLine` (bill_line, packaging_type, qty)                                                                          | No weight; rate-sheet reel count silently overrides entered payload (R4)                                                                                |
+| Packing purchase       | `views.packaging_receive` → bare `ReturnableLedger(reason=PURCHASE)`                                                        | Not linked to `Purchase`, no supplier/date/GST (R1); URL unmapped → superuser-only (B2)                                                                 |
+| Production consumption | `ProductionEntryLine.packing_qty` → `sync_production_packing` decrements `EMPTY` only                                       | This is the root cause of B1: dispatch never debits plant, so plant and customer accounts are two disconnected ledgers                                  |
+| Empty return           | `EmptyReturnLine` (qty only) → `post_empty_return`                                                                          | No weight; no cap against outstanding (R2); `Dispatch.cancel` after a return drives customer qty negative (B3)                                          |
+
 
 ---
+
+
 
 ## Target model (per architecture doc, mapped onto this codebase)
 
@@ -34,6 +38,8 @@
 
 ---
 
+
+
 ## Migration strategy
 
 Per the fresh-DB mandate: **drop and recreate**, not `AlterField` chains.
@@ -46,9 +52,14 @@ Per the fresh-DB mandate: **drop and recreate**, not `AlterField` chains.
 
 ---
 
+
+
 ## Phases
 
+
+
 ### Phase 0 — Access map fix (no schema)
+
 **Objective:** stop the superuser-only trap (B2) before anything else changes, since it's independent and currently blocks office users.
 **Files:** `core/access.py` (`URL_FEATURES`).
 **Schema changes:** none.
@@ -60,7 +71,10 @@ Per the fresh-DB mandate: **drop and recreate**, not `AlterField` chains.
 
 ---
 
+
+
 ### Phase 1 — `PackingMaterial` model
+
 **Objective:** replace `PackagingType` with the clean master (no weight fields).
 **Files:** `core/models.py` (`PackagingType` class), new migration.
 **Schema changes:** `RenameModel(PackagingType → PackingMaterial)`; `RemoveField(tare_kg)`; `RemoveField(rate_qty_code)`. Keep `code`, `name`, `short_label`, `sort_order`, `is_active`.
@@ -72,10 +86,13 @@ Per the fresh-DB mandate: **drop and recreate**, not `AlterField` chains.
 
 ---
 
+
+
 ### Phase 2 — `PackingTransaction` model (replaces `ReturnableLedger`)
+
 **Objective:** the two-account ledger with independent qty/weight, no Loaded bucket.
 **Files:** `core/models.py` (`ReturnableLedger`, `ReturnableLedger.Reason`, `ReturnableLedger.Location`), new migration.
-**Schema changes:** drop `ReturnableLedger` table, create `PackingTransaction`: `packing_material` FK, `party` FK (null=plant), `quantity` Decimal, `actual_weight_kg` Decimal, `transaction_type` (PURCHASE / DISPATCH_ISSUE / EMPTY_RETURN / ADJUSTMENT / SCRAP / OPENING — drop `PRODUCTION`), `dispatch` FK null, `empty_return` FK null, `purchase` FK null (new), `note`, `created_by`, `created_at`. **No `location` field.**
+**Schema changes:** drop `ReturnableLedger` table, create `PackingTransaction`: `packing_material` FK, `party` FK (null=plant), `quantity` Decimal, `actual_weight_kg` Decimal, `transaction_type` (PURCHASE / DISPATCH_ISSUE / EMPTY_RETURN / ADJUSTMENT / SCRAP / OPENING — drop `PRODUCTION`), `dispatch` FK null, `empty_return` FK null, `purchase` FK null (new), `note`, `created_by`, `created_at`. **No** `location` **field.**
 **Implementation:** this phase only changes the model shape. Do not yet rewire `core/returnable.py`'s posting functions — that happens per-caller in later phases so each phase stays small and testable. Add a thin compatibility shim only inside this phase's own migration test (not permanent code) to confirm the table creates cleanly.
 **Tests:** model-level test creating a `PackingTransaction` row and asserting the plant/customer balance helpers (`plant_qty`, `customer_qty` — to be rewritten in Phase 4) can query it.
 **Acceptance:** `makemigrations --check` clean; table exists with correct columns.
@@ -84,7 +101,10 @@ Per the fresh-DB mandate: **drop and recreate**, not `AlterField` chains.
 
 ---
 
+
+
 ### Phase 3 — `ProductCategory` packing-gate removal
+
 **Objective:** stop `ProductCategory` from owning/gating packing material (root fix for R5, R6).
 **Files:** `core/models.py` (`ProductCategory.tracks_returnable_packaging`, `.packaging_types`, `.PACKING_BY_CODE`, `.apply_known_packing_defaults`); `core/returnable.py` (`allowed_type_codes`, `allowed_packing_types`, `sync_category_packing_from_variables`); `core/views.py` (dispatch-form packing-type dropdown), `core/management/commands/seed_demo_reels.py`, `seed_ytna_dev.py`.
 **Schema changes:** `RemoveField(tracks_returnable_packaging)`, drop M2M `packaging_types` table.
@@ -96,11 +116,15 @@ Per the fresh-DB mandate: **drop and recreate**, not `AlterField` chains.
 
 ---
 
+
+
 ### Phase 4 — Dispatch packing lines become a real table + wire to `PackingTransaction`
+
 **Objective:** weight becomes an entered fact on dispatch; dispatch is the sole plant-debiting event (this is the structural fix for B1).
 **Files:** `core/models.py` (`DispatchLine.packing_qty`, new `DispatchPackingLine`), `core/returnable.py` (`_totals_from_dispatch`, `post_dispatch_issue`, `sync_dispatch_issue`, `reverse_dispatch_issue`, `format_packing`, `packing_entries`, `dispatch_line_print_rows`), `core/forms.py`, `core/views.py` (`dispatch_form`), dispatch templates.
 **Schema changes:** new `DispatchPackingLine(dispatch_line FK, packing_material FK, qty, actual_weight_kg)`; drop `DispatchLine.packing_qty` JSONField once the new table is wired.
 **Implementation:**
+
 - Dispatch form: per line, packing material rows now take qty **and** weight as two entered numbers (no more `qty × tare_kg`).
 - `post_dispatch_issue`/`sync_dispatch_issue` post **two** `PackingTransaction` rows per material per sync: `-qty/-weight` at plant (party=null), `+qty/+weight` at customer (party=dispatch.party) — this is what closes B1, since it's now symmetric by construction.
 - `dispatch_form` view must call `sync_dispatch_issue` on every POST while `gated_at` is set (fixes B4 — today only a billed bill save triggers this).
@@ -112,7 +136,10 @@ Per the fresh-DB mandate: **drop and recreate**, not `AlterField` chains.
 
 ---
 
+
+
 ### Phase 5 — Remove production packing consumption
+
 **Objective:** delete the dead-end EMPTY-only production debit that never meets the customer side (this is what phase 4 makes obsolete, but the field/function still exist until removed here).
 **Files:** `core/models.py` (`ProductionEntryLine.packing_qty`), `core/returnable.py` (`sync_production_packing`), production form/template, `core/views.py` production entry handling.
 **Schema changes:** `RemoveField(ProductionEntryLine.packing_qty)`.
@@ -124,7 +151,10 @@ Per the fresh-DB mandate: **drop and recreate**, not `AlterField` chains.
 
 ---
 
+
+
 ### Phase 6 — Bill packing snapshot (qty + weight)
+
 **Objective:** bill inherits dispatch's packing qty and weight as a frozen snapshot; no manual re-entry; drop the rate-sheet-overrides-payload bug (R4) now that packing isn't gated by category.
 **Files:** `core/models.py` (`BillPackingLine`), `core/returnable.py` (`effective_packing_qty`, `set_line_packing_from_qty`, `save_bill_packing_from_payload`, `sync_line_packing_with_rate_calc`, `packing_qty_from_bill_line`, `backfill_bill_packing_from_rate` — delete, no legacy bills to backfill).
 **Schema changes:** `AddField(BillPackingLine.actual_weight_kg)`.
@@ -136,7 +166,10 @@ Per the fresh-DB mandate: **drop and recreate**, not `AlterField` chains.
 
 ---
 
+
+
 ### Phase 7 — Credit note & bill-delete packing reversal (fixes B5)
+
 **Objective:** an inventory credit note or bill delete must reverse the packing side, not just finished-goods kg.
 **Files:** `core/models.py` (`Bill.sync_return_stock`, `Bill.delete`), `core/returnable.py` (new `reverse_bill_packing` helper).
 **Schema changes:** none.
@@ -148,7 +181,10 @@ Per the fresh-DB mandate: **drop and recreate**, not `AlterField` chains.
 
 ---
 
+
+
 ### Phase 8 — Empty return: weight + cap against outstanding
+
 **Objective:** returns carry weight; prevent over-return (R2, part of the doc's "prevent over-return" invariant).
 **Files:** `core/models.py` (`EmptyReturnLine`), `core/returnable.py` (`post_empty_return`), `core/views.py` (`empty_return_form`), `core/forms.py`.
 **Schema changes:** `AddField(EmptyReturnLine.actual_weight_kg)`.
@@ -160,7 +196,10 @@ Per the fresh-DB mandate: **drop and recreate**, not `AlterField` chains.
 
 ---
 
+
+
 ### Phase 9 — Packing purchases through the `Purchase` voucher
+
 **Objective:** close R1 — packing purchases get supplier, date, GST like any other purchase, without treating packing material as a `Product` (per the doc's explicit prohibition).
 **Files:** `core/models.py` (`PurchaseLine` — add `packing_material` FK; `post_stock`/`reverse_stock` branch), `core/forms.py` (purchase line form), `core/views.py` (`packaging_receive` — retire or narrow to OPENING/ADJUSTMENT only).
 **Schema changes:** `AddField(PurchaseLine.packing_material, null=True, blank=True)`; add a check constraint or clean() rule that exactly one of `product`/`packing_material` is set when either is set.
@@ -172,7 +211,10 @@ Per the fresh-DB mandate: **drop and recreate**, not `AlterField` chains.
 
 ---
 
+
+
 ### Phase 10 — Cancel-after-return fix (B3, remaining half)
+
 **Objective:** cancelling a gated slip after some/all of its packing has already been returned must not drive the customer balance negative.
 **Files:** `core/models.py` (`Dispatch.cancel`), `core/returnable.py` (`reverse_dispatch_issue`).
 **Schema changes:** none.
@@ -184,7 +226,10 @@ Per the fresh-DB mandate: **drop and recreate**, not `AlterField` chains.
 
 ---
 
+
+
 ### Phase 11 — Reports, seed commands, final cleanup
+
 **Objective:** everything downstream of the ledger reflects the new shape; remove now-dead code.
 **Files:** `core/views.py` (`report_reel_ledger` — drop `location` column/filter), `core/stock_reports.py`/`core/detail_reports.py` if they reference packing, `core/management/commands/seed_demo_reels.py`, `seed_ytna_dev.py`, `core/tests_returnable.py` (full rewrite), `core/admin.py`.
 **Schema changes:** squash the Phase 1–10 migrations into one clean migration file for the packing subsystem (optional, for readability — not required functionally).
@@ -196,12 +241,15 @@ Per the fresh-DB mandate: **drop and recreate**, not `AlterField` chains.
 
 ---
 
+
+
 ## What's explicitly out of scope (per the fresh-DB mandate)
 
 - No historical data backfill, no legacy weight reconstruction, no dual-write/compatibility period between old and new ledger shapes.
 - No preservation of `ProductCategory.PACKING_BY_CODE` hardcoded copper-family mappings — categories get reconfigured by hand post-migration.
 - No preservation of the Loaded/Empty split — it's structurally dead code today (audit confirms `Location.LOADED` is never written) and is dropped, not migrated.
 
-## Suggested sequencing for Cursor sessions
 
-Each phase above is sized for one session. Recommended order is the numeric order (0 → 11) since later phases depend on earlier ones (see Dependencies). Phase 0 can ship independently and immediately since it has zero coupling to the rest.
+
+
+

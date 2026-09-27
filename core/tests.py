@@ -2439,6 +2439,42 @@ class CustomBookingWorkflowTests(TestCase):
         self.assertAlmostEqual(got["b"]["nw"], 9.54, places=3)
         self.assertEqual(got["b"]["rod"], 1520)
 
+    def test_blank_gross_weight_does_not_zero_net(self):
+        """Empty GW must not Number('')==0 then subtract packing → NW 0."""
+        import json
+        import subprocess
+        from pathlib import Path
+
+        src = Path("core/templates/core/bill_form.html").read_text()
+        start = src.index("function applyPackingNet")
+        end = src.index("\nfunction ", start + 1)
+        script = """
+        const MILL_GW = ["gross_weight"];
+        const MILL_NW = ["net_weight"];
+        function millRowByCodes(codes){ return {code: codes[0]}; }
+        function packTotalKg(){ return 9.15; }
+        const rp = {
+          values: {gross_weight: "", net_weight: ""},
+          rows: [{code: "net_weight", is_qty: true, value: ""}],
+        };
+        %s
+        const out = applyPackingNet();
+        console.log(JSON.stringify({
+          out,
+          nw: rp.values.net_weight,
+          qty: rp.qty == null ? null : rp.qty,
+        }));
+        """ % src[start:end]
+        proc = subprocess.run(
+            ["node", "-e", script],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        got = json.loads(proc.stdout)
+        self.assertIsNone(got["out"])
+        self.assertEqual(got["nw"], "")
+        self.assertIsNone(got["qty"])
+
     def test_invoice_zero_leftover_still_needs_a_booking(self):
         """Billing more than what remains booked is fine (the excess bills at
         the typed spot rate — see test_invoice_can_bill_more_than_booked_copper_as_spot).
@@ -3131,6 +3167,211 @@ class UserAccessGrantTests(TestCase):
         self.assertNotContains(r, "full report")
         self.assertNotContains(r, 'href="/settings/company/"')
 
+    def test_tutorial_welcome_card_and_write_lock(self):
+        from .models import Party
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/")
+        self.assertContains(page, 'id="tutorialWelcome"')
+        self.assertContains(page, "Start tutorial")
+        self.assertContains(page, 'id="tutorialExit"')
+        self.assertContains(page, "Company → Tutorial")
+        self.assertContains(page, "Company → Exit / Logout")
+        body = page.content.decode()
+        self.assertLess(body.index(">Tutorial</a>"), body.index("Company Information"))
+        self.assertContains(page, "tutorial.js")
+
+        picker = self.client.get("/tutorial/")
+        self.assertEqual(picker.status_code, 200)
+        self.assertContains(picker, "Customer")
+        self.assertContains(picker, 'data-tutorial-exit')
+        self.assertNotContains(picker, "knovera_tutorial=1")
+
+        before = Party.objects.count()
+        self.client.cookies["knovera_tutorial"] = "1"
+        blocked = self.client.post(
+            "/parties/new/?type=customer",
+            {"name": "Tutorial Customer", "state_code": "27", "party_type": "customer"},
+        )
+        self.assertEqual(blocked.status_code, 409)
+        self.assertIn(b"Tutorial practice is not saved.", blocked.content)
+        self.assertEqual(Party.objects.count(), before)
+
+        del self.client.cookies["knovera_tutorial"]
+        saved = self.client.post(
+            "/parties/new/?type=customer",
+            {"name": "Real Customer", "state_code": "27", "party_type": "customer"},
+        )
+        self.assertNotEqual(saved.status_code, 409)
+        self.assertTrue(Party.objects.filter(name="REAL CUSTOMER").exists())
+
+        from django.contrib.auth.models import User
+
+        from .models import UserAccess
+
+        bare = User.objects.create_user("dash-tut", password="x")
+        UserAccess.objects.create(user=bare, keys=["dashboard"])
+        self.client.force_login(bare)
+        home = self.client.get("/")
+        self.assertContains(home, ">Tutorial</a>")
+        limited = self.client.get("/tutorial/")
+        self.assertContains(limited, "Dashboard")
+        self.assertNotContains(limited, ">Customer</a>")
+
+    def test_phase_1_customer_practice_is_not_a_party(self):
+        from .models import Party
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/parties/?type=customer")
+        self.assertContains(page, 'data-phase="1"')
+        self.assertContains(page, 'data-page="list"')
+        self.assertContains(page, "phase-1.json")
+        self.assertContains(page, 'id="partyNew"')
+        self.assertContains(page, 'id="toolbarCustomer"')
+        form = self.client.get("/parties/new/?type=customer")
+        self.assertContains(form, 'data-page="form"')
+        self.assertContains(form, 'id="id_name"')
+        self.assertContains(form, 'id="id_state_code"')
+        self.assertNotContains(self.client.get("/parties/?type=supplier"), 'data-phase="1"')
+
+        self.client.cookies["knovera_tutorial"] = "1"
+        blocked = self.client.post(
+            "/parties/new/?type=customer",
+            {"name": "Tutorial Customer", "state_code": "27", "party_type": "customer"},
+        )
+        self.assertEqual(blocked.status_code, 409)
+        self.assertFalse(Party.objects.filter(name__iexact="Tutorial Customer").exists())
+
+        party = Party.objects.create(name="KEEP ME", state_code="27")
+        denied = self.client.post(f"/parties/{party.pk}/delete/")
+        self.assertEqual(denied.status_code, 409)
+        self.assertTrue(Party.objects.filter(pk=party.pk).exists())
+
+    def test_phase_2_supplier_practice_is_not_a_party(self):
+        from .models import Party
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/parties/?type=supplier")
+        self.assertContains(page, 'data-phase="2"')
+        self.assertContains(page, "phase-2.json")
+        self.assertContains(page, 'id="toolbarSupplier"')
+        form = self.client.get("/parties/new/?type=supplier")
+        self.assertContains(form, 'data-page="form"')
+        self.assertContains(form, "phase-2.json")
+        self.assertContains(form, 'data-next="/products/"')
+        customer = self.client.get("/parties/new/?type=customer")
+        self.assertContains(customer, 'data-next="/parties/?type=supplier"')
+        from pathlib import Path
+        for name in ("phase-1.json", "phase-2.json"):
+            body = Path("core/static/core/tutorial", name).read_text()
+            self.assertNotIn("F2", body)
+            self.assertNotIn("F3", body)
+            self.assertNotIn("F4", body)
+            self.assertNotIn("F5", body)
+            self.assertNotIn("F6", body)
+            self.assertNotIn("Esc", body)
+
+        self.client.cookies["knovera_tutorial"] = "1"
+        blocked = self.client.post(
+            "/parties/new/?type=supplier",
+            {"name": "Tutorial Supplier", "party_type": "supplier"},
+        )
+        self.assertEqual(blocked.status_code, 409)
+        self.assertFalse(Party.objects.filter(name__iexact="Tutorial Supplier").exists())
+
+    def test_phase_3_product_practice_is_not_a_product(self):
+        from pathlib import Path
+
+        from .models import Product, RawMaterialPrice
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/products/")
+        self.assertContains(page, 'data-phase="3"')
+        self.assertContains(page, "phase-3.json")
+        self.assertContains(page, 'id="productNew"')
+        form = self.client.get("/products/new/")
+        self.assertContains(form, 'data-page="form"')
+        self.assertContains(form, 'id="id_name"')
+        self.assertContains(form, 'id="id_unit"')
+        supplier = self.client.get("/parties/new/?type=supplier")
+        self.assertContains(supplier, 'data-next="/products/"')
+        body = Path("core/static/core/tutorial/phase-3.json").read_text()
+        self.assertNotIn("F2", body)
+        self.assertNotIn("Esc", body)
+        self.assertIn("Tutorial RM", Path("core/static/core/tutorial.js").read_text())
+
+        self.client.cookies["knovera_tutorial"] = "1"
+        blocked = self.client.post("/products/new/", {"name": "Tutorial FG"})
+        self.assertEqual(blocked.status_code, 409)
+        self.assertFalse(Product.objects.filter(name__iexact="Tutorial FG").exists())
+
+        before = RawMaterialPrice.objects.count()
+        denied = self.client.post("/products/1/prices/add/", {"qty": "1", "rate": "10"})
+        self.assertEqual(denied.status_code, 409)
+        self.assertEqual(RawMaterialPrice.objects.count(), before)
+
+    def test_phase_4_packing_practice_is_not_a_material(self):
+        from pathlib import Path
+
+        from .models import PackingMaterial, PackingTransaction
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/packaging/")
+        self.assertContains(page, 'data-phase="4"')
+        self.assertContains(page, "phase-4.json")
+        self.assertContains(page, 'id="packNew"')
+        self.assertContains(page, 'id="packGrid"')
+        self.assertContains(page, 'id="packEdit"')
+        self.assertContains(page, 'id="packDelete"')
+        self.assertContains(page, 'id="packReceive"')
+        form = self.client.get("/packaging/new/")
+        self.assertContains(form, 'data-page="form"')
+        self.assertContains(form, 'id="id_name"')
+        self.assertContains(form, 'id="id_code"')
+        self.assertContains(form, 'id="packSave"')
+        product = self.client.get("/products/new/")
+        self.assertContains(product, 'data-next="/packaging/"')
+        body = Path("core/static/core/tutorial/phase-4.json").read_text()
+        self.assertIn("Tutorial reel", body)
+        self.assertNotIn("F2", body)
+        self.assertNotIn("Esc", body)
+        self.assertIn("Tutorial reel", Path("core/static/core/tutorial.js").read_text())
+
+        self.client.cookies["knovera_tutorial"] = "1"
+        before = PackingMaterial.objects.count()
+        tx_before = PackingTransaction.objects.count()
+        blocked = self.client.post("/packaging/new/", {
+            "code": "tutorial-reel", "name": "Tutorial reel", "sort_order": "0",
+        })
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(PackingMaterial.objects.count(), before)
+        self.assertFalse(PackingMaterial.objects.filter(name__iexact="Tutorial reel").exists())
+
+        material = PackingMaterial.objects.create(code="keep-reel", name="Keep Reel")
+        denied = self.client.post(f"/packaging/{material.pk}/delete/")
+        self.assertEqual(denied.status_code, 409)
+        self.assertTrue(PackingMaterial.objects.filter(pk=material.pk).exists())
+
+        edited = self.client.post(f"/packaging/{material.pk}/", {
+            "code": "keep-reel", "name": "Tutorial reel", "sort_order": "0",
+        })
+        self.assertEqual(edited.status_code, 409)
+        material.refresh_from_db()
+        self.assertEqual(material.name, "Keep Reel")
+
+        receive = self.client.post("/packaging/receive/", {
+            "kind": "opening", "type": str(material.pk), "qty": "1", "weight": "0",
+        })
+        self.assertEqual(receive.status_code, 409)
+        self.assertEqual(PackingTransaction.objects.count(), tx_before)
+
+        del self.client.cookies["knovera_tutorial"]
+        saved = self.client.post("/packaging/new/", {
+            "code": "reel-check", "name": "Reel Check", "sort_order": "40",
+        })
+        self.assertNotEqual(saved.status_code, 409)
+        self.assertTrue(PackingMaterial.objects.filter(code="reel-check").exists())
+
     def test_gate_chrome_hides_empty_menus(self):
         from django.contrib.auth.models import User
 
@@ -3211,7 +3452,7 @@ class UserAccessGrantTests(TestCase):
             "/booking/",
             "/production/",
         ):
-            self.assertContains(r, f'class="tbtn" data-morph-src href="{href}"')
+            self.assertContains(r, f'data-morph-src href="{href}"')
         for href in (
             "/purchases/new/",
             "/bills/new/",
@@ -5392,6 +5633,43 @@ class SalesVoucherKindsTests(TestCase):
         self.assertEqual(due.get(sold.pk, Decimal("0")), Decimal("0"))
         credits = [row for row in self.customer.ledger_rows() if row["credit"] == note.grand_total]
         self.assertEqual(len(credits), 1)
+
+    def test_credit_note_uses_own_number_series(self):
+        from .einvoice.payload import DOC_NO_RE
+
+        invoice_no = Bill.next_bill_no()
+        credit_no = Bill.next_bill_no(kind="credit")
+        self.assertTrue(credit_no.startswith("CR-"))
+        self.assertFalse(invoice_no.startswith("CR-"))
+        self.assertNotEqual(invoice_no, credit_no)
+        self.assertTrue(DOC_NO_RE.match(credit_no), credit_no)
+        self.assertLessEqual(len(credit_no), 16)
+
+        self._post("invoice")
+        sold = Bill.objects.get()
+        r = self._post("credit", extra={"against_bill": str(sold.pk)})
+        self.assertEqual(r.status_code, 302, r.content[:400])
+        note = Bill.objects.exclude(pk=sold.pk).get()
+        self.assertTrue(note.bill_no.startswith("CR-"), note.bill_no)
+        self.assertNotEqual(note.bill_no, sold.bill_no)
+        self.assertEqual(note.against_bill_no, sold.bill_no)
+        self.assertEqual(note.against_bill_date, sold.bill_date)
+        fy = Bill.fy_label_for()
+        self.assertEqual(Bill.next_bill_no(), f"{fy}/000002")
+        self.assertEqual(Bill.next_bill_no(kind="credit"), f"CR-{fy}/000002")
+
+    def test_credit_form_search_menu_lists_customer_invoices(self):
+        self._post("invoice")
+        sold = Bill.objects.get()
+        page = self.client.get("/bills/new/?kind=credit&source=blank")
+        self.assertContains(page, "Cr. Note")
+        self.assertContains(page, f"CR-{Bill.fy_label_for()}/000001")
+        self.assertContains(page, "Original invoice")
+        self.assertContains(page, sold.bill_no)
+        self.assertContains(page, f'"id": {sold.pk}')
+        self.assertContains(page, "id_against_bill")
+        self.assertContains(page, "id_against_bill_no")
+        self.assertContains(page, "id_against_bill_date")
 
     def test_credit_without_inventory_does_not_move_stock(self):
         self._post("invoice")

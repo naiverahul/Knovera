@@ -108,6 +108,7 @@ MIDDLEWARE = [
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'core.middleware.ActiveSessionMiddleware',
     'core.middleware.AccessControlMiddleware',
+    'core.middleware.TutorialLockMiddleware',
     'core.middleware.TwoFactorSetupMiddleware',
     'core.middleware.PdfRenderMiddleware',
 ]

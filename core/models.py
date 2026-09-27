@@ -4643,17 +4643,30 @@ class Bill(models.Model):
         return financial_year_label(day, company.fy_start_month or 4)
 
     @classmethod
-    def next_bill_no(cls, day=None) -> str:
-        """``26-27/000001`` — FY of the bill date + next serial inside that year.
+    def next_bill_no(cls, day=None, *, kind=None, doc_type=None) -> str:
+        """Invoice ``26-27/000001``. Credit note ``CR-26-27/000001`` — own serial.
 
-        Serial restarts every financial year at ``bill_number_start``. Existing
-        numbers are scanned instead of counted, so manually typed numbers (or a
-        series carried over from INTAC) keep the run incremental.
+        Invoice serial restarts every FY at ``bill_number_start``. Credit notes
+        use prefix ``CR-{fy}/`` and start at 1 so they never consume the invoice
+        run. Existing numbers are scanned instead of counted.
+
+        IRP document numbers are at most 16 characters, letters/digits/``/``/``-``
+        only — underscore is not portal-safe, so the prefix is ``CR-`` not ``CR_``.
         """
         company = CompanyProfile.get()
-        digits = company.bill_number_digits or 6
-        prefix = f"{cls.fy_label_for(day)}/"
-        max_seq = (company.bill_number_start or 1) - 1
+        fy = cls.fy_label_for(day)
+        credit = (
+            doc_type in cls.CREDIT_TYPES if doc_type
+            else kind in ("credit", "credit_no_inv")
+        )
+        if credit:
+            prefix = f"CR-{fy}/"
+            digits = min(company.bill_number_digits or 6, max(1, 16 - len(prefix)))
+            max_seq = 0
+        else:
+            prefix = f"{fy}/"
+            digits = company.bill_number_digits or 6
+            max_seq = (company.bill_number_start or 1) - 1
         for no in cls.objects.filter(bill_no__startswith=prefix).values_list("bill_no", flat=True):
             tail = (no or "")[len(prefix):].strip()
             if tail.isdigit():
@@ -4674,7 +4687,7 @@ class Bill(models.Model):
         if not self.bill_uid:
             self.bill_uid = self.next_uid()
         if not self.bill_no:
-            self.bill_no = self.next_bill_no(self.bill_date)
+            self.bill_no = self.next_bill_no(self.bill_date, doc_type=self.doc_type)
         self.bill_no = self.bill_no.strip()
         self.fy_label = self.fy_label_for(self.bill_date)
         if not self.sales_account:

@@ -26,6 +26,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from .branding import CREDIT_PREFIX, credit_line
+from .tutorial import write_blocked
 from .einvoice import build_payload, preflight
 
 from .forms import (
@@ -369,6 +370,10 @@ def party_form(request, pk=None):
     if party is None and not request.POST:
         form.fields["party_type"].initial = kind
 
+    if request.method == "POST":
+        blocked = write_blocked(request)
+        if blocked:
+            return blocked
     if request.method == "POST" and form.is_valid() and not readonly:
         obj = form.save(commit=False)
         if party is None:
@@ -393,6 +398,9 @@ def party_form(request, pk=None):
 @office
 def party_delete(request, pk):
     """POST-only. GET /parties/<id>/delete/ is not a page — goes back to edit."""
+    blocked = write_blocked(request)
+    if blocked:
+        return blocked
     party = get_object_or_404(Party, pk=pk)
     kind = party.party_type if party.party_type != "both" else "customer"
     name = party.name
@@ -491,6 +499,10 @@ def product_form(request, pk=None):
         for fld in form.fields.values():
             fld.disabled = True
 
+    if request.method == "POST":
+        blocked = write_blocked(request)
+        if blocked:
+            return blocked
     if request.method == "POST" and not readonly and form.is_valid():
         obj = form.save()
         formset = BomFormSet(request.POST, instance=obj)
@@ -569,6 +581,9 @@ def product_price_history(request, pk):
 @office
 def product_price_add(request, pk):
     """Manual market / opening rate row (append-only)."""
+    blocked = write_blocked(request)
+    if blocked:
+        return blocked
     product = get_object_or_404(Product, pk=pk)
     if request.method != "POST":
         return redirect("product-price-history", pk=pk)
@@ -633,6 +648,9 @@ def _packaging_type_pk(raw):
 
 @office
 def product_delete(request, pk):
+    blocked = write_blocked(request)
+    if blocked:
+        return blocked
     product = get_object_or_404(Product, pk=pk)
     name, code = product.name, product.code
     return _safe_delete(
@@ -2067,6 +2085,24 @@ def bill_form(request, pk=None):
         }
         for t in PackingMaterial.objects.filter(is_active=True)
     ]
+    show_against = kind in ("credit", "credit_no_inv", "debit") or (bill and bill.is_note)
+    invoices_payload = []
+    if show_against:
+        invoices_payload = [
+            {
+                "id": row["id"],
+                "bill_no": row["bill_no"],
+                "date": row["bill_date"].isoformat() if row["bill_date"] else "",
+                "party_id": row["party_id"],
+                "party": row["party__name"],
+                "amount": str(row["grand_total"]),
+            }
+            for row in Bill.objects.filter(
+                doc_type__in=(Bill.DocType.INVOICE, Bill.DocType.SERVICE),
+            ).order_by("-bill_date", "-id").values(
+                "id", "bill_no", "bill_date", "party_id", "party__name", "grand_total",
+            )
+        ]
     return render(request, "core/bill_form.html", {
         "form": form,
         "formset": formset,
@@ -2075,11 +2111,12 @@ def bill_form(request, pk=None):
         "mode": mode,
         "readonly": readonly,
         "company": CompanyProfile.get(),
-        "next_bill_no": Bill.next_bill_no(),
+        "next_bill_no": Bill.next_bill_no(kind=kind),
         "products_json": json.dumps(products_payload, default=str),
         "material_balances_url": reverse("booking-material-balances"),
         "charges_json": json.dumps(charge_accounts, default=str),
         "customers_json": json.dumps(customers, default=str),
+        "invoices_json": json.dumps(invoices_payload, default=str),
         "banks_json": json.dumps(banks, default=str),
         "packing_types_json": json.dumps(packing_types_json),
         "packing_by_line_json": json.dumps(packing_by_line),
@@ -2095,7 +2132,7 @@ def bill_form(request, pk=None):
         "voucher_title": title,
         "amount_only": amount_only,
         "show_lines": show_lines,
-        "show_against": kind in ("credit", "credit_no_inv", "debit") or (bill and bill.is_note),
+        "show_against": show_against,
         "show_export": kind == "export" or (bill and bill.is_export),
         "new_href": new_qs and (new_href + new_qs) or new_href,
         "number_label": (bill.number_label if bill else (
@@ -2249,6 +2286,10 @@ def packaging_type_list(request):
 
 @office
 def packaging_type_new(request):
+    if request.method == "POST":
+        blocked = write_blocked(request)
+        if blocked:
+            return blocked
     form = PackingMaterialForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
         obj = form.save()
@@ -2259,6 +2300,10 @@ def packaging_type_new(request):
 
 @office
 def packaging_type_edit(request, pk):
+    if request.method == "POST":
+        blocked = write_blocked(request)
+        if blocked:
+            return blocked
     ptype = get_object_or_404(PackingMaterial, pk=pk)
     form = PackingMaterialForm(request.POST or None, instance=ptype)
     if request.method == "POST" and form.is_valid():
@@ -2272,6 +2317,9 @@ def packaging_type_edit(request, pk):
 
 @office
 def packaging_type_delete(request, pk):
+    blocked = write_blocked(request)
+    if blocked:
+        return blocked
     ptype = get_object_or_404(PackingMaterial, pk=pk)
     name, code = ptype.name, ptype.code
     return _safe_delete(
@@ -2288,6 +2336,9 @@ def packaging_type_delete(request, pk):
 def packaging_receive(request):
     """Opening / adjustment / scrap only. Real packing buys go through Purchase."""
     if request.method == "POST":
+        blocked = write_blocked(request)
+        if blocked:
+            return blocked
         kind_map = {
             "opening": PackingTransaction.TransactionType.OPENING,
             "adjustment": PackingTransaction.TransactionType.ADJUSTMENT,

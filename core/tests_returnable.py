@@ -581,6 +581,81 @@ class ReturnablePackingTests(TestCase):
         self.assertNotContains(hidden, "Adjustment")
         self.assertNotContains(hidden, "Delete bill")
 
+    def test_second_sync_after_reissue_does_not_duplicate(self):
+        slip = _slip(
+            self.party, self.fin, "17.98",
+            {"white": "8"}, packing_weight={"white": "18.4"},
+        )
+        slip.gate_scan(user=self.user)
+        Bill.from_dispatch(slip).delete()
+        returnable.sync_dispatch_issue(slip, user=self.user)
+        returnable.sync_dispatch_issue(slip, user=self.user)
+        issues = PackingTransaction.objects.filter(
+            dispatch=slip,
+            transaction_type=PackingTransaction.TransactionType.DISPATCH_ISSUE,
+        )
+        live_ids = set(returnable.cancelled_packing_ids())
+        live = [row for row in issues if row.pk not in live_ids]
+        self.assertEqual(len(live), 1)
+        self.assertEqual(live[0].quantity, Decimal("-8"))
+
+    def test_fold_duplicate_keeps_one_live_on_rebilled_slip(self):
+        slip = _slip(
+            self.party, self.fin, "10",
+            {"white": "342"}, packing_weight={"white": "44.460"},
+        )
+        slip.gate_scan(user=self.user)
+        Bill.from_dispatch(slip).delete()
+        returnable.sync_dispatch_issue(slip, user=self.user)
+        PackingTransaction.objects.create(
+            packing_material=self.white, party=self.party,
+            quantity=Decimal("-342"), actual_weight_kg=Decimal("-44.460"),
+            transaction_type=PackingTransaction.TransactionType.DISPATCH_ISSUE,
+            dispatch=slip, note=f"Issue {slip.slip_no}",
+        )
+        marker = Bill(party=self.party, created_by=self.user, dispatch=slip)
+        marker.save()
+        Dispatch.objects.filter(pk=slip.pk).update(linked_bill=marker)
+        self.assertTrue(Dispatch.objects.get(pk=slip.pk).is_billed)
+        returnable.fold_duplicate_dispatch_issues()
+        cancelled = returnable.cancelled_packing_ids()
+        live = [
+            row for row in PackingTransaction.objects.filter(
+                dispatch=slip,
+                transaction_type=PackingTransaction.TransactionType.DISPATCH_ISSUE,
+            )
+            if row.pk not in cancelled
+        ]
+        self.assertEqual(len(live), 1)
+        self.assertEqual(live[0].quantity, Decimal("-342"))
+
+    def test_fold_duplicate_drops_reissue_on_deleted_unbilled_slip(self):
+        slip = _slip(
+            self.party, self.fin, "10",
+            {"white": "86"}, packing_weight={"white": "10"},
+        )
+        slip.gate_scan(user=self.user)
+        Bill.from_dispatch(slip).delete()
+        PackingTransaction.objects.create(
+            packing_material=self.white, party=self.party,
+            quantity=Decimal("-86"), actual_weight_kg=Decimal("-10"),
+            transaction_type=PackingTransaction.TransactionType.DISPATCH_ISSUE,
+            dispatch=slip, note=f"Issue {slip.slip_no}",
+        )
+        returnable.fold_duplicate_dispatch_issues()
+        cancelled = returnable.cancelled_packing_ids()
+        live = [
+            row for row in PackingTransaction.objects.filter(dispatch=slip)
+            if row.pk not in cancelled
+        ]
+        self.assertEqual(live, [])
+        self.assertEqual(
+            PackingTransaction.objects.filter(dispatch=slip).aggregate(
+                q=Sum("quantity"),
+            )["q"],
+            Decimal("0"),
+        )
+
     def test_deleted_slip_rows_with_null_dispatch_show_cancelled(self):
         slip = _slip(
             self.party, self.fin, "10",
