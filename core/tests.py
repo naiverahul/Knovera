@@ -3796,6 +3796,36 @@ class DispatchPublishFlowTests(TestCase):
         self.assertEqual(real.lines.count(), 1)
         self.assertEqual(self.product.on_hand, Decimal("0"))
 
+    def test_deleted_auto_slip_packing_shows_on_the_real_challan(self):
+        from core.models import PackingMaterial
+        from core.returnable import PackingTransaction, reattach_orphan_issues_to_real_slip
+
+        PackingMaterial.ensure_defaults()
+        white = PackingMaterial.objects.get(code="white")
+        real = Dispatch.objects.create(
+            party=self.party, transport_name="Om", vehicle_number="MH12AB1234",
+        )
+        bill = Bill(party=self.party, created_by=self.user, dispatch=real)
+        bill.save()
+        PackingTransaction.objects.create(
+            packing_material=white, party=self.party, quantity=Decimal("-453"),
+            actual_weight_kg=Decimal("-58.890"),
+            transaction_type=PackingTransaction.TransactionType.DISPATCH_ISSUE,
+            note="Issue DS26090051",
+        )
+        PackingTransaction.objects.create(
+            packing_material=white, party=self.party, quantity=Decimal("453"),
+            actual_weight_kg=Decimal("58.890"),
+            transaction_type=PackingTransaction.TransactionType.ADJUSTMENT,
+            note="Cancel slip DS26090051 packing",
+        )
+        self.assertEqual(reattach_orphan_issues_to_real_slip(), 1)
+        issue = PackingTransaction.objects.get(note=f"Issue {real.slip_no}")
+        self.assertEqual(issue.dispatch_id, real.pk)
+        self.assertFalse(
+            PackingTransaction.objects.filter(note="Cancel slip DS26090051 packing").exists()
+        )
+
     def test_backfill_sets_bill_number_on_old_slips(self):
         owned = Dispatch.objects.create(
             party=self.party, transport_name="Om", vehicle_number="MH12AB1234",

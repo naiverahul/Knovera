@@ -1960,6 +1960,7 @@ def bill_form(request, pk=None):
                             from .notify import on_dispatch_billed
 
                             on_dispatch_billed(claimed.pk)
+                            returnable.sync_dispatch_issue(claimed)
                             messages.info(
                                 request,
                                 f"Slip {claimed.slip_no} linked to bill {obj.bill_no}.",
