@@ -573,6 +573,30 @@ class ReturnablePackingTests(TestCase):
         self.assertNotContains(hidden, "Adjustment")
         self.assertNotContains(hidden, "Delete bill")
 
+    def test_deleted_slip_rows_with_null_dispatch_show_cancelled(self):
+        slip = _slip(
+            self.party, self.fin, "10",
+            {"white": "453"}, packing_weight={"white": "58.890"},
+        )
+        slip.gate_scan(user=self.user)
+        slip.cancel(user=self.user)
+        PackingTransaction.objects.filter(dispatch=slip).update(dispatch=None)
+        self.client.force_login(self.user)
+        url = reverse("report-reel-ledger")
+        shown = self.client.get(url, {"type": str(self.white.pk), "hide_cancelled": "0"})
+        rows = list(shown.context["rows"])
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(row.cancelled for row in rows))
+        self.assertContains(shown, "Cancelled")
+        self.assertNotContains(shown, "Adjustment")
+        self.assertNotContains(shown, "453")
+        self.assertEqual(shown.context["closing"], Decimal("0"))
+        self.assertEqual(shown.context["total_in"], Decimal("0"))
+        self.assertEqual(shown.context["total_out"], Decimal("0"))
+        hidden = self.client.get(url, {"type": str(self.white.pk)})
+        self.assertEqual(list(hidden.context["rows"]), [])
+        self.assertEqual(hidden.context["closing"], Decimal("0"))
+
     def test_slip_qty_adjust_is_not_cancelled(self):
         slip = _slip(self.party, self.fin, "10", {"white": "4"}, {"white": "9"})
         slip.gate_scan(user=self.user)

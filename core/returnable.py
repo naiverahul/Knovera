@@ -589,8 +589,9 @@ def cancelled_packing_ids() -> set[int]:
             | Q(dispatch__status=Dispatch.Status.CANCELLED)
         ).values_list("dispatch_id", flat=True)
     )
+    cancelled = _orphan_cancelled_ids()
     if not dispatch_ids:
-        return set()
+        return cancelled
     grouped = defaultdict(list)
     for row in (
         base.filter(dispatch_id__in=dispatch_ids)
@@ -601,10 +602,8 @@ def cancelled_packing_ids() -> set[int]:
         )
     ):
         grouped[(row["dispatch_id"], row["packing_material_id"])].append(row)
-    cancelled = set()
     for group in grouped.values():
         cancelled |= _cancelled_ids_for_group(group)
-    cancelled |= _orphan_cancelled_ids()
     return cancelled
 
 
