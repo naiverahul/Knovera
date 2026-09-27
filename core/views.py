@@ -2313,6 +2313,12 @@ def report_reel_ledger(request):
             output_field=DateField(),
         )
     )
+    hide_cancelled = request.GET.get("hide_cancelled") == "1"
+    cancel_keys = returnable.cancelled_packing_keys()
+    cancel_q = returnable.cancelled_packing_q(cancel_keys)
+    # Deleted bills and cancelled slips net to zero. They stay visible as
+    # Cancelled but never move opening, totals, or the running balance.
+    live = qs.exclude(cancel_q)
 
     # One physical account (the factory); balance runs per packing type.
     # A party filter only subsets rows by reference, so no opening row then.
@@ -2320,7 +2326,7 @@ def report_reel_ledger(request):
     running = defaultdict(lambda: [Decimal("0"), Decimal("0")])
     if date_from:
         for prior in (
-            qs.filter(doc_date__lt=date_from)
+            live.filter(doc_date__lt=date_from)
             .values("packing_material_id")
             .annotate(q=Sum("quantity"), w=Sum("actual_weight_kg"))
         ):
@@ -2331,10 +2337,12 @@ def report_reel_ledger(request):
     opening_weight = sum((bal[1] for bal in running.values()), Decimal("0"))
     if date_from:
         qs = qs.filter(doc_date__gte=date_from)
+        live = live.filter(doc_date__gte=date_from)
     if date_to:
         qs = qs.filter(doc_date__lte=date_to)
+        live = live.filter(doc_date__lte=date_to)
 
-    period = qs.aggregate(
+    period = live.aggregate(
         net_q=Sum("quantity"),
         net_w=Sum("actual_weight_kg"),
         tin=Sum(Case(When(quantity__gte=0, then=F("quantity")), default=DEC0)),
@@ -2349,12 +2357,17 @@ def report_reel_ledger(request):
     closing = opening + (period["net_q"] or Decimal("0"))
     closing_weight = opening_weight + (period["net_w"] or Decimal("0"))
 
-    ordered = qs.order_by("doc_date", "id")
+    ordered = (live if hide_cancelled else qs).order_by("doc_date", "id")
     page = Paginator(ordered, PACKING_LEDGER_PAGE).get_page(request.GET.get("page") or 1)
     prior_count = max(page.start_index() - 1, 0)
     if prior_count:
+        if hide_cancelled:
+            prior_qs = ordered[:prior_count]
+        else:
+            prior_ids = list(ordered.values_list("pk", flat=True)[:prior_count])
+            prior_qs = ordered.filter(pk__in=prior_ids).exclude(cancel_q)
         for prior in (
-            ordered[:prior_count]
+            prior_qs
             .values("packing_material_id")
             .annotate(q=Sum("quantity"), w=Sum("actual_weight_kg"))
         ):
@@ -2364,9 +2377,11 @@ def report_reel_ledger(request):
     rows = list(page.object_list)
     for row in rows:
         row.shown_at = returnable.ledger_when(row)
+        row.cancelled = returnable._row_cancelled(row, cancel_keys)
         bal = running[row.packing_material_id]
-        bal[0] += row.quantity
-        bal[1] += row.actual_weight_kg
+        if not row.cancelled:
+            bal[0] += row.quantity
+            bal[1] += row.actual_weight_kg
         row.balance_qty, row.balance_weight = bal[0], bal[1]
         row.running = bal[0]
         if row.quantity >= 0:
@@ -2390,6 +2405,7 @@ def report_reel_ledger(request):
         "sel_party": party_id,
         "date_from": date_from.isoformat() if date_from else "",
         "date_to": date_to.isoformat() if date_to else "",
+        "hide_cancelled": hide_cancelled,
         "with_balance": with_balance,
         "opening": opening,
         "opening_weight": opening_weight,
@@ -2505,7 +2521,10 @@ def report_reel_statement(request, pk):
     return render(request, "core/report_reel_statement.html", {
         "party": party,
         "rows": rows,
-        "moves": returnable.party_statement(party),
+        "moves": returnable.party_statement(
+            party, hide_cancelled=request.GET.get("hide_cancelled") == "1",
+        ),
+        "hide_cancelled": request.GET.get("hide_cancelled") == "1",
         "company": CompanyProfile.get(),
         "as_of": timezone.localdate(),
         "plant": plant,

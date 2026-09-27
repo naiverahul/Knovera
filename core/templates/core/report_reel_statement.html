@@ -15,6 +15,12 @@
 {% block content %}
 <div class="actions no-print">
   <button class="btn" onclick="print()">Print</button>
+  <form method="get" style="display:inline">
+    <label style="font-size:13px">
+      <input type="checkbox" name="hide_cancelled" value="1" {% if hide_cancelled %}checked{% endif %} onchange="this.form.submit()">
+      Hide cancelled
+    </label>
+  </form>
   <a class="btn secondary" href="{% url 'report-reels' %}">Back</a>
   {% if "dispatch" in access_keys %}<a class="btn secondary" href="{% url 'empty-return-new' %}">Record return</a>{% endif %}
 </div>
@@ -48,7 +54,7 @@
     </thead>
     <tbody>
     {% for m in moves %}
-    <tr>
+    <tr{% if m.cancelled %} style="color:#777"{% endif %}>
       <td>{{ m.when|date:"d/m/Y" }}</td>
       <td>{{ m.type.name }}</td>
       <td>
@@ -57,10 +63,10 @@
         {% else %}—{% endif %}
       </td>
       <td>{{ m.reason }}</td>
-      <td class="num">{{ m.issued_qty|floatformat:"-3" }}</td>
-      <td class="num">{{ m.issued_wt|floatformat:"-3" }}</td>
-      <td class="num">{{ m.returned_qty|floatformat:"-3" }}</td>
-      <td class="num">{{ m.returned_wt|floatformat:"-3" }}</td>
+      <td class="num">{% if m.cancelled and m.issued_qty %}cancelled{% else %}{{ m.issued_qty|floatformat:"-3" }}{% endif %}</td>
+      <td class="num">{% if m.cancelled and m.issued_wt %}cancelled{% else %}{{ m.issued_wt|floatformat:"-3" }}{% endif %}</td>
+      <td class="num">{% if m.cancelled and m.returned_qty %}cancelled{% else %}{{ m.returned_qty|floatformat:"-3" }}{% endif %}</td>
+      <td class="num">{% if m.cancelled and m.returned_wt %}cancelled{% else %}{{ m.returned_wt|floatformat:"-3" }}{% endif %}</td>
       <td class="num">{{ m.balance_qty|floatformat:"-3" }}</td>
       <td class="num">{{ m.balance_wt|floatformat:"-3" }}</td>
     </tr>
