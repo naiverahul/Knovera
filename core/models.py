@@ -1654,6 +1654,67 @@ class Dispatch(models.Model):
         Booking.fulfill_for_dispatch(self)
         return True
 
+    @transaction.atomic
+    def sync_issued_stock(self, user=None, day=None) -> bool:
+        """Rewrite each DISPATCH row on this slip to the current line net. Gate must have run."""
+        if self.gated_at is None:
+            return False
+        from collections import defaultdict, deque
+        from .stock import StockQty
+
+        q3 = Decimal("0.001")
+
+        def _q(value):
+            return Decimal(value or 0).quantize(q3)
+
+        changed = False
+        for row in list(
+            StockLedger.objects.filter(
+                dispatch=self,
+                reason=StockLedger.Reason.ADJUSTMENT,
+                note__startswith="Align slip ",
+            )
+        ):
+            row.delete()
+            changed = True
+
+        rows_by_pid = defaultdict(deque)
+        for row in (
+            StockLedger.objects.filter(dispatch=self, reason=StockLedger.Reason.DISPATCH)
+            .select_related("product", "product__unit")
+            .order_by("id")
+        ):
+            rows_by_pid[row.product_id].append(row)
+
+        for line in self.lines.select_related("product", "product__unit").order_by("id"):
+            du, dk = StockQty.to_deltas(line.product, line.units or Decimal("0"))
+            du, dk = -du, -dk
+            pending = rows_by_pid[line.product_id]
+            row = pending.popleft() if pending else None
+            if row is None:
+                created = StockLedger.objects.create(
+                    product=line.product,
+                    delta_units=du,
+                    delta_kg=dk,
+                    reason=StockLedger.Reason.DISPATCH,
+                    entry_mode=EntryMode.MANUAL,
+                    dispatch=self,
+                    created_by=user,
+                )
+                stamp_created_at([created.pk], day)
+                changed = True
+                continue
+            if _q(row.delta_units) != _q(du) or _q(row.delta_kg) != _q(dk):
+                row.delta_units = du
+                row.delta_kg = dk
+                row.save(update_fields=["delta_units", "delta_kg"])
+                changed = True
+        for leftover in rows_by_pid.values():
+            for row in leftover:
+                row.delete()
+                changed = True
+        return changed
+
     def ensure_implied_bom(self, user=None) -> bool:
         """Post missing composition consumption for an already-gated slip. Idempotent."""
         if self.gated_at is None:
@@ -4192,6 +4253,48 @@ class PurchaseChargeLine(models.Model):
         super().save(*args, **kwargs)
 
 
+_GROSS_CODES = ("gross_weight", "gross_wt", "gross")
+
+
+def _dec_or_none(raw):
+    if raw is None or raw == "":
+        return None
+    try:
+        return Decimal(str(raw))
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+
+
+def gross_kg_from_bill_line(line, pack_kg=Decimal("0")) -> Decimal:
+    """Gross typed on the bill row. Reel kg fills in only when that gross is absent."""
+    calc = getattr(line, "rate_calc", None) or {}
+    found = None
+    for code in _GROSS_CODES:
+        found = _dec_or_none((calc.get("inputs") or {}).get(code))
+        if found is not None:
+            break
+    if found is None:
+        for row in calc.get("results") or []:
+            if (row.get("code") or "") not in _GROSS_CODES:
+                continue
+            found = _dec_or_none(row.get("value"))
+            if found is not None:
+                break
+    if found is None:
+        found = Decimal(line.units or 0) + Decimal(pack_kg or 0)
+    return found.quantize(Decimal("0.001"))
+
+
+def _packing_rows(rows, material_attr="packaging_type_id"):
+    out = []
+    for row in rows:
+        qty = row.qty
+        if not qty or qty <= 0:
+            continue
+        out.append((getattr(row, material_attr), qty, row.actual_weight_kg))
+    return out
+
+
 class Bill(models.Model):
     """Sales invoice. Entered directly (INTAC sales voucher) or converted from a dispatch slip.
 
@@ -4859,17 +4962,17 @@ class Bill(models.Model):
 
     @transaction.atomic
     def ensure_dispatch_slip(self, user=None) -> "Dispatch":
-        """Ensure this bill has a dispatch slip populated from bill lines and marked dispatched.
+        """Rewrite the owned slip from this bill, then align stock.
 
-        Blank-bill path: stub slip may already exist (Bill.dispatch is required).
-        Lines are rewritten from the bill, then stock is reduced once.
+        Quantity stays the billed net. Gross is the gross stored on that bill row.
+        The first call gates the slip; later calls post the stock difference.
         """
         if not self.pk:
             raise ValidationError("Save the bill before ensuring a dispatch slip.")
         product_lines = list(
             self.lines.filter(product__isnull=False).select_related(
                 "product", "product__unit", "product__category",
-            )
+            ).prefetch_related("packing_items").order_by("sort_order", "id")
         )
         if not product_lines:
             raise ValidationError("Add bill lines before creating a dispatch slip.")
@@ -4889,11 +4992,12 @@ class Bill(models.Model):
             type(self).objects.filter(pk=self.pk).update(dispatch=dispatch)
             self.dispatch = dispatch
 
-        # Refresh slip header + lines from the bill (blank-bill / stub path).
+        # Refresh slip header + lines from the bill. The slip is this bill's face.
         dispatch.party = self.party
-        dispatch.transport_name = self.transporter or dispatch.transport_name or ""
-        if self.vehicle_number:
-            dispatch.vehicle_number = normalize_vehicle_number(self.vehicle_number)
+        dispatch.transport_name = self.transporter or ""
+        dispatch.vehicle_number = (
+            normalize_vehicle_number(self.vehicle_number) if self.vehicle_number else ""
+        )
         if not dispatch.notes:
             dispatch.notes = f"Auto from bill {self.bill_no}"
         dispatch.status = Dispatch.Status.PUBLISHED
@@ -4902,35 +5006,30 @@ class Bill(models.Model):
 
         from .returnable import copy_dispatch_packing_to_bill_line
 
-        # Packing entered on the bill wins; fall back to what the slip already
-        # carried (a slip rebuilt from a bill that was saved before packing UI).
-        saved_packing = [
-            (
-                line.product_id,
-                [
-                    (r.packaging_type_id, r.qty, r.actual_weight_kg)
-                    for r in line.packing_items.all()
-                    if r.qty and r.qty > 0
-                ],
+        # Packing entered on the bill wins, row for row. Fall back to the slip
+        # only when the line counts still match, so two lines of one product
+        # cannot swap reels.
+        saved_packing = [_packing_rows(line.packing_items.all()) for line in product_lines]
+        if not any(saved_packing):
+            old_lines = list(
+                dispatch.lines.prefetch_related("packing_lines").order_by("id")
             )
-            for line in product_lines
-        ]
-        if not any(rows for _pid, rows in saved_packing):
-            saved_packing = [
-                (
-                    d.product_id,
-                    [
-                        (pl.packing_material_id, pl.qty, pl.actual_weight_kg)
-                        for pl in d.packing_lines.all()
-                        if pl.qty and pl.qty > 0
-                    ],
-                )
-                for d in dispatch.lines.prefetch_related("packing_lines").order_by("id")
-            ]
+            if len(old_lines) == len(product_lines):
+                saved_packing = [
+                    _packing_rows(d.packing_lines.all(), material_attr="packing_material_id")
+                    for d in old_lines
+                ]
+            else:
+                saved_packing = [[] for _ in product_lines]
         dispatch.lines.all().delete()
-        unused = set(range(len(saved_packing)))
-        for line in product_lines:
-            weight_kg = line.units if StockQty.is_weight(line.product) else None
+        for line, pack_rows in zip(product_lines, saved_packing):
+            if StockQty.is_kg(line.product):
+                pack_kg = sum((wt or Decimal("0") for _mid, _qty, wt in pack_rows), Decimal("0"))
+                weight_kg = gross_kg_from_bill_line(line, pack_kg)
+            elif StockQty.is_weight(line.product):
+                weight_kg = line.units
+            else:
+                weight_kg = None
             dline = DispatchLine.objects.create(
                 dispatch=dispatch,
                 product=line.product,
@@ -4938,17 +5037,11 @@ class Bill(models.Model):
                 weight_kg=weight_kg,
                 rate=line.rate,
             )
-            idx = next(
-                (i for i in unused if saved_packing[i][0] == line.product_id),
-                None,
-            )
-            if idx is not None:
-                unused.discard(idx)
-                for mid, qty, wt in saved_packing[idx][1]:
-                    DispatchPackingLine.objects.create(
-                        dispatch_line=dline, packing_material_id=mid,
-                        qty=qty, actual_weight_kg=wt or Decimal("0"),
-                    )
+            for mid, qty, wt in pack_rows:
+                DispatchPackingLine.objects.create(
+                    dispatch_line=dline, packing_material_id=mid,
+                    qty=qty, actual_weight_kg=wt or Decimal("0"),
+                )
             copy_dispatch_packing_to_bill_line(dline, line)
         was_ungated = dispatch.gated_at is None
         if was_ungated:
@@ -4958,6 +5051,7 @@ class Bill(models.Model):
             )
             dispatch.align_to_date(self.bill_date)
         else:
+            dispatch.sync_issued_stock(user=user or self.created_by, day=self.bill_date)
             dispatch.ensure_implied_bom(user=user or self.created_by)
             self.sync_returnable_packing(user=user)
         header = {}
@@ -4970,6 +5064,24 @@ class Bill(models.Model):
         if header:
             type(self).objects.filter(pk=self.pk).update(**header)
         return dispatch
+
+    @classmethod
+    def equate_owned_slips(cls, user=None) -> int:
+        """Rewrite every owned non-cancelled slip from its bill. Stock follows billed net."""
+        n = 0
+        bills = (
+            cls.objects.exclude(dispatch_id=None)
+            .exclude(dispatch__status=Dispatch.Status.CANCELLED)
+            .select_related("dispatch")
+        )
+        for bill in bills:
+            if not bill.needs_dispatch:
+                continue
+            if not bill.lines.filter(product__isnull=False).exists():
+                continue
+            bill.ensure_dispatch_slip(user=user or bill.created_by)
+            n += 1
+        return n
 
     @transaction.atomic
     def sync_returnable_packing(self, user=None) -> bool:

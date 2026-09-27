@@ -1966,16 +1966,17 @@ def bill_form(request, pk=None):
                                 f"Slip {claimed.slip_no} linked to bill {obj.bill_no}.",
                             )
                         elif obj.needs_dispatch and obj.dispatch_id:
-                            was_stub = (obj.dispatch.notes or "").startswith(Dispatch.STUB_NOTE_PREFIX)
-                            if was_stub and obj.lines.filter(product__isnull=False).exists():
+                            if obj.lines.filter(product__isnull=False).exists():
+                                was_ungated = obj.dispatch.gated_at is None
                                 slip = obj.ensure_dispatch_slip(user=request.user)
-                                messages.info(
-                                    request,
-                                    f"Dispatch slip {slip.slip_no} created & marked dispatched from this bill.",
-                                )
+                                if was_ungated:
+                                    messages.info(
+                                        request,
+                                        f"Dispatch slip {slip.slip_no} created & marked dispatched from this bill.",
+                                    )
                             elif obj.dispatch.gated_at:
                                 obj.dispatch.ensure_implied_bom(user=request.user)
-                            obj.sync_returnable_packing(user=request.user)
+                                obj.sync_returnable_packing(user=request.user)
                         elif obj.affects_stock_in:
                             obj.sync_return_stock(user=request.user)
                 except ValidationError as exc:
