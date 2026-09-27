@@ -17,7 +17,7 @@ from .models import (
     ProductionEntry, ProductionEntryLine, RateVariable, Unit,
 )
 from . import returnable
-from .forms import DispatchLineForm
+from .forms import DispatchLineForm, EmptyReturnLineForm
 
 
 def _party():
@@ -368,6 +368,14 @@ class ReturnablePackingTests(TestCase):
         self.assertEqual(r.status_code, 302, r.content[:800])
         self.assertEqual(returnable.customer_qty(self.party, self.white), Decimal("5"))
         self.assertEqual(returnable.customer_weight(self.party, self.white), Decimal("12.200"))
+
+    def test_empty_return_qty_html_step_accepts_integers(self):
+        # min=0.001 + step=1 makes 240 invalid (nearest 239.001 / 240.001).
+        attrs = EmptyReturnLineForm().fields["qty"].widget.attrs
+        step = Decimal(str(attrs["step"]))
+        min_v = Decimal(str(attrs["min"]))
+        remainder = ((Decimal("240") - min_v) / step) % 1
+        self.assertEqual(remainder, Decimal("0"))
 
     def test_cancel_dispatch_reverses_packing(self):
         slip = _slip(self.party, self.fin, "10", {"white": "4", "black": "1"})
