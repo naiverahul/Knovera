@@ -1,0 +1,17 @@
+{
+  "phase": 2,
+  "pages": {
+    "list": [
+      {"target": "#partyGrid", "text": "Purchases and payments use this list, not the customer list."},
+      {"target": "#partyNew", "text": "New opens a blank supplier.", "go": "new"}
+    ],
+    "form": [
+      {"target": ".ibar.edit", "text": "Edit changes one supplier."},
+      {"target": "#btnPartyDelete", "text": "Delete removes one who has no bills. Here it only drops the practice copy."},
+      {"target": ".ibar.save", "text": "Save would write the master. Here it checks the practice name and stores nothing."},
+      {"target": ".ibar.print", "text": "Print prints the card. The preview stays in this tab."},
+      {"target": ".ibar.exit", "text": "Exit returns to the list. It does not end the course."},
+      {"target": "#id_name", "text": "Enter name Tutorial Supplier, then press Save.", "check": "supplier"}
+    ]
+  }
+}

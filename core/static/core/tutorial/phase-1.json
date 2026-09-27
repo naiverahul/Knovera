@@ -1,0 +1,18 @@
+{
+  "phase": 1,
+  "pages": {
+    "list": [
+      {"target": "#partyGrid", "text": "This list is everyone who buys."},
+      {"target": "#toolbarCustomer", "text": "The Customer button on the toolbar opens this same list."},
+      {"target": "#partyNew", "text": "New opens a blank customer.", "go": "new"}
+    ],
+    "form": [
+      {"target": ".ibar.edit", "text": "Edit changes one customer."},
+      {"target": "#btnPartyDelete", "text": "Delete removes one who has no bills. Here it only drops the practice copy."},
+      {"target": ".ibar.save", "text": "Save would write the master. Here it checks the practice fields and stores nothing."},
+      {"target": ".ibar.print", "text": "Print prints the card. The preview stays in this tab."},
+      {"target": ".ibar.exit", "text": "Exit returns to the list. It does not end the course."},
+      {"target": "#id_name", "text": "Enter name Tutorial Customer and state code 27, then press Save.", "check": "customer"}
+    ]
+  }
+}

@@ -4,7 +4,7 @@ from django.contrib.auth import views as auth_views
 from django.urls import path
 from django.views.generic import RedirectView
 
-from core import api, expense_views, mobile, mobile_ops, views, views_auth
+from core import api, expense_views, mobile, mobile_ops, tutorial, views, views_auth
 from core.chat import views as chat_views
 
 urlpatterns = [
@@ -30,6 +30,7 @@ urlpatterns = [
 
     # App
     path("", views.dashboard, name="dashboard"),
+    path("tutorial/", tutorial.picker, name="tutorial-picker"),
     path("chat/", chat_views.chat_page, name="chat"),
     path("chat/api/", chat_views.chat_api, name="chat-api"),
     path("parties/", views.party_list, name="party-list"),

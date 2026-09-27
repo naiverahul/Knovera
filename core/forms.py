@@ -648,8 +648,12 @@ class BillForm(forms.ModelForm):
         self.fields["sales_account"].widget = forms.Select(
             choices=[(a, a) for a in accounts],
         )
+        doc = self.initial.get("doc_type") or self.instance.doc_type
         if not self.instance.pk and not self.initial.get("bill_no"):
-            self.fields["bill_no"].initial = Bill.next_bill_no()
+            preview = Bill.next_bill_no(doc_type=doc)
+            self.fields["bill_no"].initial = preview
+            if doc in Bill.CREDIT_TYPES:
+                self.fields["bill_no"].widget.attrs["placeholder"] = preview
         if not self.instance.pk and not self.initial.get("bill_format"):
             default = BillFormat.objects.filter(is_default=True).first()
             if default:

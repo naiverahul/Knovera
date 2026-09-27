@@ -54,7 +54,7 @@ button.ibar{font-family:inherit}
 
     <button class="ibar save" type="submit" title="Save"{% if readonly %} disabled{% endif %}><span class="ii">SV</span>Save</button>
     {% if product %}
-    <a class="ibar" href="{% url 'product-price-history' product.pk %}" title="Purchase price history"><span class="ii">₹</span>Prices</a>
+    <a class="ibar" id="productPrices" href="{% url 'product-price-history' product.pk %}" title="Purchase price history"><span class="ii">₹</span>Prices</a>
     {% endif %}
     <a class="ibar exit" href="{% url 'product-list' %}" title="Esc Exit"><span class="ii">EX</span>Exit</a>
   </div>
@@ -403,4 +403,11 @@ button.ibar{font-family:inherit}
   });
 })();
 </script>
+<div id="tutorialPhase" hidden data-phase="3" data-page="form" data-role="product"
+     data-steps="{% static 'core/tutorial/phase-3.json' %}"
+     data-new="{% url 'product-new' %}"
+     data-list="{% url 'product-list' %}"
+     data-home="{% url 'dashboard' %}"
+     data-next="{% url 'packaging-type-list' %}"></div>
+<script src="{% static 'core/tutorial.js' %}"></script>
 {% endblock %}

@@ -1,0 +1,17 @@
+{
+  "phase": 3,
+  "pages": {
+    "list": [
+      {"target": "#prodGrid", "text": "Products are the SKUs on bills, purchases, production, and bookings."},
+      {"target": "#productNew", "text": "New opens a blank product.", "go": "new"}
+    ],
+    "form": [
+      {"target": ".ibar.edit", "text": "Edit changes one product."},
+      {"target": "#btnProductDelete", "text": "Delete removes one product. Here it only drops the practice copy."},
+      {"target": ".ibar.save", "text": "Save would write the product. Here it checks the practice fields and stores nothing."},
+      {"target": "#productPrices", "text": "Prices is the purchase price history. Open it once. Do not add a price.", "need": "prices"},
+      {"target": ".ibar.exit", "text": "Exit returns to the list. It does not end the course."},
+      {"target": "#id_name", "text": "Enter name Tutorial FG and unit KG, then press Save.", "check": "product"}
+    ]
+  }
+}

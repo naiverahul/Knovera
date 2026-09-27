@@ -103,6 +103,7 @@ OPEN_URLS = frozenset({
     "session-revoke", "session-revoke-others", "trusted-device-forget",
     "mobile-sw", "mobile-manifest", "mobile-css", "mobile-js",
     "experience-choose",
+    "tutorial-picker",
 })
 
 # Any signed-in user may open the mobile shell. Per-tab APIs still check keys.

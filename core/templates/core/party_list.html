@@ -1,4 +1,5 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block topbar_title %}{% if kind == 'supplier' %}Suppliers{% else %}Customers{% endif %} — View{% endblock %}
 {% block head %}
 <style>
@@ -35,7 +36,7 @@
     <div class="view-actions">
       <button class="btn small secondary" type="submit">Search</button>
       <a class="btn small secondary" href="{% url 'party-list' %}?type={{ kind }}">Clear All</a>
-      <a class="btn small" href="{% url 'party-new' %}?type={{ kind }}">New {% if kind == 'supplier' %}Supplier{% else %}Customer{% endif %} (F2)</a>
+      <a class="btn small" id="partyNew" href="{% url 'party-new' %}?type={{ kind }}">New {% if kind == 'supplier' %}Supplier{% else %}Customer{% endif %} (F2)</a>
       <a class="btn small secondary" href="{{ home_url }}">Back</a>
     </div>
   </form>
@@ -57,9 +58,21 @@
   </tbody>
   </table>
 </div>
+{% if kind == 'customer' or kind == 'supplier' %}
+<div id="tutorialPhase" hidden
+     data-phase="{% if kind == 'supplier' %}2{% else %}1{% endif %}"
+     data-page="list"
+     data-role="{{ kind }}"
+     data-steps="{% if kind == 'supplier' %}{% static 'core/tutorial/phase-2.json' %}{% else %}{% static 'core/tutorial/phase-1.json' %}{% endif %}"
+     data-new="{% url 'party-new' %}?type={{ kind }}"
+     data-list="{% url 'party-list' %}?type={{ kind }}"
+     data-home="{% url 'dashboard' %}"></div>
+{% endif %}
 {% endblock %}
 {% block scripts %}<script>
 document.addEventListener("keydown", e => {
   if (e.key === "F2") location.href = "{% url 'party-new' %}?type={{ kind }}";
 });
-</script>{% endblock %}
+</script>
+{% if kind == 'customer' or kind == 'supplier' %}<script src="{% static 'core/tutorial.js' %}"></script>{% endif %}
+{% endblock %}

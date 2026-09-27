@@ -395,6 +395,8 @@ button.ibar{font-family:inherit}
 const PRODUCTS = {{ products_json|safe }};
 const CHARGES = {{ charges_json|safe }};
 const CUSTOMERS = {{ customers_json|safe }};
+const INVOICES = {{ invoices_json|default:'[]'|safe }};
+const SHOW_AGAINST = {{ show_against|yesno:"true,false" }};
 const BANKS = {{ banks_json|safe }};
 const PACK_TYPES = {{ packing_types_json|default:'[]'|safe }};
 // Typed-direct invoice: packing is entered here and moves packing stock
@@ -953,6 +955,7 @@ function applyMillTotalRate(){
     if(rateInp && rateInp.value !== "") rp.values.rod_rate = Number(rateInp.value) || 0;
   }
   const total = millBaseRate() + millAddonRate();
+  if(rp) rp.rate = total;
   const eRate = document.getElementById("eRate");
   if(eRate) eRate.value = money(total);
   const rateInp = document.querySelector("#rpTable [data-mill='rate']");
@@ -960,6 +963,7 @@ function applyMillTotalRate(){
     rateInp.value = money(Number(rp.values.rod_rate) || 0);
   }
   syncEntryAmount();
+  if(typeof rpStatus === "function") rpStatus();
 }
 
 async function applyFifoRate(d){
@@ -1082,6 +1086,59 @@ function attachLookups(){
     searchHint: "format name",
     columns: [{key:"name", label:"Format"}],
   });
+
+  const against = document.getElementById("id_against_bill");
+  if(SHOW_AGAINST && against){
+    Lookup.attach(against, {
+      title: "Original invoice",
+      placeholder: "— original invoice —",
+      searchHint: "bill no / customer / date",
+      columns: [
+        {key:"no", label:"Inv #", width:"130px"},
+        {key:"date", label:"Date", width:"95px"},
+        {key:"party", label:"Customer"},
+        {key:"amount", label:"Amount", width:"100px", cls:"num muted"},
+      ],
+      rows: () => {
+        const pid = currentPartyId();
+        return INVOICES
+          .filter(b => !pid || String(b.party_id) === String(pid))
+          .map(b => ({
+            value: String(b.id),
+            no: b.bill_no || "",
+            date: isoToDmy(b.date),
+            party: b.party || "",
+            amount: b.amount || "",
+            search: (b.bill_no || "") + " " + (b.party || ""),
+          }));
+      },
+    });
+    against.addEventListener("change", fillAgainstInvoice);
+    const no = document.getElementById("id_against_bill_no");
+    if(against.value && no && !no.value) fillAgainstInvoice();
+  }
+}
+
+function isoToDmy(iso){
+  if(!iso) return "";
+  const parts = String(iso).split("-");
+  if(parts.length !== 3) return iso;
+  return parts[2] + "/" + parts[1] + "/" + parts[0];
+}
+
+function fillAgainstInvoice(){
+  const sel = document.getElementById("id_against_bill");
+  const no = document.getElementById("id_against_bill_no");
+  const dt = document.getElementById("id_against_bill_date");
+  if(!sel || !no || !dt) return;
+  const row = INVOICES.find(b => String(b.id) === String(sel.value));
+  if(row){
+    no.value = row.bill_no || "";
+    dt.value = row.date || "";
+  } else {
+    no.value = "";
+    dt.value = "";
+  }
 }
 
 function syncEntryAmount(){
@@ -1525,7 +1582,9 @@ function applyPackingNet(){
   const gwRow = millRowByCodes(MILL_GW);
   const nwRow = millRowByCodes(MILL_NW) || (rp.rows || []).find(r => r.is_qty);
   if(!gwRow || !nwRow) return null;
-  const gw = Number(rp.values[gwRow.code]);
+  const raw = rp.values[gwRow.code];
+  if(raw === "" || raw === null || raw === undefined) return null;
+  const gw = Number(raw);
   if(!Number.isFinite(gw)) return null;
   const net = Math.round(Math.max(0, gw - packTotalKg()) * 1000) / 1000;
   rp.values[nwRow.code] = net;
@@ -1676,6 +1735,9 @@ function millCell(code){
   const editable = row && row.kind === "input" && row.editable;
   if(editable){
     return `<input type="number" step="any" class="rp-val" data-code="${esc(code)}" value="${value === null || value === undefined ? "" : value}">`;
+  }
+  if(value === "" || value === null || value === undefined){
+    return `<span class="rp-empty">—</span>`;
   }
   return `<span class="rp-amount" data-res="${esc(code)}">${rpFormat(row ? row.value : value)}</span>`;
 }
@@ -1871,9 +1933,11 @@ function bookedRodRate(product){
 
 function millWeightRows(values){
   const gw = values && values.gross_weight != null ? values.gross_weight : "";
+  const nw = values && values.net_weight != null && values.net_weight !== ""
+    ? values.net_weight : "";
   return [
     {code: "gross_weight", name: "Gross Weight", kind: "input", editable: true, value: gw},
-    {code: "net_weight", name: "Net Weight", kind: "result", is_qty: true, value: 0},
+    {code: "net_weight", name: "Net Weight", kind: "result", is_qty: true, value: nw},
   ];
 }
 
@@ -2267,6 +2331,15 @@ document.addEventListener("DOMContentLoaded", () => {
     loadStanding();
     loadMaterialBalances();
     syncProfile();
+    const against = document.getElementById("id_against_bill");
+    if(SHOW_AGAINST && against && against.value){
+      const row = INVOICES.find(b => String(b.id) === String(against.value));
+      if(row && p && String(row.party_id) !== String(p.id)){
+        against.value = "";
+        if(window.Lookup) Lookup.sync(against);
+        fillAgainstInvoice();
+      }
+    }
     // A customised product of the previous customer must not linger in the strip.
     const selP = document.getElementById("eProduct");
     const curProd = PRODUCTS.find(x => String(x.id) === String(selP?.value));

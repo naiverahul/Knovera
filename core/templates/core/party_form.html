@@ -1,4 +1,5 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block topbar_title %}{{ window_title }}{% endblock %}
 {% block head %}
 <style>
@@ -185,4 +186,17 @@ document.addEventListener("keydown", e => {
   }
 });
 </script>
+{% if kind == 'customer' or kind == 'supplier' %}
+<div id="tutorialPhase" hidden
+     data-phase="{% if kind == 'supplier' %}2{% else %}1{% endif %}"
+     data-page="form"
+     data-role="{{ kind }}"
+     data-steps="{% if kind == 'supplier' %}{% static 'core/tutorial/phase-2.json' %}{% else %}{% static 'core/tutorial/phase-1.json' %}{% endif %}"
+     data-new="{% url 'party-new' %}?type={{ kind }}"
+     data-list="{% url 'party-list' %}?type={{ kind }}"
+     data-home="{% url 'dashboard' %}"
+     {% if kind == 'customer' %}data-next="{% url 'party-list' %}?type=supplier"{% endif %}
+     {% if kind == 'supplier' %}data-next="{% url 'product-list' %}"{% endif %}></div>
+<script src="{% static 'core/tutorial.js' %}"></script>
+{% endif %}
 {% endblock %}
