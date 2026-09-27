@@ -48,7 +48,8 @@ class PrintCreditCoverageTests(SimpleTestCase):
         self.assertIn("@media print", html)
         self.assertIn("@page{margin:10mm}", html)
         self.assertIn("9pt", html)
-        self.assertIn('window.open(window.ytnaPdfUrl(), "_blank"', html)
+        self.assertIn('window.ytnaPdfUrl(), "_blank", "noopener,noreferrer"', html)
+        self.assertIn('data-pdf-landscape', html)
 
     def test_bill_sheet_uses_named_page_so_credit_margin_does_not_win(self):
         css = (Path(__file__).resolve().parent / "static" / "core" / "billsheet.css").read_text()

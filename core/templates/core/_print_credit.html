@@ -39,7 +39,8 @@ document.querySelectorAll('[onclick*="print("]').forEach(el => {
   el.removeAttribute("onclick");
   el.addEventListener("click", e => {
     e.preventDefault();
-    window.open(window.ytnaPdfUrl(), "_blank", "noopener,noreferrer");
+    const extra = el.getAttribute("data-pdf-landscape") === "1" ? {landscape: "1"} : null;
+    window.open(extra ? window.ytnaPdfUrl(extra) : window.ytnaPdfUrl(), "_blank", "noopener,noreferrer");
   });
 });
 </script>

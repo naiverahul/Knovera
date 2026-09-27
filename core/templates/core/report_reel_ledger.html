@@ -4,6 +4,12 @@
 {% block head %}
 <style>
 .grid tr.is-cancelled td{color:var(--muted)}
+.print-only{display:none}
+@media print{
+  .print-only{display:block}
+  .grid{font-size:9px}
+  h1{font-size:14px}
+}
 </style>
 {% endblock %}
 {% block content %}
@@ -49,9 +55,16 @@
     Hide cancelled
   </label>
   <button class="btn" type="submit">Filter</button>
+  <button class="btn secondary" type="button" data-pdf-landscape="1" onclick="print()">Print</button>
   <a class="btn secondary" href="{% url 'report-reels' %}">Balances</a>
   <a class="btn secondary" href="{% url 'empty-return-new' %}">Empty return</a>
 </form>
+<p class="print-only">
+  Packing material ledger
+  {% if sel_type %}{% for t in types %}{% if sel_type == t.pk|stringformat:"s" %} · {{ t.name }}{% endif %}{% endfor %}{% endif %}
+  {% if sel_party == "plant" %} · No party{% elif sel_party %}{% for p in parties %}{% if sel_party == p.pk|stringformat:"s" %} · {{ p.name }}{% endif %}{% endfor %}{% endif %}
+  {% if date_from or date_to %} · {{ date_from|default:"…" }} to {{ date_to|default:"…" }}{% endif %}
+</p>
 
 <table class="grid">
   <thead>
@@ -64,7 +77,7 @@
     </tr>
   </thead>
   <tbody>
-  {% if with_balance and date_from and page.number == 1 %}
+  {% if with_balance and date_from and page.number|default:1 == 1 %}
   <tr>
     <td>{{ date_from }}</td><td colspan="4" style="color:var(--muted)">Opening balance</td>
     <td class="num"></td><td class="num"></td><td class="num"></td><td class="num"></td>
@@ -117,7 +130,7 @@
   {% endif %}
   </tbody>
 </table>
-{% if page.has_other_pages %}
+{% if page and page.has_other_pages %}
 <p>
   {% if page.has_previous %}<a href="?{% if page_qs %}{{ page_qs }}&{% endif %}page={{ page.previous_page_number }}">Prev</a>{% endif %}
   Page {{ page.number }} / {{ page.paginator.num_pages }}

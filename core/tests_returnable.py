@@ -2,6 +2,7 @@
 
 import json
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
 from django.db.models import Sum
@@ -820,6 +821,33 @@ class ReturnablePackingTests(TestCase):
         self.assertEqual(len(r2.context["rows"]), 1)
         self.assertEqual(r2.context["rows"][0].balance_qty, Decimal(PACKING_LEDGER_PAGE + 1))
         self.assertEqual(r2.context["closing"], Decimal(PACKING_LEDGER_PAGE + 1))
+        self.assertContains(r1, 'data-pdf-landscape="1"')
+        self.assertContains(r1, 'onclick="print()"')
+
+    @patch("core.middleware.pdf.html_to_pdf", return_value=b"%PDF-1.4\n")
+    def test_ledger_pdf_lists_every_row(self, convert):
+        from .views import PACKING_LEDGER_PAGE
+
+        PackingTransaction.objects.bulk_create([
+            PackingTransaction(
+                packing_material=self.white, party=self.party,
+                quantity=Decimal("1"), actual_weight_kg=Decimal("2"),
+                transaction_type=PackingTransaction.TransactionType.OPENING,
+            )
+            for _ in range(PACKING_LEDGER_PAGE + 1)
+        ])
+        self.client.force_login(self.user)
+        params = {
+            "type": str(self.white.pk), "party": str(self.party.pk),
+            "format": "pdf", "landscape": "1",
+        }
+        r = self.client.get(reverse("report-reel-ledger"), params)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r["Content-Type"], "application/pdf")
+        html = convert.call_args.args[0]
+        self.assertEqual(html.count(">Opening<"), PACKING_LEDGER_PAGE + 1)
+        self.assertNotIn("Page 1 /", html)
+        self.assertTrue(convert.call_args.args[1].landscape)
 
     def test_empty_return_list_paginates(self):
         from .views import EMPTY_RETURN_PAGE
