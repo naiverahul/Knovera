@@ -277,7 +277,7 @@ def _note_route(entity_type: str, entity_id: str, action: str, kind: str) -> str
     if action == "CONFIRM_GATE":
         return "/scan"
     if action == "CREATE_BILL" and entity_id:
-        return f"/dispatch/{entity_id}/link"
+        return f"/sales/new?source=blank&slip={entity_id}"
     if action == "VIEW_DISPATCH" and entity_id:
         return f"/dispatch/{entity_id}"
     if action == "VIEW_STOCK" and entity_id:

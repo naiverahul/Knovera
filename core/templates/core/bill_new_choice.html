@@ -26,17 +26,17 @@
     <div class="choice-title">Sales Voucher — New</div>
     <div class="choice-body">
       <h1>How do you want to make this bill?</h1>
-      <p>Choose one. Dispatch slip and sales bill stay linked either way.</p>
+      <p>Link an existing challan, or bill with no slip.</p>
       <div class="choice-grid">
-        <a class="choice-card" href="{% url 'bill-new' %}?source=dispatch{% if kind and kind != 'invoice' %}&amp;kind={{ kind }}{% endif %}">
+        <a class="choice-card" href="{% url 'bill-new' %}?source=link{% if kind and kind != 'invoice' %}&amp;kind={{ kind }}{% endif %}">
           <div class="ico">DS</div>
-          <h2>Fetch from Dispatch slip</h2>
-          <p>Pick an unbilled challan. Customer + item lines (qty, unit) come from the slip. Edit rates, then save.</p>
+          <h2>Link to a dispatch slip</h2>
+          <p>Search a challan, then continue this bill. The slip stores the bill number only. Lines and rates are entered here.</p>
         </a>
         <a class="choice-card" href="{% url 'bill-new' %}?source=blank{% if kind and kind != 'invoice' %}&amp;kind={{ kind }}{% endif %}">
           <div class="ico">NB</div>
-          <h2>Make new bill</h2>
-          <p>Blank sales voucher. On save, a dispatch slip is created automatically and marked dispatched.</p>
+          <h2>Bill directly</h2>
+          <p>Blank sales voucher. No challan is linked. On save, a stub slip is created for stock.</p>
         </a>
       </div>
       <div class="choice-foot">
@@ -49,7 +49,7 @@
 {% block scripts %}<script>
 document.addEventListener("keydown", e => {
   if (e.key === "Escape") location.href = "{% url 'bill-list' %}";
-  if (e.key === "1") location.href = "{% url 'bill-new' %}?source=dispatch";
+  if (e.key === "1") location.href = "{% url 'bill-new' %}?source=link";
   if (e.key === "2") location.href = "{% url 'bill-new' %}?source=blank";
 });
 </script>{% endblock %}

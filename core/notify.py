@@ -147,9 +147,9 @@ def remind_create_bill(dispatch) -> None:
     push(
         "dispatch",
         f"Link bill: {dispatch.slip_no}",
-        f"{dispatch.party.name} is unbilled — link a bill number",
+        f"{dispatch.party.name} is unbilled — bill it and link this slip",
         "high",
-        link=reverse("dispatch-link-bill", args=[dispatch.pk]),
+        link=reverse("bill-new") + f"?source=blank&slip={dispatch.pk}",
         entity_type="dispatch",
         entity_id=eid,
         action=ACTION_CREATE_BILL,
