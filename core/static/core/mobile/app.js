@@ -1464,6 +1464,47 @@
     });
     await loadList();
   }
+  async function renderLinkBill(id) {
+    navOn("dispatch");
+    root.innerHTML = top("Link bill", { fallback: "/dispatch/" + id }) + skel();
+    async function load(qval) {
+      const d = await api("/api/mobile/lookups/?kind=bills&q=" + encodeURIComponent(qval || ""));
+      const items = d.items || [];
+      const box = document.getElementById("linkList");
+      if (!box) return;
+      box.innerHTML = items.map((b) => `<button type="button" class="card" data-id="${esc(b.id)}" style="display:block;width:100%;text-align:left">
+        <div class="num">${esc(b.bill_no)}</div>
+        <div class="h3" style="margin-top:4px">${esc(b.party)}</div>
+        <div class="kv"><span class="k">${esc(b.date)}</span><span class="v num">${esc(b.amount)}</span></div>
+      </button>`).join("") || empty("No bills match");
+      box.querySelectorAll("button").forEach((btn) => {
+        btn.onclick = async () => {
+          btn.disabled = true;
+          try {
+            await api("/api/mobile/dispatch/" + id + "/link-bill/", { method: "POST", body: { bill_id: btn.getAttribute("data-id") } });
+            toast("Linked");
+            go("/dispatch/" + id, { replace: true });
+          } catch (e) {
+            btn.disabled = false;
+            toast(e.message || "Could not link");
+          }
+        };
+      });
+    }
+    root.innerHTML = `${top("Link bill", { fallback: "/dispatch/" + id })}
+    <main class="page">
+      <p class="muted">Pick the bill number. The slip stores that number only. Lines on the bill stay as they are.</p>
+      ${searchBarHtml({ id: "linkQ", placeholder: "Bill no or party…" })}
+      <div id="linkList"></div>
+    </main>`;
+    let t = 0;
+    bindSearchBar(document.getElementById("linkQ"), () => {
+      clearTimeout(t);
+      t = setTimeout(() => { load((document.getElementById("linkQ") || {}).value || "").catch((e) => toast(e.message || "Search failed")); }, 220);
+    });
+    try { await load(""); }
+    catch (e) { root.innerHTML = top("Link bill", { fallback: "/dispatch/" + id }) + `<main class="page">${failBox(e)}</main>`; }
+  }
   async function renderDispatch(id) {
     navOn("dispatch");
     if (id === "new") return renderDispatchNew();
@@ -1476,11 +1517,11 @@
     <main class="page">
       <div class="card">${slipCard(d, "", { showCode: true })}${impactHtml(d)}
         <div class="kv"><span class="k">Gate</span><span class="v">${chipStatus(d.mobile_status || d.status_display)}</span></div>
-        <div class="kv"><span class="k">Billing</span><span class="v">${esc(d.billing || (d.is_billed ? "Billed" : "Unbilled"))}</span></div>
+        <div class="kv"><span class="k">Billing</span><span class="v">${esc(d.billing || (d.is_billed ? "Billed" : "Unbilled"))}${d.bill_no ? " · " + esc(d.bill_no) : ""}</span></div>
         <div class="kv"><span class="k">Transport</span><span class="v">${esc(d.transport || "—")}</span></div>
       </div>
       <div class="stack-actions">
-        ${bill ? `<a class="btn" href="#/sales/new?source=dispatch&dispatch=${d.id}&customer=${d.party_id || ""}">Create Bill</a>` : ""}
+        ${bill ? `<a class="btn" href="#/dispatch/${d.id}/link">Link bill</a>` : ""}
         ${d.party_id && can("customers") ? `<a class="btn secondary" href="#/customers/${d.party_id}">Customer</a>` : ""}
         ${can("dispatch") && !d.is_billed && d.can_dispatch ? `<button class="btn danger" id="cancelDisp">Cancel</button>` : ""}
       </div>
@@ -1923,14 +1964,12 @@
     root.innerHTML = `${top("New Sales Invoice", { fallback: "/sales" })}
     <main class="page">
       ${cust ? `<div class="flash">Customer preselected</div>` : ""}
-      <p class="muted">Invoice / Export start here. Service and credit notes skip this.</p>
-      <button class="mode-card" id="fromDisp"><div class="ttl">Fetch from Dispatch slip</div><div class="muted" style="margin-top:4px">Unbilled slips · lines & party prefilled</div></button>
+      <p class="muted">Invoice opens as a blank voucher. To mark a challan billed, open the slip and link a bill number.</p>
       <button class="mode-card" id="blankBill"><div class="ttl">Make new bill</div><div class="muted" style="margin-top:4px">Blank voucher · creates stub slip</div></button>
       <div class="sec">Other kinds</div>
       <a class="more-link" href="#${withQuery("/sales/new", Object.assign({ kind: "service" }, cq))}"><span>Service Charges Invoice</span><span class="arrow">›</span></a>
       <a class="more-link" href="#${withQuery("/sales/new", Object.assign({ kind: "credit" }, cq))}"><span>Credit Note</span><span class="arrow">›</span></a>
     </main>`;
-    document.getElementById("fromDisp").onclick = () => go(withQuery("/sales/new/fetch", cq));
     document.getElementById("blankBill").onclick = () => {
       resetDraft();
       state.draft.source = "blank";
@@ -2715,6 +2754,7 @@
       else if (head === "scan") await renderScan();
       else if (head === "stock") await renderStock(p[1]);
       else if (head === "dispatches") await renderDispatches();
+      else if (head === "dispatch" && p[2] === "link") await renderLinkBill(p[1]);
       else if (head === "dispatch") await renderDispatch(p[1]);
       else if (head === "more") renderMore();
       else if (head === "customers") await (p[1] ? renderPartyDetail("customers", p[1], p[2]) : renderPartyList("customers"));

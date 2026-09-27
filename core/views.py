@@ -1572,7 +1572,7 @@ def dispatch_list(request):
 def dispatch_detail(request, pk):
     """Full slip detail — including cancelled. Lines shown here, not on the report grid."""
     dispatch = get_object_or_404(
-        Dispatch.objects.select_related("party", "bill", "gated_by", "created_by")
+        Dispatch.objects.select_related("party", "bill", "linked_bill", "gated_by", "created_by")
         .prefetch_related("lines__product__unit", "lines__packing_lines__packing_material"),
         pk=pk,
     )
@@ -1707,24 +1707,61 @@ def dispatch_print(request, pk, doc=None):
     })
 
 
+def _bill_link_rows():
+    """Recent sales bills for the link-bill search pane."""
+    rows = []
+    bills = (
+        Bill.objects.select_related("party")
+        .exclude(doc_type__in=Bill.NOTE_TYPES)
+        .order_by("-bill_date", "-id")[:1500]
+    )
+    for b in bills:
+        rows.append({
+            "id": b.pk,
+            "code": b.bill_no or "",
+            "name": b.party.name,
+            "date": b.bill_date.strftime("%d/%m/%Y") if b.bill_date else "",
+            "amount": str(b.grand_total or 0),
+        })
+    return rows
+
+
 @office
-def dispatch_to_bill_ui(request, pk):
-    """Create sales bill from dispatch slip lines (item nos + qty)."""
+def dispatch_link_bill(request, pk):
+    """Mark a slip billed by storing an existing bill number. Does not copy lines."""
+    from .notify import on_dispatch_billed
+
     dispatch = get_object_or_404(
-        Dispatch.objects.select_related("party").prefetch_related("lines__product"),
+        Dispatch.objects.select_related("party", "linked_bill"),
         pk=pk,
     )
-    try:
-        bill = Bill.from_dispatch(dispatch, user=request.user)
-    except ValidationError as exc:
-        messages.error(request, "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc))
+    if dispatch.status == Dispatch.Status.CANCELLED:
+        messages.error(request, f"Slip {dispatch.slip_no} is cancelled.")
         return redirect("report-dispatch")
-    messages.success(
-        request,
-        f"Bill {bill.bill_no} created from slip {dispatch.slip_no} "
-        f"({dispatch.lines.count()} line(s)).",
-    )
-    return redirect(f"{reverse('bill-edit', args=[bill.pk])}?mode=edit")
+    if dispatch.owned_bill is not None:
+        messages.info(request, f"Slip {dispatch.slip_no} already has bill {dispatch.owned_bill.bill_no}.")
+        return redirect("dispatch-detail", pk=pk)
+    if dispatch.linked_bill_id and request.method != "POST":
+        messages.info(request, f"Slip {dispatch.slip_no} is already linked to {dispatch.linked_bill.bill_no}.")
+        return redirect("dispatch-detail", pk=pk)
+
+    if request.method == "POST":
+        raw = (request.POST.get("bill") or "").strip()
+        bill = Bill.objects.filter(pk=raw).first() if raw.isdigit() else None
+        if bill is None:
+            messages.error(request, "Pick a bill number.")
+        else:
+            dispatch.linked_bill = bill
+            dispatch.save(update_fields=["linked_bill"])
+            on_dispatch_billed(dispatch.pk)
+            messages.success(request, f"Slip {dispatch.slip_no} linked to bill {bill.bill_no}.")
+            return redirect("report-dispatch")
+
+    rows = _bill_link_rows()
+    return render(request, "core/dispatch_link_bill.html", {
+        "dispatch": dispatch,
+        "bills_json": json.dumps(rows),
+    })
 
 
 # ---------------------------------------------------------------- billing
@@ -1768,8 +1805,9 @@ def bill_list(request):
 def bill_form(request, pk=None):
     """INTAC Sales Voucher: New / Modify / Delete / Save / Print / Exit.
 
-    Inventory invoices still start with Fetch-slip vs blank. Service, credit,
-    and debit notes skip that choice — they do not create a dispatch slip.
+    Inventory invoices open as a blank voucher. A dispatch slip is billed by
+    linking an existing bill number, not by copying the slip onto a new bill.
+    Service, credit, and debit notes do not create a dispatch slip.
     """
     PurchaseChargeAccount.ensure_defaults()
     bill = get_object_or_404(
@@ -1777,20 +1815,6 @@ def bill_form(request, pk=None):
         pk=pk,
     ) if pk else None
     kind = _sales_kind(request, bill)
-
-    if bill is None and request.method == "GET":
-        source = (request.GET.get("source") or "").strip()
-        needs_choice = kind in ("invoice", "export")
-        if needs_choice and source not in ("blank", "dispatch"):
-            return render(request, "core/bill_new_choice.html", {"kind": kind})
-        if source == "dispatch":
-            slips = (
-                Dispatch.objects.filter(bill__isnull=True)
-                .exclude(status=Dispatch.Status.CANCELLED)
-                .select_related("party")
-                .prefetch_related("lines__product")[:200]
-            )
-            return render(request, "core/bill_fetch_dispatch.html", {"slips": slips, "kind": kind})
 
     mode = request.GET.get("mode") or ("edit" if bill is None else "view")
     if bill and "mode" not in request.GET and request.method == "GET":
@@ -2109,7 +2133,7 @@ def bill_delete(request, pk):
 def dispatch_cancel(request, pk):
     """Cancel an unbilled slip. If billed, confirm deleting the linked bill first."""
     dispatch = get_object_or_404(
-        Dispatch.objects.select_related("party", "bill"), pk=pk,
+        Dispatch.objects.select_related("party", "bill", "linked_bill"), pk=pk,
     )
     if dispatch.status == Dispatch.Status.CANCELLED:
         messages.info(request, f"Slip {dispatch.slip_no} is already cancelled.")
@@ -2148,7 +2172,8 @@ def dispatch_cancel(request, pk):
 
     return render(request, "core/dispatch_cancel_confirm.html", {
         "dispatch": dispatch,
-        "bill": dispatch.bill if dispatch.is_billed else None,
+        "bill": dispatch.owned_bill,
+        "linked": dispatch.linked_bill if dispatch.linked_bill_id and dispatch.owned_bill is None else None,
     })
 
 
@@ -2288,6 +2313,12 @@ def report_reel_ledger(request):
             output_field=DateField(),
         )
     )
+    hide_cancelled = request.GET.get("hide_cancelled") == "1"
+    cancel_keys = returnable.cancelled_packing_keys()
+    cancel_q = returnable.cancelled_packing_q(cancel_keys)
+    # Deleted bills and cancelled slips net to zero. They stay visible as
+    # Cancelled but never move opening, totals, or the running balance.
+    live = qs.exclude(cancel_q)
 
     # One physical account (the factory); balance runs per packing type.
     # A party filter only subsets rows by reference, so no opening row then.
@@ -2295,7 +2326,7 @@ def report_reel_ledger(request):
     running = defaultdict(lambda: [Decimal("0"), Decimal("0")])
     if date_from:
         for prior in (
-            qs.filter(doc_date__lt=date_from)
+            live.filter(doc_date__lt=date_from)
             .values("packing_material_id")
             .annotate(q=Sum("quantity"), w=Sum("actual_weight_kg"))
         ):
@@ -2306,10 +2337,12 @@ def report_reel_ledger(request):
     opening_weight = sum((bal[1] for bal in running.values()), Decimal("0"))
     if date_from:
         qs = qs.filter(doc_date__gte=date_from)
+        live = live.filter(doc_date__gte=date_from)
     if date_to:
         qs = qs.filter(doc_date__lte=date_to)
+        live = live.filter(doc_date__lte=date_to)
 
-    period = qs.aggregate(
+    period = live.aggregate(
         net_q=Sum("quantity"),
         net_w=Sum("actual_weight_kg"),
         tin=Sum(Case(When(quantity__gte=0, then=F("quantity")), default=DEC0)),
@@ -2324,12 +2357,17 @@ def report_reel_ledger(request):
     closing = opening + (period["net_q"] or Decimal("0"))
     closing_weight = opening_weight + (period["net_w"] or Decimal("0"))
 
-    ordered = qs.order_by("doc_date", "id")
+    ordered = (live if hide_cancelled else qs).order_by("doc_date", "id")
     page = Paginator(ordered, PACKING_LEDGER_PAGE).get_page(request.GET.get("page") or 1)
     prior_count = max(page.start_index() - 1, 0)
     if prior_count:
+        if hide_cancelled:
+            prior_qs = ordered[:prior_count]
+        else:
+            prior_ids = list(ordered.values_list("pk", flat=True)[:prior_count])
+            prior_qs = ordered.filter(pk__in=prior_ids).exclude(cancel_q)
         for prior in (
-            ordered[:prior_count]
+            prior_qs
             .values("packing_material_id")
             .annotate(q=Sum("quantity"), w=Sum("actual_weight_kg"))
         ):
@@ -2339,9 +2377,11 @@ def report_reel_ledger(request):
     rows = list(page.object_list)
     for row in rows:
         row.shown_at = returnable.ledger_when(row)
+        row.cancelled = returnable._row_cancelled(row, cancel_keys)
         bal = running[row.packing_material_id]
-        bal[0] += row.quantity
-        bal[1] += row.actual_weight_kg
+        if not row.cancelled:
+            bal[0] += row.quantity
+            bal[1] += row.actual_weight_kg
         row.balance_qty, row.balance_weight = bal[0], bal[1]
         row.running = bal[0]
         if row.quantity >= 0:
@@ -2365,6 +2405,7 @@ def report_reel_ledger(request):
         "sel_party": party_id,
         "date_from": date_from.isoformat() if date_from else "",
         "date_to": date_to.isoformat() if date_to else "",
+        "hide_cancelled": hide_cancelled,
         "with_balance": with_balance,
         "opening": opening,
         "opening_weight": opening_weight,
@@ -2480,7 +2521,10 @@ def report_reel_statement(request, pk):
     return render(request, "core/report_reel_statement.html", {
         "party": party,
         "rows": rows,
-        "moves": returnable.party_statement(party),
+        "moves": returnable.party_statement(
+            party, hide_cancelled=request.GET.get("hide_cancelled") == "1",
+        ),
+        "hide_cancelled": request.GET.get("hide_cancelled") == "1",
         "company": CompanyProfile.get(),
         "as_of": timezone.localdate(),
         "plant": plant,
@@ -4740,16 +4784,16 @@ def report_dispatch(request):
     billing_filter = request.GET.get("billing") or ""
 
     qs = (
-        Dispatch.objects.select_related("party", "gated_by", "created_by", "bill")
+        Dispatch.objects.select_related("party", "gated_by", "created_by", "bill", "linked_bill")
         .prefetch_related("lines__product")
         .filter(created_at__date__gte=date_from, created_at__date__lte=date_to)
     )
     if status_filter in {c.value for c in Dispatch.Status}:
         qs = qs.filter(status=status_filter)
     if billing_filter == "billed":
-        qs = qs.filter(bill__isnull=False)
+        qs = qs.filter(Q(bill__isnull=False) | Q(linked_bill__isnull=False))
     elif billing_filter == "unbilled":
-        qs = qs.filter(bill__isnull=True)
+        qs = qs.filter(Dispatch.unbilled_q())
 
     return render(request, "core/report_dispatch.html", {
         "dispatches": qs[:500],

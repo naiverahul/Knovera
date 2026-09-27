@@ -1,0 +1,51 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block topbar_title %}Link bill{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'core/lookup.css' %}">
+<style>
+.panel .lk-field{min-width:280px;max-width:520px}
+</style>
+{% endblock %}
+{% block content %}
+<div class="panel" style="max-width:640px">
+  <h1 style="margin-top:0">Link bill to {{ dispatch.slip_no }}</h1>
+  <p style="color:var(--muted);margin-top:-4px">
+    {{ dispatch.party.name }}. Pick the bill number. The slip stores that number only.
+    Customer and item lines on the bill stay as they are.
+  </p>
+  <form method="post">
+    {% csrf_token %}
+    <div class="frow">
+      <label for="id_bill">Bill number</label>
+      <div>
+        <select name="bill" id="id_bill">
+          <option value="">— Select bill —</option>
+        </select>
+      </div>
+    </div>
+    <div class="frow"><label></label><div>
+      <button class="btn" type="submit">Link</button>
+      <a class="btn secondary" href="{% url 'report-dispatch' %}">Back</a>
+    </div></div>
+  </form>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'core/lookup.js' %}"></script>
+{% include "core/_salesperson_lookup_js.html" %}
+<script>
+(function () {
+  const bills = {{ bills_json|safe }};
+  const sel = document.getElementById("id_bill");
+  bills.forEach(function (b) {
+    const opt = document.createElement("option");
+    opt.value = b.id;
+    opt.textContent = b.code;
+    sel.appendChild(opt);
+  });
+  attachBillLookup(sel, bills);
+  if (window.Lookup) Lookup.open(sel);
+})();
+</script>
+{% endblock %}

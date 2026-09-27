@@ -508,6 +508,56 @@ class ReturnablePackingTests(TestCase):
         self.assertEqual(_pack_wt(self.white, self.party), Decimal("0"))
         self.assertEqual(_pack_wt(self.white), Decimal("0"))
 
+    def test_deleted_bill_packing_shows_cancelled_and_hides(self):
+        slip = _slip(
+            self.party, self.fin, "17.98",
+            {"white": "8"}, packing_weight={"white": "18.4"},
+        )
+        slip.gate_scan(user=self.user)
+        bill = Bill.from_dispatch(slip)
+        bill.delete()
+        self.client.force_login(self.user)
+        url = reverse("report-reel-ledger")
+        shown = self.client.get(url, {"type": str(self.white.pk)})
+        self.assertEqual(shown.status_code, 200)
+        cancelled = [row for row in shown.context["rows"] if row.cancelled]
+        self.assertEqual(len(cancelled), 2)
+        self.assertContains(shown, "Cancelled")
+        self.assertContains(shown, "cancelled")
+        self.assertNotContains(shown, "8.000")
+        self.assertEqual(shown.context["closing"], Decimal("0"))
+        self.assertEqual(shown.context["total_in"], Decimal("0"))
+        self.assertEqual(shown.context["total_out"], Decimal("0"))
+        for row in cancelled:
+            self.assertEqual(row.balance_qty, Decimal("0"))
+        hidden = self.client.get(url, {"type": str(self.white.pk), "hide_cancelled": "1"})
+        self.assertEqual(list(hidden.context["rows"]), [])
+        self.assertEqual(hidden.context["closing"], Decimal("0"))
+        statement = self.client.get(reverse("report-reel-statement", args=[self.party.pk]))
+        moves = statement.context["moves"]
+        self.assertEqual(len(moves), 2)
+        self.assertTrue(all(m["cancelled"] for m in moves))
+        self.assertEqual(moves[-1]["balance_qty"], Decimal("0"))
+        self.assertContains(statement, "Hide cancelled")
+        hidden_stmt = self.client.get(
+            reverse("report-reel-statement", args=[self.party.pk]),
+            {"hide_cancelled": "1"},
+        )
+        self.assertEqual(hidden_stmt.context["moves"], [])
+
+    def test_slip_qty_adjust_is_not_cancelled(self):
+        slip = _slip(self.party, self.fin, "10", {"white": "4"}, {"white": "9"})
+        slip.gate_scan(user=self.user)
+        line = slip.lines.get().packing_lines.get()
+        line.qty = Decimal("2")
+        line.save(update_fields=["qty"])
+        returnable.sync_dispatch_issue(slip, user=self.user)
+        self.client.force_login(self.user)
+        r = self.client.get(reverse("report-reel-ledger"), {"type": str(self.white.pk)})
+        self.assertTrue(r.context["rows"])
+        self.assertFalse(any(row.cancelled for row in r.context["rows"]))
+        self.assertContains(r, "Adjust")
+
     def test_bill_delete_nets_packing_to_zero(self):
         slip = _slip(
             self.party, self.fin, "17.98",

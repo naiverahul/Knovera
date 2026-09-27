@@ -7,7 +7,7 @@
   <a class="btn dark" href="{% url 'dispatch-edit' dispatch.pk %}">Edit</a>
   <a class="btn secondary" href="{% url 'dispatch-print' dispatch.pk %}">Print</a>
   {% if not dispatch.is_billed %}
-  {% if "bills" in access_keys %}<a class="btn secondary" href="{% url 'dispatch-make-bill' dispatch.pk %}">Create bill</a>{% endif %}
+  {% if "bills" in access_keys %}<a class="btn secondary" href="{% url 'dispatch-link-bill' dispatch.pk %}">Link bill</a>{% endif %}
   {% endif %}
   <a class="btn secondary danger" href="{% url 'dispatch-cancel' dispatch.pk %}">Cancel slip</a>
   {% endif %}
@@ -77,9 +77,9 @@
     {% if dispatch.gate_confirm_method %}{{ dispatch.get_gate_confirm_method_display }}{% elif dispatch.gated_at %}—{% else %}Pending — scan QR or type slip no{% endif %}
   </p>
   <p style="margin:4px 0"><b>Billing:</b>
-    {% if dispatch.is_billed and dispatch.bill %}
-      {% if "bills" in access_keys %}<a href="{% url 'bill-edit' dispatch.bill.pk %}">{{ dispatch.bill.bill_no }}</a>{% else %}{{ dispatch.bill.bill_no }}{% endif %}
-      (₹{{ dispatch.bill.grand_total|floatformat:2 }})
+    {% if dispatch.is_billed and dispatch.billing_bill %}
+      {% if "bills" in access_keys %}<a href="{% url 'bill-edit' dispatch.billing_bill.pk %}">{{ dispatch.billing_bill.bill_no }}</a>{% else %}{{ dispatch.billing_bill.bill_no }}{% endif %}
+      (₹{{ dispatch.billing_bill.grand_total|floatformat:2 }})
     {% else %}Unbilled{% endif %}
   </p>
   {% if dispatch.notes %}<p style="margin:8px 0 0"><b>Notes:</b> {{ dispatch.notes }}</p>{% endif %}

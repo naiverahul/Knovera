@@ -139,17 +139,17 @@ def remind_create_bill(dispatch) -> None:
 
     if dispatch.status != Dispatch.Status.PUBLISHED:
         return
-    if Bill.objects.filter(dispatch_id=dispatch.pk).exists():
+    if dispatch.linked_bill_id or Bill.objects.filter(dispatch_id=dispatch.pk).exists():
         return
     eid = str(dispatch.pk)
     if _open_exists(kind="dispatch", entity_id=eid, action=ACTION_CREATE_BILL):
         return
     push(
         "dispatch",
-        f"Create bill: {dispatch.slip_no}",
-        f"{dispatch.party.name} is unbilled — open the slip and create bill",
+        f"Link bill: {dispatch.slip_no}",
+        f"{dispatch.party.name} is unbilled — link a bill number",
         "high",
-        link=reverse("dispatch-make-bill", args=[dispatch.pk]),
+        link=reverse("dispatch-link-bill", args=[dispatch.pk]),
         entity_type="dispatch",
         entity_id=eid,
         action=ACTION_CREATE_BILL,

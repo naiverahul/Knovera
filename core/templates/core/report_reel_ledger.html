@@ -1,6 +1,11 @@
 {% extends "core/base.html" %}
 {% block title %}Packing material ledger — {{ app_name }}{% endblock %}
 {% block topbar_title %}Reports → Packing material ledger{% endblock %}
+{% block head %}
+<style>
+.grid tr.is-cancelled td{color:var(--muted)}
+</style>
+{% endblock %}
 {% block content %}
 <h1>Packing material ledger</h1>
 <p style="color:var(--muted)">
@@ -38,6 +43,10 @@
     <label style="display:block;font-size:12px;color:var(--muted)">To</label>
     <input type="date" name="to" value="{{ date_to }}">
   </div>
+  <label style="display:flex;gap:6px;align-items:center;font-size:13px">
+    <input type="checkbox" name="hide_cancelled" value="1" {% if hide_cancelled %}checked{% endif %}>
+    Hide cancelled
+  </label>
   <button class="btn" type="submit">Filter</button>
   <a class="btn secondary" href="{% url 'report-reels' %}">Balances</a>
   <a class="btn secondary" href="{% url 'empty-return-new' %}">Empty return</a>
@@ -64,7 +73,7 @@
   </tr>
   {% endif %}
   {% for row in rows %}
-  <tr>
+  <tr{% if row.cancelled %} class="is-cancelled"{% endif %}>
     <td>
       {% if row.dispatch %}<a href="{% url 'dispatch-detail' row.dispatch.pk %}">{{ row.shown_at|date:"d/m/Y H:i" }}</a>
       {% elif row.empty_return %}<a href="{% url 'empty-return-edit' row.empty_return.pk %}">{{ row.shown_at|date:"d/m/Y H:i" }}</a>
@@ -74,7 +83,7 @@
     </td>
     <td>{{ row.packing_material.name }}</td>
     <td>{% if row.party %}{{ row.party.name }}{% else %}—{% endif %}</td>
-    <td>{{ row.get_transaction_type_display }}</td>
+    <td>{% if row.cancelled %}Cancelled{% else %}{{ row.get_transaction_type_display }}{% endif %}</td>
     <td>
       {% if row.dispatch %}<a href="{% url 'dispatch-detail' row.dispatch.pk %}">{{ row.dispatch.slip_no }}</a>
       {% elif row.empty_return %}<a href="{% url 'empty-return-edit' row.empty_return.pk %}">{{ row.empty_return.slip_no }}</a>
@@ -82,10 +91,10 @@
       {% elif row.bill %}<a href="{% url 'bill-edit' row.bill.pk %}">{{ row.bill.bill_no }}</a>
       {% else %}—{% endif %}
     </td>
-    <td class="num">{{ row.in_qty|floatformat:"-3" }}</td>
-    <td class="num">{{ row.out_qty|floatformat:"-3" }}</td>
-    <td class="num">{{ row.in_weight|floatformat:"-3" }}</td>
-    <td class="num">{{ row.out_weight|floatformat:"-3" }}</td>
+    <td class="num">{% if row.cancelled and row.in_qty %}cancelled{% else %}{{ row.in_qty|floatformat:"-3" }}{% endif %}</td>
+    <td class="num">{% if row.cancelled and row.out_qty %}cancelled{% else %}{{ row.out_qty|floatformat:"-3" }}{% endif %}</td>
+    <td class="num">{% if row.cancelled and row.in_weight %}cancelled{% else %}{{ row.in_weight|floatformat:"-3" }}{% endif %}</td>
+    <td class="num">{% if row.cancelled and row.out_weight %}cancelled{% else %}{{ row.out_weight|floatformat:"-3" }}{% endif %}</td>
     <td class="num">{{ row.balance_qty|floatformat:"-3" }}</td>
     <td class="num">{{ row.balance_weight|floatformat:"-3" }}</td>
     <td>{{ row.note }}</td>

@@ -158,6 +158,7 @@ URL_FEATURES = {
     "empty-return-new": "dispatch",
     "empty-return-edit": "dispatch",
     "empty-return-print": "dispatch",
+    "dispatch-link-bill": "bills",
     "dispatch-make-bill": "bills",
     "booking-list": "bookings",
     "booking-new": "bookings",

@@ -1416,7 +1416,7 @@ class Dispatch(models.Model):
 
       1. Make slip → Published + notification (stock not reduced yet)
       2. Gate QR / typed slip no → Gate confirmed (stock out)
-      3. Create bill → Billed
+      3. Link a bill number → Billed (the invoice itself is entered separately)
 
     Draft is only for blank-bill stub slips until lines exist.
     """
@@ -1449,6 +1449,11 @@ class Dispatch(models.Model):
         help_text="How the gate confirmed this slip (set on first successful gate).",
     )
     notes = models.TextField(blank=True)
+    linked_bill = models.ForeignKey(
+        "Bill", null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="linked_slips",
+        help_text="Bill number this slip is billed under. Does not copy slip lines onto the bill.",
+    )
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -1460,13 +1465,29 @@ class Dispatch(models.Model):
         return f"Slip {self.slip_no or self.pk} → {self.party.name} [{self.status}]"
 
     @property
+    def owned_bill(self):
+        """Sales bill that was built from this slip (OneToOne). Not a number-only link."""
+        if not self.pk:
+            return None
+        try:
+            return self.bill
+        except Dispatch.bill.RelatedObjectDoesNotExist:
+            return None
+
+    @property
+    def billing_bill(self):
+        """Bill whose number this slip shows. Number link wins over a fetched bill."""
+        if self.linked_bill_id:
+            return self.linked_bill
+        return self.owned_bill
+
+    @property
     def is_billed(self) -> bool:
         if not self.pk:
             return False
-        try:
-            return self.bill is not None
-        except Dispatch.bill.RelatedObjectDoesNotExist:
-            return False
+        if self.linked_bill_id:
+            return True
+        return self.owned_bill is not None
 
     @property
     def billing_label(self) -> str:
@@ -1491,9 +1512,14 @@ class Dispatch(models.Model):
         return cls.objects.filter(status=cls.Status.PUBLISHED, gated_at__isnull=True)
 
     @classmethod
+    def unbilled_q(cls):
+        """No fetched bill and no bill-number link."""
+        return models.Q(bill__isnull=True, linked_bill__isnull=True)
+
+    @classmethod
     def pending_bill(cls):
         """Published slips still unbilled (gate and billing are independent)."""
-        return cls.objects.filter(status=cls.Status.PUBLISHED, bill__isnull=True)
+        return cls.objects.filter(cls.unbilled_q(), status=cls.Status.PUBLISHED)
 
     def save(self, *args, **kwargs):
         self.vehicle_number = normalize_vehicle_number(self.vehicle_number)
@@ -1674,7 +1700,7 @@ class Dispatch(models.Model):
         """
         if self.status == self.Status.CANCELLED:
             return False
-        if self.is_billed:
+        if self.owned_bill is not None:
             raise ValidationError(
                 "Cannot cancel a billed slip — delete the linked sales bill first."
             )
@@ -1701,7 +1727,8 @@ class Dispatch(models.Model):
 
             reverse_dispatch_issue(self, user=user)
         self.status = self.Status.CANCELLED
-        self.save(update_fields=["status"])
+        self.linked_bill = None
+        self.save(update_fields=["status", "linked_bill"])
         Booking.unlink_cancelled_dispatch(self)
         return True
 

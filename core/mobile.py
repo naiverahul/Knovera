@@ -277,7 +277,7 @@ def _note_route(entity_type: str, entity_id: str, action: str, kind: str) -> str
     if action == "CONFIRM_GATE":
         return "/scan"
     if action == "CREATE_BILL" and entity_id:
-        return f"/sales/new?source=dispatch&dispatch={entity_id}"
+        return f"/dispatch/{entity_id}/link"
     if action == "VIEW_DISPATCH" and entity_id:
         return f"/dispatch/{entity_id}"
     if action == "VIEW_STOCK" and entity_id:
@@ -710,7 +710,7 @@ def mobile_dispatches(request):
     if filt == "pending":
         qs = qs.filter(status=Dispatch.Status.PUBLISHED, gated_at__isnull=True)
     elif filt == "unbilled":
-        qs = qs.filter(bill__isnull=True).exclude(status=Dispatch.Status.CANCELLED)
+        qs = qs.filter(Dispatch.unbilled_q()).exclude(status=Dispatch.Status.CANCELLED)
     elif filt == "today":
         qs = qs.filter(
             Q(gated_at__date=today) | Q(created_at__date=today) | Q(
@@ -732,7 +732,7 @@ def mobile_dispatch_detail(request, pk: int):
 
     dispatch = (
         Dispatch.objects.filter(pk=pk)
-        .select_related("party", "gated_by")
+        .select_related("party", "gated_by", "linked_bill", "bill")
         .prefetch_related("lines__product__unit")
         .first()
     )

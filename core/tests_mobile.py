@@ -662,7 +662,7 @@ class MobilePwaTests(TestCase):
         self.assertEqual(by_action["CONFIRM_GATE"]["route"], "/scan")
         self.assertEqual(
             by_action["CREATE_BILL"]["route"],
-            f"/sales/new?source=dispatch&dispatch={self.slip.pk}",
+            f"/dispatch/{self.slip.pk}/link",
         )
 
     def test_office_cannot_gate_scan(self):

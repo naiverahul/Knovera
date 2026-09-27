@@ -1342,6 +1342,35 @@ def mobile_dispatch_cancel(request, pk: int):
     return Response({"ok": True})
 
 
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def mobile_dispatch_link_bill(request, pk: int):
+    """Store a bill number on the slip. Does not copy slip lines onto the bill."""
+    if not has_access(request.user, "bills"):
+        return _fail("You don't have permission to perform this action.", 403)
+    dispatch = Dispatch.objects.select_related("linked_bill").filter(pk=pk).first()
+    if dispatch is None:
+        return _fail("Unknown slip.", 404)
+    if dispatch.status == Dispatch.Status.CANCELLED:
+        return _fail("Slip is cancelled.", 409)
+    if dispatch.owned_bill is not None:
+        return _fail("This slip already has a bill.", 409)
+    raw = request.data.get("bill_id") or request.data.get("bill")
+    try:
+        bill_id = int(raw or 0)
+    except (TypeError, ValueError):
+        bill_id = 0
+    bill = Bill.objects.filter(pk=bill_id).first()
+    if bill is None:
+        return _fail("Pick a bill number.", 422)
+    dispatch.linked_bill = bill
+    dispatch.save(update_fields=["linked_bill"])
+    from .notify import on_dispatch_billed
+
+    on_dispatch_billed(dispatch.pk)
+    return Response({"ok": True, "bill_no": bill.bill_no, "bill_id": bill.pk})
+
+
 # ---------------------------------------------------------------- expenses / lookups / admin
 
 
@@ -1517,11 +1546,32 @@ def mobile_lookups(request):
                 "available": _dec(avail),
             })
         return Response({"ok": True, "items": items})
+    if kind == "bills":
+        if not has_access(request.user, "bills"):
+            return _fail("You do not have access to that.", 403)
+        qs = (
+            Bill.objects.select_related("party")
+            .exclude(doc_type__in=Bill.NOTE_TYPES)
+            .order_by("-bill_date", "-id")
+        )
+        if q:
+            qs = qs.filter(Q(bill_no__icontains=q) | Q(party__name__icontains=q))
+        items = [
+            {
+                "id": b.pk,
+                "bill_no": b.bill_no or "",
+                "party": b.party.name,
+                "date": b.bill_date.strftime("%d/%m/%Y") if b.bill_date else "",
+                "amount": _inr(b.grand_total),
+            }
+            for b in qs[:40]
+        ]
+        return Response({"ok": True, "items": items})
     if kind == "unbilled":
         if not has_any(request.user, "bills", "dispatch"):
             return _fail("You do not have access to that.", 403)
         qs = (
-            Dispatch.objects.filter(bill__isnull=True)
+            Dispatch.objects.filter(Dispatch.unbilled_q())
             .exclude(status=Dispatch.Status.CANCELLED)
             .select_related("party")
             .prefetch_related("lines__product__unit", "bill")

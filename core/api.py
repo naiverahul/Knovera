@@ -147,6 +147,8 @@ def _dispatch_payload(dispatch: Dispatch, *, confirm_method: str = "") -> dict:
         "publish": dispatch.publish_label,
         "billing": dispatch.billing_label,
         "is_billed": dispatch.is_billed,
+        "bill_no": dispatch.billing_bill.bill_no if dispatch.billing_bill else "",
+        "bill_id": dispatch.billing_bill.pk if dispatch.billing_bill else None,
         "gated": dispatch.gated_at is not None,
         "gated_at": dispatch.gated_at.isoformat() if dispatch.gated_at else None,
         "gated_by": gated_by,
