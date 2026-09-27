@@ -44,7 +44,8 @@
     <input type="date" name="to" value="{{ date_to }}">
   </div>
   <label style="display:flex;gap:6px;align-items:center;font-size:13px">
-    <input type="checkbox" name="hide_cancelled" value="1" {% if hide_cancelled %}checked{% endif %}>
+    <input type="hidden" name="hide_cancelled" value="0">
+    <input type="checkbox" name="hide_cancelled" value="1" {% if hide_cancelled %}checked{% endif %} onchange="this.form.submit()">
     Hide cancelled
   </label>
   <button class="btn" type="submit">Filter</button>
