@@ -2313,9 +2313,9 @@ def report_reel_ledger(request):
             output_field=DateField(),
         )
     )
-    hide_cancelled = request.GET.get("hide_cancelled") == "1"
-    cancel_keys = returnable.cancelled_packing_keys()
-    cancel_q = returnable.cancelled_packing_q(cancel_keys)
+    hide_cancelled = request.GET.get("hide_cancelled", "1") == "1"
+    cancel_ids = returnable.cancelled_packing_ids()
+    cancel_q = returnable.cancelled_packing_q(cancel_ids)
     # Deleted bills and cancelled slips net to zero. They stay visible as
     # Cancelled but never move opening, totals, or the running balance.
     live = qs.exclude(cancel_q)
@@ -2377,7 +2377,7 @@ def report_reel_ledger(request):
     rows = list(page.object_list)
     for row in rows:
         row.shown_at = returnable.ledger_when(row)
-        row.cancelled = returnable._row_cancelled(row, cancel_keys)
+        row.cancelled = row.pk in cancel_ids
         bal = running[row.packing_material_id]
         if not row.cancelled:
             bal[0] += row.quantity
@@ -2522,9 +2522,9 @@ def report_reel_statement(request, pk):
         "party": party,
         "rows": rows,
         "moves": returnable.party_statement(
-            party, hide_cancelled=request.GET.get("hide_cancelled") == "1",
+            party, hide_cancelled=request.GET.get("hide_cancelled", "1") == "1",
         ),
-        "hide_cancelled": request.GET.get("hide_cancelled") == "1",
+        "hide_cancelled": request.GET.get("hide_cancelled", "1") == "1",
         "company": CompanyProfile.get(),
         "as_of": timezone.localdate(),
         "plant": plant,

@@ -455,57 +455,82 @@ def customer_balances(party=None) -> list[dict]:
     return out
 
 
-def cancelled_packing_keys():
-    """(dispatch_id, material_id) whose slip packing was fully reversed.
-
-    A deleted bill or a cancelled slip posts a positive adjustment against the
-    original issue. Only a group whose qty and weight both net to zero is
-    cancelled — dropping one side of a partial reverse would move the balance.
-    """
-    base = PackingTransaction.objects.filter(dispatch__isnull=False, bill__isnull=True)
-    flagged = base.filter(
-        Q(note__startswith="Delete bill ", note__endswith=" packing")
-        | Q(note__startswith="Cancel slip ", note__endswith=" packing")
-        | Q(dispatch__status=Dispatch.Status.CANCELLED)
-    ).values_list("dispatch_id", "packing_material_id").distinct()
-    keys = {(d, m) for d, m in flagged}
-    if not keys:
-        return set()
-    q = Q()
-    for dispatch_id, material_id in keys:
-        q |= Q(dispatch_id=dispatch_id, packing_material_id=material_id)
-    nets = (
-        base.filter(q)
-        .values("dispatch_id", "packing_material_id")
-        .annotate(qty=Sum("quantity"), wt=Sum("actual_weight_kg"))
-    )
-    return {
-        (row["dispatch_id"], row["packing_material_id"])
-        for row in nets
-        if (row["qty"] or ZERO) == 0 and (row["wt"] or ZERO) == 0
-    }
-
-
-def cancelled_packing_q(keys=None):
-    if keys is None:
-        keys = cancelled_packing_keys()
-    if not keys:
-        return Q(pk__in=[])
-    q = Q()
-    for dispatch_id, material_id in keys:
-        q |= Q(
-            dispatch_id=dispatch_id,
-            packing_material_id=material_id,
-            bill__isnull=True,
-        )
-    return q
-
-
-def _row_cancelled(row, keys) -> bool:
+def _is_reversal_note(note) -> bool:
+    note = note or ""
     return (
-        row.bill_id is None
-        and (row.dispatch_id, row.packing_material_id) in keys
+        (note.startswith("Delete bill ") and note.endswith(" packing"))
+        or (note.startswith("Cancel slip ") and note.endswith(" packing"))
     )
+
+
+def _nets_zero(rows) -> bool:
+    qty = sum((row["quantity"] or ZERO) for row in rows)
+    wt = sum((row["actual_weight_kg"] or ZERO) for row in rows)
+    return qty == 0 and wt == 0
+
+
+def _cancelled_ids_for_group(rows) -> set[int]:
+    """Cancel each delete/cancel slice that nets to zero.
+
+    A later re-issue on the same slip stays. Cancelling the whole slip would
+    hide that new issue; requiring the whole slip to net to zero left the
+    old issue and its reversing adjustment on the ledger.
+    """
+    cancelled = set()
+    start = 0
+    i = 0
+    n = len(rows)
+    while i < n:
+        if not _is_reversal_note(rows[i]["note"]):
+            i += 1
+            continue
+        j = i + 1
+        while j < n and _is_reversal_note(rows[j]["note"]):
+            j += 1
+        segment = rows[start:j]
+        if _nets_zero(segment):
+            cancelled.update(row["id"] for row in segment)
+            start = j
+        i = j
+    if rows and rows[0].get("dispatch__status") == Dispatch.Status.CANCELLED and _nets_zero(rows):
+        cancelled.update(row["id"] for row in rows)
+    return cancelled
+
+
+def cancelled_packing_ids() -> set[int]:
+    """Packing rows undone by a deleted bill or a cancelled slip."""
+    base = PackingTransaction.objects.filter(dispatch__isnull=False, bill__isnull=True)
+    dispatch_ids = set(
+        base.filter(
+            Q(note__startswith="Delete bill ", note__endswith=" packing")
+            | Q(note__startswith="Cancel slip ", note__endswith=" packing")
+            | Q(dispatch__status=Dispatch.Status.CANCELLED)
+        ).values_list("dispatch_id", flat=True)
+    )
+    if not dispatch_ids:
+        return set()
+    grouped = defaultdict(list)
+    for row in (
+        base.filter(dispatch_id__in=dispatch_ids)
+        .order_by("id")
+        .values(
+            "id", "dispatch_id", "packing_material_id",
+            "quantity", "actual_weight_kg", "note", "dispatch__status",
+        )
+    ):
+        grouped[(row["dispatch_id"], row["packing_material_id"])].append(row)
+    cancelled = set()
+    for group in grouped.values():
+        cancelled |= _cancelled_ids_for_group(group)
+    return cancelled
+
+
+def cancelled_packing_q(ids=None):
+    if ids is None:
+        ids = cancelled_packing_ids()
+    if not ids:
+        return Q(pk__in=[])
+    return Q(pk__in=list(ids))
 
 
 def party_statement(party, *, hide_cancelled=False) -> list[dict]:
@@ -516,7 +541,7 @@ def party_statement(party, *, hide_cancelled=False) -> list[dict]:
     Fully reversed deleted bills and cancelled slips show as Cancelled and
     do not move the balance.
     """
-    keys = cancelled_packing_keys()
+    cancelled_ids = cancelled_packing_ids()
     rows = (
         PackingTransaction.objects.filter(party=party)
         .select_related("packing_material", "dispatch", "empty_return")
@@ -525,7 +550,7 @@ def party_statement(party, *, hide_cancelled=False) -> list[dict]:
     running = defaultdict(lambda: [ZERO, ZERO])
     out = []
     for row in rows:
-        cancelled = _row_cancelled(row, keys)
+        cancelled = row.pk in cancelled_ids
         if hide_cancelled and cancelled:
             continue
         bal = running[row.packing_material_id]

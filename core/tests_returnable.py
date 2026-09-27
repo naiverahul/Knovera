@@ -518,32 +518,60 @@ class ReturnablePackingTests(TestCase):
         bill.delete()
         self.client.force_login(self.user)
         url = reverse("report-reel-ledger")
-        shown = self.client.get(url, {"type": str(self.white.pk)})
+        shown = self.client.get(url, {"type": str(self.white.pk), "hide_cancelled": "0"})
         self.assertEqual(shown.status_code, 200)
         cancelled = [row for row in shown.context["rows"] if row.cancelled]
         self.assertEqual(len(cancelled), 2)
         self.assertContains(shown, "Cancelled")
         self.assertContains(shown, "cancelled")
+        self.assertNotContains(shown, "Adjustment")
         self.assertNotContains(shown, "8.000")
         self.assertEqual(shown.context["closing"], Decimal("0"))
         self.assertEqual(shown.context["total_in"], Decimal("0"))
         self.assertEqual(shown.context["total_out"], Decimal("0"))
         for row in cancelled:
             self.assertEqual(row.balance_qty, Decimal("0"))
-        hidden = self.client.get(url, {"type": str(self.white.pk), "hide_cancelled": "1"})
+        hidden = self.client.get(url, {"type": str(self.white.pk)})
         self.assertEqual(list(hidden.context["rows"]), [])
+        self.assertTrue(hidden.context["hide_cancelled"])
         self.assertEqual(hidden.context["closing"], Decimal("0"))
-        statement = self.client.get(reverse("report-reel-statement", args=[self.party.pk]))
+        statement = self.client.get(
+            reverse("report-reel-statement", args=[self.party.pk]),
+            {"hide_cancelled": "0"},
+        )
         moves = statement.context["moves"]
         self.assertEqual(len(moves), 2)
         self.assertTrue(all(m["cancelled"] for m in moves))
         self.assertEqual(moves[-1]["balance_qty"], Decimal("0"))
         self.assertContains(statement, "Hide cancelled")
-        hidden_stmt = self.client.get(
-            reverse("report-reel-statement", args=[self.party.pk]),
-            {"hide_cancelled": "1"},
-        )
+        hidden_stmt = self.client.get(reverse("report-reel-statement", args=[self.party.pk]))
         self.assertEqual(hidden_stmt.context["moves"], [])
+
+    def test_reissue_after_bill_delete_keeps_only_the_new_issue(self):
+        slip = _slip(
+            self.party, self.fin, "17.98",
+            {"white": "8"}, packing_weight={"white": "18.4"},
+        )
+        slip.gate_scan(user=self.user)
+        Bill.from_dispatch(slip).delete()
+        returnable.sync_dispatch_issue(slip, user=self.user)
+        self.client.force_login(self.user)
+        url = reverse("report-reel-ledger")
+        shown = self.client.get(url, {"type": str(self.white.pk), "hide_cancelled": "0"})
+        cancelled = [row for row in shown.context["rows"] if row.cancelled]
+        live = [row for row in shown.context["rows"] if not row.cancelled]
+        self.assertEqual(len(cancelled), 2)
+        self.assertEqual(len(live), 1)
+        self.assertEqual(live[0].out_qty, Decimal("8"))
+        self.assertNotContains(shown, "Adjustment")
+        self.assertEqual(shown.context["closing"], Decimal("-8"))
+        self.assertEqual(shown.context["total_out"], Decimal("8"))
+        self.assertEqual(shown.context["total_in"], Decimal("0"))
+        hidden = self.client.get(url, {"type": str(self.white.pk), "hide_cancelled": "1"})
+        self.assertEqual(len(hidden.context["rows"]), 1)
+        self.assertEqual(hidden.context["rows"][0].out_qty, Decimal("8"))
+        self.assertNotContains(hidden, "Adjustment")
+        self.assertNotContains(hidden, "Delete bill")
 
     def test_slip_qty_adjust_is_not_cancelled(self):
         slip = _slip(self.party, self.fin, "10", {"white": "4"}, {"white": "9"})
