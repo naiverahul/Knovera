@@ -1604,6 +1604,9 @@ def dispatch_form(request, pk=None):
             if obj.status != Dispatch.Status.CANCELLED:
                 obj.status = Dispatch.Status.PUBLISHED
             obj.save()
+            day = form.cleaned_data.get("slip_date")
+            if day and obj.created_at and timezone.localtime(obj.created_at).date() != day:
+                obj.align_to_date(day)
             formset.instance = obj
             formset.save()
             if obj.gated_at:

@@ -449,6 +449,13 @@ class PurchaseChargeAccountForm(forms.ModelForm):
 
 
 class DispatchForm(forms.ModelForm):
+    slip_date = forms.DateField(
+        required=False,
+        label="Dispatch date",
+        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+        input_formats=["%Y-%m-%d"],
+    )
+
     class Meta:
         model = Dispatch
         fields = ["party", "transport_name", "vehicle_number", "notes"]
@@ -456,6 +463,11 @@ class DispatchForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        if self.instance and self.instance.pk and self.instance.created_at:
+            self.fields["slip_date"].initial = timezone.localtime(self.instance.created_at).date()
+        else:
+            self.fields["slip_date"].initial = timezone.localdate()
+        self.order_fields(["slip_date", "party", "transport_name", "vehicle_number", "notes"])
         self.fields["party"].queryset = Party.objects.filter(
             party_type__in=[Party.Type.CUSTOMER, Party.Type.BOTH], is_active=True
         ).order_by("name")
