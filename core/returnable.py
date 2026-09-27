@@ -16,7 +16,7 @@ from django.db import transaction
 from django.db.models import Q, Sum
 
 from .models import (
-    BillPackingLine, Dispatch, DispatchPackingLine, PackingMaterial,
+    Bill, BillPackingLine, Dispatch, DispatchPackingLine, PackingMaterial,
     PackingTransaction, local_noon,
 )
 
@@ -497,6 +497,88 @@ def _cancelled_ids_for_group(rows) -> set[int]:
     return cancelled
 
 
+def _orphan_slip(note) -> str:
+    """Slip number left on a row after the dispatch was deleted (FK set null)."""
+    note = (note or "").strip()
+    if note.startswith("Issue "):
+        return note[6:].strip()
+    if note.startswith("Cancel slip ") and note.endswith(" packing"):
+        return note[len("Cancel slip "):-len(" packing")].strip()
+    if note.startswith("Adjust ") and note.endswith(" packing"):
+        return note[len("Adjust "):-len(" packing")].strip()
+    return ""
+
+
+def _orphan_cancelled_ids() -> set[int]:
+    """Issue/cancel rows whose slip no longer exists. Only a zero-net pair."""
+    grouped = defaultdict(list)
+    for row in (
+        PackingTransaction.objects.filter(dispatch__isnull=True, bill__isnull=True)
+        .order_by("id")
+        .values("id", "packing_material_id", "quantity", "actual_weight_kg", "note")
+    ):
+        slip = _orphan_slip(row["note"])
+        if not slip:
+            continue
+        grouped[(slip, row["packing_material_id"])].append(row)
+    cancelled = set()
+    for group in grouped.values():
+        if _nets_zero(group):
+            cancelled.update(row["id"] for row in group)
+    return cancelled
+
+
+def reattach_orphan_issues_to_real_slip() -> int:
+    """Point a deleted auto-slip's packing issue at the challan the bill kept.
+
+    The reversing cancel row is removed so the ledger shows that challan number
+    and the quantity stays issued.
+    """
+    Tx = PackingTransaction.TransactionType
+    grouped = defaultdict(lambda: {"issue": [], "cancel": []})
+    for row in PackingTransaction.objects.filter(dispatch__isnull=True, bill__isnull=True):
+        slip_no = _orphan_slip(row.note)
+        if not slip_no or Dispatch.objects.filter(slip_no=slip_no).exists():
+            continue
+        if (row.note or "").startswith("Issue "):
+            grouped[slip_no]["issue"].append(row)
+        elif (row.note or "").startswith("Cancel slip "):
+            grouped[slip_no]["cancel"].append(row)
+    fixed = 0
+    for slip_no, bucket in grouped.items():
+        issues = bucket["issue"]
+        if not issues:
+            continue
+        party_id = issues[0].party_id
+        slips = []
+        seen = set()
+        for bill in (
+            Bill.objects.filter(party_id=party_id)
+            .exclude(dispatch_id=None)
+            .select_related("dispatch")
+        ):
+            slip = bill.dispatch
+            if slip is None or slip.pk in seen:
+                continue
+            notes = slip.notes or ""
+            if notes.startswith("Auto from bill") or notes.startswith(Dispatch.STUB_NOTE_PREFIX):
+                continue
+            if dispatch_rows(slip).filter(transaction_type=Tx.DISPATCH_ISSUE).exists():
+                continue
+            seen.add(slip.pk)
+            slips.append(slip)
+        if len(slips) != 1:
+            continue
+        slip = slips[0]
+        for row in issues:
+            row.dispatch = slip
+            row.note = f"Issue {slip.slip_no}"
+            row.save(update_fields=["dispatch", "note"])
+        PackingTransaction.objects.filter(pk__in=[row.pk for row in bucket["cancel"]]).delete()
+        fixed += 1
+    return fixed
+
+
 def cancelled_packing_ids() -> set[int]:
     """Packing rows undone by a deleted bill or a cancelled slip."""
     base = PackingTransaction.objects.filter(dispatch__isnull=False, bill__isnull=True)
@@ -507,8 +589,9 @@ def cancelled_packing_ids() -> set[int]:
             | Q(dispatch__status=Dispatch.Status.CANCELLED)
         ).values_list("dispatch_id", flat=True)
     )
+    cancelled = _orphan_cancelled_ids()
     if not dispatch_ids:
-        return set()
+        return cancelled
     grouped = defaultdict(list)
     for row in (
         base.filter(dispatch_id__in=dispatch_ids)
@@ -519,7 +602,6 @@ def cancelled_packing_ids() -> set[int]:
         )
     ):
         grouped[(row["dispatch_id"], row["packing_material_id"])].append(row)
-    cancelled = set()
     for group in grouped.values():
         cancelled |= _cancelled_ids_for_group(group)
     return cancelled
