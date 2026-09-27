@@ -2469,23 +2469,28 @@ def report_reel_ledger(request):
     closing_weight = opening_weight + (period["net_w"] or Decimal("0"))
 
     ordered = (live if hide_cancelled else qs).order_by("doc_date", "id")
-    page = Paginator(ordered, PACKING_LEDGER_PAGE).get_page(request.GET.get("page") or 1)
-    prior_count = max(page.start_index() - 1, 0)
-    if prior_count:
-        if hide_cancelled:
-            prior_qs = ordered[:prior_count]
-        else:
-            prior_ids = list(ordered.values_list("pk", flat=True)[:prior_count])
-            prior_qs = ordered.filter(pk__in=prior_ids).exclude(cancel_q)
-        for prior in (
-            prior_qs
-            .values("packing_material_id")
-            .annotate(q=Sum("quantity"), w=Sum("actual_weight_kg"))
-        ):
-            running[prior["packing_material_id"]][0] += prior["q"] or Decimal("0")
-            running[prior["packing_material_id"]][1] += prior["w"] or Decimal("0")
-
-    rows = list(page.object_list)
+    # Screen stays paged. Print (?format=pdf) lists every row for this filter.
+    printing = request.GET.get("format") == "pdf"
+    if printing:
+        page = None
+        rows = list(ordered)
+    else:
+        page = Paginator(ordered, PACKING_LEDGER_PAGE).get_page(request.GET.get("page") or 1)
+        prior_count = max(page.start_index() - 1, 0)
+        if prior_count:
+            if hide_cancelled:
+                prior_qs = ordered[:prior_count]
+            else:
+                prior_ids = list(ordered.values_list("pk", flat=True)[:prior_count])
+                prior_qs = ordered.filter(pk__in=prior_ids).exclude(cancel_q)
+            for prior in (
+                prior_qs
+                .values("packing_material_id")
+                .annotate(q=Sum("quantity"), w=Sum("actual_weight_kg"))
+            ):
+                running[prior["packing_material_id"]][0] += prior["q"] or Decimal("0")
+                running[prior["packing_material_id"]][1] += prior["w"] or Decimal("0")
+        rows = list(page.object_list)
     for row in rows:
         row.shown_at = returnable.ledger_when(row)
         row.cancelled = row.pk in cancel_ids
