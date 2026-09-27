@@ -527,7 +527,10 @@ class QaPackingLifecycleTests(PackingQaBase):
         row = BillPackingLine.objects.get(bill=bill)
         self.assertEqual((row.qty, row.actual_weight_kg), (D("12.000"), D("28.100")))
         self.assertEqual(_bal(self.white), (D("88.000"), D("211.900")))
-        self.assertEqual(PackingTransaction.objects.filter(dispatch=slip).count(), 2)
+        self.assertEqual(PackingTransaction.objects.filter(dispatch=slip).count(), 1)
+        issue = PackingTransaction.objects.get(dispatch=slip)
+        self.assertEqual(issue.transaction_type, PackingTransaction.TransactionType.DISPATCH_ISSUE)
+        self.assertEqual((issue.quantity, issue.actual_weight_kg), (D("-12.000"), D("-28.100")))
 
 
 @override_settings(REQUIRE_OWNER_2FA=False)

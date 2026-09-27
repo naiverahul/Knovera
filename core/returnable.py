@@ -798,42 +798,87 @@ def align_dispatch_ledger(dispatch, when):
 
 @transaction.atomic
 def sync_dispatch_issue(dispatch, user=None) -> bool:
-    """Bring this slip's packing ledger in line with current line qty and weight.
-
-    One factory row per material per change: the delta needed to reach
-    −qty / −weight at the plant.
-    """
+    """Rewrite each packing ISSUE row to the current slip qty. No extra Adjust line."""
     Tx = PackingTransaction.TransactionType
     desired = _totals_from_dispatch(dispatch)
-    posted = _posted_by_material(dispatch_rows(dispatch))
-    types = {t.pk: t for t in PackingMaterial.objects.all()}
-    desired_by_id = {t.pk: (q, w) for t, (q, w) in desired.items()}
-    created = []
     when = dispatch_ledger_when(dispatch)
-    for pid in set(desired_by_id) | set(posted):
-        ptype = types.get(pid)
-        if ptype is None:
+    changed = False
+    adjust_note = f"Adjust {dispatch.slip_no} packing"
+    for row in list(
+        dispatch_rows(dispatch).filter(transaction_type=Tx.ADJUSTMENT, note=adjust_note)
+    ):
+        row.delete()
+        changed = True
+
+    issues_by_mid = defaultdict(list)
+    for row in (
+        dispatch_rows(dispatch)
+        .filter(transaction_type=Tx.DISPATCH_ISSUE)
+        .select_related("packing_material")
+        .order_by("id")
+    ):
+        issues_by_mid[row.packing_material_id].append(row)
+
+    created = []
+    issue_note = f"Issue {dispatch.slip_no}"
+    posted = _posted_by_material(dispatch_rows(dispatch))
+    for ptype, (qty, weight) in desired.items():
+        want_qty, want_wt = -_qty(qty), -_qty(weight)
+        rows = issues_by_mid.pop(ptype.pk, [])
+        has_other = dispatch_rows(dispatch).filter(packing_material=ptype).exclude(
+            transaction_type=Tx.DISPATCH_ISSUE,
+        ).exists()
+        if has_other:
+            have_qty, have_wt = posted.get(ptype.pk, [ZERO, ZERO])
+            dq = want_qty - _qty(have_qty)
+            dw = want_wt - _qty(have_wt)
+            if dq != 0 or dw != 0:
+                created.extend(_create_movement(
+                    dispatch, ptype, dq, dw, Tx.DISPATCH_ISSUE, issue_note, user,
+                ))
+                changed = True
             continue
-        want_qty, want_wt = desired_by_id.get(pid, (ZERO, ZERO))
-        have_qty, have_wt = posted.get(pid, [ZERO, ZERO])
-        dq = (-want_qty) - have_qty
-        dw = (-want_wt) - have_wt
-        if dq == 0 and dw == 0:
+        if not rows:
+            created.extend(_create_movement(
+                dispatch, ptype, want_qty, want_wt, Tx.DISPATCH_ISSUE, issue_note, user,
+            ))
+            changed = True
             continue
-        first_issue = have_qty == ZERO and have_wt == ZERO and want_qty > 0
-        txn_type = Tx.DISPATCH_ISSUE if first_issue else Tx.ADJUSTMENT
-        note = (
-            f"Issue {dispatch.slip_no}"
-            if txn_type == Tx.DISPATCH_ISSUE
-            else f"Adjust {dispatch.slip_no} packing"
-        )
-        created.extend(_create_movement(
-            dispatch, ptype, dq, dw, txn_type, note, user,
-        ))
+        row = rows[0]
+        if _qty(row.quantity) != want_qty or _qty(row.actual_weight_kg) != want_wt:
+            row.quantity = want_qty
+            row.actual_weight_kg = want_wt
+            row.save(update_fields=["quantity", "actual_weight_kg"])
+            changed = True
+        for extra in rows[1:]:
+            extra.delete()
+            changed = True
+    for leftover in issues_by_mid.values():
+        mid = leftover[0].packing_material_id
+        if dispatch_rows(dispatch).filter(packing_material_id=mid).exclude(
+            transaction_type=Tx.DISPATCH_ISSUE,
+        ).exists():
+            continue
+        for row in leftover:
+            row.delete()
+            changed = True
     if created:
-        align_dispatch_ledger(dispatch, when)
         _stamp_created(created, when)
-    return bool(created)
+    if changed:
+        align_dispatch_ledger(dispatch, when)
+    return changed
+
+
+def fold_dispatch_packing_issues() -> int:
+    """Fold leftover Adjust-packing rows into the original Issue on gated slips."""
+    n = 0
+    slips = Dispatch.objects.filter(gated_at__isnull=False).exclude(
+        status=Dispatch.Status.CANCELLED,
+    )
+    for slip in slips:
+        if sync_dispatch_issue(slip):
+            n += 1
+    return n
 
 
 def _credit_packing_notes(bill):

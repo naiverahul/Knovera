@@ -587,6 +587,12 @@ class PackingAcceptanceTests(TestCase):
         self.assertEqual(_bal(self.white), (D("10.000"), D("0.000")))
         self.assertEqual(_bal(self.white, self.party), (D("0.000"), D("0.000")))
         self.assertEqual(_bal(self.black), (D("-4.000"), D("-35.000")))
+        self.assertEqual(
+            PackingTransaction.objects.filter(
+                dispatch=slip, transaction_type=PackingTransaction.TransactionType.ADJUSTMENT,
+            ).count(),
+            0,
+        )
 
     # TEST 23 — cancel reverses exactly once -------------------------
     def test_23_dispatch_cancel_reverses_once(self):
