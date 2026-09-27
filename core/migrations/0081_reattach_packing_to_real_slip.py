@@ -4,9 +4,9 @@ from django.db import migrations
 
 
 def forwards(apps, schema_editor):
-    # A deleted slip's packing stays on the ledger as Cancelled.
-    # Do not move the issue onto another challan or delete the reversal.
-    return None
+    from core.returnable import reattach_orphan_issues_to_real_slip
+
+    reattach_orphan_issues_to_real_slip()
 
 
 def backwards(apps, schema_editor):
