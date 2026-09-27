@@ -26,6 +26,16 @@
     <input type="hidden" name="next" value="{% url 'dispatch-cancel' dispatch.pk %}">
     <button class="btn secondary" type="submit">Delete bill only…</button>
   </form>
+  {% elif linked %}
+  <p style="color:var(--muted)">
+    This slip shows bill number <b>{{ linked.bill_no }}</b>.
+    Cancelling keeps that invoice and drops the number from this slip.
+  </p>
+  <form method="post">
+    {% csrf_token %}
+    <button class="btn danger" type="submit">Cancel slip</button>
+    <a class="btn secondary" href="{% url 'report-dispatch' %}">Keep</a>
+  </form>
   {% else %}
   <p style="color:var(--muted)">
     Unbilled slip. Cancelling marks it Cancelled

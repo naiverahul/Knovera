@@ -89,7 +89,8 @@ urlpatterns = [
     path("dispatch/<int:pk>/edit/", views.dispatch_form, name="dispatch-edit"),
     path("dispatch/<int:pk>/print/", views.dispatch_print, name="dispatch-print"),
     path("dispatch/<int:pk>/print/<str:doc>/", views.dispatch_print),  # old URLs → slip only
-    path("dispatch/<int:pk>/make-bill/", views.dispatch_to_bill_ui, name="dispatch-make-bill"),
+    path("dispatch/<int:pk>/link-bill/", views.dispatch_link_bill, name="dispatch-link-bill"),
+    path("dispatch/<int:pk>/make-bill/", views.dispatch_link_bill, name="dispatch-make-bill"),
     path("dispatch/<int:pk>/cancel/", views.dispatch_cancel, name="dispatch-cancel"),
     path("packaging/", views.packaging_type_list, name="packaging-type-list"),
     path("packaging/new/", views.packaging_type_new, name="packaging-type-new"),
@@ -165,6 +166,7 @@ urlpatterns = [
     path("api/mobile/voucher/<int:pk>/", mobile_ops.mobile_voucher_detail, name="mobile-voucher-detail"),
     path("api/mobile/dispatch/", mobile_ops.mobile_dispatch_save, name="mobile-dispatch-save"),
     path("api/mobile/dispatch/<int:pk>/cancel/", mobile_ops.mobile_dispatch_cancel, name="mobile-dispatch-cancel"),
+    path("api/mobile/dispatch/<int:pk>/link-bill/", mobile_ops.mobile_dispatch_link_bill, name="mobile-dispatch-link-bill"),
     path("api/mobile/expenses/", mobile_ops.mobile_expenses, name="mobile-expenses"),
     path("api/mobile/expenses/action/", mobile_ops.mobile_expense_action, name="mobile-expense-action"),
     path("api/mobile/lookups/", mobile_ops.mobile_lookups, name="mobile-lookups"),

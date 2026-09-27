@@ -3683,6 +3683,87 @@ class DispatchPublishFlowTests(TestCase):
         )
         self.assertFalse(Dispatch.pending_bill().filter(pk=slip.pk).exists())
 
+    def test_link_bill_stores_number_only(self):
+        slip = Dispatch.objects.create(
+            party=self.party, transport_name="Om", vehicle_number="MH12AB1234",
+        )
+        DispatchLine.objects.create(dispatch=slip, product=self.product, units=Decimal("2"), rate=Decimal("50"))
+        bill = Bill.objects.create(party=self.party, created_by=self.user)
+        stub_id = bill.dispatch_id
+        page = self.client.get(f"/dispatch/{slip.pk}/link-bill/")
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "attachBillLookup")
+        self.assertContains(page, bill.bill_no)
+        self.assertNotContains(page, "Fetch from Dispatch")
+        report = self.client.get("/reports/dispatch/")
+        self.assertContains(report, "link bill")
+        self.assertNotContains(report, "create bill")
+        r = self.client.post(f"/dispatch/{slip.pk}/link-bill/", {"bill": str(bill.pk)})
+        self.assertEqual(r.status_code, 302)
+        slip.refresh_from_db()
+        bill.refresh_from_db()
+        self.assertEqual(slip.linked_bill_id, bill.pk)
+        self.assertEqual(slip.billing_bill.bill_no, bill.bill_no)
+        self.assertTrue(slip.is_billed)
+        self.assertEqual(bill.dispatch_id, stub_id)
+        self.assertEqual(bill.lines.count(), 0)
+        self.assertFalse(Dispatch.pending_bill().filter(pk=slip.pk).exists())
+        billed = self.client.get("/reports/dispatch/?billing=billed")
+        self.assertContains(billed, bill.bill_no)
+        self.assertNotContains(billed, "link bill")
+
+    def test_backfill_sets_bill_number_on_old_slips(self):
+        owned = Dispatch.objects.create(
+            party=self.party, transport_name="Om", vehicle_number="MH12AB1234",
+        )
+        DispatchLine.objects.create(
+            dispatch=owned, product=self.product, units=Decimal("1"), rate=Decimal("10"),
+        )
+        owned_bill = Bill.from_dispatch(owned, user=self.user)
+        Dispatch.objects.filter(pk=owned.pk).update(linked_bill_id=None)
+
+        typed = Dispatch.objects.create(
+            party=self.party, transport_name="Om", vehicle_number="MH12AB1234",
+        )
+        blank = Bill.objects.create(party=self.party, created_by=self.user)
+        Bill.objects.filter(pk=blank.pk).update(challan_no=typed.slip_no)
+        stub = blank.dispatch
+
+        other = Party.objects.create(
+            name="Other Buyer", party_type="customer", state_code="27", gstin="27FFFFF5555F1Z5",
+        )
+        mismatch = Dispatch.objects.create(
+            party=other, transport_name="Om", vehicle_number="MH12AB1234",
+        )
+        foreign = Bill.objects.create(party=self.party, created_by=self.user)
+        Bill.objects.filter(pk=foreign.pk).update(challan_no=mismatch.slip_no)
+
+        cancelled = Dispatch.objects.create(
+            party=self.party, transport_name="Om", vehicle_number="MH12AB1234",
+        )
+        Dispatch.objects.filter(pk=cancelled.pk).update(status=Dispatch.Status.CANCELLED)
+        extra = Bill.objects.create(party=self.party, created_by=self.user)
+        Bill.objects.filter(pk=extra.pk).update(challan_no=cancelled.slip_no)
+
+        from django.apps import apps
+        from importlib import import_module
+
+        mod = import_module("core.migrations.0078_backfill_dispatch_linked_bill")
+        mod.forwards(apps, None)
+
+        owned.refresh_from_db()
+        typed.refresh_from_db()
+        stub.refresh_from_db()
+        mismatch.refresh_from_db()
+        cancelled.refresh_from_db()
+        owned_bill.refresh_from_db()
+        self.assertEqual(owned.linked_bill_id, owned_bill.pk)
+        self.assertEqual(owned_bill.dispatch_id, owned.pk)
+        self.assertEqual(typed.linked_bill_id, blank.pk)
+        self.assertIsNone(stub.linked_bill_id)
+        self.assertIsNone(mismatch.linked_bill_id)
+        self.assertIsNone(cancelled.linked_bill_id)
+
     def test_blank_bill_stub_stays_draft_until_lines(self):
         bill = Bill.objects.create(party=self.party, created_by=self.user)
         stub = bill.dispatch
