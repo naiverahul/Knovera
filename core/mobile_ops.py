@@ -793,8 +793,7 @@ def mobile_bill_save(request):
 
                 on_dispatch_billed(claimed.pk)
             elif bill.needs_dispatch and bill.dispatch_id:
-                was_stub = (bill.dispatch.notes or "").startswith(Dispatch.STUB_NOTE_PREFIX)
-                if was_stub and bill.lines.filter(product__isnull=False).exists():
+                if bill.lines.filter(product__isnull=False).exists():
                     bill.ensure_dispatch_slip(user=request.user)
             elif dispatch:
                 dispatch.mark_billed()

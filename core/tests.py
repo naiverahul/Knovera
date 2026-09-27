@@ -3978,6 +3978,123 @@ class StockQtyUnitConsistencyTests(TestCase):
         self.assertEqual(dline.units, Decimal("167.050"))
         self.assertEqual(dline.weight_kg, Decimal("167.050"))
 
+    def test_bill_slip_copies_stored_gross_onto_each_row(self):
+        from .models import BillPackingLine, PackingMaterial
+
+        PackingMaterial.ensure_defaults()
+        white = PackingMaterial.objects.get(code="white")
+        black = PackingMaterial.objects.get(code="black")
+        bill = Bill.objects.create(party=self.customer, created_by=self.user)
+        first = BillLine.objects.create(
+            bill=bill, product=self.fin, description=self.fin.name,
+            units=Decimal("1070.810"), rate=Decimal("1512"),
+            rate_calc={"inputs": {"gross_weight": "1099.8", "net_weight": "1070.81"}},
+            sort_order=0,
+        )
+        second = BillLine.objects.create(
+            bill=bill, product=self.fin, description=self.fin.name,
+            units=Decimal("266.980"), rate=Decimal("1501"),
+            rate_calc={"inputs": {"gross_weight": "276.10", "net_weight": "266.98"}},
+            sort_order=1,
+        )
+        BillPackingLine.objects.create(
+            bill=bill, bill_line=first, packaging_type=white,
+            qty=Decimal("223"), actual_weight_kg=Decimal("28.990"),
+        )
+        BillPackingLine.objects.create(
+            bill=bill, bill_line=second, packaging_type=black,
+            qty=Decimal("48"), actual_weight_kg=Decimal("9.120"),
+        )
+        slip = bill.ensure_dispatch_slip(user=self.user)
+        lines = list(slip.lines.order_by("id"))
+        self.assertEqual(
+            [(ln.units, ln.weight_kg) for ln in lines],
+            [
+                (Decimal("1070.810"), Decimal("1099.800")),
+                (Decimal("266.980"), Decimal("276.100")),
+            ],
+        )
+        self.assertEqual(lines[0].packing_lines.get().actual_weight_kg, Decimal("28.990"))
+        self.assertEqual(lines[1].packing_lines.get().packing_material_id, black.pk)
+        self.assertEqual(lines[0].print_rows()[0]["net"], "1070.81")
+        self.assertEqual(lines[1].print_rows()[0]["net"], "266.98")
+        posted = StockLedger.objects.filter(dispatch=slip, product=self.fin)
+        self.assertEqual(posted.count(), 2)
+        self.assertEqual(
+            sum((row.delta_kg for row in posted), Decimal("0")),
+            Decimal("-1337.790"),
+        )
+        self.assertFalse(posted.exclude(reason=StockLedger.Reason.DISPATCH).exists())
+
+    def test_bill_slip_gross_is_net_plus_reels_when_gross_was_not_stored(self):
+        from .models import BillPackingLine, PackingMaterial
+
+        PackingMaterial.ensure_defaults()
+        white = PackingMaterial.objects.get(code="white")
+        bill = Bill.objects.create(party=self.customer, created_by=self.user)
+        line = BillLine.objects.create(
+            bill=bill, product=self.fin, description=self.fin.name,
+            units=Decimal("100.000"), rate=Decimal("10"),
+        )
+        BillPackingLine.objects.create(
+            bill=bill, bill_line=line, packaging_type=white,
+            qty=Decimal("10"), actual_weight_kg=Decimal("1.500"),
+        )
+        slip = bill.ensure_dispatch_slip(user=self.user)
+        dline = slip.lines.get()
+        self.assertEqual(dline.units, Decimal("100.000"))
+        self.assertEqual(dline.weight_kg, Decimal("101.500"))
+        self.assertEqual(dline.print_rows()[0]["net"], "100")
+
+    def test_later_bill_save_rewrites_slip_qty_and_stock(self):
+        bill = Bill.objects.create(party=self.customer, created_by=self.user)
+        line = BillLine.objects.create(
+            bill=bill, product=self.fin, description=self.fin.name,
+            units=Decimal("1070.810"), rate=Decimal("1512"),
+            rate_calc={"inputs": {"gross_weight": "1099.8", "net_weight": "1070.81"}},
+        )
+        slip = bill.ensure_dispatch_slip(user=self.user)
+        first = StockLedger.objects.get(dispatch=slip, product=self.fin)
+        self.assertEqual(self.fin.on_hand, Decimal("-1070.810"))
+        line.units = Decimal("1050.000")
+        line.rate_calc = {"inputs": {"gross_weight": "1099.8", "net_weight": "1050"}}
+        line.save(update_fields=["units", "rate_calc"])
+        bill.transporter = "Om"
+        bill.vehicle_number = "MH12AB1234"
+        bill.save(update_fields=["transporter", "vehicle_number"])
+        bill.ensure_dispatch_slip(user=self.user)
+        slip.refresh_from_db()
+        dline = slip.lines.get()
+        self.assertEqual(dline.units, Decimal("1050.000"))
+        self.assertEqual(dline.weight_kg, Decimal("1099.800"))
+        self.assertEqual(slip.transport_name, "Om")
+        self.assertEqual(slip.vehicle_number, "MH12AB1234")
+        self.assertEqual(self.fin.on_hand, Decimal("-1050.000"))
+        row = StockLedger.objects.get(dispatch=slip, product=self.fin)
+        self.assertEqual(row.pk, first.pk)
+        self.assertEqual(row.reason, StockLedger.Reason.DISPATCH)
+        self.assertEqual(row.delta_kg, Decimal("-1050.000"))
+
+    def test_equate_owned_slips_copies_bill_qty_onto_drifted_slip(self):
+        bill = Bill.objects.create(party=self.customer, created_by=self.user)
+        BillLine.objects.create(
+            bill=bill, product=self.fin, description=self.fin.name,
+            units=Decimal("1070.810"), rate=Decimal("1512"),
+            rate_calc={"inputs": {"gross_weight": "1099.8", "net_weight": "1070.81"}},
+        )
+        slip = bill.ensure_dispatch_slip(user=self.user)
+        dline = slip.lines.get()
+        dline.units = Decimal("1041.820")
+        dline.weight_kg = Decimal("1070.810")
+        dline.save(update_fields=["units", "weight_kg"])
+        n = Bill.equate_owned_slips(user=self.user)
+        self.assertGreaterEqual(n, 1)
+        slip.refresh_from_db()
+        dline = slip.lines.get()
+        self.assertEqual(dline.units, Decimal("1070.810"))
+        self.assertEqual(dline.weight_kg, Decimal("1099.800"))
+        self.assertEqual(self.fin.on_hand, Decimal("-1070.810"))
+
     def test_blank_bill_dispatch_date_matches_bill_date(self):
         from datetime import date
 

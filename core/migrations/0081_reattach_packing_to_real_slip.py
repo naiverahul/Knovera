@@ -4,9 +4,9 @@ from django.db import migrations
 
 
 def forwards(apps, schema_editor):
-    from core.returnable import reattach_orphan_issues_to_real_slip
-
-    reattach_orphan_issues_to_real_slip()
+    # Deleted slip: ledger shows the leftover rows as Cancelled.
+    # Do not move the issue onto another challan or delete the reversal.
+    return None
 
 
 def backwards(apps, schema_editor):
