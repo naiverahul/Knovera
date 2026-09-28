@@ -10,6 +10,7 @@ only that item's lines, lots, draws, and packing.
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from datetime import timedelta
 from decimal import Decimal
@@ -438,6 +439,12 @@ def build(party, date_from, date_to, *, item_id=None):
     show_opening = opening != 0 or has_docs_through(party.pk, date_from - timedelta(days=1))
 
     bill_ids = [r["obj"].pk for r in account if isinstance(r["obj"], Bill)]
+    slip_by_bill = {}
+    if bill_ids:
+        slip_by_bill = {
+            pk: slip or ""
+            for pk, slip in Bill.objects.filter(pk__in=bill_ids).values_list("pk", "dispatch__slip_no")
+        }
     lines_by_bill = defaultdict(list)
     detail_by_bill = defaultdict(list)
     if bill_ids:
@@ -544,16 +551,18 @@ def build(party, date_from, date_to, *, item_id=None):
     totals = _Totals()
     entries = []
 
-    def push(date, rank, tie, css, kind, display, raw):
+    def push(date, rank, tie, css, kind, display, raw, extras=None):
         totals.add(kind, raw)
-        entries.append((date, rank, tie, css, _cells(display, specs)))
+        entries.append((date, rank, tie, css, _cells(display, specs), _sheet(display, extras)))
 
     for acct in account:
         obj = acct["obj"]
         if isinstance(obj, Bill):
             basis = "bill-level" if item_view else "source"
             display, raw = _bill_header(obj, acct, basis)
-            push(obj.bill_date, 1, obj.pk, "k-bill", "bill", display, raw)
+            push(obj.bill_date, 1, obj.pk, "k-bill", "bill", display, raw, [
+                ("Dispatch", slip_by_bill.get(obj.pk, "")),
+            ])
             show = []
             for line, detail in zip(lines_by_bill[obj.pk], detail_by_bill[obj.pk]):
                 if item_view and line.product_id != item_id:
@@ -609,7 +618,15 @@ def build(party, date_from, date_to, *, item_id=None):
                     "book_rate": _fmt_m(stmt["rate"]),
                 }
                 raw = {"drawn": _qty(draw["qty"]) or ZERO, "book_rate": stmt["rate"]}
-                push(obj.bill_date, 1, obj.pk, "k-draw", "bookdraw", display, raw)
+                push(obj.bill_date, 1, obj.pk, "k-draw", "bookdraw", display, raw, [
+                    ("Lot", stmt["doc"]),
+                    ("Lot date", _fmt_d(stmt["date"])),
+                    ("Lot quantity (kg)", _fmt_q(stmt["qty"])),
+                    ("Lot rate ₹/kg", _fmt_m(stmt["rate"])),
+                    ("Drawn on this bill (kg)", _fmt_q(draw["qty"])),
+                    ("Left on the lot (kg)", _fmt_q(stmt["remaining"], blank_zero=False)),
+                    ("Product", product.name),
+                ])
             for (bid, _mid), slot in packed.items():
                 if bid != obj.pk or (slot["nos"] == 0 and slot["kg"] == 0):
                     continue
@@ -651,7 +668,10 @@ def build(party, date_from, date_to, *, item_id=None):
                     display["alloc"] = _fmt_m(alloc)
                     raw["alloc"] = alloc
                     display["basis"] = "bill-level"
-            push(acct["date"], 2, obj.pk, css, "receipt", display, raw)
+            push(acct["date"], 2, obj.pk, css, "receipt", display, raw, [
+                ("Reference", getattr(obj, "reference", "") or ""),
+                ("Against", getattr(obj, "against", "") or ""),
+            ])
             continue
 
         css, display, raw = _account_row(acct, type_label="Purchase", css="k-adjust")
@@ -675,7 +695,14 @@ def build(party, date_from, date_to, *, item_id=None):
             "left": _qty(stmt["remaining"]) or ZERO,
             "book_rate": stmt["rate"],
         }
-        push(stmt["date"], 0, stmt["booking_id"], "k-booking", "booking", display, raw)
+        push(stmt["date"], 0, stmt["booking_id"], "k-booking", "booking", display, raw, [
+            ("Booking voucher", stmt["doc"]),
+            ("Booked on", _fmt_d(stmt["date"])),
+            ("Quantity booked (kg)", _fmt_q(stmt["qty"])),
+            ("Rate booked ₹/kg", _fmt_m(stmt["rate"])),
+            ("Still left (kg)", _fmt_q(stmt["remaining"], blank_zero=False)),
+            ("Product", product.name),
+        ])
 
     for tx in standalone:
         day = tx.doc_date or _packing_date(tx)
@@ -713,18 +740,20 @@ def build(party, date_from, date_to, *, item_id=None):
     entries.sort(key=lambda e: (e[0], e[1], e[2]))
     rows = []
     if show_opening:
+        opening_display = {
+            "date": _fmt_d(date_from),
+            "type": "Opening balance",
+            "source": "Account ledger",
+            "basis": "source",
+            "balance": _fmt_bal(opening),
+        }
         rows.append({
             "css": "k-open",
-            "cells": _cells({
-                "date": _fmt_d(date_from),
-                "type": "Opening balance",
-                "source": "Account ledger",
-                "basis": "source",
-                "balance": _fmt_bal(opening),
-            }, specs),
+            "cells": _cells(opening_display, specs),
+            "sheet": _sheet(opening_display),
         })
-    for _date, _rank, _tie, css, cells in entries:
-        rows.append({"css": css, "cells": cells})
+    for _date, _rank, _tie, css, cells, sheet in entries:
+        rows.append({"css": css, "cells": cells, "sheet": sheet})
 
     closing = account[-1]["balance"] if account else opening
     summary = totals.summary(closing)
@@ -739,6 +768,44 @@ def build(party, date_from, date_to, *, item_id=None):
         "item_view": item_view,
         "show_opening": show_opening,
     }
+
+
+_BASIS = {
+    "source": "Printed in the source ledger.",
+    "bill-level": "A source figure for the whole bill, not one item.",
+    "lot-level": "The lot is the booking. This item drew part of it.",
+}
+_SKIP_SHEET = {"date", "type", "doc", "source", "basis"}
+
+
+def _sheet(display, extras=None):
+    pairs = []
+    seen = set()
+    for label, val in extras or []:
+        text = "" if val is None else str(val).strip()
+        if not text:
+            continue
+        pairs.append([label, text])
+        seen.add(text)
+    specs = _SPECS + ((_ITEM_SPEC,) if display.get("alloc") else ())
+    for key, label, _band, _num in specs:
+        if key in _SKIP_SHEET:
+            continue
+        text = (display.get(key) or "").strip()
+        if not text or text in seen:
+            continue
+        pairs.append([label, text])
+        seen.add(text)
+    basis = display.get("basis") or "source"
+    return json.dumps({
+        "title": display.get("type") or "Transaction",
+        "sub": " · ".join(p for p in (
+            display.get("date"), display.get("source"), display.get("doc"),
+        ) if p),
+        "basis": basis,
+        "note": _BASIS.get(basis, _BASIS["source"]),
+        "pairs": pairs,
+    })
 
 
 def _bands(specs):

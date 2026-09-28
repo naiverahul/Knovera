@@ -4337,6 +4337,8 @@ class UserAccessGrantTests(TestCase):
         self.assertNotContains(form, "phase-14.json")
         self.assertNotContains(self.client.get("/purchases/new/?kind=debit_no_inv"), "phase-15.json")
         debit_no_inv = self.client.get("/purchases/new/?kind=debit_no_inv")
+        self.assertContains(debit_no_inv, "phase-16.json")
+        self.assertContains(debit_no_inv, 'data-role="purchase_debit_no_inv"')
         self.assertContains(debit_no_inv, 'id="purchaseAmount"')
         self.assertContains(debit_no_inv, "id_declared_amount")
         self.assertContains(debit_no_inv, 'id="purchaseAgainst"')
@@ -4344,7 +4346,6 @@ class UserAccessGrantTests(TestCase):
         self.assertContains(debit_no_inv, 'id="id_party"')
         self.assertContains(debit_no_inv, 'id="purCash"')
         self.assertNotContains(debit_no_inv, 'id="entryStrip"')
-        self.assertNotContains(debit_no_inv, 'id="tutorialPhase"')
         picker = self.client.get("/tutorial/")
         self.assertContains(picker, "/purchases/new/?kind=debit")
         body = Path("core/static/core/tutorial/phase-15.json").read_text()
@@ -4414,6 +4415,220 @@ class UserAccessGrantTests(TestCase):
         self.assertNotEqual(saved.status_code, 409)
         self.assertTrue(
             Purchase.objects.exclude(pk=kept.pk).filter(doc_type=Purchase.DocType.DEBIT_NOTE).exists()
+        )
+
+    def test_phase_16_debit_note_no_inv_practice_is_not_a_purchase(self):
+        from pathlib import Path
+
+        from django.utils import timezone
+
+        from .models import Party, Purchase
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/purchases/?kind=debit_no_inv")
+        self.assertContains(page, 'data-phase="16"')
+        self.assertContains(page, "phase-16.json")
+        self.assertContains(page, 'id="purchaseNew"')
+        self.assertContains(page, 'id="pGrid"')
+        self.assertNotContains(page, "phase-15.json")
+        form = self.client.get("/purchases/new/?kind=debit_no_inv")
+        self.assertContains(form, 'data-page="form"')
+        self.assertContains(form, 'data-role="purchase_debit_no_inv"')
+        self.assertContains(form, 'id="purchaseAmount"')
+        self.assertContains(form, "id_declared_amount")
+        self.assertContains(form, 'id="purchaseAgainst"')
+        self.assertContains(form, "id_against_purchase")
+        self.assertContains(form, 'id="btnDetails"')
+        self.assertContains(form, 'id="btnProfile"')
+        self.assertContains(form, 'id="btnSavePrint"')
+        self.assertContains(form, 'id="id_party"')
+        self.assertContains(form, 'id="purCash"')
+        self.assertContains(form, 'id="purchaseForm"')
+        self.assertNotContains(form, 'id="entryStrip"')
+        self.assertNotContains(form, 'id="purOrders"')
+        self.assertContains(form, 'data-next="/purchases/new/?kind=challan"')
+        debit = self.client.get("/purchases/new/?kind=debit")
+        self.assertContains(debit, 'data-next="/purchases/new/?kind=debit_no_inv"')
+        self.assertNotContains(form, "phase-15.json")
+        self.assertNotContains(self.client.get("/purchases/new/?kind=challan"), "phase-16.json")
+        challan = self.client.get("/purchases/new/?kind=challan")
+        self.assertContains(challan, "phase-17.json")
+        self.assertContains(challan, 'data-role="purchase_challan"')
+        self.assertContains(challan, 'id="entryStrip"')
+        self.assertContains(challan, 'id="eProduct"')
+        self.assertContains(challan, 'id="eQty"')
+        self.assertContains(challan, 'id="id_party"')
+        self.assertContains(challan, 'id="purchasePrintRate"')
+        self.assertContains(challan, "id_print_with_rate")
+        self.assertContains(challan, "Print Challan with Rate")
+        self.assertContains(challan, 'id="btnDetails"')
+        self.assertContains(challan, 'id="btnProfile"')
+        self.assertNotContains(challan, 'id="purCash"')
+        self.assertNotContains(challan, 'id="purchaseAmount"')
+        picker = self.client.get("/tutorial/")
+        self.assertContains(picker, "/purchases/new/?kind=debit_no_inv")
+        body = Path("core/static/core/tutorial/phase-16.json").read_text()
+        self.assertIn("100", body)
+        self.assertIn("Money only", body)
+        self.assertIn("optional", body)
+        self.assertNotIn("F2", body)
+        self.assertNotIn("Esc", body)
+        self.assertIn("purchaseDebitNoInv", Path("core/static/core/tutorial.js").read_text())
+
+        supplier = Party.objects.create(name="Keep Debit No Inv Supplier", party_type="supplier", state_code="27")
+        payload = {
+            "party": str(supplier.pk),
+            "purchase_date": timezone.localdate().isoformat(),
+            "kind": "debit_no_inv",
+            "gst_percent": "0",
+            "tax_amount": "0",
+            "declared_amount": "100",
+            "lines-TOTAL_FORMS": "0",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+        }
+
+        self.client.cookies["knovera_tutorial"] = "1"
+        before = Purchase.objects.count()
+        blocked = self.client.post("/purchases/new/?kind=debit_no_inv", payload)
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(Purchase.objects.count(), before)
+        self.assertFalse(Purchase.objects.filter(doc_type=Purchase.DocType.DEBIT_NO_INV).exists())
+
+        kept = Purchase.objects.create(
+            party=supplier, purchase_date=timezone.localdate(), doc_type=Purchase.DocType.DEBIT_NO_INV,
+        )
+        denied = self.client.post(f"/purchases/{kept.pk}/delete/")
+        self.assertEqual(denied.status_code, 409)
+        self.assertTrue(Purchase.objects.filter(pk=kept.pk).exists())
+
+        edited = self.client.post(f"/purchases/{kept.pk}/?mode=edit", payload)
+        self.assertEqual(edited.status_code, 409)
+        kept.refresh_from_db()
+        self.assertEqual(kept.party_id, supplier.pk)
+
+        del self.client.cookies["knovera_tutorial"]
+        saved = self.client.post("/purchases/new/?kind=debit_no_inv", payload)
+        self.assertNotEqual(saved.status_code, 409)
+        self.assertTrue(
+            Purchase.objects.exclude(pk=kept.pk).filter(doc_type=Purchase.DocType.DEBIT_NO_INV).exists()
+        )
+
+    def test_phase_17_challan_practice_is_not_a_purchase(self):
+        from pathlib import Path
+
+        from django.utils import timezone
+
+        from .models import Party, Product, Purchase, Unit
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/purchases/?kind=challan")
+        self.assertContains(page, 'data-phase="17"')
+        self.assertContains(page, "phase-17.json")
+        self.assertContains(page, 'id="purchaseNew"')
+        self.assertContains(page, 'id="pGrid"')
+        self.assertNotContains(page, "phase-16.json")
+        form = self.client.get("/purchases/new/?kind=challan")
+        self.assertContains(form, 'data-page="form"')
+        self.assertContains(form, 'data-role="purchase_challan"')
+        self.assertContains(form, 'id="purchasePrintRate"')
+        self.assertContains(form, "id_print_with_rate")
+        self.assertContains(form, "Print Challan with Rate")
+        self.assertContains(form, 'id="btnDetails"')
+        self.assertContains(form, 'id="btnProfile"')
+        self.assertContains(form, 'id="btnSavePrint"')
+        self.assertContains(form, 'id="id_party"')
+        self.assertContains(form, 'id="eProduct"')
+        self.assertContains(form, 'id="eQty"')
+        self.assertContains(form, 'id="entryStrip"')
+        self.assertContains(form, 'id="purchaseForm"')
+        self.assertNotContains(form, 'id="purCash"')
+        self.assertNotContains(form, 'id="purchaseAmount"')
+        self.assertNotContains(form, 'id="purchaseAgainst"')
+        self.assertNotContains(form, 'id="purOrders"')
+        self.assertContains(form, 'data-next="/purchases/new/?kind=journal_credit"')
+        debit_no_inv = self.client.get("/purchases/new/?kind=debit_no_inv")
+        self.assertContains(debit_no_inv, 'data-next="/purchases/new/?kind=challan"')
+        self.assertNotContains(form, "phase-16.json")
+        self.assertNotContains(self.client.get("/purchases/new/?kind=journal_credit"), "phase-17.json")
+        journal_credit = self.client.get("/purchases/new/?kind=journal_credit")
+        self.assertContains(journal_credit, 'id="purchaseAmount"')
+        self.assertContains(journal_credit, "id_declared_amount")
+        self.assertContains(journal_credit, 'id="id_party"')
+        self.assertContains(journal_credit, 'id="purCash"')
+        self.assertContains(journal_credit, 'id="btnDetails"')
+        self.assertContains(journal_credit, 'id="btnProfile"')
+        self.assertNotContains(journal_credit, 'id="entryStrip"')
+        self.assertNotContains(journal_credit, 'id="purchasePrintRate"')
+        self.assertNotContains(journal_credit, 'id="purchaseAgainst"')
+        self.assertNotContains(journal_credit, 'id="tutorialPhase"')
+        picker = self.client.get("/tutorial/")
+        self.assertContains(picker, "/purchases/new/?kind=challan")
+        body = Path("core/static/core/tutorial/phase-17.json").read_text()
+        self.assertIn("Tutorial RM", body)
+        self.assertIn("qty 10", body)
+        self.assertIn("Print Challan with Rate stays off", body)
+        self.assertIn("A challan is a paper", body)
+        self.assertIn("does not create a payable", body)
+        self.assertIn("does not move stock", body)
+        self.assertNotIn("F2", body)
+        self.assertNotIn("Esc", body)
+        self.assertIn("purchaseChallans", Path("core/static/core/tutorial.js").read_text())
+
+        Unit.ensure_standards()
+        kg = Unit.objects.get(code="KG")
+        supplier = Party.objects.create(name="Keep Challan Supplier", party_type="supplier", state_code="27")
+        product = Product.objects.create(name="Keep RM", unit=kg)
+        payload = {
+            "party": str(supplier.pk),
+            "purchase_date": timezone.localdate().isoformat(),
+            "kind": "challan",
+            "gst_percent": "0",
+            "tax_amount": "0",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+            "lines-0-product": str(product.pk),
+            "lines-0-qty": "10",
+            "lines-0-rate": "0",
+            "lines-0-discount_percent": "0",
+            "lines-0-gst_percent": "0",
+        }
+
+        self.client.cookies["knovera_tutorial"] = "1"
+        before = Purchase.objects.count()
+        blocked = self.client.post("/purchases/new/?kind=challan", payload)
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(Purchase.objects.count(), before)
+        self.assertFalse(Purchase.objects.filter(doc_type=Purchase.DocType.CHALLAN).exists())
+
+        kept = Purchase.objects.create(
+            party=supplier, purchase_date=timezone.localdate(), doc_type=Purchase.DocType.CHALLAN,
+        )
+        denied = self.client.post(f"/purchases/{kept.pk}/delete/")
+        self.assertEqual(denied.status_code, 409)
+        self.assertTrue(Purchase.objects.filter(pk=kept.pk).exists())
+
+        edited = self.client.post(f"/purchases/{kept.pk}/?mode=edit", payload)
+        self.assertEqual(edited.status_code, 409)
+        kept.refresh_from_db()
+        self.assertEqual(kept.party_id, supplier.pk)
+
+        del self.client.cookies["knovera_tutorial"]
+        saved = self.client.post("/purchases/new/?kind=challan", payload)
+        self.assertNotEqual(saved.status_code, 409)
+        self.assertTrue(
+            Purchase.objects.exclude(pk=kept.pk).filter(doc_type=Purchase.DocType.CHALLAN).exists()
         )
 
     def test_gate_chrome_hides_empty_menus(self):
@@ -7346,6 +7561,15 @@ class CustomerARReportsTests(TestCase):
         self.assertContains(r, "400.00")
         self.assertContains(r, "1400.00 Dr")
         self.assertContains(r, self.a.name)
+        self.assertContains(r, "ul-grid")
+        self.assertContains(r, 'id="ulSheet"')
+        import json
+        import re
+        from html import unescape
+        match = re.search(r'data-sheet="(.*?)" tabindex="0"', r.content.decode())
+        sheet = json.loads(unescape(match.group(1)))
+        self.assertEqual(sheet["title"], "Sales invoice")
+        self.assertTrue(sheet["pairs"])
 
 
 @override_settings(REQUIRE_OWNER_2FA=False)

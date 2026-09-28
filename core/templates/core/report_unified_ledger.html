@@ -1,32 +1,105 @@
 {% extends "core/base.html" %}
+{% block body_class %}ul-page{% if party and report %} ul-grid{% endif %}{% endblock %}
+{% block content_wrap_class %}content ul-fill{% endblock %}
 {% block head %}{% include "core/_account_lookup_head.html" %}
 <style>
-.ul-note{color:var(--muted);margin:-6px 0 12px}
-.ul-sum{display:flex;flex-wrap:wrap;gap:8px 18px;margin:0 0 12px;font-size:13px}
+body.ul-page .page-title{display:none}
+body.ul-page .content.ul-fill{max-width:none;width:auto;padding:8px 12px 12px}
+body.ul-page.ul-grid{
+  height:100vh;overflow:hidden;
+  display:flex;flex-direction:column;
+}
+body.ul-page.ul-grid .app-chrome{flex:none}
+body.ul-page.ul-grid .content.ul-fill{
+  flex:1;min-height:0;padding-bottom:0;
+  display:flex;flex-direction:column;overflow:hidden;
+}
+body.ul-page h1{font-size:22px;margin:0 0 2px}
+.ul-note{color:var(--muted);margin:0 0 8px;font-size:13px}
+.ul-sum{display:flex;flex-wrap:wrap;gap:6px 16px;margin:0 0 6px;font-size:13px}
 .ul-sum b{font-variant-numeric:tabular-nums}
-.ul-wrap{overflow:auto;max-width:100%}
-table.ul{border-collapse:collapse;font-size:12px;width:max-content;min-width:100%}
-table.ul th,table.ul td{border:1px solid #d2d2d7;padding:3px 6px;vertical-align:top;white-space:nowrap}
+.ul-screen{flex:1;min-height:0;display:flex;flex-direction:column}
+.ul-wrap{
+  flex:1;min-height:0;overflow:auto;
+  --c1:92px;--c2:136px;--c3:132px;--c4:148px;
+}
+table.ul{border-collapse:separate;border-spacing:0;font-size:12px;width:max-content;min-width:100%}
+table.ul th,table.ul td{
+  border-right:1px solid #e8e8ed;border-bottom:1px solid #e8e8ed;
+  padding:4px 8px;white-space:nowrap;background:#fff;
+}
 table.ul th{background:#f5f5f7;font-weight:600;text-align:left}
 table.ul th.num,table.ul td.num{text-align:right;font-variant-numeric:tabular-nums}
-table.ul tr.k-bill{background:#f3f3f4}
+table.ul thead tr:first-child th{position:sticky;top:0;z-index:3}
+table.ul thead tr:nth-child(2) th{position:sticky;top:25px;z-index:3}
+table.ul tbody td:nth-child(1),table.ul thead tr:nth-child(2) th:nth-child(1){position:sticky;left:0;min-width:var(--c1)}
+table.ul tbody td:nth-child(2),table.ul thead tr:nth-child(2) th:nth-child(2){position:sticky;left:var(--c1);min-width:var(--c2)}
+table.ul tbody td:nth-child(3),table.ul thead tr:nth-child(2) th:nth-child(3){position:sticky;left:calc(var(--c1) + var(--c2));min-width:var(--c3)}
+table.ul tbody td:nth-child(4),table.ul thead tr:nth-child(2) th:nth-child(4){
+  position:sticky;left:calc(var(--c1) + var(--c2) + var(--c3));min-width:var(--c4);
+  box-shadow:4px 0 6px rgba(0,0,0,.06);
+}
+table.ul thead tr:nth-child(2) th:nth-child(-n+4){z-index:5}
+table.ul tbody td:nth-child(-n+4){z-index:1}
+table.ul tr.k-bill td{background:#f3f3f4}
 table.ul tr.k-bill td:first-child{box-shadow:inset 3px 0 #1d1d1f}
-table.ul tr.k-booking{background:#e8f1fc}
+table.ul tr.k-booking td{background:#e8f1fc}
 table.ul tr.k-booking td:first-child{box-shadow:inset 3px 0 #0071e3}
-table.ul tr.k-packing{background:#fbf6e8}
+table.ul tr.k-draw td{background:#fff}
+table.ul tr.k-packing td{background:#fbf6e8}
 table.ul tr.k-packing td:first-child{box-shadow:inset 3px 0 #9a7b12}
-table.ul tr.k-return{background:#eef8f0}
+table.ul tr.k-return td{background:#eef8f0}
 table.ul tr.k-return td:first-child{box-shadow:inset 3px 0 #16a34a}
-table.ul tr.k-receipt{background:#e7f6ec}
+table.ul tr.k-receipt td{background:#e7f6ec}
 table.ul tr.k-receipt td:first-child{box-shadow:inset 3px 0 #15803d}
-table.ul tr.k-adjust{background:#fdecec}
+table.ul tr.k-adjust td{background:#fdecec}
 table.ul tr.k-adjust td:first-child{box-shadow:inset 3px 0 #dc2626}
-table.ul tr.k-total{background:#eee;font-weight:650}
+table.ul tr.k-open td{background:#fafafa}
+table.ul tr.k-total td{background:#f5f5f7;font-weight:650;position:sticky;bottom:0;z-index:2}
+table.ul tr.ul-hit{cursor:pointer}
+table.ul tr.ul-hit:hover td{background:#eef4fb}
+table.ul tr.is-open td{background:#e4eef8}
+.ul-scrim{
+  position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.28);
+  opacity:0;pointer-events:none;transition:opacity .2s ease;
+}
+.ul-scrim[data-open="1"]{opacity:1;pointer-events:auto}
+.ul-sheet{
+  position:fixed;top:0;right:0;bottom:0;z-index:71;
+  width:min(440px,100vw);background:#fff;
+  border-left:1px solid #d2d2d7;
+  box-shadow:-12px 0 32px rgba(0,0,0,.08);
+  display:grid;grid-template-rows:auto minmax(0,1fr);
+  transform:translateX(100%);transition:transform .22s ease;
+}
+.ul-sheet[data-open="1"]{transform:translateX(0)}
+.ul-sheet__h{display:flex;gap:12px;align-items:flex-start;padding:16px;border-bottom:1px solid #e8e8ed}
+.ul-sheet__h h2{margin:0;font-size:21px}
+.ul-sheet__h p{margin:4px 0 0;font-size:12px;color:#6e6e73}
+.ul-sheet__x{
+  margin-left:auto;width:32px;height:32px;border:1px solid #d2d2d7;border-radius:8px;
+  background:#fff;cursor:pointer;font-size:18px;line-height:1;
+}
+.ul-sheet__b{overflow:auto;padding:16px}
+.ul-sheet__b h3{
+  margin:0 0 8px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#6e6e73;
+}
+table.kvt{width:100%;border-collapse:collapse;font-size:13px}
+table.kvt td{padding:7px 4px;border-bottom:1px solid #e8e8ed;vertical-align:top}
+table.kvt td:first-child{width:46%;color:#6e6e73}
+table.kvt td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.ul-basis{
+  margin-top:16px;padding:10px 12px;background:#f5f5f7;border-radius:8px;
+  font-size:13px;color:#424245;
+}
 @media print{
   @page{size: A4 landscape; margin: 8mm}
+  body.ul-page.ul-grid{height:auto;overflow:visible;display:block}
+  body.ul-page .content.ul-fill{display:block;overflow:visible;max-width:none}
   .ul-wrap{overflow:visible}
+  .ul-scrim,.ul-sheet{display:none!important}
   table.ul{font-size:7px}
-  table.ul th,table.ul td{padding:1px 3px}
+  table.ul th,table.ul td{position:static!important;box-shadow:none!important;padding:1px 3px}
 }
 </style>
 {% endblock %}
@@ -35,13 +108,13 @@ table.ul tr.k-total{background:#eee;font-weight:650}
 {% if party %}
 <h1>Unified Ledger {{ date_from|date:"d/m/Y" }} To {{ date_to|date:"d/m/Y" }}</h1>
 <p class="ul-note"><b>{{ party.name }}</b>
+ {% if party.code %}· {{ party.code }}{% endif %}
  {% if party.city %}· {{ party.city }}{% endif %}
- {% if party.gstin %}· GSTIN {{ party.gstin }}{% endif %}
  · Balance {{ report.summary.closing }}
 </p>
 {% else %}
 <h1>Unified Ledger</h1>
-<p class="ul-note">Pick an account. One grid: bills, lines, bookings, packing, receipts. Balance matches Customer Ledger.</p>
+<p class="ul-note">Pick an account. One grid: bills, lines, bookings, packing, receipts.</p>
 {% endif %}
 
 <form class="filters no-print" method="get">
@@ -80,7 +153,7 @@ table.ul tr.k-total{background:#eee;font-weight:650}
   <span>NW <b>{{ report.summary.nw }}</b> kg</span>
   <span>Line amount <b>{{ report.summary.line_amt }}</b></span>
 </p>
-<p class="ul-note">Item-wise keeps every account row, so the balance stays the customer ledger balance, and lists only that item's lines, lots, and packing. Rate figures on the total row are weighted averages. Print is landscape and includes every column.</p>
+<div class="ul-screen">
 <div class="ul-wrap">
 <table class="ul">
 <thead>
@@ -93,7 +166,7 @@ table.ul tr.k-total{background:#eee;font-weight:650}
 </thead>
 <tbody>
 {% for r in report.rows %}
-<tr class="{{ r.css }}">{% for cell in r.cells %}<td{% if cell.n %} class="num"{% endif %}>{{ cell.v }}</td>{% endfor %}</tr>
+<tr class="{{ r.css }}{% if r.sheet %} ul-hit{% endif %}"{% if r.sheet %} data-sheet="{{ r.sheet }}" tabindex="0"{% endif %}>{% for cell in r.cells %}<td{% if cell.n %} class="num"{% endif %}>{{ cell.v }}</td>{% endfor %}</tr>
 {% empty %}
 <tr><td colspan="{{ report.columns|length }}">No transactions in this period.</td></tr>
 {% endfor %}
@@ -101,6 +174,71 @@ table.ul tr.k-total{background:#eee;font-weight:650}
 </tbody>
 </table>
 </div>
+</div>
+<div class="ul-scrim" id="ulScrim" data-open="0"></div>
+<aside class="ul-sheet" id="ulSheet" data-open="0" role="dialog" aria-modal="true" aria-labelledby="ulSheetTitle" aria-hidden="true">
+  <div class="ul-sheet__h">
+    <div>
+      <h2 id="ulSheetTitle">Transaction</h2>
+      <p id="ulSheetSub"></p>
+    </div>
+    <button class="ul-sheet__x" id="ulSheetClose" type="button" aria-label="Close">×</button>
+  </div>
+  <div class="ul-sheet__b" id="ulSheetBody"></div>
+</aside>
 {% endif %}
 {% endblock %}
-{% block scripts %}{% include "core/_account_lookup_js.html" %}{% endblock %}
+{% block scripts %}{% include "core/_account_lookup_js.html" %}
+<script>
+(function () {
+  const scrim = document.getElementById("ulScrim");
+  const sheet = document.getElementById("ulSheet");
+  const title = document.getElementById("ulSheetTitle");
+  const sub = document.getElementById("ulSheetSub");
+  const body = document.getElementById("ulSheetBody");
+  const closeBtn = document.getElementById("ulSheetClose");
+  if (!sheet) return;
+  let current = null;
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"]/g, c => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"
+    }[c]));
+  }
+  function close() {
+    scrim.dataset.open = "0";
+    sheet.dataset.open = "0";
+    sheet.setAttribute("aria-hidden", "true");
+    if (current) current.classList.remove("is-open");
+    current = null;
+  }
+  function open(tr) {
+    let data;
+    try { data = JSON.parse(tr.getAttribute("data-sheet")); }
+    catch (e) { return; }
+    if (current) current.classList.remove("is-open");
+    current = tr;
+    tr.classList.add("is-open");
+    title.textContent = data.title || "Transaction";
+    sub.textContent = data.sub || "";
+    const rows = (data.pairs || []).map(p =>
+      `<tr><td>${esc(p[0])}</td><td>${esc(p[1])}</td></tr>`).join("");
+    body.innerHTML =
+      `<h3>Original record</h3><table class="kvt">${rows || "<tr><td colspan='2'>No further detail.</td></tr>"}</table>` +
+      `<div class="ul-basis"><b>${esc(data.basis || "source")}</b> — ${esc(data.note || "")}</div>`;
+    scrim.dataset.open = "1";
+    sheet.dataset.open = "1";
+    sheet.setAttribute("aria-hidden", "false");
+    closeBtn.focus();
+  }
+  document.querySelectorAll("tr[data-sheet]").forEach(tr => {
+    tr.addEventListener("click", () => open(tr));
+    tr.addEventListener("keydown", e => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(tr); }
+    });
+  });
+  closeBtn.addEventListener("click", close);
+  scrim.addEventListener("click", close);
+  document.addEventListener("keydown", e => { if (e.key === "Escape") close(); });
+})();
+</script>
+{% endblock %}

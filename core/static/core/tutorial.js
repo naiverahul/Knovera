@@ -156,6 +156,15 @@
       key: "purchaseDebitNotes", label: "Tutorial Supplier", product: "tutorial rm",
       productLabel: "Tutorial RM", qty: 5, rate: 80, against: "TUT-P-1",
       saveMsg: "Practice save — nothing stored. A real debit note sends stock back out and reduces that purchase."
+    },
+    purchase_debit_no_inv: {
+      key: "purchaseDebitNoInv", label: "Tutorial Supplier", amount: 100,
+      saveMsg: "Practice save — nothing stored. Money only."
+    },
+    purchase_challan: {
+      key: "purchaseChallans", label: "Tutorial Supplier", product: "tutorial rm",
+      productLabel: "Tutorial RM", qty: 10,
+      saveMsg: "Practice save — nothing stored. A challan is a paper. It does not create a payable and does not move stock."
     }
   };
 
@@ -182,8 +191,9 @@
   function fillSample() {
     var spec = rule();
     if (spec.key === "purchases") { fillPurchase(spec); return; }
-    if (spec.key === "servicePurchases") { fillPurchaseService(spec); return; }
+    if (spec.key === "servicePurchases" || spec.key === "purchaseDebitNoInv") { fillPurchaseService(spec); return; }
     if (spec.key === "purchaseDebitNotes") { fillPurchaseDebit(spec); return; }
+    if (spec.key === "purchaseChallans") { fillPurchaseChallan(spec); return; }
     if (spec.key === "bills") { fillBill(spec); return; }
     if (spec.key === "serviceBills") { fillService(spec); return; }
     if (spec.key === "creditNotes") { fillCredit(spec); return; }
@@ -340,6 +350,18 @@
     if (rate && !rate.value.trim()) rate.value = String(spec.rate);
     phase.setAttribute("data-filled-supplier", spec.label);
     phase.setAttribute("data-filled-against", spec.against);
+    phase.setAttribute("data-filled-product", spec.productLabel);
+    phase.setAttribute("data-filled-qty", String(spec.qty));
+  }
+
+  function fillPurchaseChallan(spec) {
+    ensureOption(document.getElementById("id_party"), "practice-supplier", spec.label);
+    ensureOption(document.getElementById("eProduct"), "practice-rm", spec.productLabel);
+    var qty = document.getElementById("eQty");
+    if (qty && !qty.value.trim()) qty.value = String(spec.qty);
+    var printRate = document.getElementById("id_print_with_rate");
+    if (printRate) printRate.checked = false;
+    phase.setAttribute("data-filled-supplier", spec.label);
     phase.setAttribute("data-filled-product", spec.productLabel);
     phase.setAttribute("data-filled-qty", String(spec.qty));
   }
@@ -508,6 +530,54 @@
     store.purchaseDebitNotes = [{
       against: spec.against, supplier: spec.label,
       product: spec.productLabel, qty: spec.qty, rate: spec.rate
+    }];
+    writeStore(store);
+    passCoach(spec.saveMsg);
+  }
+
+  function savePurchaseDebitNoInv() {
+    var spec = rule();
+    var supplier = selectedLabel("id_party") || phase.getAttribute("data-filled-supplier") || "";
+    var product = selectedLabel("eProduct") || "";
+    if (flagOn("id_is_cash")) {
+      text.textContent = "Leave Cash Purchase off.";
+      return;
+    }
+    if (product) {
+      text.textContent = "Leave product empty. Amount 100 only.";
+      return;
+    }
+    if (supplier.toLowerCase() !== spec.label.toLowerCase()
+        || Number(fieldVal("id_declared_amount") || phase.getAttribute("data-filled-amount") || "") !== spec.amount) {
+      text.textContent = "Supplier must be Tutorial Supplier, amount 100.";
+      return;
+    }
+    var store = readStore();
+    store.purchaseDebitNoInv = [{
+      amount: spec.amount, supplier: spec.label
+    }];
+    writeStore(store);
+    passCoach(spec.saveMsg);
+  }
+
+  function savePurchaseChallan() {
+    var spec = rule();
+    var supplier = selectedLabel("id_party") || phase.getAttribute("data-filled-supplier") || "";
+    var product = selectedLabel("eProduct") || phase.getAttribute("data-filled-product") || "";
+    var qty = Number(fieldVal("eQty") || phase.getAttribute("data-filled-qty") || "");
+    if (flagOn("id_print_with_rate")) {
+      text.textContent = "Leave Print Challan with Rate off.";
+      return;
+    }
+    if (supplier.toLowerCase() !== spec.label.toLowerCase()
+        || product.toLowerCase() !== spec.product
+        || qty !== spec.qty) {
+      text.textContent = "Supplier must be Tutorial Supplier, product Tutorial RM, qty 10.";
+      return;
+    }
+    var store = readStore();
+    store.purchaseChallans = [{
+      supplier: spec.label, product: spec.productLabel, qty: spec.qty
     }];
     writeStore(store);
     passCoach(spec.saveMsg);
@@ -710,6 +780,8 @@
     if (rule().key === "purchases") { savePurchase(); return; }
     if (rule().key === "servicePurchases") { savePurchaseService(); return; }
     if (rule().key === "purchaseDebitNotes") { savePurchaseDebit(); return; }
+    if (rule().key === "purchaseDebitNoInv") { savePurchaseDebitNoInv(); return; }
+    if (rule().key === "purchaseChallans") { savePurchaseChallan(); return; }
     if (rule().key === "bills") { saveBill(); return; }
     if (rule().key === "serviceBills") { saveService(); return; }
     if (rule().key === "creditNotes") { saveCredit(); return; }
@@ -762,6 +834,16 @@
     if (phase.getAttribute("data-role") === "purchase_debit") {
       previewBox(document.getElementById("purchaseForm")).textContent =
         "Practice print — against TUT-P-1 · Tutorial RM qty 5. Nothing stored. Stock would leave. Purchase would reduce.";
+      return;
+    }
+    if (phase.getAttribute("data-role") === "purchase_debit_no_inv") {
+      previewBox(document.getElementById("purchaseForm")).textContent =
+        "Practice print — Tutorial Supplier · amount 100. Nothing stored. Money only.";
+      return;
+    }
+    if (phase.getAttribute("data-role") === "purchase_challan") {
+      previewBox(document.getElementById("purchaseForm")).textContent =
+        "Practice print — Tutorial Supplier · Tutorial RM qty 10. Nothing stored. Paper only. No payable. No stock.";
       return;
     }
     if (phase.getAttribute("data-role") === "bill") {
@@ -824,6 +906,8 @@
     else if (role === "purchase") paintPurchases();
     else if (role === "purchase_service") paintServicePurchases();
     else if (role === "purchase_debit") paintPurchaseDebits();
+    else if (role === "purchase_debit_no_inv") paintPurchaseDebitNoInv();
+    else if (role === "purchase_challan") paintPurchaseChallans();
     else if (role === "bank") paintBanks();
     else if (role === "bill") paintBills();
     else if (role === "service") paintServiceBills();
@@ -973,6 +1057,50 @@
       addCell(tr, "400.00");
       addCell(tr, "0.00");
       addCell(tr, "400.00");
+      addCell(tr, "Practice save — nothing stored");
+      var body = grid.querySelector("tbody");
+      body.insertBefore(tr, body.firstChild);
+    });
+  }
+
+  function paintPurchaseDebitNoInv() {
+    var grid = document.getElementById("pGrid");
+    if (!grid) return;
+    var store = readStore();
+    (store.purchaseDebitNoInv || []).forEach(function (c) {
+      if (!c || !c.amount) return;
+      var tr = document.createElement("tr");
+      tr.dataset.practice = "1";
+      addCell(tr, "Debit Note Without Inventory");
+      addCell(tr, "Practice");
+      addCell(tr, "Practice");
+      addCell(tr, c.supplier || "Tutorial Supplier");
+      addCell(tr, "—");
+      addCell(tr, "100.00");
+      addCell(tr, "0.00");
+      addCell(tr, "100.00");
+      addCell(tr, "Practice save — nothing stored");
+      var body = grid.querySelector("tbody");
+      body.insertBefore(tr, body.firstChild);
+    });
+  }
+
+  function paintPurchaseChallans() {
+    var grid = document.getElementById("pGrid");
+    if (!grid) return;
+    var store = readStore();
+    (store.purchaseChallans || []).forEach(function (c) {
+      if (!c || !c.qty) return;
+      var tr = document.createElement("tr");
+      tr.dataset.practice = "1";
+      addCell(tr, "Purchase Challan");
+      addCell(tr, "Practice");
+      addCell(tr, "Practice");
+      addCell(tr, c.supplier || "Tutorial Supplier");
+      addCell(tr, "—");
+      addCell(tr, (c.product || "Tutorial RM") + " × " + (c.qty || 10));
+      addCell(tr, "0.00");
+      addCell(tr, "0.00");
       addCell(tr, "Practice save — nothing stored");
       var body = grid.querySelector("tbody");
       body.insertBefore(tr, body.firstChild);
@@ -1224,7 +1352,7 @@
         ev.preventDefault();
         ev.stopPropagation();
         var role = phase.getAttribute("data-role");
-        text.textContent = (role === "purchase" || role === "purchase_service" || role === "purchase_debit")
+        text.textContent = (role === "purchase" || role === "purchase_service" || role === "purchase_debit" || role === "purchase_debit_no_inv" || role === "purchase_challan")
           ? "Practice supplier Tutorial Supplier. Nothing stored."
           : "Practice customer Tutorial Customer. Nothing stored.";
         return;

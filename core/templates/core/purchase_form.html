@@ -169,7 +169,7 @@ button.ibar{font-family:inherit}
           <div class="pur-row" id="purchaseAmount"><label>Amount</label>{{ form.declared_amount }}</div>
           {% endif %}
           {% if is_challan %}
-          <div class="pur-row"><label></label><label style="min-width:0;display:flex;align-items:center;gap:6px">{{ form.print_with_rate }} Print Challan with Rate</label></div>
+          <div class="pur-row" id="purchasePrintRate"><label></label><label style="min-width:0;display:flex;align-items:center;gap:6px">{{ form.print_with_rate }} Print Challan with Rate</label></div>
           {% endif %}
         </div>
         <div class="pur-flags">
@@ -1575,8 +1575,22 @@ document.addEventListener("DOMContentLoaded", () => {
      data-list="{% url 'purchase-list' %}?kind=debit"
      data-home="{% url 'dashboard' %}"
      data-next="{% url 'purchase-new' %}?kind=debit_no_inv"></div>
+{% elif kind == 'debit_no_inv' %}
+<div id="tutorialPhase" hidden data-phase="16" data-page="form" data-role="purchase_debit_no_inv"
+     data-steps="{% static 'core/tutorial/phase-16.json' %}"
+     data-new="{% url 'purchase-new' %}?kind=debit_no_inv"
+     data-list="{% url 'purchase-list' %}?kind=debit_no_inv"
+     data-home="{% url 'dashboard' %}"
+     data-next="{% url 'purchase-new' %}?kind=challan"></div>
+{% elif kind == 'challan' %}
+<div id="tutorialPhase" hidden data-phase="17" data-page="form" data-role="purchase_challan"
+     data-steps="{% static 'core/tutorial/phase-17.json' %}"
+     data-new="{% url 'purchase-new' %}?kind=challan"
+     data-list="{% url 'purchase-list' %}?kind=challan"
+     data-home="{% url 'dashboard' %}"
+     data-next="{% url 'purchase-new' %}?kind=journal_credit"></div>
 {% endif %}
-{% if kind == 'invoice' or kind == 'service' or kind == 'debit' %}
+{% if kind == 'invoice' or kind == 'service' or kind == 'debit' or kind == 'debit_no_inv' or kind == 'challan' %}
 <script src="{% static 'core/tutorial.js' %}"></script>
 {% endif %}
 {% endblock %}
