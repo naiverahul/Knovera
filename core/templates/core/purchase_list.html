@@ -91,6 +91,18 @@
      data-new="{% url 'purchase-new' %}?kind=debit"
      data-list="{% url 'purchase-list' %}?kind=debit"
      data-home="{% url 'dashboard' %}"></div>
+{% elif kind == 'debit_no_inv' %}
+<div id="tutorialPhase" hidden data-phase="16" data-page="list" data-role="purchase_debit_no_inv"
+     data-steps="{% static 'core/tutorial/phase-16.json' %}"
+     data-new="{% url 'purchase-new' %}?kind=debit_no_inv"
+     data-list="{% url 'purchase-list' %}?kind=debit_no_inv"
+     data-home="{% url 'dashboard' %}"></div>
+{% elif kind == 'challan' %}
+<div id="tutorialPhase" hidden data-phase="17" data-page="list" data-role="purchase_challan"
+     data-steps="{% static 'core/tutorial/phase-17.json' %}"
+     data-new="{% url 'purchase-new' %}?kind=challan"
+     data-list="{% url 'purchase-list' %}?kind=challan"
+     data-home="{% url 'dashboard' %}"></div>
 {% endif %}
 {% endblock %}
 {% block scripts %}<script>
@@ -99,7 +111,7 @@ document.addEventListener("keydown", e => {
   if (e.key === "F9") location.href = "{% url 'purchase-charges' %}";
 });
 </script>
-{% if not kind or kind == 'invoice' or kind == 'service' or kind == 'debit' %}
+{% if not kind or kind == 'invoice' or kind == 'service' or kind == 'debit' or kind == 'debit_no_inv' or kind == 'challan' %}
 <script src="{% static 'core/tutorial.js' %}"></script>
 {% endif %}
 {% endblock %}
