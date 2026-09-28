@@ -3173,8 +3173,10 @@ class UserAccessGrantTests(TestCase):
         self.client.force_login(self.owner)
         page = self.client.get("/")
         self.assertContains(page, 'id="tutorialWelcome"')
+        self.assertContains(page, 'id="tutorialLaunch"')
         self.assertContains(page, "Start tutorial")
         self.assertContains(page, 'id="tutorialExit"')
+        self.assertLess(page.content.decode().index("tutorialLaunch"), page.content.decode().index("<h1>Dashboard</h1>"))
         self.assertContains(page, "Company → Tutorial")
         self.assertContains(page, "Company → Exit / Logout")
         body = page.content.decode()
@@ -3214,6 +3216,7 @@ class UserAccessGrantTests(TestCase):
         self.client.force_login(bare)
         home = self.client.get("/")
         self.assertContains(home, ">Tutorial</a>")
+        self.assertContains(home, 'id="tutorialLaunch"')
         limited = self.client.get("/tutorial/")
         self.assertContains(limited, "Dashboard")
         self.assertNotContains(limited, ">Customer</a>")
@@ -3371,6 +3374,1047 @@ class UserAccessGrantTests(TestCase):
         })
         self.assertNotEqual(saved.status_code, 409)
         self.assertTrue(PackingMaterial.objects.filter(code="reel-check").exists())
+
+    def test_phase_5_purchase_practice_is_not_a_purchase(self):
+        from pathlib import Path
+
+        from django.utils import timezone
+
+        from .models import Party, Product, Purchase, Unit
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/purchases/?kind=invoice")
+        self.assertContains(page, 'data-phase="5"')
+        self.assertContains(page, "phase-5.json")
+        self.assertContains(page, 'id="purchaseNew"')
+        self.assertContains(page, 'id="pGrid"')
+        form = self.client.get("/purchases/new/?kind=invoice")
+        self.assertContains(form, 'data-page="form"')
+        self.assertContains(form, 'id="btnDetails"')
+        self.assertContains(form, 'id="btnProfile"')
+        self.assertContains(form, 'id="btnSavePrint"')
+        self.assertContains(form, 'id="id_party"')
+        self.assertContains(form, 'id="id_purchase_account"')
+        self.assertContains(form, 'id="eProduct"')
+        self.assertContains(form, 'id="eQty"')
+        self.assertContains(form, 'id="eRate"')
+        self.assertContains(form, 'id="purCash"')
+        self.assertContains(form, 'id="purOrders"')
+        self.assertContains(form, 'id="purChallans"')
+        self.assertContains(form, 'data-next="/banks/"')
+        packing = self.client.get("/packaging/new/")
+        self.assertContains(packing, 'data-next="/purchases/new/?kind=invoice"')
+        self.assertNotContains(self.client.get("/purchases/new/?kind=service"), "phase-5.json")
+        body = Path("core/static/core/tutorial/phase-5.json").read_text()
+        self.assertIn("Tutorial RM", body)
+        self.assertIn("TUT-P-1", body)
+        self.assertNotIn("F2", body)
+        self.assertNotIn("Esc", body)
+        self.assertIn("TUT-P-1", Path("core/static/core/tutorial.js").read_text())
+
+        Unit.ensure_standards()
+        kg = Unit.objects.get(code="KG")
+        supplier = Party.objects.create(name="Keep Supplier", party_type="supplier", state_code="27")
+        product = Product.objects.create(name="Keep RM", unit=kg)
+        payload = {
+            "party": str(supplier.pk),
+            "purchase_date": timezone.localdate().isoformat(),
+            "kind": "invoice",
+            "gst_percent": "0",
+            "tax_amount": "0",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+            "lines-0-product": str(product.pk),
+            "lines-0-qty": "25",
+            "lines-0-rate": "80",
+            "lines-0-discount_percent": "0",
+            "lines-0-gst_percent": "0",
+        }
+
+        self.client.cookies["knovera_tutorial"] = "1"
+        before = Purchase.objects.count()
+        blocked = self.client.post("/purchases/new/?kind=invoice", payload)
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(Purchase.objects.count(), before)
+        self.assertFalse(Purchase.objects.filter(purchase_no__iexact="TUT-P-1").exists())
+
+        kept = Purchase.objects.create(party=supplier, purchase_date=timezone.localdate())
+        denied = self.client.post(f"/purchases/{kept.pk}/delete/")
+        self.assertEqual(denied.status_code, 409)
+        self.assertTrue(Purchase.objects.filter(pk=kept.pk).exists())
+
+        del self.client.cookies["knovera_tutorial"]
+        saved = self.client.post("/purchases/new/?kind=invoice", payload)
+        self.assertNotEqual(saved.status_code, 409)
+        self.assertTrue(Purchase.objects.exclude(pk=kept.pk).exists())
+
+    def test_phase_6_bank_practice_is_not_a_bank(self):
+        from pathlib import Path
+
+        from .models import BankAccount
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/banks/")
+        self.assertContains(page, 'data-phase="6"')
+        self.assertContains(page, "phase-6.json")
+        self.assertContains(page, 'id="bankNew"')
+        self.assertContains(page, 'id="bankGrid"')
+        form = self.client.get("/banks/new/")
+        self.assertContains(form, 'data-page="form"')
+        self.assertContains(form, 'id="id_name"')
+        self.assertContains(form, 'id="id_bank_name"')
+        self.assertContains(form, 'id="bankForm"')
+        self.assertContains(form, 'id="btnBankDelete"')
+        self.assertContains(form, 'data-next="/bills/new/?source=blank"')
+        purchase = self.client.get("/purchases/new/?kind=invoice")
+        self.assertContains(purchase, 'data-next="/banks/"')
+        body = Path("core/static/core/tutorial/phase-6.json").read_text()
+        self.assertIn("Tutorial Bank", body)
+        self.assertNotIn("F2", body)
+        self.assertNotIn("Esc", body)
+        self.assertIn("Tutorial Bank", Path("core/static/core/tutorial.js").read_text())
+
+        payload = {
+            "name": "Tutorial Bank",
+            "bank_name": "Tutorial Bank",
+            "sort_order": "0",
+        }
+        self.client.cookies["knovera_tutorial"] = "1"
+        before = BankAccount.objects.count()
+        blocked = self.client.post("/banks/new/", payload)
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(BankAccount.objects.count(), before)
+        self.assertFalse(BankAccount.objects.filter(name__iexact="Tutorial Bank").exists())
+
+        kept = BankAccount.objects.create(name="Keep Bank", bank_name="Keep Bank")
+        denied = self.client.post(f"/banks/{kept.pk}/delete/")
+        self.assertEqual(denied.status_code, 409)
+        self.assertTrue(BankAccount.objects.filter(pk=kept.pk).exists())
+
+        edited = self.client.post(f"/banks/{kept.pk}/", {
+            "name": "Tutorial Bank", "bank_name": "Keep Bank", "sort_order": "0",
+        })
+        self.assertEqual(edited.status_code, 409)
+        kept.refresh_from_db()
+        self.assertEqual(kept.name, "Keep Bank")
+
+        del self.client.cookies["knovera_tutorial"]
+        saved = self.client.post("/banks/new/", {
+            "name": "Bank Check", "bank_name": "Check Bank", "sort_order": "0",
+        })
+        self.assertNotEqual(saved.status_code, 409)
+        self.assertTrue(BankAccount.objects.filter(name="Bank Check").exists())
+
+    def test_phase_7_sales_invoice_practice_is_not_a_bill(self):
+        from pathlib import Path
+
+        from django.utils import timezone
+
+        from .models import Bill, Party, Product, Unit
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/bills/?kind=invoice")
+        self.assertContains(page, 'data-phase="7"')
+        self.assertContains(page, "phase-7.json")
+        self.assertContains(page, 'id="billNew"')
+        self.assertContains(page, 'id="bGrid"')
+        form = self.client.get("/bills/new/?kind=invoice&source=blank")
+        self.assertContains(form, 'data-page="form"')
+        self.assertContains(form, 'id="btnDetails"')
+        self.assertContains(form, 'id="btnProfile"')
+        self.assertContains(form, 'id="btnSavePrint"')
+        self.assertContains(form, 'id="id_party"')
+        self.assertContains(form, 'id="eProduct"')
+        self.assertContains(form, 'id="eQty"')
+        self.assertContains(form, 'id="eRate"')
+        self.assertContains(form, 'id="billCash"')
+        self.assertContains(form, 'id="salesForm"')
+        self.assertContains(form, 'data-next="/bills/new/?kind=service&amp;source=blank"')
+        bank = self.client.get("/banks/new/")
+        self.assertContains(bank, 'data-next="/bills/new/?source=blank"')
+        self.assertNotContains(self.client.get("/bills/new/?kind=service&source=blank"), "phase-7.json")
+        self.assertNotContains(self.client.get("/bills/new/"), "phase-7.json")
+        picker = self.client.get("/tutorial/")
+        self.assertContains(picker, "/bills/new/?kind=invoice&amp;source=blank")
+        body = Path("core/static/core/tutorial/phase-7.json").read_text()
+        self.assertIn("Tutorial FG", body)
+        self.assertIn("TUT-S-1", body)
+        self.assertIn("Save+Print", body)
+        self.assertNotIn("F2", body)
+        self.assertNotIn("Esc", body)
+        self.assertIn("TUT-S-1", Path("core/static/core/tutorial.js").read_text())
+
+        Unit.ensure_standards()
+        kg = Unit.objects.get(code="KG")
+        customer = Party.objects.create(name="Keep Customer", party_type="customer", state_code="27")
+        product = Product.objects.create(name="Keep FG", unit=kg)
+        payload = {
+            "party": str(customer.pk),
+            "bill_date": timezone.localdate().isoformat(),
+            "bill_no": "",
+            "tax_amount": "0",
+            "doc_type": Bill.DocType.INVOICE,
+            "kind": "invoice",
+            "sales_account": "SALE A/C",
+            "apply_round_off": "on",
+            "declared_amount": "0",
+            "supply_type": "B2B",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+            "lines-0-description": product.name,
+            "lines-0-product": str(product.pk),
+            "lines-0-units": "10",
+            "lines-0-unit_label": "KG",
+            "lines-0-rate": "100",
+            "lines-0-discount_percent": "0",
+            "lines-0-gst_percent": "0",
+            "lines-0-hsn_code": "",
+            "lines-0-sort_order": "0",
+            "lines-0-components": "[]",
+            "lines-0-rate_calc": "",
+        }
+
+        self.client.cookies["knovera_tutorial"] = "1"
+        before = Bill.objects.count()
+        blocked = self.client.post("/bills/new/?kind=invoice&source=blank", payload)
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(Bill.objects.count(), before)
+        self.assertFalse(Bill.objects.filter(bill_no__iexact="TUT-S-1").exists())
+
+        kept = Bill.objects.create(party=customer)
+        denied = self.client.post(f"/bills/{kept.pk}/delete/")
+        self.assertEqual(denied.status_code, 409)
+        self.assertTrue(Bill.objects.filter(pk=kept.pk).exists())
+
+        edited = self.client.post(f"/bills/{kept.pk}/?mode=edit", payload)
+        self.assertEqual(edited.status_code, 409)
+        kept.refresh_from_db()
+        self.assertEqual(kept.party_id, customer.pk)
+
+        del self.client.cookies["knovera_tutorial"]
+        saved = self.client.post("/bills/new/?kind=invoice&source=blank", payload)
+        self.assertNotEqual(saved.status_code, 409)
+        self.assertTrue(Bill.objects.exclude(pk=kept.pk).exists())
+
+    def test_phase_8_service_invoice_practice_is_not_a_bill(self):
+        from pathlib import Path
+
+        from django.utils import timezone
+
+        from .models import Bill, Party
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/bills/?kind=service")
+        self.assertContains(page, 'data-phase="8"')
+        self.assertContains(page, "phase-8.json")
+        self.assertContains(page, 'id="billNew"')
+        self.assertContains(page, 'id="bGrid"')
+        self.assertNotContains(page, "phase-7.json")
+        form = self.client.get("/bills/new/?kind=service&source=blank")
+        self.assertContains(form, 'data-page="form"')
+        self.assertContains(form, 'data-role="service"')
+        self.assertContains(form, 'id="btnDetails"')
+        self.assertContains(form, 'id="btnProfile"')
+        self.assertContains(form, 'id="btnSavePrint"')
+        self.assertContains(form, 'id="id_party"')
+        self.assertContains(form, 'id="entryStrip"')
+        self.assertContains(form, 'id="eDesc"')
+        self.assertContains(form, 'id="eAmt"')
+        self.assertContains(form, 'id="billCash"')
+        self.assertContains(form, 'id="salesForm"')
+        self.assertContains(form, 'data-next="/bills/new/?kind=credit&amp;source=blank"')
+        invoice = self.client.get("/bills/new/?kind=invoice&source=blank")
+        self.assertContains(invoice, 'data-next="/bills/new/?kind=service&amp;source=blank"')
+        self.assertNotContains(form, "phase-7.json")
+        self.assertNotContains(self.client.get("/bills/new/?kind=credit&source=blank"), "phase-8.json")
+        picker = self.client.get("/tutorial/")
+        self.assertContains(picker, "/bills/new/?kind=service&amp;source=blank")
+        body = Path("core/static/core/tutorial/phase-8.json").read_text()
+        self.assertIn("500", body)
+        self.assertIn("does not move stock", body)
+        self.assertNotIn("F2", body)
+        self.assertNotIn("Esc", body)
+        self.assertIn("serviceBills", Path("core/static/core/tutorial.js").read_text())
+
+        customer = Party.objects.create(name="Keep Service Customer", party_type="customer", state_code="27")
+        payload = {
+            "party": str(customer.pk),
+            "bill_date": timezone.localdate().isoformat(),
+            "bill_no": "",
+            "tax_amount": "0",
+            "doc_type": Bill.DocType.SERVICE,
+            "kind": "service",
+            "sales_account": Bill.default_sales_account("service"),
+            "apply_round_off": "on",
+            "declared_amount": "0",
+            "supply_type": "B2B",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+            "lines-0-description": "Testing charges",
+            "lines-0-product": "",
+            "lines-0-units": "1",
+            "lines-0-unit_label": "",
+            "lines-0-rate": "500",
+            "lines-0-discount_percent": "0",
+            "lines-0-gst_percent": "0",
+            "lines-0-hsn_code": "",
+            "lines-0-sort_order": "0",
+            "lines-0-components": "[]",
+            "lines-0-rate_calc": "",
+        }
+
+        self.client.cookies["knovera_tutorial"] = "1"
+        before = Bill.objects.count()
+        blocked = self.client.post("/bills/new/?kind=service&source=blank", payload)
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(Bill.objects.count(), before)
+        self.assertFalse(Bill.objects.filter(doc_type=Bill.DocType.SERVICE).exists())
+
+        kept = Bill.objects.create(party=customer, doc_type=Bill.DocType.SERVICE)
+        denied = self.client.post(f"/bills/{kept.pk}/delete/")
+        self.assertEqual(denied.status_code, 409)
+        self.assertTrue(Bill.objects.filter(pk=kept.pk).exists())
+
+        edited = self.client.post(f"/bills/{kept.pk}/?mode=edit", payload)
+        self.assertEqual(edited.status_code, 409)
+        kept.refresh_from_db()
+        self.assertEqual(kept.party_id, customer.pk)
+
+        del self.client.cookies["knovera_tutorial"]
+        saved = self.client.post("/bills/new/?kind=service&source=blank", payload)
+        self.assertNotEqual(saved.status_code, 409)
+        self.assertTrue(
+            Bill.objects.exclude(pk=kept.pk).filter(doc_type=Bill.DocType.SERVICE).exists()
+        )
+
+    def test_phase_9_credit_note_practice_is_not_a_bill(self):
+        from pathlib import Path
+
+        from django.utils import timezone
+
+        from .models import Bill, Party, Product, Unit
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/bills/?kind=credit")
+        self.assertContains(page, 'data-phase="9"')
+        self.assertContains(page, "phase-9.json")
+        self.assertContains(page, 'id="billNew"')
+        self.assertContains(page, 'id="bGrid"')
+        self.assertNotContains(page, "phase-8.json")
+        form = self.client.get("/bills/new/?kind=credit&source=blank")
+        self.assertContains(form, 'data-page="form"')
+        self.assertContains(form, 'data-role="credit"')
+        self.assertContains(form, 'id="billAgainst"')
+        self.assertContains(form, "id_against_bill")
+        self.assertContains(form, "id_against_bill_no")
+        self.assertContains(form, 'id="btnDetails"')
+        self.assertContains(form, 'id="btnProfile"')
+        self.assertContains(form, 'id="btnSavePrint"')
+        self.assertContains(form, 'id="id_party"')
+        self.assertContains(form, 'id="eProduct"')
+        self.assertContains(form, 'id="eQty"')
+        self.assertContains(form, 'id="entryStrip"')
+        self.assertContains(form, 'id="billCash"')
+        self.assertContains(form, 'id="salesForm"')
+        self.assertContains(form, 'data-next="/bills/new/?kind=credit_no_inv&amp;source=blank"')
+        service = self.client.get("/bills/new/?kind=service&source=blank")
+        self.assertContains(service, 'data-next="/bills/new/?kind=credit&amp;source=blank"')
+        self.assertNotContains(form, "phase-8.json")
+        self.assertNotContains(
+            self.client.get("/bills/new/?kind=credit_no_inv&source=blank"), "phase-9.json"
+        )
+        picker = self.client.get("/tutorial/")
+        self.assertContains(picker, "/bills/new/?kind=credit&amp;source=blank")
+        body = Path("core/static/core/tutorial/phase-9.json").read_text()
+        self.assertIn("TUT-S-1", body)
+        self.assertIn("Tutorial FG", body)
+        self.assertIn("puts stock back", body)
+        self.assertNotIn("F2", body)
+        self.assertNotIn("Esc", body)
+        self.assertIn("creditNotes", Path("core/static/core/tutorial.js").read_text())
+
+        Unit.ensure_standards()
+        kg = Unit.objects.get(code="KG")
+        customer = Party.objects.create(name="Keep Credit Customer", party_type="customer", state_code="27")
+        product = Product.objects.create(name="Keep FG", unit=kg)
+        invoice_payload = {
+            "party": str(customer.pk),
+            "bill_date": timezone.localdate().isoformat(),
+            "bill_no": "",
+            "tax_amount": "0",
+            "doc_type": Bill.DocType.INVOICE,
+            "kind": "invoice",
+            "sales_account": "SALE A/C",
+            "apply_round_off": "on",
+            "declared_amount": "0",
+            "supply_type": "B2B",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+            "lines-0-description": product.name,
+            "lines-0-product": str(product.pk),
+            "lines-0-units": "10",
+            "lines-0-unit_label": "KG",
+            "lines-0-rate": "100",
+            "lines-0-discount_percent": "0",
+            "lines-0-gst_percent": "0",
+            "lines-0-hsn_code": "",
+            "lines-0-sort_order": "0",
+            "lines-0-components": "[]",
+            "lines-0-rate_calc": "",
+        }
+        credit_payload = {
+            **invoice_payload,
+            "doc_type": Bill.DocType.CREDIT_NOTE,
+            "kind": "credit",
+            "sales_account": Bill.default_sales_account("credit"),
+            "lines-0-units": "2",
+        }
+
+        self.client.cookies["knovera_tutorial"] = "1"
+        before = Bill.objects.count()
+        blocked = self.client.post("/bills/new/?kind=credit&source=blank", credit_payload)
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(Bill.objects.count(), before)
+        self.assertFalse(Bill.objects.filter(doc_type=Bill.DocType.CREDIT_NOTE).exists())
+
+        kept = Bill.objects.create(party=customer, doc_type=Bill.DocType.CREDIT_NOTE)
+        denied = self.client.post(f"/bills/{kept.pk}/delete/")
+        self.assertEqual(denied.status_code, 409)
+        self.assertTrue(Bill.objects.filter(pk=kept.pk).exists())
+
+        edited = self.client.post(f"/bills/{kept.pk}/?mode=edit", credit_payload)
+        self.assertEqual(edited.status_code, 409)
+        kept.refresh_from_db()
+        self.assertEqual(kept.party_id, customer.pk)
+
+        del self.client.cookies["knovera_tutorial"]
+        sold = self.client.post("/bills/new/?kind=invoice&source=blank", invoice_payload)
+        self.assertNotEqual(sold.status_code, 409)
+        invoice = Bill.objects.exclude(pk=kept.pk).get()
+        credit_payload["against_bill"] = str(invoice.pk)
+        saved = self.client.post("/bills/new/?kind=credit&source=blank", credit_payload)
+        self.assertNotEqual(saved.status_code, 409)
+        self.assertTrue(
+            Bill.objects.exclude(pk=kept.pk).filter(doc_type=Bill.DocType.CREDIT_NOTE).exists()
+        )
+
+    def test_phase_10_credit_note_no_inv_practice_is_not_a_bill(self):
+        from pathlib import Path
+
+        from django.utils import timezone
+
+        from .models import Bill, Party
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/bills/?kind=credit_no_inv")
+        self.assertContains(page, 'data-phase="10"')
+        self.assertContains(page, "phase-10.json")
+        self.assertContains(page, 'id="billNew"')
+        self.assertContains(page, 'id="bGrid"')
+        self.assertNotContains(page, "phase-9.json")
+        form = self.client.get("/bills/new/?kind=credit_no_inv&source=blank")
+        self.assertContains(form, 'data-page="form"')
+        self.assertContains(form, 'data-role="credit_no_inv"')
+        self.assertContains(form, 'id="billAgainst"')
+        self.assertContains(form, 'id="billAmount"')
+        self.assertContains(form, "id_declared_amount")
+        self.assertContains(form, 'id="btnDetails"')
+        self.assertContains(form, 'id="btnProfile"')
+        self.assertContains(form, 'id="btnSavePrint"')
+        self.assertContains(form, 'id="id_party"')
+        self.assertContains(form, 'id="billCash"')
+        self.assertContains(form, 'id="salesForm"')
+        self.assertNotContains(form, 'id="entryStrip"')
+        self.assertContains(form, 'data-next="/dispatch/new/"')
+        credit = self.client.get("/bills/new/?kind=credit&source=blank")
+        self.assertContains(credit, 'data-next="/bills/new/?kind=credit_no_inv&amp;source=blank"')
+        self.assertNotContains(form, "phase-9.json")
+        self.assertNotContains(self.client.get("/dispatch/new/"), "phase-10.json")
+        picker = self.client.get("/tutorial/")
+        self.assertContains(picker, "/bills/new/?kind=credit_no_inv&amp;source=blank")
+        body = Path("core/static/core/tutorial/phase-10.json").read_text()
+        self.assertIn("100", body)
+        self.assertIn("Money only", body)
+        self.assertIn("Stock stays where it is", body)
+        self.assertIn("optional", body)
+        self.assertNotIn("F2", body)
+        self.assertNotIn("Esc", body)
+        self.assertIn("creditNoInv", Path("core/static/core/tutorial.js").read_text())
+
+        customer = Party.objects.create(name="Keep CRX Customer", party_type="customer", state_code="27")
+        payload = {
+            "party": str(customer.pk),
+            "bill_date": timezone.localdate().isoformat(),
+            "bill_no": "",
+            "tax_amount": "0",
+            "doc_type": Bill.DocType.CREDIT_NO_INV,
+            "kind": "credit_no_inv",
+            "sales_account": Bill.default_sales_account("credit_no_inv"),
+            "apply_round_off": "on",
+            "declared_amount": "100",
+            "supply_type": "B2B",
+            "lines-TOTAL_FORMS": "0",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+        }
+
+        self.client.cookies["knovera_tutorial"] = "1"
+        before = Bill.objects.count()
+        blocked = self.client.post("/bills/new/?kind=credit_no_inv&source=blank", payload)
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(Bill.objects.count(), before)
+        self.assertFalse(Bill.objects.filter(doc_type=Bill.DocType.CREDIT_NO_INV).exists())
+
+        kept = Bill.objects.create(party=customer, doc_type=Bill.DocType.CREDIT_NO_INV)
+        denied = self.client.post(f"/bills/{kept.pk}/delete/")
+        self.assertEqual(denied.status_code, 409)
+        self.assertTrue(Bill.objects.filter(pk=kept.pk).exists())
+
+        edited = self.client.post(f"/bills/{kept.pk}/?mode=edit", payload)
+        self.assertEqual(edited.status_code, 409)
+        kept.refresh_from_db()
+        self.assertEqual(kept.party_id, customer.pk)
+
+        del self.client.cookies["knovera_tutorial"]
+        saved = self.client.post("/bills/new/?kind=credit_no_inv&source=blank", payload)
+        self.assertNotEqual(saved.status_code, 409)
+        self.assertTrue(
+            Bill.objects.exclude(pk=kept.pk).filter(doc_type=Bill.DocType.CREDIT_NO_INV).exists()
+        )
+
+    def test_phase_11_delivery_note_practice_is_not_a_dispatch(self):
+        from pathlib import Path
+
+        from .models import Dispatch, PackingMaterial, Party, Product, Unit
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/reports/dispatch/")
+        self.assertContains(page, 'data-phase="11"')
+        self.assertContains(page, "phase-11.json")
+        self.assertContains(page, 'id="dispatchNew"')
+        self.assertContains(page, 'id="dispatchReport"')
+        self.assertNotContains(page, "phase-10.json")
+        form = self.client.get("/dispatch/new/")
+        self.assertContains(form, 'data-page="form"')
+        self.assertContains(form, 'data-role="dispatch"')
+        self.assertContains(form, 'id="dispatchForm"')
+        self.assertContains(form, 'id="dispatchSave"')
+        self.assertContains(form, 'id="dispatchCancel"')
+        self.assertContains(form, 'id="dispatchVehicle"')
+        self.assertContains(form, 'id="dispatchLines"')
+        self.assertContains(form, 'id="dispatchMakeBill"')
+        self.assertContains(form, 'id="id_party"')
+        self.assertContains(form, "id_vehicle_number")
+        self.assertContains(form, "id_lines-0-product")
+        self.assertContains(form, 'data-next="/bills/new/?kind=export&amp;source=blank"')
+        credit = self.client.get("/bills/new/?kind=credit_no_inv&source=blank")
+        self.assertContains(credit, 'data-next="/dispatch/new/"')
+        self.assertNotContains(form, "phase-10.json")
+        self.assertNotContains(self.client.get("/bills/new/?kind=export&source=blank"), "phase-11.json")
+        picker = self.client.get("/tutorial/")
+        self.assertContains(picker, "/dispatch/new/")
+        body = Path("core/static/core/tutorial/phase-11.json").read_text()
+        self.assertIn("Tutorial FG", body)
+        self.assertIn("Tutorial reel", body)
+        self.assertIn("Make Bill", body)
+        self.assertIn("not a tax invoice", body)
+        self.assertIn("gate scans", body)
+        self.assertNotIn("F2", body)
+        self.assertNotIn("Esc", body)
+        self.assertIn("dispatches", Path("core/static/core/tutorial.js").read_text())
+
+        Unit.ensure_standards()
+        PackingMaterial.ensure_defaults()
+        nos = Unit.objects.get(code="NOS")
+        customer = Party.objects.create(name="Keep Dispatch Customer", party_type="customer", state_code="27")
+        product = Product.objects.create(name="Keep Sheet", unit=nos)
+        payload = {
+            "party": str(customer.pk),
+            "transport_name": "Self",
+            "vehicle_number": "MH12AB1234",
+            "notes": "",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-product": str(product.pk),
+            "lines-0-units": "10",
+        }
+
+        self.client.cookies["knovera_tutorial"] = "1"
+        before = Dispatch.objects.count()
+        blocked = self.client.post("/dispatch/new/", payload)
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(Dispatch.objects.count(), before)
+
+        kept = Dispatch.objects.create(party=customer, vehicle_number="MH12AB1234")
+        denied = self.client.post(f"/dispatch/{kept.pk}/cancel/")
+        self.assertEqual(denied.status_code, 409)
+        kept.refresh_from_db()
+        self.assertNotEqual(kept.status, Dispatch.Status.CANCELLED)
+
+        edited = self.client.post(f"/dispatch/{kept.pk}/edit/", payload)
+        self.assertEqual(edited.status_code, 409)
+        kept.refresh_from_db()
+        self.assertEqual(kept.party_id, customer.pk)
+
+        del self.client.cookies["knovera_tutorial"]
+        saved = self.client.post("/dispatch/new/", payload)
+        self.assertNotEqual(saved.status_code, 409)
+        self.assertTrue(Dispatch.objects.exclude(pk=kept.pk).exists())
+
+    def test_phase_12_export_invoice_practice_is_not_a_bill(self):
+        from pathlib import Path
+
+        from django.utils import timezone
+
+        from .models import Bill, Party, Product, Unit
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/bills/?kind=export")
+        self.assertContains(page, 'data-phase="12"')
+        self.assertContains(page, "phase-12.json")
+        self.assertContains(page, 'id="billNew"')
+        self.assertContains(page, 'id="bGrid"')
+        self.assertNotContains(page, "phase-11.json")
+        form = self.client.get("/bills/new/?kind=export&source=blank")
+        self.assertContains(form, 'data-page="form"')
+        self.assertContains(form, 'data-role="export"')
+        self.assertContains(form, 'id="billSupply"')
+        self.assertContains(form, "id_supply_type")
+        self.assertContains(form, 'id="btnDetails"')
+        self.assertContains(form, 'id="btnProfile"')
+        self.assertContains(form, 'id="btnSavePrint"')
+        self.assertContains(form, 'id="id_party"')
+        self.assertContains(form, 'id="eProduct"')
+        self.assertContains(form, 'id="eQty"')
+        self.assertContains(form, 'id="eRate"')
+        self.assertContains(form, 'id="billCash"')
+        self.assertContains(form, 'id="salesForm"')
+        self.assertContains(form, 'id="entryStrip"')
+        self.assertContains(form, "EXPWP")
+        self.assertContains(form, "EXPWOP")
+        self.assertContains(form, "DEXP")
+        self.assertContains(form, 'data-next="/bills/new/?kind=debit&amp;source=blank"')
+        dispatch = self.client.get("/dispatch/new/")
+        self.assertContains(dispatch, 'data-next="/bills/new/?kind=export&amp;source=blank"')
+        self.assertNotContains(form, "phase-11.json")
+        self.assertNotContains(self.client.get("/bills/new/?kind=debit&source=blank"), "phase-12.json")
+        debit = self.client.get("/bills/new/?kind=debit&source=blank")
+        self.assertContains(debit, 'id="billAmount"')
+        self.assertContains(debit, "id_declared_amount")
+        self.assertContains(debit, 'id="id_party"')
+        self.assertNotContains(debit, 'id="entryStrip"')
+        self.assertNotContains(debit, "phase-12.json")
+        picker = self.client.get("/tutorial/")
+        self.assertContains(picker, "/bills/new/?kind=export&amp;source=blank")
+        body = Path("core/static/core/tutorial/phase-12.json").read_text()
+        self.assertIn("Tutorial FG", body)
+        self.assertIn("qty 1", body)
+        self.assertIn("rate 100", body)
+        self.assertIn("EXPWP", body)
+        self.assertIn("Export supply type is what changes", body)
+        self.assertIn("Stock behaviour matches a sales invoice", body)
+        self.assertNotIn("F2", body)
+        self.assertNotIn("Esc", body)
+        self.assertIn("exportBills", Path("core/static/core/tutorial.js").read_text())
+
+        Unit.ensure_standards()
+        kg = Unit.objects.get(code="KG")
+        customer = Party.objects.create(name="Keep Export Customer", party_type="customer", state_code="27")
+        product = Product.objects.create(name="Keep Export FG", unit=kg)
+        payload = {
+            "party": str(customer.pk),
+            "bill_date": timezone.localdate().isoformat(),
+            "bill_no": "",
+            "tax_amount": "0",
+            "doc_type": Bill.DocType.INVOICE,
+            "kind": "export",
+            "sales_account": Bill.default_sales_account("export"),
+            "apply_round_off": "on",
+            "declared_amount": "0",
+            "supply_type": "EXPWP",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+            "lines-0-description": product.name,
+            "lines-0-product": str(product.pk),
+            "lines-0-units": "1",
+            "lines-0-unit_label": "KG",
+            "lines-0-rate": "100",
+            "lines-0-discount_percent": "0",
+            "lines-0-gst_percent": "0",
+            "lines-0-hsn_code": "",
+            "lines-0-sort_order": "0",
+            "lines-0-components": "[]",
+            "lines-0-rate_calc": "",
+        }
+
+        self.client.cookies["knovera_tutorial"] = "1"
+        before = Bill.objects.count()
+        blocked = self.client.post("/bills/new/?kind=export&source=blank", payload)
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(Bill.objects.count(), before)
+        self.assertFalse(
+            Bill.objects.filter(supply_type__in=Bill.EXPORT_SUPPLY).exists()
+        )
+
+        kept = Bill.objects.create(
+            party=customer, supply_type=Bill.SupplyType.EXPWP,
+        )
+        denied = self.client.post(f"/bills/{kept.pk}/delete/")
+        self.assertEqual(denied.status_code, 409)
+        self.assertTrue(Bill.objects.filter(pk=kept.pk).exists())
+
+        edited = self.client.post(f"/bills/{kept.pk}/?mode=edit", payload)
+        self.assertEqual(edited.status_code, 409)
+        kept.refresh_from_db()
+        self.assertEqual(kept.party_id, customer.pk)
+
+        del self.client.cookies["knovera_tutorial"]
+        saved = self.client.post("/bills/new/?kind=export&source=blank", payload)
+        self.assertNotEqual(saved.status_code, 409)
+        self.assertTrue(
+            Bill.objects.exclude(pk=kept.pk).filter(supply_type=Bill.SupplyType.EXPWP).exists()
+        )
+
+    def test_phase_13_journal_debit_note_practice_is_not_a_bill(self):
+        from pathlib import Path
+
+        from django.utils import timezone
+
+        from .models import Bill, Party
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/bills/?kind=debit")
+        self.assertContains(page, 'data-phase="13"')
+        self.assertContains(page, "phase-13.json")
+        self.assertContains(page, 'id="billNew"')
+        self.assertContains(page, 'id="bGrid"')
+        self.assertNotContains(page, "phase-12.json")
+        form = self.client.get("/bills/new/?kind=debit&source=blank")
+        self.assertContains(form, 'data-page="form"')
+        self.assertContains(form, 'data-role="debit"')
+        self.assertContains(form, 'id="billAgainst"')
+        self.assertContains(form, 'id="billAmount"')
+        self.assertContains(form, "id_declared_amount")
+        self.assertContains(form, 'id="btnDetails"')
+        self.assertContains(form, 'id="btnProfile"')
+        self.assertContains(form, 'id="btnSavePrint"')
+        self.assertContains(form, 'id="id_party"')
+        self.assertContains(form, 'id="billCash"')
+        self.assertContains(form, 'id="salesForm"')
+        self.assertNotContains(form, 'id="entryStrip"')
+        self.assertContains(form, 'data-next="/purchases/new/?kind=service"')
+        export = self.client.get("/bills/new/?kind=export&source=blank")
+        self.assertContains(export, 'data-next="/bills/new/?kind=debit&amp;source=blank"')
+        self.assertNotContains(form, "phase-12.json")
+        self.assertNotContains(self.client.get("/purchases/new/?kind=service"), "phase-13.json")
+        service = self.client.get("/purchases/new/?kind=service")
+        self.assertContains(service, 'id="purchaseAmount"')
+        self.assertContains(service, "id_declared_amount")
+        self.assertContains(service, 'id="id_party"')
+        self.assertNotContains(service, 'id="entryStrip"')
+        self.assertContains(service, "phase-14.json")
+        picker = self.client.get("/tutorial/")
+        self.assertContains(picker, "/bills/new/?kind=debit&amp;source=blank")
+        body = Path("core/static/core/tutorial/phase-13.json").read_text()
+        self.assertIn("100", body)
+        self.assertIn("Extra customer debit", body)
+        self.assertIn("No stock", body)
+        self.assertIn("optional", body)
+        self.assertNotIn("F2", body)
+        self.assertNotIn("Esc", body)
+        self.assertIn("debitNotes", Path("core/static/core/tutorial.js").read_text())
+
+        customer = Party.objects.create(name="Keep Debit Customer", party_type="customer", state_code="27")
+        payload = {
+            "party": str(customer.pk),
+            "bill_date": timezone.localdate().isoformat(),
+            "bill_no": "",
+            "tax_amount": "0",
+            "doc_type": Bill.DocType.DEBIT_NOTE,
+            "kind": "debit",
+            "sales_account": Bill.default_sales_account("debit"),
+            "apply_round_off": "on",
+            "declared_amount": "100",
+            "supply_type": "B2B",
+            "lines-TOTAL_FORMS": "0",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+        }
+
+        self.client.cookies["knovera_tutorial"] = "1"
+        before = Bill.objects.count()
+        blocked = self.client.post("/bills/new/?kind=debit&source=blank", payload)
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(Bill.objects.count(), before)
+        self.assertFalse(Bill.objects.filter(doc_type=Bill.DocType.DEBIT_NOTE).exists())
+
+        kept = Bill.objects.create(party=customer, doc_type=Bill.DocType.DEBIT_NOTE)
+        denied = self.client.post(f"/bills/{kept.pk}/delete/")
+        self.assertEqual(denied.status_code, 409)
+        self.assertTrue(Bill.objects.filter(pk=kept.pk).exists())
+
+        edited = self.client.post(f"/bills/{kept.pk}/?mode=edit", payload)
+        self.assertEqual(edited.status_code, 409)
+        kept.refresh_from_db()
+        self.assertEqual(kept.party_id, customer.pk)
+
+        del self.client.cookies["knovera_tutorial"]
+        saved = self.client.post("/bills/new/?kind=debit&source=blank", payload)
+        self.assertNotEqual(saved.status_code, 409)
+        self.assertTrue(
+            Bill.objects.exclude(pk=kept.pk).filter(doc_type=Bill.DocType.DEBIT_NOTE).exists()
+        )
+
+    def test_phase_14_service_purchase_practice_is_not_a_purchase(self):
+        from pathlib import Path
+
+        from django.utils import timezone
+
+        from .models import Party, Purchase
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/purchases/?kind=service")
+        self.assertContains(page, 'data-phase="14"')
+        self.assertContains(page, "phase-14.json")
+        self.assertContains(page, 'id="purchaseNew"')
+        self.assertContains(page, 'id="pGrid"')
+        self.assertNotContains(page, "phase-13.json")
+        form = self.client.get("/purchases/new/?kind=service")
+        self.assertContains(form, 'data-page="form"')
+        self.assertContains(form, 'data-role="purchase_service"')
+        self.assertContains(form, 'id="purchaseAmount"')
+        self.assertContains(form, "id_declared_amount")
+        self.assertContains(form, 'id="btnDetails"')
+        self.assertContains(form, 'id="btnProfile"')
+        self.assertContains(form, 'id="btnSavePrint"')
+        self.assertContains(form, 'id="id_party"')
+        self.assertContains(form, 'id="purCash"')
+        self.assertContains(form, 'id="purchaseForm"')
+        self.assertNotContains(form, 'id="entryStrip"')
+        self.assertNotContains(form, 'id="purOrders"')
+        self.assertContains(form, 'data-next="/purchases/new/?kind=debit"')
+        debit_note = self.client.get("/bills/new/?kind=debit&source=blank")
+        self.assertContains(debit_note, 'data-next="/purchases/new/?kind=service"')
+        self.assertNotContains(form, "phase-13.json")
+        self.assertNotContains(self.client.get("/purchases/new/?kind=debit"), "phase-14.json")
+        debit = self.client.get("/purchases/new/?kind=debit")
+        self.assertContains(debit, "phase-15.json")
+        self.assertContains(debit, 'data-role="purchase_debit"')
+        self.assertContains(debit, 'id="purchaseAgainst"')
+        self.assertContains(debit, "id_against_purchase")
+        self.assertContains(debit, 'id="entryStrip"')
+        self.assertContains(debit, 'id="eProduct"')
+        self.assertContains(debit, 'id="eQty"')
+        self.assertContains(debit, 'id="id_party"')
+        picker = self.client.get("/tutorial/")
+        self.assertContains(picker, "/purchases/new/?kind=service")
+        body = Path("core/static/core/tutorial/phase-14.json").read_text()
+        self.assertIn("500", body)
+        self.assertIn("No stock", body)
+        self.assertIn("no inventory line", body)
+        self.assertNotIn("F2", body)
+        self.assertNotIn("Esc", body)
+        self.assertIn("servicePurchases", Path("core/static/core/tutorial.js").read_text())
+
+        supplier = Party.objects.create(name="Keep Service Supplier", party_type="supplier", state_code="27")
+        payload = {
+            "party": str(supplier.pk),
+            "purchase_date": timezone.localdate().isoformat(),
+            "kind": "service",
+            "gst_percent": "0",
+            "tax_amount": "0",
+            "declared_amount": "500",
+            "lines-TOTAL_FORMS": "0",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+        }
+
+        self.client.cookies["knovera_tutorial"] = "1"
+        before = Purchase.objects.count()
+        blocked = self.client.post("/purchases/new/?kind=service", payload)
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(Purchase.objects.count(), before)
+        self.assertFalse(Purchase.objects.filter(doc_type=Purchase.DocType.SERVICE).exists())
+
+        kept = Purchase.objects.create(
+            party=supplier, purchase_date=timezone.localdate(), doc_type=Purchase.DocType.SERVICE,
+        )
+        denied = self.client.post(f"/purchases/{kept.pk}/delete/")
+        self.assertEqual(denied.status_code, 409)
+        self.assertTrue(Purchase.objects.filter(pk=kept.pk).exists())
+
+        edited = self.client.post(f"/purchases/{kept.pk}/?mode=edit", payload)
+        self.assertEqual(edited.status_code, 409)
+        kept.refresh_from_db()
+        self.assertEqual(kept.party_id, supplier.pk)
+
+        del self.client.cookies["knovera_tutorial"]
+        saved = self.client.post("/purchases/new/?kind=service", payload)
+        self.assertNotEqual(saved.status_code, 409)
+        self.assertTrue(
+            Purchase.objects.exclude(pk=kept.pk).filter(doc_type=Purchase.DocType.SERVICE).exists()
+        )
+
+    def test_phase_15_debit_note_practice_is_not_a_purchase(self):
+        from pathlib import Path
+
+        from django.utils import timezone
+
+        from .models import Party, Product, Purchase, Unit
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/purchases/?kind=debit")
+        self.assertContains(page, 'data-phase="15"')
+        self.assertContains(page, "phase-15.json")
+        self.assertContains(page, 'id="purchaseNew"')
+        self.assertContains(page, 'id="pGrid"')
+        self.assertNotContains(page, "phase-14.json")
+        form = self.client.get("/purchases/new/?kind=debit")
+        self.assertContains(form, 'data-page="form"')
+        self.assertContains(form, 'data-role="purchase_debit"')
+        self.assertContains(form, 'id="purchaseAgainst"')
+        self.assertContains(form, "id_against_purchase")
+        self.assertContains(form, 'id="btnDetails"')
+        self.assertContains(form, 'id="btnProfile"')
+        self.assertContains(form, 'id="btnSavePrint"')
+        self.assertContains(form, 'id="id_party"')
+        self.assertContains(form, 'id="eProduct"')
+        self.assertContains(form, 'id="eQty"')
+        self.assertContains(form, 'id="entryStrip"')
+        self.assertContains(form, 'id="purCash"')
+        self.assertContains(form, 'id="purchaseForm"')
+        self.assertNotContains(form, 'id="purOrders"')
+        self.assertContains(form, 'data-next="/purchases/new/?kind=debit_no_inv"')
+        service = self.client.get("/purchases/new/?kind=service")
+        self.assertContains(service, 'data-next="/purchases/new/?kind=debit"')
+        self.assertNotContains(form, "phase-14.json")
+        self.assertNotContains(self.client.get("/purchases/new/?kind=debit_no_inv"), "phase-15.json")
+        debit_no_inv = self.client.get("/purchases/new/?kind=debit_no_inv")
+        self.assertContains(debit_no_inv, 'id="purchaseAmount"')
+        self.assertContains(debit_no_inv, "id_declared_amount")
+        self.assertContains(debit_no_inv, 'id="purchaseAgainst"')
+        self.assertContains(debit_no_inv, "id_against_purchase")
+        self.assertContains(debit_no_inv, 'id="id_party"')
+        self.assertContains(debit_no_inv, 'id="purCash"')
+        self.assertNotContains(debit_no_inv, 'id="entryStrip"')
+        self.assertNotContains(debit_no_inv, 'id="tutorialPhase"')
+        picker = self.client.get("/tutorial/")
+        self.assertContains(picker, "/purchases/new/?kind=debit")
+        body = Path("core/static/core/tutorial/phase-15.json").read_text()
+        self.assertIn("TUT-P-1", body)
+        self.assertIn("Tutorial RM", body)
+        self.assertIn("sends stock back out", body)
+        self.assertIn("reduces that purchase", body)
+        self.assertNotIn("F2", body)
+        self.assertNotIn("Esc", body)
+        self.assertIn("purchaseDebitNotes", Path("core/static/core/tutorial.js").read_text())
+
+        Unit.ensure_standards()
+        kg = Unit.objects.get(code="KG")
+        supplier = Party.objects.create(name="Keep Debit Supplier", party_type="supplier", state_code="27")
+        product = Product.objects.create(name="Keep RM", unit=kg)
+        invoice_payload = {
+            "party": str(supplier.pk),
+            "purchase_date": timezone.localdate().isoformat(),
+            "kind": "invoice",
+            "gst_percent": "0",
+            "tax_amount": "0",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+            "lines-0-product": str(product.pk),
+            "lines-0-qty": "25",
+            "lines-0-rate": "80",
+            "lines-0-discount_percent": "0",
+            "lines-0-gst_percent": "0",
+        }
+        debit_payload = {
+            **invoice_payload,
+            "kind": "debit",
+            "lines-0-qty": "5",
+        }
+
+        self.client.cookies["knovera_tutorial"] = "1"
+        before = Purchase.objects.count()
+        blocked = self.client.post("/purchases/new/?kind=debit", debit_payload)
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(Purchase.objects.count(), before)
+        self.assertFalse(Purchase.objects.filter(doc_type=Purchase.DocType.DEBIT_NOTE).exists())
+
+        kept = Purchase.objects.create(
+            party=supplier, purchase_date=timezone.localdate(), doc_type=Purchase.DocType.DEBIT_NOTE,
+        )
+        denied = self.client.post(f"/purchases/{kept.pk}/delete/")
+        self.assertEqual(denied.status_code, 409)
+        self.assertTrue(Purchase.objects.filter(pk=kept.pk).exists())
+
+        edited = self.client.post(f"/purchases/{kept.pk}/?mode=edit", debit_payload)
+        self.assertEqual(edited.status_code, 409)
+        kept.refresh_from_db()
+        self.assertEqual(kept.party_id, supplier.pk)
+
+        del self.client.cookies["knovera_tutorial"]
+        bought = self.client.post("/purchases/new/?kind=invoice", invoice_payload)
+        self.assertNotEqual(bought.status_code, 409)
+        invoice = Purchase.objects.exclude(pk=kept.pk).get()
+        debit_payload["against_purchase"] = str(invoice.pk)
+        saved = self.client.post("/purchases/new/?kind=debit", debit_payload)
+        self.assertNotEqual(saved.status_code, 409)
+        self.assertTrue(
+            Purchase.objects.exclude(pk=kept.pk).filter(doc_type=Purchase.DocType.DEBIT_NOTE).exists()
+        )
 
     def test_gate_chrome_hides_empty_menus(self):
         from django.contrib.auth.models import User
@@ -3860,7 +4904,8 @@ class DispatchPublishFlowTests(TestCase):
     def test_form_publishes_and_notifies_without_gating(self):
         page = self.client.get("/dispatch/new/")
         self.assertContains(page, "Publish &amp; print slip")
-        self.assertContains(page, '<a class="btn secondary" href="/dispatch/">Cancel</a>')
+        self.assertContains(page, 'href="/dispatch/"')
+        self.assertContains(page, ">Cancel</a>")
         r = self.client.post("/dispatch/new/", {
             "party": str(self.party.pk),
             "transport_name": "Om Logistics",
@@ -4739,6 +5784,7 @@ class ProductionAndLookupTests(TestCase):
         self.assertContains(r, "dashActivityToggle")
         self.assertContains(r, "activityLaunch")
         self.assertContains(r, "aiLaunch")
+        self.assertContains(r, "tutorialLaunch")
         self.assertContains(r, "data-morph-src")
         self.assertContains(r, "activity-hidden")
         self.assertContains(r, "ai-panel")
@@ -6227,6 +7273,7 @@ class CustomerARReportsTests(TestCase):
             "Customer's Grading",
             "All Customer Outstanding (Days)",
             "Detailed Report",
+            "Unified Ledger",
         ):
             self.assertIn(label, flyout)
 
@@ -6243,6 +7290,8 @@ class CustomerARReportsTests(TestCase):
             "/reports/customer-grading/",
             "/reports/customer-outstanding-days/",
             "/reports/customer-detailed/",
+            "/reports/unified-ledger/",
+            f"/reports/unified-ledger/?party={self.a.pk}",
         ]
         for url in urls:
             with self.subTest(url=url):
@@ -6282,10 +7331,21 @@ class CustomerARReportsTests(TestCase):
         UserAccess.objects.create(user=denied, keys=["report.sales"])
         self.client.force_login(denied)
         self.assertEqual(self.client.get("/reports/customer-ledger/").status_code, 302)
+        self.assertEqual(self.client.get("/reports/unified-ledger/").status_code, 302)
         clerk = User.objects.create_user("ar-clerk", password="x")
         UserAccess.objects.create(user=clerk, keys=["customers"])
         self.client.force_login(clerk)
         self.assertEqual(self.client.get("/reports/age-analysis/").status_code, 200)
+        self.assertEqual(self.client.get("/reports/unified-ledger/").status_code, 200)
+
+    def test_unified_ledger_landscape_matches_customer_balance(self):
+        r = self.client.get(f"/reports/unified-ledger/?party={self.a.pk}")
+        self.assertContains(r, 'data-pdf-landscape="1"')
+        self.assertContains(r, "size: A4 landscape")
+        self.assertContains(r, self.fresh.bill_no)
+        self.assertContains(r, "400.00")
+        self.assertContains(r, "1400.00 Dr")
+        self.assertContains(r, self.a.name)
 
 
 @override_settings(REQUIRE_OWNER_2FA=False)

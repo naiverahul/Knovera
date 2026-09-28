@@ -136,7 +136,7 @@ button.ibar{font-family:inherit}
       <a class="ibar exit" href="{% url 'bill-list' %}{% if kind %}?kind={{ kind }}{% endif %}" title="Esc Exit"><span class="ii">EX</span>Exit</a>
       <span style="flex:1"></span>
       <a class="ibar" id="btnProfile" href="{{ party_edit_url|default:'#' }}" {% if not party_edit_url %}tabindex="-1"{% endif %} title="Customer Profile"><span class="ii">CU</span>Customer Profile</a>
-      <label class="ibar" style="gap:6px;font-size:12px">{{ form.is_cash }} Cash Sales</label>
+      <label class="ibar" id="billCash" style="gap:6px;font-size:12px">{{ form.is_cash }} Cash Sales</label>
     </div>
 
       <div class="sal-body">
@@ -161,11 +161,11 @@ button.ibar{font-family:inherit}
           <div class="party-hint" id="partyHint">{% if bill %}{{ bill.party.code }}{% if bill.party.city %} · {{ bill.party.city }}{% endif %}{% endif %}</div>
           <div class="sal-row"><label>Sales A/c</label>{{ form.sales_account }}</div>
           {% if show_against %}
-          <div class="sal-row"><label>Against</label>{{ form.against_bill }}</div>
+          <div class="sal-row" id="billAgainst"><label>Against</label>{{ form.against_bill }}</div>
           <div class="sal-row"><label>Inv # / Date</label>{{ form.against_bill_no }} {{ form.against_bill_date }}</div>
           {% endif %}
           {% if amount_only %}
-          <div class="sal-row"><label>Amount</label>{{ form.declared_amount }}</div>
+          <div class="sal-row" id="billAmount"><label>Amount</label>{{ form.declared_amount }}</div>
           {% endif %}
         </div>
         <div>
@@ -174,7 +174,7 @@ button.ibar{font-family:inherit}
           <div class="sal-row"><label>Date</label>{{ form.bill_date }}</div>
           <div class="sal-row"><label>PDF format</label>{{ form.bill_format }}</div>
           {% if show_export %}
-          <div class="sal-row"><label>Supply</label>{{ form.supply_type }}</div>
+          <div class="sal-row" id="billSupply"><label>Supply</label>{{ form.supply_type }}</div>
           {% endif %}
         </div>
       </div>
@@ -2433,4 +2433,50 @@ document.addEventListener("DOMContentLoaded", () => {
   {% endif %}
 });
 </script>
+{% if kind == 'invoice' %}
+<div id="tutorialPhase" hidden data-phase="7" data-page="form" data-role="bill"
+     data-steps="{% static 'core/tutorial/phase-7.json' %}"
+     data-new="{% url 'bill-new' %}?kind=invoice&amp;source=blank"
+     data-list="{% url 'bill-list' %}?kind=invoice"
+     data-home="{% url 'dashboard' %}"
+     data-next="{% url 'bill-new' %}?kind=service&amp;source=blank"></div>
+{% elif kind == 'service' %}
+<div id="tutorialPhase" hidden data-phase="8" data-page="form" data-role="service"
+     data-steps="{% static 'core/tutorial/phase-8.json' %}"
+     data-new="{% url 'bill-new' %}?kind=service&amp;source=blank"
+     data-list="{% url 'bill-list' %}?kind=service"
+     data-home="{% url 'dashboard' %}"
+     data-next="{% url 'bill-new' %}?kind=credit&amp;source=blank"></div>
+{% elif kind == 'credit' %}
+<div id="tutorialPhase" hidden data-phase="9" data-page="form" data-role="credit"
+     data-steps="{% static 'core/tutorial/phase-9.json' %}"
+     data-new="{% url 'bill-new' %}?kind=credit&amp;source=blank"
+     data-list="{% url 'bill-list' %}?kind=credit"
+     data-home="{% url 'dashboard' %}"
+     data-next="{% url 'bill-new' %}?kind=credit_no_inv&amp;source=blank"></div>
+{% elif kind == 'credit_no_inv' %}
+<div id="tutorialPhase" hidden data-phase="10" data-page="form" data-role="credit_no_inv"
+     data-steps="{% static 'core/tutorial/phase-10.json' %}"
+     data-new="{% url 'bill-new' %}?kind=credit_no_inv&amp;source=blank"
+     data-list="{% url 'bill-list' %}?kind=credit_no_inv"
+     data-home="{% url 'dashboard' %}"
+     data-next="{% url 'dispatch-new' %}"></div>
+{% elif kind == 'export' %}
+<div id="tutorialPhase" hidden data-phase="12" data-page="form" data-role="export"
+     data-steps="{% static 'core/tutorial/phase-12.json' %}"
+     data-new="{% url 'bill-new' %}?kind=export&amp;source=blank"
+     data-list="{% url 'bill-list' %}?kind=export"
+     data-home="{% url 'dashboard' %}"
+     data-next="{% url 'bill-new' %}?kind=debit&amp;source=blank"></div>
+{% elif kind == 'debit' %}
+<div id="tutorialPhase" hidden data-phase="13" data-page="form" data-role="debit"
+     data-steps="{% static 'core/tutorial/phase-13.json' %}"
+     data-new="{% url 'bill-new' %}?kind=debit&amp;source=blank"
+     data-list="{% url 'bill-list' %}?kind=debit"
+     data-home="{% url 'dashboard' %}"
+     data-next="{% url 'purchase-new' %}?kind=service"></div>
+{% endif %}
+{% if kind == 'invoice' or kind == 'service' or kind == 'credit' or kind == 'credit_no_inv' or kind == 'export' or kind == 'debit' %}
+<script src="{% static 'core/tutorial.js' %}"></script>
+{% endif %}
 {% endblock %}

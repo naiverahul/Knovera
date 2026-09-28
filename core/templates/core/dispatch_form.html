@@ -63,7 +63,7 @@
 <form method="post" class="panel" id="dispatchForm">{% csrf_token %}
   {{ form.non_field_errors }}
   {% for field in form %}
-  <div class="frow"><label>{{ field.label }}{% if field.name == 'vehicle_number' %} *{% endif %}</label>
+  <div class="frow"{% if field.name == 'vehicle_number' %} id="dispatchVehicle"{% endif %}><label>{{ field.label }}{% if field.name == 'vehicle_number' %} *{% endif %}</label>
     <div>{{ field }}{{ field.errors }}</div></div>
   {% endfor %}
 
@@ -119,13 +119,18 @@
   </p>
 
   <div style="margin-top:14px">
-    <button class="btn" type="submit">{% if dispatch %}Save &amp; print{% else %}Publish &amp; print slip{% endif %}</button>
-    <a class="btn secondary" href="{% url 'dispatch-list' %}">Cancel</a>
+    <button class="btn" type="submit" id="dispatchSave">{% if dispatch %}Save &amp; print{% else %}Publish &amp; print slip{% endif %}</button>
+    <a class="btn secondary" id="dispatchCancel" href="{% url 'dispatch-list' %}">Cancel</a>
     {% if dispatch %}
     <a class="btn secondary" href="{% url 'dispatch-print' dispatch.pk %}">Print only</a>
     {% endif %}
   </div>
 </form>
+<div id="tutorialDispatchDetail" hidden class="panel" style="margin-top:14px">
+  <h2 style="margin-top:0">Practice slip</h2>
+  <p>The slip is not a tax invoice. Nothing stored.</p>
+  <button type="button" class="btn" id="dispatchMakeBill">Make Bill</button>
+</div>
 <p style="color:var(--muted)">Save publishes the slip and notifies gate. Stock reduces when gate scans the QR or types the slip number. Billing is a separate step.</p>
 {% endblock %}
 {% block scripts %}
@@ -527,4 +532,11 @@
   });
 })();
 </script>
+<div id="tutorialPhase" hidden data-phase="11" data-page="form" data-role="dispatch"
+     data-steps="{% static 'core/tutorial/phase-11.json' %}"
+     data-new="{% url 'dispatch-new' %}"
+     data-list="{% url 'report-dispatch' %}"
+     data-home="{% url 'dashboard' %}"
+     data-next="{% url 'bill-new' %}?kind=export&amp;source=blank"></div>
+<script src="{% static 'core/tutorial.js' %}"></script>
 {% endblock %}

@@ -216,6 +216,7 @@ urlpatterns = [
     path("reports/booking-product/", views.report_booking_product, name="report-booking-product"),
     path("reports/booking-age/", views.report_booking_age, name="report-booking-age"),
     path("reports/customer-ledger/", views.report_customer_ledger, name="report-customer-ledger"),
+    path("reports/unified-ledger/", views.report_unified_ledger, name="report-unified-ledger"),
     path("reports/receivable-statement/", views.report_receivable_statement, name="report-receivable-statement"),
     path("reports/receivable-summary/", views.report_receivable_summary, name="report-receivable-summary"),
     path("reports/age-analysis/", views.report_age_analysis, name="report-age-analysis"),

@@ -1,0 +1,22 @@
+{
+  "phase": 9,
+  "pages": {
+    "list": [
+      {"target": "#bGrid", "text": "This list is credit notes. Practice credit against TUT-S-1 stays in this tab only."},
+      {"target": "#billNew", "text": "New opens a blank credit note.", "go": "new"}
+    ],
+    "form": [
+      {"target": ".ibar.new", "text": "New opens a blank credit note."},
+      {"target": ".ibar.edit", "text": "Modify opens a saved credit note, or the list. Here it only opens the practice copy."},
+      {"target": ".ibar.del", "text": "Delete removes this credit note. Here it only drops the practice copy."},
+      {"target": ".ibar.save", "text": "Save would post the credit note. Here it checks the practice fields and stores nothing."},
+      {"target": "#btnDetails", "text": "Sale Details is the same panel as the sales invoice. Open it if you want. This step does not require it."},
+      {"target": ".ibar.print", "text": "Print and Save+Print stay in this tab. No print URL."},
+      {"target": "#btnProfile", "text": "Customer Profile would open the party master. Here it shows the practice customer."},
+      {"target": "#billCash", "text": "Cash Sales stays off."},
+      {"target": ".ibar.exit", "text": "Exit returns to the list. It does not end the course."},
+      {"target": "#billAgainst", "text": "Against would pick the original invoice. Here it is TUT-S-1 from this tab. No database row."},
+      {"target": "#entryStrip", "text": "Against TUT-S-1, product Tutorial FG, qty 2, then press Save. A real credit note puts stock back and reduces that invoice.", "check": "credit"}
+    ]
+  }
+}

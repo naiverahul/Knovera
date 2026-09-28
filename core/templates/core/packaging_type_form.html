@@ -26,7 +26,8 @@
      data-steps="{% static 'core/tutorial/phase-4.json' %}"
      data-new="{% url 'packaging-type-new' %}"
      data-list="{% url 'packaging-type-list' %}"
-     data-home="{% url 'dashboard' %}"></div>
+     data-home="{% url 'dashboard' %}"
+     data-next="{% url 'purchase-new' %}?kind=invoice"></div>
 {% endblock %}
 {% block scripts %}
 <script src="{% static 'core/tutorial.js' %}"></script>

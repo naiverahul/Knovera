@@ -1,0 +1,23 @@
+{
+  "phase": 5,
+  "pages": {
+    "list": [
+      {"target": "#pGrid", "text": "This list is purchase history. Practice invoice TUT-P-1 stays in this tab only."},
+      {"target": "#purchaseNew", "text": "New opens a blank purchase invoice.", "go": "new"}
+    ],
+    "form": [
+      {"target": ".ibar.new", "text": "New opens a blank purchase invoice."},
+      {"target": ".ibar.edit", "text": "Modify opens a saved purchase, or the list. Here it only opens the practice copy."},
+      {"target": ".ibar.del", "text": "Delete removes this purchase. Here it only drops the practice copy."},
+      {"target": ".ibar.save", "text": "Save would post the invoice. Here it checks the practice fields and stores nothing."},
+      {"target": "#btnDetails", "text": "Purchase Details holds G.R, order, and transport. Open it once.", "need": "details"},
+      {"target": ".ibar.print", "text": "Print and Save+Print stay in this tab. No print URL."},
+      {"target": "#btnProfile", "text": "Supplier Profile would open the party master. Here it shows the practice supplier."},
+      {"target": ".ibar.exit", "text": "Exit returns to the list. It does not end the course."},
+      {"target": "#purCash", "text": "Cash Purchase stays off."},
+      {"target": "#purOrders", "text": "Orders stays off."},
+      {"target": "#purChallans", "text": "Challans stays off."},
+      {"target": "#entryStrip", "text": "Supplier Tutorial Supplier, first PUR A/c, product Tutorial RM, qty 25, rate 80, then press Save.", "check": "purchase"}
+    ]
+  }
+}

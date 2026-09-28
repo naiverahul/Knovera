@@ -1,0 +1,21 @@
+{
+  "phase": 7,
+  "pages": {
+    "list": [
+      {"target": "#bGrid", "text": "This list is sales history. Practice invoice TUT-S-1 stays in this tab only."},
+      {"target": "#billNew", "text": "New opens a blank sales invoice.", "go": "new"}
+    ],
+    "form": [
+      {"target": ".ibar.new", "text": "New opens a blank sales invoice."},
+      {"target": ".ibar.edit", "text": "Modify opens a saved invoice, or the list. Here it only opens the practice copy."},
+      {"target": ".ibar.del", "text": "Delete removes this invoice. Here it only drops the practice copy."},
+      {"target": ".ibar.save", "text": "Save would post the invoice. Here it checks the practice fields and stores nothing."},
+      {"target": "#btnDetails", "text": "Sale Details holds G.R, order, and transport. Open it once.", "need": "details"},
+      {"target": ".ibar.print", "text": "Print and Save+Print stay in this tab. No print URL."},
+      {"target": "#btnProfile", "text": "Customer Profile would open the party master. Here it shows the practice customer."},
+      {"target": "#billCash", "text": "Cash Sales stays off."},
+      {"target": ".ibar.exit", "text": "Exit returns to the list. It does not end the course."},
+      {"target": "#entryStrip", "text": "Customer Tutorial Customer, product Tutorial FG, qty 10, rate 100, then press Save+Print.", "check": "bill"}
+    ]
+  }
+}

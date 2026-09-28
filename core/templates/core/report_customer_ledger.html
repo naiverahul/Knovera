@@ -26,6 +26,9 @@
   {% if prev_url %}<a class="btn small secondary" href="{{ prev_url }}">Previous</a>{% else %}<button class="btn small secondary" type="button" disabled>Previous</button>{% endif %}
   {% if next_url %}<a class="btn small secondary" href="{{ next_url }}">Next</a>{% else %}<button class="btn small secondary" type="button" disabled>Next</button>{% endif %}
   <button class="btn small secondary" type="button" onclick="print()">Print</button>
+  {% if alter_type != "supplier" %}
+  <a class="btn small secondary" href="{% url 'report-unified-ledger' %}?from={{ date_from|date:'Y-m-d' }}&amp;to={{ date_to|date:'Y-m-d' }}{% if party %}&amp;party={{ party.pk }}{% endif %}">Unified Ledger</a>
+  {% endif %}
   {% if party %}
   <a class="btn small secondary" href="{% url 'party-edit' party.pk %}?type={% firstof alter_type 'customer' %}&amp;mode=view">Alter Ledger</a>
   {% endif %}
