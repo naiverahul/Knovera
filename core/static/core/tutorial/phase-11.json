@@ -1,0 +1,17 @@
+{
+  "phase": 11,
+  "pages": {
+    "list": [
+      {"target": "#dispatchReport", "text": "This list is delivery notes. Practice slip stays in this tab only."},
+      {"target": "#dispatchNew", "text": "New opens a blank delivery note.", "go": "new"}
+    ],
+    "form": [
+      {"target": "#dispatchSave", "text": "Save would publish the slip. Here it checks the practice fields and stores nothing."},
+      {"target": "#dispatchSave", "text": "Print stays in this tab. No print URL. Save and print are the same control on a new slip."},
+      {"target": "#dispatchVehicle", "text": "Vehicle number is required on a real slip. The sample stays in this tab."},
+      {"target": "#dispatchCancel", "text": "Cancel returns to the list. It does not end the course."},
+      {"target": "#dispatchLines", "text": "Customer Tutorial Customer, product Tutorial FG, qty 10, packing Tutorial reel, then press Save.", "check": "dispatch"},
+      {"target": "#dispatchMakeBill", "text": "Make Bill would open a tax invoice from this slip. Do not press it. The slip is not a tax invoice. Stock leaves when the gate scans the slip, which this course does not do."}
+    ]
+  }
+}

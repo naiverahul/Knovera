@@ -96,7 +96,7 @@ from .models import (
 from . import (
     ar_reports, booking_position, booking_reports, costing, detail_reports, factory_stock,
     hot_cache, purchase_reports, rate_engine, rate_eval_cache, returnable, sales_reports,
-    stock_reports, supplier_reports,
+    stock_reports, supplier_reports, unified_ledger,
 )
 from .party_balance import ar_ap_totals
 
@@ -929,6 +929,10 @@ def bank_list(request):
 @office
 def bank_form(request, pk=None):
     """Bank master — Account label + immutable code + bank/branch/A/c/IFSC."""
+    if request.method == "POST":
+        blocked = write_blocked(request)
+        if blocked:
+            return blocked
     BankAccount.ensure_defaults()
     bank = get_object_or_404(BankAccount, pk=pk) if pk else None
     mode = request.GET.get("mode") or ("edit" if bank is None else "view")
@@ -957,6 +961,9 @@ def bank_form(request, pk=None):
 
 @office
 def bank_delete(request, pk):
+    blocked = write_blocked(request)
+    if blocked:
+        return blocked
     bank = get_object_or_404(BankAccount, pk=pk)
     code = bank.code
     return _safe_delete(
@@ -1095,6 +1102,10 @@ def purchase_form(request, pk=None):
     formset = PurchaseLineFormSet(request.POST or None, instance=purchase, prefix="lines")
     charge_formset = PurchaseChargeFormSet(request.POST or None, instance=purchase, prefix="charges")
 
+    if request.method == "POST":
+        blocked = write_blocked(request)
+        if blocked:
+            return blocked
     if request.method == "POST" and not readonly:
         if form.is_valid() and formset.is_valid() and charge_formset.is_valid():
             prev_ids = []
@@ -1247,6 +1258,9 @@ def purchase_form(request, pk=None):
 
 @office
 def purchase_delete(request, pk):
+    blocked = write_blocked(request)
+    if blocked:
+        return blocked
     purchase = get_object_or_404(Purchase, pk=pk)
     no = purchase.purchase_no
     title = purchase.voucher_title
@@ -1288,6 +1302,9 @@ def purchase_account_list(request):
         form = PurchaseAccountForm(instance=edit_obj)
 
     if request.method == "POST":
+        blocked = write_blocked(request)
+        if blocked:
+            return blocked
         pk = request.POST.get("pk")
         instance = get_object_or_404(PurchaseAccount, pk=pk) if pk else None
         form = PurchaseAccountForm(request.POST, instance=instance)
@@ -1313,6 +1330,9 @@ def purchase_charge_list(request):
         form = PurchaseChargeAccountForm(instance=edit_obj)
 
     if request.method == "POST":
+        blocked = write_blocked(request)
+        if blocked:
+            return blocked
         pk = request.POST.get("pk")
         instance = get_object_or_404(PurchaseChargeAccount, pk=pk) if pk else None
         form = PurchaseChargeAccountForm(request.POST, instance=instance)
@@ -1600,6 +1620,10 @@ def dispatch_detail(request, pk):
 @office
 def dispatch_form(request, pk=None):
     """Create or edit a dispatch slip (cancelled slips are view-only via detail)."""
+    if request.method == "POST":
+        blocked = write_blocked(request)
+        if blocked:
+            return blocked
     dispatch = None
     if pk is not None:
         dispatch = get_object_or_404(
@@ -1866,6 +1890,11 @@ def bill_form(request, pk=None):
         pk=pk,
     ) if pk else None
     kind = _sales_kind(request, bill)
+
+    if request.method == "POST":
+        blocked = write_blocked(request)
+        if blocked:
+            return blocked
 
     if bill is None and request.method == "GET" and kind in ("invoice", "export"):
         source = (request.GET.get("source") or "").strip()
@@ -2190,6 +2219,9 @@ def bill_party_rates(request, party_id):
 @office
 def bill_delete(request, pk):
     """Cancel/delete a sales bill. Linked dispatch stays (becomes Unbilled again)."""
+    blocked = write_blocked(request)
+    if blocked:
+        return blocked
     bill = get_object_or_404(Bill.objects.select_related("dispatch"), pk=pk)
     edit_url = reverse("bill-edit", args=[pk])
     if request.method != "POST":
@@ -2237,6 +2269,9 @@ def dispatch_cancel(request, pk):
         return redirect("report-dispatch")
 
     if request.method == "POST":
+        blocked = write_blocked(request)
+        if blocked:
+            return blocked
         if request.POST.get("delete_bill") == "1" and dispatch.is_billed:
             bill = dispatch.bill
             bill_no = bill.bill_no
@@ -3225,6 +3260,31 @@ def report_customer_ledger(request):
         "party": party, "ledger": ledger, "index_rows": None,
         "customers": customers, "date_from": date_from, "date_to": date_to,
         "prev_url": prev_url, "next_url": next_url,
+        **_account_lookup_ctx(customers, autosubmit=True),
+    })
+
+
+@office
+def report_unified_ledger(request):
+    date_from, date_to = stock_reports.parse_period(request, fy=True)
+    if _flag(request, "all"):
+        date_from = date(2000, 1, 1)
+    party = _get_customer(request)
+    customers, prev_url, next_url = _ar_nav(request, party)
+    view = (request.GET.get("view") or "master").strip()
+    if view != "item":
+        view = "master"
+    raw_item = (request.GET.get("item") or "").strip()
+    item_id = int(raw_item) if view == "item" and raw_item.isdigit() else None
+    report = None
+    if party is not None:
+        report = unified_ledger.build(party, date_from, date_to, item_id=item_id)
+    return render(request, "core/report_unified_ledger.html", {
+        "party": party, "customers": customers,
+        "date_from": date_from, "date_to": date_to,
+        "prev_url": prev_url, "next_url": next_url,
+        "view": view, "item_id": str(item_id) if item_id else "",
+        "report": report,
         **_account_lookup_ctx(customers, autosubmit=True),
     })
 

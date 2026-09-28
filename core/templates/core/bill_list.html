@@ -1,9 +1,10 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block topbar_title %}{{ title }}{% endblock %}
 {% block content %}
 <h1>{{ title }}</h1>
 <div class="actions">
-  <a class="btn" href="{% url 'bill-new' %}{% if kind %}?kind={{ kind }}{% if kind != 'invoice' and kind != 'export' %}&amp;source=blank{% endif %}{% endif %}">+ New (F2)</a>
+  <a class="btn" id="billNew" href="{% url 'bill-new' %}{% if kind %}?kind={{ kind }}{% if kind != 'invoice' and kind != 'export' %}&amp;source=blank{% endif %}{% endif %}">+ New (F2)</a>
   <a class="btn secondary" href="{% url 'bill-format-list' %}">PDF formats</a>
   <input class="filterbox" data-filter="#bGrid" placeholder="Search invoice / party… ( / )">
 </div>
@@ -26,9 +27,50 @@
 {% empty %}<tr><td colspan="10">No vouchers yet.</td></tr>{% endfor %}
 </tbody>
 </table>
+{% if not kind or kind == 'invoice' %}
+<div id="tutorialPhase" hidden data-phase="7" data-page="list" data-role="bill"
+     data-steps="{% static 'core/tutorial/phase-7.json' %}"
+     data-new="{% url 'bill-new' %}?kind=invoice&amp;source=blank"
+     data-list="{% url 'bill-list' %}?kind=invoice"
+     data-home="{% url 'dashboard' %}"></div>
+{% elif kind == 'service' %}
+<div id="tutorialPhase" hidden data-phase="8" data-page="list" data-role="service"
+     data-steps="{% static 'core/tutorial/phase-8.json' %}"
+     data-new="{% url 'bill-new' %}?kind=service&amp;source=blank"
+     data-list="{% url 'bill-list' %}?kind=service"
+     data-home="{% url 'dashboard' %}"></div>
+{% elif kind == 'credit' %}
+<div id="tutorialPhase" hidden data-phase="9" data-page="list" data-role="credit"
+     data-steps="{% static 'core/tutorial/phase-9.json' %}"
+     data-new="{% url 'bill-new' %}?kind=credit&amp;source=blank"
+     data-list="{% url 'bill-list' %}?kind=credit"
+     data-home="{% url 'dashboard' %}"></div>
+{% elif kind == 'credit_no_inv' %}
+<div id="tutorialPhase" hidden data-phase="10" data-page="list" data-role="credit_no_inv"
+     data-steps="{% static 'core/tutorial/phase-10.json' %}"
+     data-new="{% url 'bill-new' %}?kind=credit_no_inv&amp;source=blank"
+     data-list="{% url 'bill-list' %}?kind=credit_no_inv"
+     data-home="{% url 'dashboard' %}"></div>
+{% elif kind == 'export' %}
+<div id="tutorialPhase" hidden data-phase="12" data-page="list" data-role="export"
+     data-steps="{% static 'core/tutorial/phase-12.json' %}"
+     data-new="{% url 'bill-new' %}?kind=export&amp;source=blank"
+     data-list="{% url 'bill-list' %}?kind=export"
+     data-home="{% url 'dashboard' %}"></div>
+{% elif kind == 'debit' %}
+<div id="tutorialPhase" hidden data-phase="13" data-page="list" data-role="debit"
+     data-steps="{% static 'core/tutorial/phase-13.json' %}"
+     data-new="{% url 'bill-new' %}?kind=debit&amp;source=blank"
+     data-list="{% url 'bill-list' %}?kind=debit"
+     data-home="{% url 'dashboard' %}"></div>
+{% endif %}
 {% endblock %}
 {% block scripts %}<script>
 document.addEventListener("keydown", e => {
   if (e.key === "F2") location.href = "{% url 'bill-new' %}{% if kind %}?kind={{ kind }}{% if kind != 'invoice' and kind != 'export' %}&source=blank{% endif %}{% endif %}";
 });
-</script>{% endblock %}
+</script>
+{% if not kind or kind == 'invoice' or kind == 'service' or kind == 'credit' or kind == 'credit_no_inv' or kind == 'export' or kind == 'debit' %}
+<script src="{% static 'core/tutorial.js' %}"></script>
+{% endif %}
+{% endblock %}

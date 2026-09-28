@@ -1,9 +1,10 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block topbar_title %}Dispatch report{% endblock %}
 {% block content %}
 <h1>Dispatch report</h1>
 <div class="actions" style="margin-bottom:10px">
-  <a class="btn" href="{% url 'dispatch-new' %}">+ New dispatch slip (F2)</a>
+  <a class="btn" id="dispatchNew" href="{% url 'dispatch-new' %}">+ New dispatch slip (F2)</a>
 </div>
 <form method="get" class="panel" style="margin-bottom:14px;display:flex;flex-wrap:wrap;gap:12px;align-items:end">
   <div class="frow" style="margin:0"><label>From</label>
@@ -73,7 +74,14 @@
 {% endfor %}
 </tbody>
 </table>
+<div id="tutorialPhase" hidden data-phase="11" data-page="list" data-role="dispatch"
+     data-steps="{% static 'core/tutorial/phase-11.json' %}"
+     data-new="{% url 'dispatch-new' %}"
+     data-list="{% url 'report-dispatch' %}"
+     data-home="{% url 'dashboard' %}"></div>
 {% endblock %}
 {% block scripts %}<script>
 document.addEventListener("keydown", e => { if (e.key === "F2") location.href = "{% url 'dispatch-new' %}"; });
-</script>{% endblock %}
+</script>
+<script src="{% static 'core/tutorial.js' %}"></script>
+{% endblock %}

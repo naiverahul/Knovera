@@ -219,6 +219,7 @@ URL_FEATURES = {
     "report-dispatch": "report.dispatch",
     "report-booking-pnl": "report.booking_pnl",
     "report-customer-ledger": "report.customer_ledger",
+    "report-unified-ledger": "report.customer_ledger",
     "report-receivable-statement": "report.customer_ledger",
     "report-receivable-summary": "report.customer_ledger",
     "report-age-analysis": "report.customer_ledger",

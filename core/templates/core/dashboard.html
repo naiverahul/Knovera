@@ -4,7 +4,55 @@
 {% block content_wrap_class %}content workspace{% endblock %}
 {% block topbar_title %}Dashboard{% endblock %}
 {% block flash_messages %}{% endblock %}
+{% block head %}
+<style>
+.tutorial-launch-wrap{position:relative}
+.tutorial-launch-wrap .tutorial-dot{
+  position:absolute;top:-3px;right:-3px;width:8px;height:8px;border-radius:50%;
+  background:var(--accent);box-shadow:0 0 0 2px var(--ink-canvas);pointer-events:none;
+}
+.tutorial-pop{
+  position:absolute;top:calc(100% + 10px);left:0;z-index:60;
+  width:min(340px, calc(100vw - 24px));padding:14px 16px;margin:0;
+  background:var(--bg);color:var(--fg);border:1px solid var(--border);
+  border-radius:var(--radius-md);box-shadow:var(--elev-card);text-align:left;
+}
+.tutorial-pop h2{margin:0 0 8px;font-size:1rem}
+.tutorial-pop p{margin:0 0 8px;font-size:13px;color:var(--fg-2)}
+.tutorial-pop .tutorial-pop-actions{display:flex;gap:10px;margin:12px 0 0}
+.titlebar .tutorial-pop .btn.secondary{
+  color:var(--fg);border-color:var(--border);background:transparent;
+}
+.titlebar .tutorial-pop .btn.secondary:hover{
+  background:var(--surface);color:var(--fg);
+}
+</style>
+{% endblock %}
 {% block titlebar_tools %}
+<div class="tutorial-launch-wrap">
+  <button type="button" class="titlebar-launch" id="tutorialLaunch"
+          aria-expanded="false" aria-controls="tutorialWelcome"
+          title="Tutorial">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+      <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+      <path d="M8 7h8M8 11h6"/>
+    </svg>
+    <span class="titlebar-launch-lbl">Tutorial</span>
+  </button>
+  <span class="tutorial-dot" id="tutorialDot" hidden></span>
+  <section id="tutorialWelcome" class="tutorial-pop" hidden data-start="{% url 'party-list' %}?type=customer">
+    <h2>Tutorial</h2>
+    <p>Practice stays in this tab. Nothing you type is saved.</p>
+    <p>Later, open <b>Company → Tutorial</b> to run one feature.
+       <b>Company → Exit / Logout</b> signs you out.
+       Exit here only closes the course.</p>
+    <p class="tutorial-pop-actions">
+      <button type="button" class="btn" id="tutorialStart">Start tutorial</button>
+      <button type="button" class="btn secondary" id="tutorialExit">Exit</button>
+    </p>
+  </section>
+</div>
 <button type="button" class="titlebar-launch activity-launch" id="activityLaunch"
         aria-expanded="false" aria-controls="dashActivity"
         title="Recent stock activity">
@@ -31,19 +79,6 @@
   <ul class="messages">{% for m in messages %}<li class="{{ m.tags }}">{{ m }}</li>{% endfor %}</ul>
   {% endif %}
   <h1>Dashboard</h1>
-
-  <section id="tutorialWelcome" hidden data-start="{% url 'party-list' %}?type=customer"
-           style="max-width:640px;margin:0 0 16px;padding:16px;border:1px solid var(--border)">
-    <h2 style="margin:0 0 8px">Tutorial</h2>
-    <p>Practice stays in this tab. Nothing you type is saved.</p>
-    <p>Later, open <b>Company → Tutorial</b> to run one feature.
-       <b>Company → Exit / Logout</b> signs you out.
-       Exit on this card only closes the course.</p>
-    <p style="display:flex;gap:12px;margin:12px 0 0">
-      <button type="button" class="btn" id="tutorialStart" style="font-size:1.05rem;padding:12px 20px">Start tutorial</button>
-      <button type="button" class="btn secondary" id="tutorialExit" style="font-size:1.05rem;padding:12px 20px">Exit</button>
-    </p>
-  </section>
 
   <div class="cards">
     <div class="card"><div class="label">Production today</div>

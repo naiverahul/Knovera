@@ -1,0 +1,106 @@
+{% extends "core/base.html" %}
+{% block head %}{% include "core/_account_lookup_head.html" %}
+<style>
+.ul-note{color:var(--muted);margin:-6px 0 12px}
+.ul-sum{display:flex;flex-wrap:wrap;gap:8px 18px;margin:0 0 12px;font-size:13px}
+.ul-sum b{font-variant-numeric:tabular-nums}
+.ul-wrap{overflow:auto;max-width:100%}
+table.ul{border-collapse:collapse;font-size:12px;width:max-content;min-width:100%}
+table.ul th,table.ul td{border:1px solid #d2d2d7;padding:3px 6px;vertical-align:top;white-space:nowrap}
+table.ul th{background:#f5f5f7;font-weight:600;text-align:left}
+table.ul th.num,table.ul td.num{text-align:right;font-variant-numeric:tabular-nums}
+table.ul tr.k-bill{background:#f3f3f4}
+table.ul tr.k-bill td:first-child{box-shadow:inset 3px 0 #1d1d1f}
+table.ul tr.k-booking{background:#e8f1fc}
+table.ul tr.k-booking td:first-child{box-shadow:inset 3px 0 #0071e3}
+table.ul tr.k-packing{background:#fbf6e8}
+table.ul tr.k-packing td:first-child{box-shadow:inset 3px 0 #9a7b12}
+table.ul tr.k-return{background:#eef8f0}
+table.ul tr.k-return td:first-child{box-shadow:inset 3px 0 #16a34a}
+table.ul tr.k-receipt{background:#e7f6ec}
+table.ul tr.k-receipt td:first-child{box-shadow:inset 3px 0 #15803d}
+table.ul tr.k-adjust{background:#fdecec}
+table.ul tr.k-adjust td:first-child{box-shadow:inset 3px 0 #dc2626}
+table.ul tr.k-total{background:#eee;font-weight:650}
+@media print{
+  @page{size: A4 landscape; margin: 8mm}
+  .ul-wrap{overflow:visible}
+  table.ul{font-size:7px}
+  table.ul th,table.ul td{padding:1px 3px}
+}
+</style>
+{% endblock %}
+{% block topbar_title %}Unified Ledger{% endblock %}
+{% block content %}
+{% if party %}
+<h1>Unified Ledger {{ date_from|date:"d/m/Y" }} To {{ date_to|date:"d/m/Y" }}</h1>
+<p class="ul-note"><b>{{ party.name }}</b>
+ {% if party.city %}· {{ party.city }}{% endif %}
+ {% if party.gstin %}· GSTIN {{ party.gstin }}{% endif %}
+ · Balance {{ report.summary.closing }}
+</p>
+{% else %}
+<h1>Unified Ledger</h1>
+<p class="ul-note">Pick an account. One grid: bills, lines, bookings, packing, receipts. Balance matches Customer Ledger.</p>
+{% endif %}
+
+<form class="filters no-print" method="get">
+  <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
+  <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
+  {% include "core/_account_lookup.html" %}
+  <div><label>View</label>
+    <select name="view">
+      <option value="master" {% if view != "item" %}selected{% endif %}>Master</option>
+      <option value="item" {% if view == "item" %}selected{% endif %}>Item-wise</option>
+    </select>
+  </div>
+  <div><label>Item</label>
+    <select name="item">
+      <option value="">—</option>
+      {% if report %}{% for p in report.products %}
+      <option value="{{ p.pk }}" {% if item_id == p.pk|stringformat:"s" %}selected{% endif %}>{{ p.name }}</option>
+      {% endfor %}{% endif %}
+    </select>
+  </div>
+  <button class="btn small" type="submit">Show</button>
+  <a class="btn small secondary" href="?all=1{% if party %}&amp;party={{ party.pk }}{% endif %}{% if view == 'item' %}&amp;view=item{% endif %}{% if item_id %}&amp;item={{ item_id }}{% endif %}">All</a>
+  {% if prev_url %}<a class="btn small secondary" href="{{ prev_url }}">Previous</a>{% else %}<button class="btn small secondary" type="button" disabled>Previous</button>{% endif %}
+  {% if next_url %}<a class="btn small secondary" href="{{ next_url }}">Next</a>{% else %}<button class="btn small secondary" type="button" disabled>Next</button>{% endif %}
+  <button class="btn small secondary" type="button" data-pdf-landscape="1" onclick="print()">Print</button>
+  {% if party %}
+  <a class="btn small secondary" href="{% url 'report-customer-ledger' %}?from={{ date_from|date:'Y-m-d' }}&amp;to={{ date_to|date:'Y-m-d' }}&amp;party={{ party.pk }}">Customer Ledger</a>
+  {% endif %}
+</form>
+
+{% if party and report %}
+<p class="ul-sum">
+  <span>Debit <b>{{ report.summary.debit }}</b></span>
+  <span>Credit <b>{{ report.summary.credit }}</b></span>
+  <span>Balance <b>{{ report.summary.closing }}</b></span>
+  <span>NW <b>{{ report.summary.nw }}</b> kg</span>
+  <span>Line amount <b>{{ report.summary.line_amt }}</b></span>
+</p>
+<p class="ul-note">Item-wise keeps every account row, so the balance stays the customer ledger balance, and lists only that item's lines, lots, and packing. Rate figures on the total row are weighted averages. Print is landscape and includes every column.</p>
+<div class="ul-wrap">
+<table class="ul">
+<thead>
+<tr>
+  {% for b in report.bands %}<th colspan="{{ b.span }}">{{ b.label }}</th>{% endfor %}
+</tr>
+<tr>
+  {% for c in report.columns %}<th{% if c.num %} class="num"{% endif %}>{{ c.label }}</th>{% endfor %}
+</tr>
+</thead>
+<tbody>
+{% for r in report.rows %}
+<tr class="{{ r.css }}">{% for cell in r.cells %}<td{% if cell.n %} class="num"{% endif %}>{{ cell.v }}</td>{% endfor %}</tr>
+{% empty %}
+<tr><td colspan="{{ report.columns|length }}">No transactions in this period.</td></tr>
+{% endfor %}
+<tr class="k-total">{% for cell in report.total_cells %}<td{% if cell.n %} class="num"{% endif %}>{{ cell.v }}</td>{% endfor %}</tr>
+</tbody>
+</table>
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}{% include "core/_account_lookup_js.html" %}{% endblock %}

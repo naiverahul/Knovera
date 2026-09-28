@@ -544,6 +544,7 @@ DESKTOP_PATHS: tuple[tuple[str, str, str], ...] = (
     ("GET", "/reports/booking-product/", "Booking by product"),
     ("GET", "/reports/booking-age/", "Booking age"),
     ("GET", "/reports/customer-ledger/", "Customer ledger report"),
+    ("GET", "/reports/unified-ledger/", "Unified customer ledger"),
     ("GET", "/reports/receivable-statement/", "Receivable statement"),
     ("GET", "/reports/receivable-summary/", "Receivable summary"),
     ("GET", "/reports/age-analysis/", "Customer age analysis"),

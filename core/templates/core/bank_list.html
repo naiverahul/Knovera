@@ -1,9 +1,10 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block topbar_title %}Bank Accounts{% endblock %}
 {% block content %}
 <h1>Bank Accounts</h1>
 <div class="actions">
-  <a class="btn" href="{% url 'bank-new' %}">+ New Bank (F2)</a>
+  <a class="btn" id="bankNew" href="{% url 'bank-new' %}">+ New Bank (F2)</a>
   <input class="filterbox" data-filter="#bankGrid" placeholder="Search account / bank / IFSC… ( / )">
 </div>
 <table class="grid" id="bankGrid">
@@ -31,7 +32,14 @@
 </tbody>
 </table>
 <p style="color:var(--muted);font-size:12.5px">Code auto BNK000001… immutable. Used on Receipt / Payment Cash|Bank dropdown and printed on slips.</p>
+<div id="tutorialPhase" hidden data-phase="6" data-page="list" data-role="bank"
+     data-steps="{% static 'core/tutorial/phase-6.json' %}"
+     data-new="{% url 'bank-new' %}"
+     data-list="{% url 'bank-list' %}"
+     data-home="{% url 'dashboard' %}"></div>
 {% endblock %}
 {% block scripts %}<script>
 document.addEventListener("keydown", e => { if (e.key === "F2") location.href = "{% url 'bank-new' %}"; });
-</script>{% endblock %}
+</script>
+<script src="{% static 'core/tutorial.js' %}"></script>
+{% endblock %}

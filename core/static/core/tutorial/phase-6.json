@@ -1,0 +1,17 @@
+{
+  "phase": 6,
+  "pages": {
+    "list": [
+      {"target": "#bankGrid", "text": "These are cash-at-bank accounts for receipt and payment. Look at the real accounts. Do not change them."},
+      {"target": "#bankNew", "text": "New opens a blank bank account.", "go": "new"}
+    ],
+    "form": [
+      {"target": ".ibar.new", "text": "New opens a blank bank."},
+      {"target": ".ibar.edit", "text": "Modify opens a saved bank. Here it only opens the practice copy."},
+      {"target": ".ibar.del", "text": "Delete removes this bank. Here it only drops the practice copy."},
+      {"target": ".ibar.save", "text": "Save would write the bank. Here it checks the practice name and stores nothing."},
+      {"target": ".ibar.exit", "text": "Exit returns to the list. It does not end the course."},
+      {"target": "#id_name", "text": "Enter name Tutorial Bank, then press Save.", "check": "bank"}
+    ]
+  }
+}

@@ -1,4 +1,5 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block topbar_title %}{{ title|default:"Purchases" }}{% endblock %}
 {% block head %}
 {% if kind == 'debit' %}
@@ -24,7 +25,7 @@
 {% block content %}
 <h1>{{ title|default:"Purchase Voucher" }}</h1>
 <div class="actions">
-  <a class="btn" href="{{ new_href|default:'/purchases/new/' }}">+ New (F2)</a>
+  <a class="btn" id="purchaseNew" href="{{ new_href|default:'/purchases/new/' }}">+ New (F2)</a>
   <a class="btn secondary" href="{% url 'purchase-accounts' %}">PUR A/c master</a>
   <a class="btn secondary" href="{% url 'purchase-charges' %}">Other Charges (F9)</a>
   <input class="filterbox" data-filter="#pGrid" placeholder="Search supplier / no… ( / )">
@@ -72,10 +73,33 @@
 {% empty %}<tr><td colspan="{% if kind == 'debit' %}10{% else %}9{% endif %}">No vouchers yet.</td></tr>{% endfor %}
 </tbody>
 </table>
+{% if not kind or kind == 'invoice' %}
+<div id="tutorialPhase" hidden data-phase="5" data-page="list" data-role="purchase"
+     data-steps="{% static 'core/tutorial/phase-5.json' %}"
+     data-new="{% url 'purchase-new' %}?kind=invoice"
+     data-list="{% url 'purchase-list' %}?kind=invoice"
+     data-home="{% url 'dashboard' %}"></div>
+{% elif kind == 'service' %}
+<div id="tutorialPhase" hidden data-phase="14" data-page="list" data-role="purchase_service"
+     data-steps="{% static 'core/tutorial/phase-14.json' %}"
+     data-new="{% url 'purchase-new' %}?kind=service"
+     data-list="{% url 'purchase-list' %}?kind=service"
+     data-home="{% url 'dashboard' %}"></div>
+{% elif kind == 'debit' %}
+<div id="tutorialPhase" hidden data-phase="15" data-page="list" data-role="purchase_debit"
+     data-steps="{% static 'core/tutorial/phase-15.json' %}"
+     data-new="{% url 'purchase-new' %}?kind=debit"
+     data-list="{% url 'purchase-list' %}?kind=debit"
+     data-home="{% url 'dashboard' %}"></div>
+{% endif %}
 {% endblock %}
 {% block scripts %}<script>
 document.addEventListener("keydown", e => {
   if (e.key === "F2") location.href = "{{ new_href|default:'/purchases/new/' }}";
   if (e.key === "F9") location.href = "{% url 'purchase-charges' %}";
 });
-</script>{% endblock %}
+</script>
+{% if not kind or kind == 'invoice' or kind == 'service' or kind == 'debit' %}
+<script src="{% static 'core/tutorial.js' %}"></script>
+{% endif %}
+{% endblock %}
