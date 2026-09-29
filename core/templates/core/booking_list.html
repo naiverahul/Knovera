@@ -14,7 +14,7 @@
   Confirmed orders commit finished goods first; leftover qty is a make / material need.
 </p>
 <div class="actions no-print">
-  <a class="btn" href="{% url 'booking-new' %}">+ Book order (F2)</a>
+  <a class="btn" id="bookingNew" href="{% url 'booking-new' %}">+ Book order (F2)</a>
   <a class="btn secondary" href="{% url 'report-booking-ledger' %}">Ledger</a>
   <a class="btn secondary" href="{% url 'material-dashboard' %}">Material</a>
   <a class="btn secondary" href="{% url 'report-booking-pnl' %}">Profit / loss</a>
@@ -102,9 +102,15 @@
 {% endfor %}
 </tbody>
 </table>
+<div id="tutorialPhase" hidden data-phase="23" data-page="list" data-role="booking"
+     data-steps="{% static 'core/tutorial/phase-23.json' %}"
+     data-new="{% url 'booking-new' %}"
+     data-list="{% url 'booking-list' %}"
+     data-home="{% url 'dashboard' %}"></div>
 {% endblock %}
 {% block scripts %}
 <script src="{% static 'core/lookup.js' %}"></script>
+<script src="{% static 'core/tutorial.js' %}"></script>
 <script>
 document.addEventListener("keydown", e => { if (e.key === "F2") location.href = "{% url 'booking-new' %}"; });
 (function () {

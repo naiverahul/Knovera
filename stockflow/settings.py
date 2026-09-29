@@ -56,7 +56,7 @@ for _h in MOBILE_HOSTS:
         ALLOWED_HOSTS.append(_h)
 
 
-def _csrf_trusted_origins():
+def _csrf_trusted_origins(hosts=None):
     extra = [
         o.strip()
         for o in os.environ.get("STOCKFLOW_CSRF_TRUSTED_ORIGINS", "").split(",")
@@ -65,14 +65,12 @@ def _csrf_trusted_origins():
     if extra:
         return extra
     origins = []
-    for h in ALLOWED_HOSTS:
+    for h in (hosts if hosts is not None else ALLOWED_HOSTS):
         if not h or h.startswith(".") or h == "*":
             continue
-        # IPs / loopback: HTTP only (direct LAN). Public names: both schemes
-        # so Cloudflare Flexible (browser HTTPS, origin HTTP) can POST.
-        if h in ("localhost", "127.0.0.1") or h.replace(".", "").isdigit():
-            origins.append(f"http://{h}")
-            continue
+        # Both schemes for names and IPs. Browser HTTPS + nginx origin HTTP
+        # (Cloudflare Flexible, or https://13.x with empty X-Forwarded-Proto)
+        # sends Origin: https://host while Django may see the request as HTTP.
         origins.append(f"https://{h}")
         origins.append(f"http://{h}")
     return origins

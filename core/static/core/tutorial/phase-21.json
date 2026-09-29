@@ -1,0 +1,18 @@
+{
+  "phase": 21,
+  "pages": {
+    "list": [
+      {"target": "#enGrid", "text": "This list is production entries. Practice Tutorial FG qty 10 stays in this tab only."},
+      {"target": "#productionNew", "text": "New opens a blank production entry.", "go": "new"}
+    ],
+    "form": [
+      {"target": ".ibar.new", "text": "New opens a blank production entry."},
+      {"target": ".ibar.edit", "text": "Modify opens a saved entry, or the list. Here it only opens the practice copy."},
+      {"target": ".ibar.save", "text": "Save would post production. Here it checks the practice fields and stores nothing."},
+      {"target": ".ibar.print", "text": "Print stays in this tab. No print URL."},
+      {"target": "#btnAddLine", "text": "Add product puts the line on the grid. Here it stays in this tab."},
+      {"target": ".ibar.exit", "text": "Exit returns to the list. It does not end the course."},
+      {"target": "#entryStrip", "text": "Product Tutorial FG, qty 10, then press Save. A real entry adds finished goods to stock. None of that is written.", "check": "production"}
+    ]
+  }
+}

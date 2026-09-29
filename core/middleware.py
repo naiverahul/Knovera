@@ -238,6 +238,7 @@ _TUTORIAL_WRITE_PREFIXES = (
     "/booking/",
     "/bills/",
     "/expenses/",
+    "/api/booking",
     "/api/mobile/party/",
     "/api/mobile/bill",
     "/api/mobile/purchase",

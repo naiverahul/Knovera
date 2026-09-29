@@ -46,6 +46,7 @@ from .expense_models import (
     SalesPerson,
 )
 from .models import Bill, CompanyProfile, Party
+from .tutorial import write_blocked
 
 office = login_required
 PAGE = 50
@@ -282,6 +283,9 @@ def electricity_form(request, pk=None):
 @office
 @require_POST
 def electricity_pay(request, pk):
+    blocked = write_blocked(request)
+    if blocked:
+        return blocked
     bill = get_object_or_404(ElectricityBill, pk=pk)
     form = PayForm(request.POST)
     if form.is_valid():
@@ -293,6 +297,9 @@ def electricity_pay(request, pk):
 @office
 @require_POST
 def electricity_cancel(request, pk):
+    blocked = write_blocked(request)
+    if blocked:
+        return blocked
     bill = get_object_or_404(ElectricityBill, pk=pk)
     bill.cancel(user=request.user)
     messages.success(request, f"{bill.bill_no} cancelled. Historical row kept.")
@@ -474,6 +481,9 @@ def salary_preview(request):
 @office
 @require_POST
 def salary_pay(request, pk):
+    blocked = write_blocked(request)
+    if blocked:
+        return blocked
     entry = get_object_or_404(SalaryEntry, pk=pk)
     form = PayForm(request.POST)
     if form.is_valid():
@@ -492,6 +502,9 @@ def salary_pay(request, pk):
 @office
 @require_POST
 def salary_cancel(request, pk):
+    blocked = write_blocked(request)
+    if blocked:
+        return blocked
     entry = get_object_or_404(SalaryEntry, pk=pk)
     entry.cancel(user=request.user)
     messages.success(request, f"{entry.entry_no} cancelled.")
@@ -621,6 +634,9 @@ def commission_form(request, pk=None):
 @office
 @require_POST
 def commission_pay(request, pk):
+    blocked = write_blocked(request)
+    if blocked:
+        return blocked
     entry = get_object_or_404(CommissionEntry, pk=pk)
     form = PayForm(request.POST)
     if form.is_valid():
@@ -632,6 +648,9 @@ def commission_pay(request, pk):
 @office
 @require_POST
 def commission_cancel(request, pk):
+    blocked = write_blocked(request)
+    if blocked:
+        return blocked
     entry = get_object_or_404(CommissionEntry, pk=pk)
     entry.cancel(user=request.user)
     messages.success(request, f"{entry.entry_no} cancelled.")
@@ -658,6 +677,10 @@ def other_expense_list(request):
 
 @office
 def other_expense_form(request, pk=None):
+    if request.method == "POST":
+        blocked = write_blocked(request)
+        if blocked:
+            return blocked
     obj = get_object_or_404(OtherExpense, pk=pk) if pk else None
     form = OtherExpenseForm(request.POST or None, request.FILES or None, instance=obj)
     if request.method == "POST" and form.is_valid():
@@ -673,6 +696,9 @@ def other_expense_form(request, pk=None):
 @office
 @require_POST
 def other_expense_cancel(request, pk):
+    blocked = write_blocked(request)
+    if blocked:
+        return blocked
     entry = get_object_or_404(OtherExpense, pk=pk)
     entry.cancel(user=request.user)
     messages.success(request, f"{entry.expense_no} cancelled.")

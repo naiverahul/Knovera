@@ -1,0 +1,16 @@
+{
+  "phase": 22,
+  "pages": {
+    "list": [
+      {"target": "#emptyReturnGrid", "text": "This list is empty packing returns. Practice Tutorial Customer, Tutorial reel qty 1 stays in this tab only."},
+      {"target": "#emptyReturnNew", "text": "New opens a blank empty packing return.", "go": "new"}
+    ],
+    "form": [
+      {"target": "#emptyReturnSave", "text": "Save would post the return. Here it checks the practice fields and stores nothing."},
+      {"target": "#emptyReturnPrint", "text": "Print stays in this tab. No print URL."},
+      {"target": "#erlineAdd", "text": "Add packing puts the line on the grid. Here it stays in this tab."},
+      {"target": "#emptyReturnExit", "text": "Exit returns to the list. It does not end the course."},
+      {"target": "#emptyReturnLines", "text": "Customer Tutorial Customer, type Tutorial reel, qty 1, then press Save. Dispatch sent the reel out. This screen is how it comes back. The practice dispatch was not stored, so the real \"with customer\" report will not change. None of that is written.", "check": "empty_return"}
+    ]
+  }
+}

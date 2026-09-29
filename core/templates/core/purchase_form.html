@@ -1589,8 +1589,15 @@ document.addEventListener("DOMContentLoaded", () => {
      data-list="{% url 'purchase-list' %}?kind=challan"
      data-home="{% url 'dashboard' %}"
      data-next="{% url 'purchase-new' %}?kind=journal_credit"></div>
+{% elif kind == 'journal_credit' %}
+<div id="tutorialPhase" hidden data-phase="18" data-page="form" data-role="purchase_journal_credit"
+     data-steps="{% static 'core/tutorial/phase-18.json' %}"
+     data-new="{% url 'purchase-new' %}?kind=journal_credit"
+     data-list="{% url 'purchase-list' %}?kind=journal_credit"
+     data-home="{% url 'dashboard' %}"
+     data-next="{% url 'voucher-new' 'receipt' %}"></div>
 {% endif %}
-{% if kind == 'invoice' or kind == 'service' or kind == 'debit' or kind == 'debit_no_inv' or kind == 'challan' %}
+{% if kind == 'invoice' or kind == 'service' or kind == 'debit' or kind == 'debit_no_inv' or kind == 'challan' or kind == 'journal_credit' %}
 <script src="{% static 'core/tutorial.js' %}"></script>
 {% endif %}
 {% endblock %}

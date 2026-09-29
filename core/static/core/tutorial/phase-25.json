@@ -1,0 +1,12 @@
+{
+  "phase": 25,
+  "pages": {
+    "report": [
+      {"target": "#id_party", "text": "Search Tutorial Customer. The live ledger does not list them."},
+      {"target": "#ledgerShow", "text": "Show would load a real account. Tutorial Customer is not in this ledger."},
+      {"target": "#liveLedgerGrid", "text": "This is the live ledger. Practice names are absent."},
+      {"target": "#tutorialPracticeLedger", "text": "This panel is from this tab: TUT-S-1, the receipt, and the credit notes."},
+      {"target": "#tutorialFinish", "text": "Finish clears the cookie and this tab's practice list. Writes work again."}
+    ]
+  }
+}

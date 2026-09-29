@@ -1,0 +1,22 @@
+{
+  "phase": 19,
+  "pages": {
+    "list": [
+      {"target": "#vGrid", "text": "This list is receipts. Practice amount 1,000 against TUT-S-1 stays in this tab only."},
+      {"target": "#voucherNew", "text": "New opens a blank receipt.", "go": "new"}
+    ],
+    "form": [
+      {"target": ".ibar.new", "text": "New opens a blank receipt."},
+      {"target": ".ibar.edit", "text": "Modify opens a saved receipt, or the list. Here it only opens the practice copy."},
+      {"target": ".ibar.del", "text": "Delete removes this receipt. Here it only drops the practice copy."},
+      {"target": ".ibar.save", "text": "Save would post the receipt. Here it checks the practice fields and stores nothing."},
+      {"target": ".ibar.print", "text": "Print stays in this tab. F6 is the voucher. F7 is the slip. No print URL."},
+      {"target": "#btnAddLine", "text": "+ Add line puts Account / Amount / Narration on the grid. Here it stays in this tab."},
+      {"target": "#btnAddBank", "text": "+ bank would open the bank master. Here it shows Tutorial Bank. Nothing stored."},
+      {"target": ".ibar.exit", "text": "Exit returns to the list. It does not end the course."},
+      {"target": ".dep-radios", "text": "Cash is selected. Switch to Bank once, name Tutorial Bank, cheque no, UPI, NEFT. Then switch back to Cash.", "need": "bank"},
+      {"target": "#billGrid", "text": "Against bills: adjust 1,000 on TUT-S-1 from this tab. The real grid may be empty. Adjust 0 would be on account."},
+      {"target": "#voucherEntryForm", "text": "Account Tutorial Customer, amount 1,000, narration Tutorial receipt, adjust TUT-S-1, Cash, then press Save. Cash posts to cash. Bank posts to the bank account. Adjust settles a bill. Adjust 0 would be on account. None of that is written.", "check": "receipt"}
+    ]
+  }
+}

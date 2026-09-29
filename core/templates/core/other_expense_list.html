@@ -1,10 +1,11 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block topbar_title %}Other expenses{% endblock %}
 {% block content %}
 <h1>Other expenses</h1>
 {% include "core/_expense_nav.html" %}
 <div class="actions">
-  <a class="btn" href="{% url 'other-expense-new' %}">+ Other expense</a>
+  <a class="btn" id="otherExpenseNew" href="{% url 'other-expense-new' %}">+ Other expense</a>
   <form method="get" style="display:flex;gap:6px;margin:0">
     <label>From <input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></label>
     <label>To <input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></label>
@@ -12,7 +13,7 @@
     <button class="btn secondary" type="submit">OK</button>
   </form>
 </div>
-<table class="grid">
+<table class="grid" id="otherExpenseGrid">
 <thead><tr><th>No.</th><th>Date</th><th>Detail</th><th>Paid to</th><th class="num">Amount ₹</th><th>Status</th></tr></thead>
 <tbody>
 {% for e in entries %}
@@ -29,4 +30,12 @@
 </tbody>
 </table>
 <p style="color:var(--muted);font-size:12.5px">Do not enter purchase freight, electricity, salary or commission here — those already flow from their own screens.</p>
+<div id="tutorialPhase" hidden data-phase="24" data-page="list" data-role="other_expense"
+     data-steps="{% static 'core/tutorial/phase-24.json' %}"
+     data-new="{% url 'other-expense-new' %}"
+     data-list="{% url 'other-expense-list' %}"
+     data-home="{% url 'dashboard' %}"></div>
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'core/tutorial.js' %}"></script>
 {% endblock %}

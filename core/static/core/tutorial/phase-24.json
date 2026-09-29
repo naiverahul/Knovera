@@ -1,0 +1,22 @@
+{
+  "phase": 24,
+  "pages": {
+    "list": [
+      {"target": "#otherExpenseGrid", "text": "This list is other expenses. Practice amount 100, Tutorial expense stays in this tab only."},
+      {"target": "#otherExpenseNew", "text": "New opens a blank other expense.", "go": "new"}
+    ],
+    "form": [
+      {"target": "#expenseNavDashboard", "text": "Dashboard is named here. Stay on Other expense. Nothing stored."},
+      {"target": "#expenseNavLedger", "text": "Ledger is named here. Stay on Other expense. Nothing stored."},
+      {"target": "#expenseNavElectricity", "text": "Electricity is named here. Stay on Other expense. Nothing stored."},
+      {"target": "#expenseNavEmployees", "text": "Employees is named here. Stay on Other expense. Nothing stored."},
+      {"target": "#expenseNavSalary", "text": "Salary is named here. Stay on Other expense. Nothing stored."},
+      {"target": "#expenseNavDihadi", "text": "Dihadi is named here. Stay on Other expense. Nothing stored."},
+      {"target": "#expenseNavSalespersons", "text": "Sales persons is named here. Stay on Other expense. Nothing stored."},
+      {"target": "#expenseNavCommission", "text": "Commission is named here. Stay on Other expense. Nothing stored."},
+      {"target": "#expensePay", "text": "Pay would move money. Do not press it. The lock rejects it anyway."},
+      {"target": "#expenseCancel", "text": "Cancel would move money. Do not press it. The lock rejects it anyway."},
+      {"target": "#otherExpenseForm", "text": "Amount 100, narration Tutorial expense, then press Save. None of that is written.", "check": "other_expense"}
+    ]
+  }
+}

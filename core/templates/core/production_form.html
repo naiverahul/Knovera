@@ -641,4 +641,11 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 });
 </script>
+<div id="tutorialPhase" hidden data-phase="21" data-page="form" data-role="production"
+     data-steps="{% static 'core/tutorial/phase-21.json' %}"
+     data-new="{% url 'production-new' %}"
+     data-list="{% url 'production-list' %}"
+     data-home="{% url 'dashboard' %}"
+     data-next="{% url 'empty-return-new' %}"></div>
+<script src="{% static 'core/tutorial.js' %}"></script>
 {% endblock %}

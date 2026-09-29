@@ -2,12 +2,21 @@
   var DONE = "knoveraTutorialDone";
   var COOKIE = "knovera_tutorial";
 
+  function cookiePath() {
+    var p = (window.__SCRIPT_PREFIX__ || "").replace(/\/$/, "");
+    return p ? p + "/" : "/";
+  }
+
   function setOn() {
-    document.cookie = COOKIE + "=1; Path=/; SameSite=Lax";
+    document.cookie = COOKIE + "=1; Path=" + cookiePath() + "; SameSite=Lax";
   }
 
   function clearPractice() {
-    document.cookie = COOKIE + "=; Path=/; Max-Age=0; SameSite=Lax";
+    var path = cookiePath();
+    document.cookie = COOKIE + "=; Path=" + path + "; Max-Age=0; SameSite=Lax";
+    if (path !== "/") {
+      document.cookie = COOKIE + "=; Path=/; Max-Age=0; SameSite=Lax";
+    }
     try { sessionStorage.removeItem("knoveraTutorial"); } catch (e) {}
   }
 
@@ -165,6 +174,42 @@
       key: "purchaseChallans", label: "Tutorial Supplier", product: "tutorial rm",
       productLabel: "Tutorial RM", qty: 10,
       saveMsg: "Practice save — nothing stored. A challan is a paper. It does not create a payable and does not move stock."
+    },
+    purchase_journal_credit: {
+      key: "purchaseJournalCredits", label: "Tutorial Supplier", amount: 100,
+      saveMsg: "Practice save — nothing stored. Supplier credit. No stock."
+    },
+    receipt: {
+      key: "receipts", label: "Tutorial Customer", amount: 1000,
+      note: "Tutorial receipt", against: "TUT-S-1", bank: "Tutorial Bank",
+      accountValue: "practice-customer",
+      saveMsg: "Practice save — nothing stored. Cash posts to cash. Bank posts to the bank account. Adjust settles a bill. Adjust 0 would be on account. None of that is written."
+    },
+    payment: {
+      key: "payments", label: "Tutorial Supplier", amount: 2000,
+      note: "Tutorial payment", against: "TUT-P-1",
+      accountValue: "practice-supplier",
+      saveMsg: "Practice save — nothing stored. This is money out to the supplier."
+    },
+    production: {
+      key: "productions", product: "tutorial fg",
+      productLabel: "Tutorial FG", qty: 10,
+      saveMsg: "Practice save — nothing stored. A real entry adds finished goods to stock."
+    },
+    empty_return: {
+      key: "emptyReturns", label: "Tutorial Customer",
+      pack: "tutorial reel", packLabel: "Tutorial reel", packCode: "tutorial-reel",
+      qty: 1,
+      saveMsg: "Practice save — nothing stored. Dispatch sent the reel out. This screen is how it comes back. The practice dispatch was not stored, so the real \"with customer\" report will not change."
+    },
+    booking: {
+      key: "bookings", label: "Tutorial Customer", product: "tutorial fg",
+      productLabel: "Tutorial FG", qty: 10, rate: 100, amount: 1000, no: "TUT-BK-1",
+      saveMsg: "Practice save — nothing stored. A real booking reserves quantity. Confirm and Dispatch would move it toward a slip. Those actions are blocked while the cookie is set."
+    },
+    other_expense: {
+      key: "otherExpenses", amount: 100, note: "Tutorial expense",
+      saveMsg: "Practice save — nothing stored. Pay and Cancel move money on a real save. The lock rejects them anyway."
     }
   };
 
@@ -176,6 +221,8 @@
 
   function show(step) {
     if (step && step.target === "#dispatchMakeBill") showDispatchDetail();
+    if (step && (step.target === "#bookingConfirm" || step.target === "#bookingDispatch")) showBookingDetail();
+    if (step && (step.target === "#expensePay" || step.target === "#expenseCancel")) showExpenseActions();
     if (hot) hot.classList.remove("tutorial-hot");
     hot = step.target ? document.querySelector(step.target) : null;
     if (hot) {
@@ -191,7 +238,7 @@
   function fillSample() {
     var spec = rule();
     if (spec.key === "purchases") { fillPurchase(spec); return; }
-    if (spec.key === "servicePurchases" || spec.key === "purchaseDebitNoInv") { fillPurchaseService(spec); return; }
+    if (spec.key === "servicePurchases" || spec.key === "purchaseDebitNoInv" || spec.key === "purchaseJournalCredits") { fillPurchaseService(spec); return; }
     if (spec.key === "purchaseDebitNotes") { fillPurchaseDebit(spec); return; }
     if (spec.key === "purchaseChallans") { fillPurchaseChallan(spec); return; }
     if (spec.key === "bills") { fillBill(spec); return; }
@@ -200,6 +247,11 @@
     if (spec.key === "creditNoInv" || spec.key === "debitNotes") { fillCreditNoInv(spec); return; }
     if (spec.key === "dispatches") { fillDispatch(spec); return; }
     if (spec.key === "exportBills") { fillExport(spec); return; }
+    if (spec.key === "receipts" || spec.key === "payments") { fillReceipt(spec); return; }
+    if (spec.key === "productions") { fillProduction(spec); return; }
+    if (spec.key === "emptyReturns") { fillEmptyReturn(spec); return; }
+    if (spec.key === "bookings") { fillBooking(spec); return; }
+    if (spec.key === "otherExpenses") { fillExpense(spec); return; }
     var name = document.getElementById("id_name");
     var state = document.getElementById("id_state_code");
     var code = document.getElementById("id_code");
@@ -416,6 +468,123 @@
     phase.setAttribute("data-filled-vehicle", spec.vehicle);
   }
 
+  function fillProduction(spec) {
+    var sel = document.getElementById("eProduct");
+    ensureOption(sel, "practice-fg", spec.productLabel);
+    if (sel) sel.dispatchEvent(new Event("change", {bubbles: true}));
+    var qty = document.getElementById("eQty");
+    if (qty && !String(qty.value || "").trim()) qty.value = String(spec.qty);
+    phase.setAttribute("data-filled-product", spec.productLabel);
+    phase.setAttribute("data-filled-qty", String(spec.qty));
+  }
+
+  function fillEmptyReturn(spec) {
+    ensureOption(document.getElementById("id_party"), "practice-customer", spec.label);
+    ensureOption(document.getElementById("id_lines-0-packaging_type"), spec.packCode, spec.packLabel);
+    var qty = document.getElementById("id_lines-0-qty");
+    if (qty && !String(qty.value || "").trim()) qty.value = String(spec.qty);
+    phase.setAttribute("data-filled-customer", spec.label);
+    phase.setAttribute("data-filled-packing", spec.packLabel);
+    phase.setAttribute("data-filled-qty", String(spec.qty));
+  }
+
+  function fillBooking(spec) {
+    var sale = document.querySelector('input[name=kindPick][value=sale]');
+    if (sale) sale.checked = true;
+    ensureOption(document.getElementById("party"), "practice-customer", spec.label);
+    var prod = document.querySelector("#lineBody .p-prod");
+    var qty = document.querySelector("#lineBody .p-qty");
+    var rate = document.querySelector("#lineBody .p-rate");
+    if (!prod) {
+      var add = document.getElementById("btnAdd");
+      if (add) add.click();
+      prod = document.querySelector("#lineBody .p-prod");
+      qty = document.querySelector("#lineBody .p-qty");
+      rate = document.querySelector("#lineBody .p-rate");
+    }
+    ensureOption(prod, "practice-fg", spec.productLabel);
+    if (prod) prod.dispatchEvent(new Event("change", {bubbles: true}));
+    if (qty && !String(qty.value || "").trim()) qty.value = String(spec.qty);
+    if (rate && !String(rate.value || "").trim()) rate.value = String(spec.rate);
+    if (qty) qty.dispatchEvent(new Event("input", {bubbles: true}));
+    if (rate) rate.dispatchEvent(new Event("input", {bubbles: true}));
+    var proc = document.getElementById("addProcessing");
+    if (proc) {
+      proc.checked = false;
+      proc.dispatchEvent(new Event("change", {bubbles: true}));
+    }
+    phase.setAttribute("data-filled-customer", spec.label);
+    phase.setAttribute("data-filled-product", spec.productLabel);
+    phase.setAttribute("data-filled-qty", String(spec.qty));
+    phase.setAttribute("data-filled-rate", String(spec.rate));
+  }
+
+  function fillExpense(spec) {
+    var amt = document.getElementById("id_amount");
+    var note = document.getElementById("id_detail");
+    if (amt && !String(amt.value || "").trim()) amt.value = String(spec.amount);
+    if (note && !String(note.value || "").trim()) note.value = spec.note;
+    phase.setAttribute("data-filled-amount", String(spec.amount));
+    phase.setAttribute("data-filled-note", spec.note);
+  }
+
+  function fillReceipt(spec) {
+    var cash = document.querySelector("input[name=deposit][value=cash]");
+    if (cash) {
+      cash.checked = true;
+      cash.dispatchEvent(new Event("change", {bubbles: true}));
+    }
+    var accountValue = spec.accountValue || "practice-customer";
+    ensureOption(document.getElementById("accountPick"), accountValue, spec.label);
+    var key = document.getElementById("accountKey");
+    if (key) key.value = accountValue;
+    var amt = document.getElementById("entryAmount");
+    if (amt && !String(amt.value || "").trim()) amt.value = String(spec.amount);
+    var note = document.getElementById("id_note");
+    if (note && spec.note && !note.value.trim()) note.value = spec.note;
+    keepPracticeBill();
+    phase.setAttribute("data-filled-customer", spec.label);
+    phase.setAttribute("data-filled-amount", String(spec.amount));
+    if (spec.note) phase.setAttribute("data-filled-note", spec.note);
+    phase.setAttribute("data-filled-against", spec.against);
+  }
+
+  function paintPracticeBill(spec) {
+    var body = document.querySelector("#billGrid tbody");
+    if (!body) return;
+    var empty = document.getElementById("billEmpty");
+    if (empty) empty.style.display = "none";
+    var row = body.querySelector("tr[data-practice]");
+    if (!row) {
+      row = document.createElement("tr");
+      row.dataset.practice = "1";
+      row.innerHTML = "<td></td><td>" + spec.against + "</td><td>Practice</td>"
+        + "<td class=\"num\">" + spec.amount.toFixed(2) + "</td>"
+        + "<td class=\"num\">" + spec.amount.toFixed(2) + "</td>"
+        + "<td class=\"num\"><input type=\"number\" class=\"adj-inp\" value=\"" + spec.amount + "\"></td>"
+        + "<td></td>";
+      body.insertBefore(row, body.firstChild);
+    }
+    var inp = row.querySelector(".adj-inp");
+    if (inp && (!inp.value || Number(inp.value) === 0)) inp.value = String(spec.amount);
+  }
+
+  var practiceBillWatch = false;
+  function keepPracticeBill() {
+    var spec = rule();
+    if (!spec || !spec.against) return;
+    var body = document.querySelector("#billGrid tbody");
+    if (!body) return;
+    paintPracticeBill(spec);
+    if (practiceBillWatch) return;
+    practiceBillWatch = true;
+    new MutationObserver(function () {
+      var live = rule();
+      if (!live || !live.against) return;
+      if (!body.querySelector("tr[data-practice]")) paintPracticeBill(live);
+    }).observe(body, {childList: true});
+  }
+
   function fillService(spec) {
     ensureOption(document.getElementById("id_party"), "practice-customer", spec.label);
     var desc = document.getElementById("eDesc");
@@ -578,6 +747,31 @@
     var store = readStore();
     store.purchaseChallans = [{
       supplier: spec.label, product: spec.productLabel, qty: spec.qty
+    }];
+    writeStore(store);
+    passCoach(spec.saveMsg);
+  }
+
+  function savePurchaseJournalCredit() {
+    var spec = rule();
+    var supplier = selectedLabel("id_party") || phase.getAttribute("data-filled-supplier") || "";
+    var product = selectedLabel("eProduct") || "";
+    if (flagOn("id_is_cash")) {
+      text.textContent = "Leave Cash Purchase off.";
+      return;
+    }
+    if (product) {
+      text.textContent = "Leave product empty. Amount 100 only.";
+      return;
+    }
+    if (supplier.toLowerCase() !== spec.label.toLowerCase()
+        || Number(fieldVal("id_declared_amount") || phase.getAttribute("data-filled-amount") || "") !== spec.amount) {
+      text.textContent = "Supplier must be Tutorial Supplier, amount 100.";
+      return;
+    }
+    var store = readStore();
+    store.purchaseJournalCredits = [{
+      amount: spec.amount, supplier: spec.label
     }];
     writeStore(store);
     passCoach(spec.saveMsg);
@@ -776,18 +970,198 @@
     passCoach("Practice save — nothing stored. Export supply type is what changes. Stock behaviour matches a sales invoice on a real save.");
   }
 
+  function receiptDeposit() {
+    var el = document.querySelector("input[name=deposit]:checked");
+    return el ? el.value : "";
+  }
+
+  function receiptAmount() {
+    var n = Number(fieldVal("entryAmount") || "");
+    if (n) return n;
+    var total = document.getElementById("totalAmount");
+    if (total && Number(total.value)) return Number(total.value);
+    return Number(phase.getAttribute("data-filled-amount") || "");
+  }
+
+  function receiptAdjusted(spec) {
+    var rows = document.querySelectorAll("#billGrid tbody tr");
+    var i;
+    for (i = 0; i < rows.length; i++) {
+      var no = (rows[i].cells[1] && rows[i].cells[1].textContent || "").trim();
+      var inp = rows[i].querySelector(".adj-inp");
+      if (no === spec.against && inp && Number(inp.value) === spec.amount) return true;
+    }
+    return false;
+  }
+
+  function saveReceipt() {
+    var spec = rule();
+    var customer = selectedLabel("accountPick") || phase.getAttribute("data-filled-customer") || "";
+    var note = (fieldVal("id_note") || phase.getAttribute("data-filled-note") || "").replace(/\s+/g, " ");
+    if (phase.getAttribute("data-bank-open") !== "1") {
+      text.textContent = "Switch Deposit to Bank once, name Tutorial Bank, cheque no, UPI, NEFT. Switch back to Cash.";
+      return;
+    }
+    if (receiptDeposit() !== "cash") {
+      text.textContent = "Switch Deposit back to Cash. The required save stays cash.";
+      return;
+    }
+    if (customer.toLowerCase() !== spec.label.toLowerCase()
+        || receiptAmount() !== spec.amount
+        || note.toLowerCase() !== spec.note.toLowerCase()
+        || !receiptAdjusted(spec)) {
+      text.textContent = "Account Tutorial Customer, amount 1,000, narration Tutorial receipt, adjust 1,000 on TUT-S-1.";
+      return;
+    }
+    var store = readStore();
+    store.receipts = [{
+      amount: spec.amount, customer: spec.label, note: spec.note, against: spec.against
+    }];
+    writeStore(store);
+    passCoach(spec.saveMsg);
+  }
+
+  function savePayment() {
+    var spec = rule();
+    var account = selectedLabel("accountPick") || phase.getAttribute("data-filled-customer") || "";
+    if (receiptDeposit() !== "cash") {
+      text.textContent = "Switch Deposit to Cash. The required save stays cash.";
+      return;
+    }
+    if (account.toLowerCase() !== spec.label.toLowerCase()
+        || receiptAmount() !== spec.amount
+        || !receiptAdjusted(spec)) {
+      text.textContent = "Account Tutorial Supplier, amount 2,000, adjust 2,000 on TUT-P-1.";
+      return;
+    }
+    var store = readStore();
+    store.payments = [{
+      amount: spec.amount, supplier: spec.label, against: spec.against
+    }];
+    writeStore(store);
+    passCoach(spec.saveMsg);
+  }
+
+  function saveProduction() {
+    var spec = rule();
+    var product = (selectedLabel("eProduct") || phase.getAttribute("data-filled-product") || "").toLowerCase();
+    var qty = Number(fieldVal("eQty") || phase.getAttribute("data-filled-qty") || "");
+    if (product.indexOf(spec.product) === -1 || qty !== spec.qty) {
+      text.textContent = "Product Tutorial FG, qty 10.";
+      return;
+    }
+    var store = readStore();
+    store.productions = [{
+      product: spec.productLabel, qty: spec.qty
+    }];
+    writeStore(store);
+    passCoach(spec.saveMsg);
+  }
+
+  function saveEmptyReturn() {
+    var spec = rule();
+    var customer = selectedLabel("id_party") || phase.getAttribute("data-filled-customer") || "";
+    var packing = (selectedLabel("id_lines-0-packaging_type") || phase.getAttribute("data-filled-packing") || "").toLowerCase();
+    var qty = Number(fieldVal("id_lines-0-qty") || phase.getAttribute("data-filled-qty") || "");
+    if (customer.toLowerCase() !== spec.label.toLowerCase()
+        || packing.indexOf(spec.pack) === -1
+        || qty !== spec.qty) {
+      text.textContent = "Customer Tutorial Customer, type Tutorial reel, qty 1.";
+      return;
+    }
+    var store = readStore();
+    store.emptyReturns = [{
+      customer: spec.label, packing: spec.packLabel, qty: spec.qty
+    }];
+    writeStore(store);
+    passCoach(spec.saveMsg);
+  }
+
+  function showBookingDetail() {
+    var box = document.getElementById("tutorialBookingDetail");
+    if (box) box.hidden = false;
+  }
+
+  function saveBooking() {
+    var spec = rule();
+    var kindEl = document.querySelector("input[name=kindPick]:checked");
+    var kind = kindEl ? kindEl.value : "sale";
+    var customer = selectedLabel("party") || phase.getAttribute("data-filled-customer") || "";
+    var prod = document.querySelector("#lineBody .p-prod");
+    var product = "";
+    if (prod && prod.selectedOptions && prod.selectedOptions.length) {
+      product = prod.selectedOptions[0].textContent.trim().replace(/\s+/g, " ");
+    }
+    if (!product) product = phase.getAttribute("data-filled-product") || "";
+    var qtyEl = document.querySelector("#lineBody .p-qty");
+    var rateEl = document.querySelector("#lineBody .p-rate");
+    var qty = Number((qtyEl && qtyEl.value) || phase.getAttribute("data-filled-qty") || "");
+    var rate = Number((rateEl && rateEl.value) || phase.getAttribute("data-filled-rate") || "");
+    if (kind === "purchase") {
+      text.textContent = "Kind stays Customer.";
+      return;
+    }
+    if (flagOn("addProcessing")) {
+      text.textContent = "Leave Add processing cost off.";
+      return;
+    }
+    if (customer.toLowerCase().indexOf(spec.label.toLowerCase()) === -1
+        || product.toLowerCase().indexOf(spec.product) === -1
+        || qty !== spec.qty || rate !== spec.rate) {
+      text.textContent = "Kind Customer, party Tutorial Customer, product Tutorial FG, qty 10, rate 100. Leave Add processing cost off.";
+      return;
+    }
+    var store = readStore();
+    store.bookings = [{
+      no: spec.no, customer: spec.label, product: spec.productLabel,
+      qty: spec.qty, rate: spec.rate, amount: spec.amount
+    }];
+    writeStore(store);
+    showBookingDetail();
+    passCoach(spec.saveMsg);
+  }
+
+  function showExpenseActions() {
+    var box = document.getElementById("tutorialExpenseActions");
+    if (box) box.hidden = false;
+  }
+
+  function saveExpense() {
+    var spec = rule();
+    var amount = Number(fieldVal("id_amount") || phase.getAttribute("data-filled-amount") || "");
+    var note = (fieldVal("id_detail") || phase.getAttribute("data-filled-note") || "").replace(/\s+/g, " ").trim();
+    if (amount !== spec.amount || note.toLowerCase() !== spec.note.toLowerCase()) {
+      text.textContent = "Amount 100, narration Tutorial expense.";
+      return;
+    }
+    var store = readStore();
+    store.otherExpenses = [{
+      amount: spec.amount, note: spec.note
+    }];
+    writeStore(store);
+    showExpenseActions();
+    passCoach(spec.saveMsg);
+  }
+
   function practiceSave() {
     if (rule().key === "purchases") { savePurchase(); return; }
     if (rule().key === "servicePurchases") { savePurchaseService(); return; }
     if (rule().key === "purchaseDebitNotes") { savePurchaseDebit(); return; }
     if (rule().key === "purchaseDebitNoInv") { savePurchaseDebitNoInv(); return; }
     if (rule().key === "purchaseChallans") { savePurchaseChallan(); return; }
+    if (rule().key === "purchaseJournalCredits") { savePurchaseJournalCredit(); return; }
     if (rule().key === "bills") { saveBill(); return; }
     if (rule().key === "serviceBills") { saveService(); return; }
     if (rule().key === "creditNotes") { saveCredit(); return; }
     if (rule().key === "creditNoInv" || rule().key === "debitNotes") { saveCreditNoInv(); return; }
     if (rule().key === "dispatches") { saveDispatch(); return; }
     if (rule().key === "exportBills") { saveExport(); return; }
+    if (rule().key === "receipts") { saveReceipt(); return; }
+    if (rule().key === "payments") { savePayment(); return; }
+    if (rule().key === "productions") { saveProduction(); return; }
+    if (rule().key === "emptyReturns") { saveEmptyReturn(); return; }
+    if (rule().key === "bookings") { saveBooking(); return; }
+    if (rule().key === "otherExpenses") { saveExpense(); return; }
     var spec = rule();
     var nameEl = document.getElementById("id_name");
     var stateEl = document.getElementById("id_state_code");
@@ -846,6 +1220,25 @@
         "Practice print — Tutorial Supplier · Tutorial RM qty 10. Nothing stored. Paper only. No payable. No stock.";
       return;
     }
+    if (phase.getAttribute("data-role") === "purchase_journal_credit") {
+      previewBox(document.getElementById("purchaseForm")).textContent =
+        "Practice print — Tutorial Supplier · amount 100. Nothing stored. Supplier credit. No stock.";
+      return;
+    }
+    if (phase.getAttribute("data-role") === "receipt") {
+      var slip = phase.getAttribute("data-print-kind") === "slip";
+      previewBox(document.getElementById("voucherEntryForm")).textContent = slip
+        ? "Practice slip — Tutorial Customer · Cash · 1,000 against TUT-S-1. Nothing stored."
+        : "Practice voucher — Tutorial Customer · Cash · 1,000 against TUT-S-1. Nothing stored.";
+      return;
+    }
+    if (phase.getAttribute("data-role") === "payment") {
+      var paySlip = phase.getAttribute("data-print-kind") === "slip";
+      previewBox(document.getElementById("voucherEntryForm")).textContent = paySlip
+        ? "Practice slip — Tutorial Supplier · Cash · 2,000 against TUT-P-1. Nothing stored."
+        : "Practice voucher — Tutorial Supplier · Cash · 2,000 against TUT-P-1. Nothing stored.";
+      return;
+    }
     if (phase.getAttribute("data-role") === "bill") {
       previewBox(document.getElementById("salesForm")).textContent =
         "Practice print — TUT-S-1 · Tutorial Customer · Tutorial FG 10 × 100 = 1,000. Nothing stored.";
@@ -881,6 +1274,26 @@
         "Practice print — Tutorial Customer · Tutorial FG 1 × 100. Export supply. Nothing stored. Stock would leave like a sales invoice.";
       return;
     }
+    if (phase.getAttribute("data-role") === "production") {
+      previewBox(document.getElementById("entryForm")).textContent =
+        "Practice print — Tutorial FG qty 10. Nothing stored. A real entry adds finished goods to stock.";
+      return;
+    }
+    if (phase.getAttribute("data-role") === "empty_return") {
+      previewBox(document.getElementById("emptyReturnForm")).textContent =
+        "Practice print — Tutorial Customer · Tutorial reel qty 1. Nothing stored. Dispatch sent the reel out. This screen is how it comes back. The real \"with customer\" report will not change.";
+      return;
+    }
+    if (phase.getAttribute("data-role") === "booking") {
+      previewBox(document.getElementById("bookingForm")).textContent =
+        "Practice print — TUT-BK-1 · Tutorial Customer · Tutorial FG 10 × 100. Nothing stored. A real booking reserves quantity.";
+      return;
+    }
+    if (phase.getAttribute("data-role") === "other_expense") {
+      previewBox(document.getElementById("otherExpenseForm")).textContent =
+        "Practice print — Tutorial expense · amount 100. Nothing stored. Pay and Cancel move money on a real save.";
+      return;
+    }
     var nameEl = document.getElementById("id_name");
     var stateEl = document.getElementById("id_state_code");
     previewBox(document.getElementById("partyForm") || document.getElementById("productForm")).textContent =
@@ -908,12 +1321,20 @@
     else if (role === "purchase_debit") paintPurchaseDebits();
     else if (role === "purchase_debit_no_inv") paintPurchaseDebitNoInv();
     else if (role === "purchase_challan") paintPurchaseChallans();
+    else if (role === "purchase_journal_credit") paintPurchaseJournalCredits();
+    else if (role === "receipt") paintReceipts();
+    else if (role === "payment") paintPayments();
     else if (role === "bank") paintBanks();
     else if (role === "bill") paintBills();
     else if (role === "service") paintServiceBills();
     else if (role === "credit") paintCreditNotes();
     else if (role === "credit_no_inv") paintCreditNoInv();
     else if (role === "dispatch") paintDispatches();
+    else if (role === "production") paintProductions();
+    else if (role === "empty_return") paintEmptyReturns();
+    else if (role === "booking") paintBookings();
+    else if (role === "other_expense") paintOtherExpenses();
+    else if (role === "customer_ledger") paintCustomerLedger();
     else if (role === "export") paintExportBills();
     else if (role === "debit") paintDebitNotes();
     else paintParties();
@@ -1107,6 +1528,70 @@
     });
   }
 
+  function paintPurchaseJournalCredits() {
+    var grid = document.getElementById("pGrid");
+    if (!grid) return;
+    var store = readStore();
+    (store.purchaseJournalCredits || []).forEach(function (c) {
+      if (!c || !c.amount) return;
+      var tr = document.createElement("tr");
+      tr.dataset.practice = "1";
+      addCell(tr, "Journal Credit Note");
+      addCell(tr, "Practice");
+      addCell(tr, "Practice");
+      addCell(tr, c.supplier || "Tutorial Supplier");
+      addCell(tr, "—");
+      addCell(tr, "100.00");
+      addCell(tr, "0.00");
+      addCell(tr, "100.00");
+      addCell(tr, "Practice save — nothing stored");
+      var body = grid.querySelector("tbody");
+      body.insertBefore(tr, body.firstChild);
+    });
+  }
+
+  function paintReceipts() {
+    var grid = document.getElementById("vGrid");
+    if (!grid) return;
+    var store = readStore();
+    (store.receipts || []).forEach(function (c) {
+      if (!c || !c.amount) return;
+      var tr = document.createElement("tr");
+      tr.dataset.practice = "1";
+      addCell(tr, "Practice");
+      addCell(tr, "Practice");
+      addCell(tr, c.customer || "Tutorial Customer");
+      addCell(tr, "1000.00");
+      addCell(tr, "Cash");
+      addCell(tr, "—");
+      addCell(tr, c.against || "TUT-S-1");
+      addCell(tr, "Practice save — nothing stored");
+      var body = grid.querySelector("tbody");
+      body.insertBefore(tr, body.firstChild);
+    });
+  }
+
+  function paintPayments() {
+    var grid = document.getElementById("vGrid");
+    if (!grid) return;
+    var store = readStore();
+    (store.payments || []).forEach(function (c) {
+      if (!c || !c.amount) return;
+      var tr = document.createElement("tr");
+      tr.dataset.practice = "1";
+      addCell(tr, "Practice");
+      addCell(tr, "Practice");
+      addCell(tr, c.supplier || "Tutorial Supplier");
+      addCell(tr, "2000.00");
+      addCell(tr, "Cash");
+      addCell(tr, "—");
+      addCell(tr, c.against || "TUT-P-1");
+      addCell(tr, "Practice save — nothing stored");
+      var body = grid.querySelector("tbody");
+      body.insertBefore(tr, body.firstChild);
+    });
+  }
+
   function paintBills() {
     var grid = document.getElementById("bGrid");
     if (!grid) return;
@@ -1245,6 +1730,122 @@
     });
   }
 
+  function paintProductions() {
+    var grid = document.getElementById("enGrid");
+    if (!grid) return;
+    var store = readStore();
+    (store.productions || []).forEach(function (c) {
+      if (!c || !c.product) return;
+      var tr = document.createElement("tr");
+      tr.dataset.practice = "1";
+      addCell(tr, "Practice");
+      addCell(tr, "Practice");
+      addCell(tr, "");
+      addCell(tr, c.product);
+      addCell(tr, "1");
+      addCell(tr, String(c.qty));
+      addCell(tr, "Practice save — nothing stored");
+      var body = grid.querySelector("tbody");
+      body.insertBefore(tr, body.firstChild);
+    });
+  }
+
+  function paintEmptyReturns() {
+    var grid = document.getElementById("emptyReturnGrid");
+    if (!grid) return;
+    var store = readStore();
+    (store.emptyReturns || []).forEach(function (c) {
+      if (!c || !c.customer) return;
+      var tr = document.createElement("tr");
+      tr.dataset.practice = "1";
+      addCell(tr, "Practice");
+      addCell(tr, "Practice");
+      addCell(tr, c.customer);
+      addCell(tr, String(c.qty) + " " + (c.packing || "Tutorial reel"));
+      addCell(tr, "Practice save — nothing stored");
+      var body = grid.querySelector("tbody");
+      body.insertBefore(tr, body.firstChild);
+    });
+  }
+
+  function paintBookings() {
+    var grid = document.getElementById("bkGrid");
+    if (!grid) return;
+    var store = readStore();
+    (store.bookings || []).forEach(function (c) {
+      if (!c || !c.customer) return;
+      var tr = document.createElement("tr");
+      tr.dataset.practice = "1";
+      addCell(tr, c.no || "Practice");
+      addCell(tr, "Booking");
+      addCell(tr, c.customer);
+      addCell(tr, c.product || "Tutorial FG");
+      addCell(tr, String(c.qty));
+      addCell(tr, String(c.amount || "1000"));
+      addCell(tr, "Practice");
+      addCell(tr, "—");
+      addCell(tr, "Practice");
+      addCell(tr, "Practice save — nothing stored");
+      var body = grid.querySelector("tbody");
+      body.insertBefore(tr, body.firstChild);
+    });
+  }
+
+  function paintOtherExpenses() {
+    var grid = document.getElementById("otherExpenseGrid");
+    if (!grid) return;
+    var store = readStore();
+    (store.otherExpenses || []).forEach(function (c) {
+      if (!c || !c.note) return;
+      var tr = document.createElement("tr");
+      tr.dataset.practice = "1";
+      addCell(tr, "Practice");
+      addCell(tr, "Practice");
+      addCell(tr, c.note);
+      addCell(tr, "Practice");
+      addCell(tr, String(c.amount));
+      addCell(tr, "Practice save — nothing stored");
+      var body = grid.querySelector("tbody");
+      body.insertBefore(tr, body.firstChild);
+    });
+  }
+
+  function paintCustomerLedger() {
+    var box = document.getElementById("tutorialPracticeLedger");
+    var list = document.getElementById("tutorialPracticeNames");
+    if (!box || !list) return;
+    var store = readStore();
+    var rows = [];
+    var bill = (store.bills || [])[0];
+    rows.push((bill && bill.no) || "TUT-S-1");
+    var rec = (store.receipts || [])[0];
+    rows.push((rec && rec.note) || "Tutorial receipt");
+    var credits = store.creditNotes || [];
+    if (credits.length) {
+      credits.forEach(function (c) {
+        rows.push("Credit note against " + ((c && c.against) || "TUT-S-1"));
+      });
+    } else {
+      rows.push("Credit note against TUT-S-1");
+    }
+    var money = store.creditNoInv || [];
+    if (money.length) {
+      money.forEach(function () {
+        rows.push("Credit note without inventory");
+      });
+    } else {
+      rows.push("Credit note without inventory");
+    }
+    list.innerHTML = "";
+    rows.forEach(function (label) {
+      var li = document.createElement("li");
+      li.textContent = label;
+      list.appendChild(li);
+    });
+    box.hidden = false;
+    ensureOption(document.getElementById("id_party"), "practice-customer", "Tutorial Customer");
+  }
+
   function paintDispatches() {
     var grid = document.getElementById("dispatchReport");
     if (!grid) return;
@@ -1302,7 +1903,7 @@
   }
 
   function armForm() {
-    var form = document.getElementById("partyForm") || document.getElementById("productForm") || document.getElementById("packForm") || document.getElementById("purchaseForm") || document.getElementById("bankForm") || document.getElementById("salesForm") || document.getElementById("dispatchForm");
+    var form = document.getElementById("partyForm") || document.getElementById("productForm") || document.getElementById("packForm") || document.getElementById("purchaseForm") || document.getElementById("bankForm") || document.getElementById("salesForm") || document.getElementById("dispatchForm") || document.getElementById("voucherEntryForm") || document.getElementById("entryForm") || document.getElementById("emptyReturnForm") || document.getElementById("bookingForm") || document.getElementById("otherExpenseForm");
     if (form) {
       form.removeAttribute("action");
       form.addEventListener("submit", function (ev) {
@@ -1311,16 +1912,77 @@
         practiceSave();
       }, true);
     }
-    var del = document.getElementById("partyDeleteForm") || document.getElementById("productDeleteForm") || document.getElementById("packDeleteForm") || document.getElementById("purchaseDeleteForm") || document.getElementById("bankDeleteForm") || document.getElementById("billDeleteForm");
+    var del = document.getElementById("partyDeleteForm") || document.getElementById("productDeleteForm") || document.getElementById("packDeleteForm") || document.getElementById("purchaseDeleteForm") || document.getElementById("bankDeleteForm") || document.getElementById("billDeleteForm") || document.getElementById("voucherDeleteForm") || document.getElementById("bookingDeleteForm") || document.getElementById("cancelOex");
     if (del) del.removeAttribute("action");
     ensurePrices();
+    var voucherRole = phase.getAttribute("data-role");
+    if (voucherRole === "receipt" || voucherRole === "payment" || voucherRole === "production") {
+      var deadPrint = document.querySelector(".ibar.print.disabled");
+      if (deadPrint) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "ibar print";
+        btn.id = "btnPrint";
+        btn.innerHTML = '<span class="ii">PR</span>Print';
+        deadPrint.replaceWith(btn);
+      }
+    }
+    if (voucherRole === "receipt" || voucherRole === "payment") keepPracticeBill();
     document.addEventListener("click", function (ev) {
-      var print = ev.target.closest(".ibar.print");
-      if (print) {
+      if (ev.target.closest("#btnSave") && document.getElementById("bookingForm")) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        practiceSave();
+        return;
+      }
+      if (ev.target.closest("#bookingConfirm") || ev.target.closest("#bookingDispatch")) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        showBookingDetail();
+        text.textContent = "Do not press Confirm or Dispatch. Those actions are blocked while the cookie is set.";
+        return;
+      }
+      if (ev.target.closest("#expensePay") || ev.target.closest("#expenseCancel")) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        showExpenseActions();
+        text.textContent = "Do not press Pay or Cancel. Those buttons move money on a real save, and the lock rejects them anyway.";
+        return;
+      }
+      if (phase.getAttribute("data-role") === "other_expense" && ev.target.closest("#expenseNav a")) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        text.textContent = "Named only. Stay on Other expense. Nothing stored.";
+        return;
+      }
+      if (ev.target.closest("#emptyReturnPrint")) {
         ev.preventDefault();
         ev.stopPropagation();
         if (steps[index] && steps[index].check) practiceSave();
         showPreview();
+        return;
+      }
+      var print = ev.target.closest(".ibar.print");
+      if (print) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        phase.setAttribute("data-print-kind", "voucher");
+        if (steps[index] && steps[index].check) practiceSave();
+        showPreview();
+        return;
+      }
+      if (ev.target.closest(".print-menu a")) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        var href = ev.target.closest("a").getAttribute("href") || "";
+        phase.setAttribute("data-print-kind", href.indexOf("doc=receipt") >= 0 ? "slip" : "voucher");
+        showPreview();
+        return;
+      }
+      if (ev.target.closest("#btnAddBank")) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        text.textContent = "Practice bank Tutorial Bank. Nothing stored.";
         return;
       }
       if (ev.target.closest("#dispatchMakeBill")) {
@@ -1352,9 +2014,19 @@
         ev.preventDefault();
         ev.stopPropagation();
         var role = phase.getAttribute("data-role");
-        text.textContent = (role === "purchase" || role === "purchase_service" || role === "purchase_debit" || role === "purchase_debit_no_inv" || role === "purchase_challan")
+        if (role === "production") {
+          text.textContent = "Practice product Tutorial FG. Nothing stored.";
+          return;
+        }
+        text.textContent = (role === "purchase" || role === "purchase_service" || role === "purchase_debit" || role === "purchase_debit_no_inv" || role === "purchase_challan" || role === "purchase_journal_credit")
           ? "Practice supplier Tutorial Supplier. Nothing stored."
           : "Practice customer Tutorial Customer. Nothing stored.";
+        return;
+      }
+      if (phase.getAttribute("data-role") === "production" && ev.target.closest('a[href*="/products/new"]')) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        text.textContent = "Practice product Tutorial FG. Nothing stored.";
         return;
       }
       if (ev.target.closest("#purAcAdd")) {
@@ -1374,6 +2046,7 @@
     document.addEventListener("keydown", function (ev) {
       if (ev.key === "F5") {
         ev.preventDefault();
+        ev.stopImmediatePropagation();
         practiceSave();
       }
       if (ev.key === "F4") {
@@ -1384,9 +2057,33 @@
       if (ev.key === "F6") {
         ev.preventDefault();
         ev.stopImmediatePropagation();
+        phase.setAttribute("data-print-kind", "voucher");
         if (steps[index] && steps[index].check) practiceSave();
         showPreview();
       }
+      if (ev.key === "F7") {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        phase.setAttribute("data-print-kind", "slip");
+        if (steps[index] && steps[index].check) practiceSave();
+        showPreview();
+      }
+    }, true);
+    document.addEventListener("change", function (ev) {
+      if (ev.target && ev.target.name === "kindPick" && ev.target.value === "purchase") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation();
+        var sale = document.querySelector('input[name=kindPick][value=sale]');
+        if (sale) sale.checked = true;
+        text.textContent = "Kind stays Customer.";
+        return;
+      }
+      if (!ev.target || ev.target.name !== "deposit" || ev.target.value !== "bank") return;
+      ensureOption(document.getElementById("id_bank"), "practice-bank", "Tutorial Bank");
+      phase.setAttribute("data-bank-open", "1");
+      phase.setAttribute("data-bank-named", "1");
+      if (steps[index] && steps[index].need === "bank") nextBtn.hidden = false;
     }, true);
   }
 
@@ -1421,7 +2118,7 @@
     var dest = phase.getAttribute("data-new");
     if (!dest) return;
     document.addEventListener("click", function (ev) {
-      var link = ev.target.closest("#billNew, #dispatchNew, a.ibar.new");
+      var link = ev.target.closest("#billNew, #dispatchNew, #voucherNew, #productionNew, #emptyReturnNew, #bookingNew, #otherExpenseNew, a.ibar.new");
       if (!link) return;
       ev.preventDefault();
       location.href = dest;
@@ -1434,10 +2131,44 @@
     }, true);
   }
 
+  function armLedger() {
+    var form = document.getElementById("ledgerFilters");
+    if (form) {
+      var party = document.getElementById("id_party");
+      if (party) party.removeAttribute("onchange");
+      form.addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        text.textContent = "Show would load a real account. Tutorial Customer is not in this ledger.";
+      }, true);
+    }
+    var finish = document.getElementById("tutorialFinish");
+    if (finish) {
+      finish.addEventListener("click", function () {
+        markDone();
+        location.href = phase.getAttribute("data-home") || "/";
+      });
+    }
+    document.addEventListener("click", function (ev) {
+      if (ev.target.closest("#ledgerPrint")) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        text.textContent = "Print stays in this tab. No print URL.";
+        return;
+      }
+      if (ev.target.closest("#ledgerFilters a") || ev.target.closest("#liveLedgerGrid a")) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        text.textContent = "This is the live ledger. Practice names are absent.";
+      }
+    }, true);
+  }
+
   paintList();
   armTutorialNew();
   if (page === "form") armForm();
   if (page === "list" && phase.getAttribute("data-role") === "packing") armPackingList();
+  if (page === "report") armLedger();
 
   fetch(phase.getAttribute("data-steps"))
     .then(function (r) { return r.json(); })

@@ -1,0 +1,21 @@
+{
+  "phase": 20,
+  "pages": {
+    "list": [
+      {"target": "#vGrid", "text": "This list is payments. Practice amount 2,000 against TUT-P-1 stays in this tab only."},
+      {"target": "#voucherNew", "text": "New opens a blank payment.", "go": "new"}
+    ],
+    "form": [
+      {"target": ".ibar.new", "text": "New opens a blank payment."},
+      {"target": ".ibar.edit", "text": "Modify opens a saved payment, or the list. Here it only opens the practice copy."},
+      {"target": ".ibar.del", "text": "Delete removes this payment. Here it only drops the practice copy."},
+      {"target": ".ibar.save", "text": "Save would post the payment. Here it checks the practice fields and stores nothing."},
+      {"target": ".ibar.print", "text": "Print stays in this tab. F6 is the voucher. F7 is the slip. No print URL."},
+      {"target": "#btnAddLine", "text": "+ Add line puts Account / Amount / Narration on the grid. Here it stays in this tab."},
+      {"target": "#btnAddBank", "text": "+ bank would open the bank master. Here it shows Tutorial Bank. Nothing stored."},
+      {"target": ".ibar.exit", "text": "Exit returns to the list. It does not end the course."},
+      {"target": "#billGrid", "text": "Against bills: adjust 2,000 on TUT-P-1 from this tab. The real grid may be empty. Adjust 0 would be on account."},
+      {"target": "#voucherEntryForm", "text": "Account Tutorial Supplier, amount 2,000, adjust TUT-P-1, Cash, then press Save. This is money out to the supplier. None of that is written.", "check": "payment"}
+    ]
+  }
+}

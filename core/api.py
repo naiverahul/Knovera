@@ -14,6 +14,7 @@ from django.utils.dateparse import parse_datetime
 
 from .models import BackupRun, Bill, Booking, Dispatch, EntryBatch, EntryMode, GateScanEvent, Party, Product, WeighLine
 from . import costing, hot_cache
+from .tutorial import write_blocked
 from .gate_cache import build_snapshot
 from .qr import normalize_qr_token
 
@@ -593,6 +594,9 @@ def booking_material_balances(request):
 @permission_classes([IsAuthenticated])
 def booking_create(request):
     """Create a draft or confirmed booking. Over-commit is allowed; position is on the detail page."""
+    blocked = write_blocked(request)
+    if blocked:
+        return blocked
     err, fields = _booking_write_fields(request)
     if err is not None:
         return err
@@ -621,6 +625,9 @@ def booking_create(request):
 @permission_classes([IsAuthenticated])
 def booking_reserve(request, pk: int):
     """GET retrieve. POST confirm draft. PUT update. DELETE when unblocked."""
+    blocked = write_blocked(request)
+    if blocked:
+        return blocked
     booking = (
         Booking.objects.filter(pk=pk).select_related("party", "dispatch")
         .prefetch_related(
