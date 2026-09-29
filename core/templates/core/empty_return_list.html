@@ -1,13 +1,14 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block title %}Empty packing returns — {{ app_name }}{% endblock %}
 {% block topbar_title %}Transactions → Empty packing returns{% endblock %}
 {% block content %}
 <h1>Empty packing returns</h1>
 <div class="actions">
-  <a class="btn" href="{% url 'empty-return-new' %}">+ Empty return</a>
+  <a class="btn" id="emptyReturnNew" href="{% url 'empty-return-new' %}">+ Empty return</a>
   {% if "report.stock" in access_keys %}<a class="btn secondary" href="{% url 'report-reels' %}">Packing with customers</a>{% endif %}
 </div>
-<table class="grid">
+<table class="grid" id="emptyReturnGrid">
   <thead><tr><th>Slip</th><th>Date</th><th>Customer</th><th>Lines</th><th></th></tr></thead>
   <tbody>
   {% for r in rows %}
@@ -30,4 +31,12 @@
   {% if page.has_next %}<a href="?{% if page_qs %}{{ page_qs }}&{% endif %}page={{ page.next_page_number }}">Next</a>{% endif %}
 </p>
 {% endif %}
+<div id="tutorialPhase" hidden data-phase="22" data-page="list" data-role="empty_return"
+     data-steps="{% static 'core/tutorial/phase-22.json' %}"
+     data-new="{% url 'empty-return-new' %}"
+     data-list="{% url 'empty-return-list' %}"
+     data-home="{% url 'dashboard' %}"></div>
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'core/tutorial.js' %}"></script>
 {% endblock %}

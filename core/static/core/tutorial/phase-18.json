@@ -1,0 +1,21 @@
+{
+  "phase": 18,
+  "pages": {
+    "list": [
+      {"target": "#pGrid", "text": "This list is journal credit notes. Practice amount 100 stays in this tab only."},
+      {"target": "#purchaseNew", "text": "New opens a blank journal credit note.", "go": "new"}
+    ],
+    "form": [
+      {"target": ".ibar.new", "text": "New opens a blank journal credit note."},
+      {"target": ".ibar.edit", "text": "Modify opens a saved journal credit note, or the list. Here it only opens the practice copy."},
+      {"target": ".ibar.del", "text": "Delete removes this journal credit note. Here it only drops the practice copy."},
+      {"target": ".ibar.save", "text": "Save would post the journal credit note. Here it checks the practice fields and stores nothing."},
+      {"target": "#btnDetails", "text": "Purchase Details is the same panel as the purchase invoice. Open it if you want. This step does not require it."},
+      {"target": ".ibar.print", "text": "Print and Save+Print stay in this tab. No print URL."},
+      {"target": "#btnProfile", "text": "Supplier Profile would open the party master. Here it shows the practice supplier."},
+      {"target": "#purCash", "text": "Cash Purchase stays off."},
+      {"target": ".ibar.exit", "text": "Exit returns to the list. It does not end the course."},
+      {"target": "#purchaseAmount", "text": "Supplier Tutorial Supplier, amount 100, no product, then press Save. Supplier credit. No stock.", "check": "purchase_journal_credit"}
+    ]
+  }
+}

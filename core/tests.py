@@ -4557,6 +4557,8 @@ class UserAccessGrantTests(TestCase):
         self.assertNotContains(form, "phase-16.json")
         self.assertNotContains(self.client.get("/purchases/new/?kind=journal_credit"), "phase-17.json")
         journal_credit = self.client.get("/purchases/new/?kind=journal_credit")
+        self.assertContains(journal_credit, "phase-18.json")
+        self.assertContains(journal_credit, 'data-role="purchase_journal_credit"')
         self.assertContains(journal_credit, 'id="purchaseAmount"')
         self.assertContains(journal_credit, "id_declared_amount")
         self.assertContains(journal_credit, 'id="id_party"')
@@ -4566,7 +4568,6 @@ class UserAccessGrantTests(TestCase):
         self.assertNotContains(journal_credit, 'id="entryStrip"')
         self.assertNotContains(journal_credit, 'id="purchasePrintRate"')
         self.assertNotContains(journal_credit, 'id="purchaseAgainst"')
-        self.assertNotContains(journal_credit, 'id="tutorialPhase"')
         picker = self.client.get("/tutorial/")
         self.assertContains(picker, "/purchases/new/?kind=challan")
         body = Path("core/static/core/tutorial/phase-17.json").read_text()
@@ -4630,6 +4631,768 @@ class UserAccessGrantTests(TestCase):
         self.assertTrue(
             Purchase.objects.exclude(pk=kept.pk).filter(doc_type=Purchase.DocType.CHALLAN).exists()
         )
+
+    def test_phase_18_journal_credit_practice_is_not_a_purchase(self):
+        from pathlib import Path
+
+        from django.utils import timezone
+
+        from .models import Party, Purchase
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/purchases/?kind=journal_credit")
+        self.assertContains(page, 'data-phase="18"')
+        self.assertContains(page, "phase-18.json")
+        self.assertContains(page, 'id="purchaseNew"')
+        self.assertContains(page, 'id="pGrid"')
+        self.assertNotContains(page, "phase-17.json")
+        form = self.client.get("/purchases/new/?kind=journal_credit")
+        self.assertContains(form, 'data-page="form"')
+        self.assertContains(form, 'data-role="purchase_journal_credit"')
+        self.assertContains(form, 'id="purchaseAmount"')
+        self.assertContains(form, "id_declared_amount")
+        self.assertContains(form, 'id="btnDetails"')
+        self.assertContains(form, 'id="btnProfile"')
+        self.assertContains(form, 'id="btnSavePrint"')
+        self.assertContains(form, 'id="id_party"')
+        self.assertContains(form, 'id="purCash"')
+        self.assertContains(form, 'id="purchaseForm"')
+        self.assertNotContains(form, 'id="entryStrip"')
+        self.assertNotContains(form, 'id="purchasePrintRate"')
+        self.assertNotContains(form, 'id="purchaseAgainst"')
+        self.assertNotContains(form, 'id="purOrders"')
+        self.assertContains(form, 'data-next="/vouchers/receipt/new/"')
+        challan = self.client.get("/purchases/new/?kind=challan")
+        self.assertContains(challan, 'data-next="/purchases/new/?kind=journal_credit"')
+        self.assertNotContains(form, "phase-17.json")
+        self.assertNotContains(self.client.get("/vouchers/receipt/new/"), "phase-18.json")
+        picker = self.client.get("/tutorial/")
+        self.assertContains(picker, "/purchases/new/?kind=journal_credit")
+        body = Path("core/static/core/tutorial/phase-18.json").read_text()
+        self.assertIn("100", body)
+        self.assertIn("Supplier credit", body)
+        self.assertIn("No stock", body)
+        self.assertNotIn("F2", body)
+        self.assertNotIn("Esc", body)
+        self.assertIn("purchaseJournalCredits", Path("core/static/core/tutorial.js").read_text())
+
+        supplier = Party.objects.create(name="Keep Journal Credit Supplier", party_type="supplier", state_code="27")
+        payload = {
+            "party": str(supplier.pk),
+            "purchase_date": timezone.localdate().isoformat(),
+            "kind": "journal_credit",
+            "gst_percent": "0",
+            "tax_amount": "0",
+            "declared_amount": "100",
+            "lines-TOTAL_FORMS": "0",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+        }
+
+        self.client.cookies["knovera_tutorial"] = "1"
+        before = Purchase.objects.count()
+        blocked = self.client.post("/purchases/new/?kind=journal_credit", payload)
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(Purchase.objects.count(), before)
+        self.assertFalse(Purchase.objects.filter(doc_type=Purchase.DocType.JOURNAL_CREDIT).exists())
+
+        kept = Purchase.objects.create(
+            party=supplier, purchase_date=timezone.localdate(), doc_type=Purchase.DocType.JOURNAL_CREDIT,
+        )
+        denied = self.client.post(f"/purchases/{kept.pk}/delete/")
+        self.assertEqual(denied.status_code, 409)
+        self.assertTrue(Purchase.objects.filter(pk=kept.pk).exists())
+
+        edited = self.client.post(f"/purchases/{kept.pk}/?mode=edit", payload)
+        self.assertEqual(edited.status_code, 409)
+        kept.refresh_from_db()
+        self.assertEqual(kept.party_id, supplier.pk)
+
+        del self.client.cookies["knovera_tutorial"]
+        saved = self.client.post("/purchases/new/?kind=journal_credit", payload)
+        self.assertNotEqual(saved.status_code, 409)
+        self.assertTrue(
+            Purchase.objects.exclude(pk=kept.pk).filter(doc_type=Purchase.DocType.JOURNAL_CREDIT).exists()
+        )
+
+    def test_phase_19_receipt_practice_is_not_a_voucher(self):
+        from pathlib import Path
+
+        from django.utils import timezone
+
+        from .models import Party, PartyVoucher
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/vouchers/receipt/")
+        self.assertContains(page, 'data-phase="19"')
+        self.assertContains(page, "phase-19.json")
+        self.assertContains(page, 'id="voucherNew"')
+        self.assertContains(page, 'id="vGrid"')
+        self.assertNotContains(page, "phase-18.json")
+        form = self.client.get("/vouchers/receipt/new/")
+        self.assertContains(form, 'data-page="form"')
+        self.assertContains(form, 'data-role="receipt"')
+        self.assertContains(form, 'id="voucherEntryForm"')
+        self.assertContains(form, 'id="accountPick"')
+        self.assertContains(form, 'id="entryAmount"')
+        self.assertContains(form, 'id="id_note"')
+        self.assertContains(form, 'id="id_bank"')
+        self.assertContains(form, 'id="id_reference"')
+        self.assertContains(form, 'id="linesGrid"')
+        self.assertContains(form, 'id="billGrid"')
+        self.assertContains(form, 'id="billEmpty"')
+        self.assertContains(form, 'id="btnAddBank"')
+        self.assertContains(form, 'id="btnAddLine"')
+        self.assertContains(form, 'name="deposit"')
+        self.assertContains(form, 'value="cash"')
+        self.assertContains(form, 'value="bank"')
+        self.assertContains(form, "F6 Print Voucher")
+        self.assertContains(form, "F7 Print Receipt")
+        self.assertContains(form, "Against bills")
+        self.assertContains(form, 'data-next="/vouchers/payment/new/"')
+        journal = self.client.get("/purchases/new/?kind=journal_credit")
+        self.assertContains(journal, 'data-next="/vouchers/receipt/new/"')
+        self.assertNotContains(form, "phase-18.json")
+        self.assertNotContains(self.client.get("/vouchers/payment/new/"), "phase-19.json")
+        picker = self.client.get("/tutorial/")
+        self.assertContains(picker, "/vouchers/receipt/new/")
+        body = Path("core/static/core/tutorial/phase-19.json").read_text()
+        self.assertIn("1,000", body)
+        self.assertIn("Tutorial receipt", body)
+        self.assertIn("TUT-S-1", body)
+        self.assertIn("Tutorial Bank", body)
+        self.assertIn("UPI", body)
+        self.assertIn("NEFT", body)
+        self.assertIn("Cash posts to cash", body)
+        self.assertIn("on account", body)
+        self.assertNotIn("F2", body)
+        self.assertNotIn("Esc", body)
+        js = Path("core/static/core/tutorial.js").read_text()
+        self.assertIn("saveReceipt", js)
+        self.assertIn('key: "receipts"', js)
+
+        customer = Party.objects.create(name="Keep Receipt Customer", party_type="customer", state_code="27")
+        payload = {
+            "party": str(customer.pk),
+            "voucher_date": timezone.localdate().isoformat(),
+            "amount": "1000",
+            "deposit": "cash",
+            "mode": "cash",
+            "note": "Tutorial receipt",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-account_key": f"party:{customer.pk}",
+            "lines-0-amount": "1000",
+            "lines-0-narration": "Tutorial receipt",
+            "lines-0-sort_order": "0",
+            "adjusts-TOTAL_FORMS": "0",
+            "adjusts-INITIAL_FORMS": "0",
+            "adjusts-MIN_NUM_FORMS": "0",
+            "adjusts-MAX_NUM_FORMS": "1000",
+        }
+
+        self.client.cookies["knovera_tutorial"] = "1"
+        before = PartyVoucher.objects.count()
+        blocked = self.client.post("/vouchers/receipt/new/", payload)
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(PartyVoucher.objects.count(), before)
+        self.assertFalse(PartyVoucher.objects.filter(voucher_type=PartyVoucher.Type.RECEIPT).exists())
+
+        kept = PartyVoucher.objects.create(
+            party=customer, voucher_type=PartyVoucher.Type.RECEIPT, amount=Decimal("10.00"),
+        )
+        denied = self.client.post(f"/vouchers/receipt/{kept.pk}/delete/")
+        self.assertEqual(denied.status_code, 409)
+        self.assertTrue(PartyVoucher.objects.filter(pk=kept.pk).exists())
+
+        edited = self.client.post(f"/vouchers/receipt/{kept.pk}/?mode=edit", payload)
+        self.assertEqual(edited.status_code, 409)
+        kept.refresh_from_db()
+        self.assertEqual(kept.party_id, customer.pk)
+
+        del self.client.cookies["knovera_tutorial"]
+        saved = self.client.post("/vouchers/receipt/new/", payload)
+        self.assertNotEqual(saved.status_code, 409)
+        self.assertTrue(
+            PartyVoucher.objects.exclude(pk=kept.pk).filter(voucher_type=PartyVoucher.Type.RECEIPT).exists()
+        )
+
+    def test_phase_20_payment_practice_is_not_a_voucher(self):
+        from pathlib import Path
+
+        from django.utils import timezone
+
+        from .models import Party, PartyVoucher
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/vouchers/payment/")
+        self.assertContains(page, 'data-phase="20"')
+        self.assertContains(page, "phase-20.json")
+        self.assertContains(page, 'id="voucherNew"')
+        self.assertContains(page, 'id="vGrid"')
+        self.assertNotContains(page, "phase-19.json")
+        form = self.client.get("/vouchers/payment/new/")
+        self.assertContains(form, 'data-page="form"')
+        self.assertContains(form, 'data-role="payment"')
+        self.assertContains(form, 'id="voucherEntryForm"')
+        self.assertContains(form, 'id="accountPick"')
+        self.assertContains(form, 'id="entryAmount"')
+        self.assertContains(form, 'id="id_note"')
+        self.assertContains(form, 'id="id_bank"')
+        self.assertContains(form, 'id="id_reference"')
+        self.assertContains(form, 'id="linesGrid"')
+        self.assertContains(form, 'id="billGrid"')
+        self.assertContains(form, 'id="billEmpty"')
+        self.assertContains(form, 'id="btnAddBank"')
+        self.assertContains(form, 'id="btnAddLine"')
+        self.assertContains(form, 'name="deposit"')
+        self.assertContains(form, 'value="cash"')
+        self.assertContains(form, 'value="bank"')
+        self.assertContains(form, "F6 Print Voucher")
+        self.assertContains(form, "F7 Print Payment")
+        self.assertContains(form, "Against bills")
+        self.assertContains(form, 'data-next="/production/new/"')
+        receipt = self.client.get("/vouchers/receipt/new/")
+        self.assertContains(receipt, 'data-next="/vouchers/payment/new/"')
+        self.assertNotContains(form, "phase-19.json")
+        self.assertNotContains(self.client.get("/production/new/"), "phase-20.json")
+        picker = self.client.get("/tutorial/")
+        self.assertContains(picker, "/vouchers/payment/new/")
+        body = Path("core/static/core/tutorial/phase-20.json").read_text()
+        self.assertIn("2,000", body)
+        self.assertIn("Tutorial Supplier", body)
+        self.assertIn("TUT-P-1", body)
+        self.assertIn("money out to the supplier", body)
+        self.assertNotIn("F2", body)
+        self.assertNotIn("Esc", body)
+        js = Path("core/static/core/tutorial.js").read_text()
+        self.assertIn("savePayment", js)
+        self.assertIn('key: "payments"', js)
+
+        supplier = Party.objects.create(name="Keep Payment Supplier", party_type="supplier", state_code="27")
+        payload = {
+            "party": str(supplier.pk),
+            "voucher_date": timezone.localdate().isoformat(),
+            "amount": "2000",
+            "deposit": "cash",
+            "mode": "cash",
+            "note": "Tutorial payment",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-account_key": f"party:{supplier.pk}",
+            "lines-0-amount": "2000",
+            "lines-0-narration": "Tutorial payment",
+            "lines-0-sort_order": "0",
+            "adjusts-TOTAL_FORMS": "0",
+            "adjusts-INITIAL_FORMS": "0",
+            "adjusts-MIN_NUM_FORMS": "0",
+            "adjusts-MAX_NUM_FORMS": "1000",
+        }
+
+        self.client.cookies["knovera_tutorial"] = "1"
+        before = PartyVoucher.objects.count()
+        blocked = self.client.post("/vouchers/payment/new/", payload)
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(PartyVoucher.objects.count(), before)
+        self.assertFalse(PartyVoucher.objects.filter(voucher_type=PartyVoucher.Type.PAYMENT).exists())
+
+        kept = PartyVoucher.objects.create(
+            party=supplier, voucher_type=PartyVoucher.Type.PAYMENT, amount=Decimal("10.00"),
+        )
+        denied = self.client.post(f"/vouchers/payment/{kept.pk}/delete/")
+        self.assertEqual(denied.status_code, 409)
+        self.assertTrue(PartyVoucher.objects.filter(pk=kept.pk).exists())
+
+        edited = self.client.post(f"/vouchers/payment/{kept.pk}/?mode=edit", payload)
+        self.assertEqual(edited.status_code, 409)
+        kept.refresh_from_db()
+        self.assertEqual(kept.party_id, supplier.pk)
+
+        del self.client.cookies["knovera_tutorial"]
+        saved = self.client.post("/vouchers/payment/new/", payload)
+        self.assertNotEqual(saved.status_code, 409)
+        self.assertTrue(
+            PartyVoucher.objects.exclude(pk=kept.pk).filter(voucher_type=PartyVoucher.Type.PAYMENT).exists()
+        )
+
+    def test_phase_21_production_practice_is_not_an_entry(self):
+        from pathlib import Path
+
+        from django.utils import timezone
+
+        from .models import Product, ProductionEntry, ProductionEntryLine, Unit
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/production/")
+        self.assertContains(page, 'data-phase="21"')
+        self.assertContains(page, "phase-21.json")
+        self.assertContains(page, 'id="productionNew"')
+        self.assertContains(page, 'id="enGrid"')
+        self.assertNotContains(page, "phase-20.json")
+        form = self.client.get("/production/new/")
+        self.assertContains(form, 'data-page="form"')
+        self.assertContains(form, 'data-role="production"')
+        self.assertContains(form, 'id="entryForm"')
+        self.assertContains(form, 'id="eProduct"')
+        self.assertContains(form, 'id="eQty"')
+        self.assertContains(form, 'id="stockTable"')
+        self.assertContains(form, 'id="entryStrip"')
+        self.assertContains(form, 'id="btnAddLine"')
+        self.assertContains(form, 'class="ibar new"')
+        self.assertContains(form, 'class="ibar edit"')
+        self.assertContains(form, 'class="ibar save"')
+        self.assertContains(form, 'class="ibar print')
+        self.assertContains(form, 'class="ibar exit"')
+        self.assertContains(form, "Add product")
+        self.assertContains(form, 'data-next="/reels/returns/new/"')
+        self.assertNotContains(form, "F4 Delete")
+        self.assertNotContains(form, "ibar del")
+        self.assertNotContains(form, "phase-20.json")
+        payment = self.client.get("/vouchers/payment/new/")
+        self.assertContains(payment, 'data-next="/production/new/"')
+        self.assertNotContains(self.client.get("/reels/returns/new/"), "phase-21.json")
+        picker = self.client.get("/tutorial/")
+        self.assertContains(picker, "/production/new/")
+        body = Path("core/static/core/tutorial/phase-21.json").read_text()
+        self.assertIn("Tutorial FG", body)
+        self.assertIn("qty 10", body)
+        self.assertIn("adds finished goods to stock", body)
+        self.assertNotIn("F2", body)
+        self.assertNotIn("Esc", body)
+        self.assertNotIn("Delete", body)
+        js = Path("core/static/core/tutorial.js").read_text()
+        self.assertIn("saveProduction", js)
+        self.assertIn('key: "productions"', js)
+
+        Unit.ensure_standards()
+        nos = Unit.objects.get(code="NOS")
+        product = Product.objects.create(name="Keep FG", unit=nos)
+        payload = {
+            "doc_no": "21",
+            "entry_date": timezone.localdate().isoformat(),
+            "remarks": "Tutorial production",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-product": str(product.pk),
+            "lines-0-qty": "10",
+            "lines-0-sort_order": "0",
+        }
+
+        self.client.cookies["knovera_tutorial"] = "1"
+        before = ProductionEntry.objects.count()
+        blocked = self.client.post("/production/new/", payload)
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(ProductionEntry.objects.count(), before)
+
+        kept = ProductionEntry.objects.create(doc_no=1, remarks="keep")
+        ProductionEntryLine.objects.create(entry=kept, product=product, qty=Decimal("1"))
+        denied = self.client.post(f"/production/{kept.pk}/delete/")
+        self.assertEqual(denied.status_code, 409)
+        self.assertTrue(ProductionEntry.objects.filter(pk=kept.pk).exists())
+
+        edited = self.client.post(f"/production/{kept.pk}/?mode=edit", payload)
+        self.assertEqual(edited.status_code, 409)
+        kept.refresh_from_db()
+        self.assertEqual(kept.remarks, "keep")
+
+        del self.client.cookies["knovera_tutorial"]
+        saved = self.client.post("/production/new/", payload)
+        self.assertNotEqual(saved.status_code, 409)
+        self.assertTrue(ProductionEntry.objects.exclude(pk=kept.pk).exists())
+
+    def test_phase_22_empty_return_practice_is_not_a_return(self):
+        from pathlib import Path
+
+        from django.utils import timezone
+
+        from .models import EmptyReturn, EmptyReturnLine, PackingMaterial, PackingTransaction, Party
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/reels/returns/")
+        self.assertContains(page, 'data-phase="22"')
+        self.assertContains(page, "phase-22.json")
+        self.assertContains(page, 'id="emptyReturnNew"')
+        self.assertContains(page, 'id="emptyReturnGrid"')
+        self.assertNotContains(page, "phase-21.json")
+        form = self.client.get("/reels/returns/new/")
+        self.assertContains(form, 'data-page="form"')
+        self.assertContains(form, 'data-role="empty_return"')
+        self.assertContains(form, 'id="emptyReturnForm"')
+        self.assertContains(form, 'id="id_party"')
+        self.assertContains(form, 'id="emptyReturnLines"')
+        self.assertContains(form, 'id="erlineAdd"')
+        self.assertContains(form, 'id="emptyReturnSave"')
+        self.assertContains(form, 'id="emptyReturnPrint"')
+        self.assertContains(form, 'id="emptyReturnExit"')
+        self.assertContains(form, "Post empty return")
+        self.assertContains(form, "Cancel")
+        self.assertContains(form, 'id="id_lines-0-packaging_type"')
+        self.assertContains(form, 'id="id_lines-0-qty"')
+        self.assertContains(form, 'data-next="/booking/new/"')
+        self.assertNotContains(form, "phase-21.json")
+        production = self.client.get("/production/new/")
+        self.assertContains(production, 'data-next="/reels/returns/new/"')
+        self.assertNotContains(self.client.get("/booking/new/"), "phase-22.json")
+        book = self.client.get("/booking/new/")
+        self.assertContains(book, 'id="bookingForm"')
+        self.assertContains(book, 'class="ibar new"')
+        self.assertContains(book, 'id="btnSave"')
+        self.assertContains(book, 'id="btnSavePrint"')
+        self.assertContains(book, 'class="ibar exit"')
+        self.assertContains(book, 'id="party"')
+        self.assertContains(book, 'id="lineGrid"')
+        self.assertContains(book, 'id="addProcessing"')
+        self.assertContains(book, "Add processing cost")
+        self.assertContains(book, "Customer")
+        books = self.client.get("/booking/")
+        self.assertContains(books, "+ Book order")
+        picker = self.client.get("/tutorial/")
+        self.assertContains(picker, "/reels/returns/new/")
+        body = Path("core/static/core/tutorial/phase-22.json").read_text()
+        self.assertIn("Tutorial Customer", body)
+        self.assertIn("Tutorial reel", body)
+        self.assertIn("qty 1", body)
+        self.assertIn("with customer", body)
+        self.assertIn("dispatch sent the reel out", body.lower())
+        self.assertNotIn("F2", body)
+        self.assertNotIn("Esc", body)
+        self.assertNotIn("Delete", body)
+        js = Path("core/static/core/tutorial.js").read_text()
+        self.assertIn("saveEmptyReturn", js)
+        self.assertIn('key: "emptyReturns"', js)
+
+        PackingMaterial.ensure_defaults()
+        material = PackingMaterial.objects.get(code="white")
+        customer = Party.objects.create(name="Keep Return Customer", party_type="customer", state_code="27")
+        PackingTransaction.objects.create(
+            packing_material=material,
+            party=customer,
+            quantity=Decimal("-5"),
+            actual_weight_kg=Decimal("0"),
+            transaction_type=PackingTransaction.TransactionType.DISPATCH_ISSUE,
+        )
+        payload = {
+            "party": str(customer.pk),
+            "return_date": timezone.localdate().isoformat(),
+            "notes": "Tutorial empty return",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-packaging_type": str(material.pk),
+            "lines-0-qty": "1",
+            "lines-0-actual_weight_kg": "0",
+        }
+
+        self.client.cookies["knovera_tutorial"] = "1"
+        before = EmptyReturn.objects.count()
+        blocked = self.client.post("/reels/returns/new/", payload)
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(EmptyReturn.objects.count(), before)
+
+        kept = EmptyReturn.objects.create(party=customer, notes="keep")
+        EmptyReturnLine.objects.create(empty_return=kept, packaging_type=material, qty=Decimal("1"))
+        edited = self.client.post(f"/reels/returns/{kept.pk}/", payload)
+        self.assertEqual(edited.status_code, 409)
+        kept.refresh_from_db()
+        self.assertEqual(kept.notes, "keep")
+
+        del self.client.cookies["knovera_tutorial"]
+        saved = self.client.post("/reels/returns/new/", payload)
+        self.assertNotEqual(saved.status_code, 409)
+        self.assertTrue(EmptyReturn.objects.exclude(pk=kept.pk).exists())
+
+    def test_phase_23_booking_practice_is_not_an_order(self):
+        from pathlib import Path
+
+        from .models import Booking, Party, Product, Unit
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/booking/")
+        self.assertContains(page, 'data-phase="23"')
+        self.assertContains(page, "phase-23.json")
+        self.assertContains(page, 'id="bookingNew"')
+        self.assertContains(page, 'id="bkGrid"')
+        self.assertNotContains(page, "phase-22.json")
+        form = self.client.get("/booking/new/")
+        self.assertContains(form, 'data-page="form"')
+        self.assertContains(form, 'data-role="booking"')
+        self.assertContains(form, 'id="bookingForm"')
+        self.assertContains(form, 'id="party"')
+        self.assertContains(form, 'id="lineGrid"')
+        self.assertContains(form, 'id="addProcessing"')
+        self.assertContains(form, 'id="btnSave"')
+        self.assertContains(form, 'id="btnSavePrint"')
+        self.assertContains(form, 'id="bookingConfirm"')
+        self.assertContains(form, 'id="bookingDispatch"')
+        self.assertContains(form, 'class="ibar new"')
+        self.assertContains(form, 'class="ibar edit"')
+        self.assertContains(form, 'class="ibar del')
+        self.assertContains(form, 'class="ibar save"')
+        self.assertContains(form, 'class="ibar print"')
+        self.assertContains(form, 'class="ibar exit"')
+        self.assertContains(form, "Add processing cost")
+        self.assertContains(form, "Customer")
+        self.assertContains(form, 'data-next="/expenses/other/new/"')
+        self.assertNotContains(form, "phase-22.json")
+        empty = self.client.get("/reels/returns/new/")
+        self.assertContains(empty, 'data-next="/booking/new/"')
+        self.assertNotContains(self.client.get("/expenses/other/new/"), "phase-23.json")
+        expense = self.client.get("/expenses/other/new/")
+        self.assertContains(expense, "New other expense")
+        self.assertContains(expense, 'id="id_amount"')
+        self.assertContains(expense, 'id="id_detail"')
+        self.assertContains(expense, ">Save<")
+        self.assertContains(expense, "Dashboard")
+        self.assertContains(expense, "Ledger")
+        self.assertContains(expense, "Electricity")
+        self.assertContains(expense, "Employees")
+        self.assertContains(expense, "Salary")
+        self.assertContains(expense, "Dihadi")
+        self.assertContains(expense, "Sales persons")
+        self.assertContains(expense, "Commission")
+        picker = self.client.get("/tutorial/")
+        self.assertContains(picker, "/booking/new/")
+        body = Path("core/static/core/tutorial/phase-23.json").read_text()
+        self.assertIn("Tutorial Customer", body)
+        self.assertIn("Tutorial FG", body)
+        self.assertIn("qty 10", body)
+        self.assertIn("rate 100", body)
+        self.assertIn("Add processing cost", body)
+        self.assertIn("reserves quantity", body)
+        self.assertIn("blocked while the cookie is set", body)
+        self.assertNotIn("F2", body)
+        self.assertNotIn("Esc", body)
+        js = Path("core/static/core/tutorial.js").read_text()
+        self.assertIn("saveBooking", js)
+        self.assertIn('key: "bookings"', js)
+
+        Unit.ensure_standards()
+        nos = Unit.objects.get(code="NOS")
+        product = Product.objects.create(name="Keep Book FG", unit=nos)
+        customer = Party.objects.create(
+            name="Keep Book Customer", party_type="customer", state_code="27",
+        )
+        payload = {
+            "party_id": customer.pk,
+            "lines": [{"product_id": product.pk, "qty": "10", "rate": "100"}],
+        }
+
+        self.client.cookies["knovera_tutorial"] = "1"
+        quote = self.client.get("/api/booking/default-rate/", {"product_id": product.pk})
+        self.assertEqual(quote.status_code, 200)
+        before = Booking.objects.count()
+        blocked = self.client.post(
+            "/api/booking/", json.dumps(payload), content_type="application/json",
+        )
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(Booking.objects.count(), before)
+
+        kept = Booking.create_reserved(
+            party=customer,
+            lines=[{"product_id": product.pk, "qty": "1", "rate": "10"}],
+            status=Booking.Status.DRAFT,
+            user=self.owner,
+        )
+        denied = self.client.post(f"/booking/{kept.pk}/confirm/")
+        self.assertEqual(denied.status_code, 409)
+        kept.refresh_from_db()
+        self.assertEqual(kept.status, Booking.Status.DRAFT)
+
+        updated = self.client.put(
+            f"/api/booking/{kept.pk}/",
+            json.dumps(payload),
+            content_type="application/json",
+        )
+        self.assertEqual(updated.status_code, 409)
+
+        confirmed = Booking.create_reserved(
+            party=customer,
+            lines=[{"product_id": product.pk, "qty": "1", "rate": "10"}],
+            user=self.owner,
+        )
+        slipped = self.client.post(f"/booking/{confirmed.pk}/dispatch/")
+        self.assertEqual(slipped.status_code, 409)
+        confirmed.refresh_from_db()
+        self.assertFalse(confirmed.dispatch_id)
+
+        wiped = self.client.post(f"/booking/{kept.pk}/delete/")
+        self.assertEqual(wiped.status_code, 409)
+        self.assertTrue(Booking.objects.filter(pk=kept.pk).exists())
+
+        del self.client.cookies["knovera_tutorial"]
+        saved = self.client.post(
+            "/api/booking/", json.dumps(payload), content_type="application/json",
+        )
+        self.assertNotEqual(saved.status_code, 409)
+        self.assertTrue(Booking.objects.exclude(pk__in=[kept.pk, confirmed.pk]).exists())
+
+    def test_phase_24_other_expense_practice_is_not_an_entry(self):
+        from pathlib import Path
+
+        from django.utils import timezone
+
+        from .expense_models import OtherExpense, PaymentStatus
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/expenses/other/")
+        self.assertContains(page, 'data-phase="24"')
+        self.assertContains(page, "phase-24.json")
+        self.assertContains(page, 'id="otherExpenseNew"')
+        self.assertContains(page, 'id="otherExpenseGrid"')
+        self.assertNotContains(page, "phase-23.json")
+        form = self.client.get("/expenses/other/new/")
+        self.assertContains(form, 'data-page="form"')
+        self.assertContains(form, 'data-role="other_expense"')
+        self.assertContains(form, 'id="otherExpenseForm"')
+        self.assertContains(form, 'id="id_amount"')
+        self.assertContains(form, 'id="id_detail"')
+        self.assertContains(form, 'id="otherExpenseSave"')
+        self.assertContains(form, 'id="expenseNav"')
+        self.assertContains(form, 'id="expenseNavDashboard"')
+        self.assertContains(form, 'id="expenseNavLedger"')
+        self.assertContains(form, 'id="expenseNavElectricity"')
+        self.assertContains(form, 'id="expenseNavEmployees"')
+        self.assertContains(form, 'id="expenseNavSalary"')
+        self.assertContains(form, 'id="expenseNavDihadi"')
+        self.assertContains(form, 'id="expenseNavSalespersons"')
+        self.assertContains(form, 'id="expenseNavCommission"')
+        self.assertContains(form, 'id="expensePay"')
+        self.assertContains(form, 'id="expenseCancel"')
+        self.assertContains(form, 'data-next="/reports/customer-ledger/"')
+        self.assertNotContains(form, "phase-23.json")
+        book = self.client.get("/booking/new/")
+        self.assertContains(book, 'data-next="/expenses/other/new/"')
+        self.assertNotContains(self.client.get("/reports/customer-ledger/"), "phase-24.json")
+        ledger = self.client.get("/reports/customer-ledger/")
+        self.assertContains(ledger, "Customer Ledger")
+        self.assertContains(ledger, 'id="id_party"')
+        self.assertContains(ledger, 'id="ledgerShow"')
+        self.assertContains(ledger, "A/c Name")
+        picker = self.client.get("/tutorial/")
+        self.assertContains(picker, "/expenses/other/new/")
+        body = Path("core/static/core/tutorial/phase-24.json").read_text()
+        self.assertIn("Tutorial expense", body)
+        self.assertIn("Amount 100", body)
+        self.assertIn("Dashboard", body)
+        self.assertIn("Pay would move money", body)
+        self.assertIn("Cancel would move money", body)
+        self.assertNotIn("F2", body)
+        self.assertNotIn("Esc", body)
+        js = Path("core/static/core/tutorial.js").read_text()
+        self.assertIn("saveExpense", js)
+        self.assertIn('key: "otherExpenses"', js)
+
+        payload = {
+            "detail": "Tutorial expense",
+            "amount": "100",
+            "amount_paid": "0",
+            "paid_to_name": "Keep payee",
+            "category": "other_operating",
+            "expense_date": timezone.localdate().isoformat(),
+        }
+
+        self.client.cookies["knovera_tutorial"] = "1"
+        before = OtherExpense.objects.count()
+        blocked = self.client.post("/expenses/other/new/", payload)
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(OtherExpense.objects.count(), before)
+
+        kept = OtherExpense.objects.create(
+            detail="keep", amount="10", paid_to_name="Keep",
+            category="other_operating",
+        )
+        edited = self.client.post(f"/expenses/other/{kept.pk}/", payload)
+        self.assertEqual(edited.status_code, 409)
+        kept.refresh_from_db()
+        self.assertEqual(kept.detail, "keep")
+
+        denied = self.client.post(f"/expenses/other/{kept.pk}/cancel/")
+        self.assertEqual(denied.status_code, 409)
+        kept.refresh_from_db()
+        self.assertNotEqual(kept.payment_status, PaymentStatus.CANCELLED)
+
+        pay = self.client.post("/expenses/electricity/1/pay/")
+        self.assertEqual(pay.status_code, 409)
+
+        del self.client.cookies["knovera_tutorial"]
+        saved = self.client.post("/expenses/other/new/", payload)
+        self.assertNotEqual(saved.status_code, 409)
+        self.assertTrue(OtherExpense.objects.exclude(pk=kept.pk).exists())
+
+    def test_phase_25_customer_ledger_practice_is_not_in_the_live_report(self):
+        from pathlib import Path
+
+        from django.utils import timezone
+
+        from .expense_models import OtherExpense
+
+        self.client.force_login(self.owner)
+        page = self.client.get("/reports/customer-ledger/")
+        self.assertContains(page, 'data-phase="25"')
+        self.assertContains(page, "phase-25.json")
+        self.assertContains(page, 'data-page="report"')
+        self.assertContains(page, 'data-role="customer_ledger"')
+        self.assertContains(page, 'data-finish="1"')
+        self.assertContains(page, 'id="id_party"')
+        self.assertContains(page, 'id="ledgerShow"')
+        self.assertContains(page, 'id="liveLedgerGrid"')
+        self.assertContains(page, 'id="tutorialPracticeLedger"')
+        self.assertContains(page, 'id="tutorialFinish"')
+        self.assertContains(page, "A/c Name")
+        self.assertContains(page, ">Finish<")
+        self.assertNotContains(page, "phase-24.json")
+        self.assertNotContains(page, 'id="otherExpenseSave"')
+        expense = self.client.get("/expenses/other/new/")
+        self.assertContains(expense, 'data-next="/reports/customer-ledger/"')
+        self.assertNotContains(self.client.get("/reports/supplier-ledger/"), "phase-25.json")
+        picker = self.client.get("/tutorial/")
+        self.assertContains(picker, "/reports/customer-ledger/")
+        body = Path("core/static/core/tutorial/phase-25.json").read_text()
+        self.assertIn("Tutorial Customer", body)
+        self.assertIn("TUT-S-1", body)
+        self.assertIn("the receipt", body)
+        self.assertIn("the credit notes", body)
+        self.assertIn("Finish clears the cookie", body)
+        self.assertNotIn("F2", body)
+        self.assertNotIn("Esc", body)
+        js = Path("core/static/core/tutorial.js").read_text()
+        self.assertIn("paintCustomerLedger", js)
+        self.assertIn("tutorialFinish", js)
+        self.assertIn("markDone", js)
+        self.assertIn("function cookiePath()", js)
+
+        payload = {
+            "detail": "Keep after ledger",
+            "amount": "10",
+            "amount_paid": "0",
+            "paid_to_name": "Keep payee",
+            "category": "other_operating",
+            "expense_date": timezone.localdate().isoformat(),
+        }
+        self.client.cookies["knovera_tutorial"] = "1"
+        shown = self.client.get("/reports/customer-ledger/")
+        self.assertEqual(shown.status_code, 200)
+        before = OtherExpense.objects.count()
+        blocked = self.client.post("/expenses/other/new/", payload)
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(OtherExpense.objects.count(), before)
+
+        del self.client.cookies["knovera_tutorial"]
+        saved = self.client.post("/expenses/other/new/", payload)
+        self.assertNotEqual(saved.status_code, 409)
+        self.assertTrue(OtherExpense.objects.filter(detail="Keep after ledger").exists())
 
     def test_gate_chrome_hides_empty_menus(self):
         from django.contrib.auth.models import User
@@ -4847,6 +5610,24 @@ class ApiAuthHardeningTests(TestCase):
         r = self.client.post("/api/gate/scan/", {"slip_no": self.dispatch.slip_no})
         self.assertEqual(r.status_code, 200)
         self.assertTrue(r.json()["stock_reduced"])
+
+
+class CsrfTrustedOriginsTests(SimpleTestCase):
+    def test_ip_hosts_trust_https_origin(self):
+        import os
+        from unittest.mock import patch
+
+        from stockflow.settings import _csrf_trusted_origins
+
+        with patch.dict(os.environ, {"STOCKFLOW_CSRF_TRUSTED_ORIGINS": ""}, clear=False):
+            origins = _csrf_trusted_origins([
+                "13.233.158.116", "localhost", "app.voltxresources.com", ".skip.com", "*",
+            ])
+        self.assertEqual(set(origins), {
+            "https://13.233.158.116", "http://13.233.158.116",
+            "https://localhost", "http://localhost",
+            "https://app.voltxresources.com", "http://app.voltxresources.com",
+        })
 
 
 class SecurityHeaderTests(TestCase):

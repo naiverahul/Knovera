@@ -1,9 +1,10 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block topbar_title %}{{ vtype|title }}s{% endblock %}
 {% block content %}
 <h1>{% if vtype == 'receipt' %}Receipts{% else %}Payments{% endif %}</h1>
 <div class="actions" style="flex-wrap:wrap;gap:8px">
-  <a class="btn" href="{% url 'voucher-new' vtype %}">+ New {{ vtype }} (F2)</a>
+  <a class="btn" id="voucherNew" href="{% url 'voucher-new' vtype %}">+ New {{ vtype }} (F2)</a>
   <form method="get" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0">
     <label style="font-size:12.5px">From <input type="date" name="from" value="{{ date_from }}"></label>
     <label style="font-size:12.5px">To <input type="date" name="to" value="{{ date_to }}"></label>
@@ -34,7 +35,24 @@
 </tbody>
 </table>
 <p style="color:var(--muted);font-size:12.5px">Modify: open list → date filter (From/To) → pick row. F2 new.</p>
+{% if vtype == 'receipt' %}
+<div id="tutorialPhase" hidden data-phase="19" data-page="list" data-role="receipt"
+     data-steps="{% static 'core/tutorial/phase-19.json' %}"
+     data-new="{% url 'voucher-new' 'receipt' %}"
+     data-list="{% url 'voucher-list' 'receipt' %}"
+     data-home="{% url 'dashboard' %}"></div>
+{% elif vtype == 'payment' %}
+<div id="tutorialPhase" hidden data-phase="20" data-page="list" data-role="payment"
+     data-steps="{% static 'core/tutorial/phase-20.json' %}"
+     data-new="{% url 'voucher-new' 'payment' %}"
+     data-list="{% url 'voucher-list' 'payment' %}"
+     data-home="{% url 'dashboard' %}"></div>
+{% endif %}
 {% endblock %}
 {% block scripts %}<script>
 document.addEventListener("keydown", e => { if (e.key === "F2") location.href = "{% url 'voucher-new' vtype %}"; });
-</script>{% endblock %}
+</script>
+{% if vtype == 'receipt' or vtype == 'payment' %}
+<script src="{% static 'core/tutorial.js' %}"></script>
+{% endif %}
+{% endblock %}

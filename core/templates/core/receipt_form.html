@@ -543,4 +543,21 @@ button.ibar{font-family:inherit}
   // If editing / account already party in first line, bills reload via renderLines → maybeLoadBills
 })();
 </script>
+{% if vtype == 'receipt' %}
+<div id="tutorialPhase" hidden data-phase="19" data-page="form" data-role="receipt"
+     data-steps="{% static 'core/tutorial/phase-19.json' %}"
+     data-new="{% url 'voucher-new' 'receipt' %}"
+     data-list="{% url 'voucher-list' 'receipt' %}"
+     data-home="{% url 'dashboard' %}"
+     data-next="{% url 'voucher-new' 'payment' %}"></div>
+<script src="{% static 'core/tutorial.js' %}"></script>
+{% elif vtype == 'payment' %}
+<div id="tutorialPhase" hidden data-phase="20" data-page="form" data-role="payment"
+     data-steps="{% static 'core/tutorial/phase-20.json' %}"
+     data-new="{% url 'voucher-new' 'payment' %}"
+     data-list="{% url 'voucher-list' 'payment' %}"
+     data-home="{% url 'dashboard' %}"
+     data-next="{% url 'production-new' %}"></div>
+<script src="{% static 'core/tutorial.js' %}"></script>
+{% endif %}
 {% endblock %}

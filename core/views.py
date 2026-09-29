@@ -747,6 +747,11 @@ def voucher_form(request, vtype, pk=None):
         request.POST or None, instance=voucher, prefix="adjusts",
     )
 
+    if request.method == "POST":
+        blocked = write_blocked(request)
+        if blocked:
+            return blocked
+
     if request.method == "POST" and not readonly:
         if form.is_valid() and line_formset.is_valid() and adjust_formset.is_valid():
             lines_data = [
@@ -889,6 +894,9 @@ def voucher_form(request, vtype, pk=None):
 
 @office
 def voucher_delete(request, vtype, pk):
+    blocked = write_blocked(request)
+    if blocked:
+        return blocked
     voucher = get_object_or_404(PartyVoucher, pk=pk, voucher_type=vtype)
     no = voucher.voucher_no
     return _safe_delete(
@@ -1437,6 +1445,10 @@ def production_list(request):
 
 @office
 def production_form(request, pk=None):
+    if request.method == "POST":
+        blocked = write_blocked(request)
+        if blocked:
+            return blocked
     entry = get_object_or_404(
         ProductionEntry.objects.prefetch_related("lines__product"), pk=pk,
     ) if pk else None
@@ -1551,6 +1563,9 @@ def production_product_profile(request, pk):
 
 @office
 def production_delete(request, pk):
+    blocked = write_blocked(request)
+    if blocked:
+        return blocked
     entry = get_object_or_404(ProductionEntry, pk=pk)
     no = entry.doc_no
     return _safe_delete(
@@ -2580,6 +2595,10 @@ def empty_return_list(request):
 
 @office
 def empty_return_form(request, pk=None):
+    if request.method == "POST":
+        blocked = write_blocked(request)
+        if blocked:
+            return blocked
     obj = get_object_or_404(EmptyReturn, pk=pk) if pk else None
     posted = bool(obj and obj.is_posted)
     form = EmptyReturnForm(request.POST or None, instance=obj)
@@ -2901,6 +2920,9 @@ def booking_form(request, pk=None):
 
 @office
 def booking_delete(request, pk):
+    blocked = write_blocked(request)
+    if blocked:
+        return blocked
     booking = get_object_or_404(
         Booking.objects.select_related("dispatch")
         .prefetch_related("lines__bill_draws", "lines__purchase_draws"),
@@ -2943,6 +2965,9 @@ def booking_detail(request, pk):
 
 @office
 def booking_confirm(request, pk):
+    blocked = write_blocked(request)
+    if blocked:
+        return blocked
     booking = get_object_or_404(Booking, pk=pk)
     if request.method != "POST":
         return redirect("booking-detail", pk=pk)
@@ -2959,6 +2984,9 @@ def booking_confirm(request, pk):
 
 @office
 def booking_cancel(request, pk):
+    blocked = write_blocked(request)
+    if blocked:
+        return blocked
     booking = get_object_or_404(Booking, pk=pk)
     if request.method == "POST":
         try:
@@ -2975,6 +3003,9 @@ def booking_cancel(request, pk):
 
 @office
 def booking_to_dispatch(request, pk):
+    blocked = write_blocked(request)
+    if blocked:
+        return blocked
     booking = get_object_or_404(Booking.objects.select_related("party", "dispatch"), pk=pk)
     if request.method != "POST":
         return redirect("booking-detail", pk=pk)
@@ -3254,12 +3285,14 @@ def report_customer_ledger(request):
             "party": None, "ledger": None, "index_rows": index_rows,
             "customers": customers, "date_from": date_from, "date_to": date_to,
             "prev_url": None, "next_url": None,
+            "tutorial_customer_ledger": True,
             **_account_lookup_ctx(customers, autosubmit=True),
         })
     return render(request, "core/report_customer_ledger.html", {
         "party": party, "ledger": ledger, "index_rows": None,
         "customers": customers, "date_from": date_from, "date_to": date_to,
         "prev_url": prev_url, "next_url": next_url,
+        "tutorial_customer_ledger": True,
         **_account_lookup_ctx(customers, autosubmit=True),
     })
 

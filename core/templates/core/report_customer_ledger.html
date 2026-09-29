@@ -1,4 +1,5 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block head %}{% include "core/_account_lookup_head.html" %}{% endblock %}
 {% block topbar_title %}{% firstof title "Customer Ledger" %}{% endblock %}
 {% block content %}
@@ -17,15 +18,15 @@
 <p style="color:var(--muted);margin:-6px 0 14px">Pick an account, or print the outstanding index below.</p>
 {% endif %}
 
-<form class="filters no-print" method="get">
+<form class="filters no-print" method="get" id="ledgerFilters">
   <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
   <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
   {% include "core/_account_lookup.html" %}
-  <button class="btn small" type="submit">Show</button>
+  <button class="btn small" type="submit" id="ledgerShow">Show</button>
   <a class="btn small secondary" href="?all=1{% if party %}&amp;party={{ party.pk }}{% endif %}">All</a>
   {% if prev_url %}<a class="btn small secondary" href="{{ prev_url }}">Previous</a>{% else %}<button class="btn small secondary" type="button" disabled>Previous</button>{% endif %}
   {% if next_url %}<a class="btn small secondary" href="{{ next_url }}">Next</a>{% else %}<button class="btn small secondary" type="button" disabled>Next</button>{% endif %}
-  <button class="btn small secondary" type="button" onclick="print()">Print</button>
+  <button class="btn small secondary" type="button" id="ledgerPrint" onclick="print()">Print</button>
   {% if alter_type != "supplier" %}
   <a class="btn small secondary" href="{% url 'report-unified-ledger' %}?from={{ date_from|date:'Y-m-d' }}&amp;to={{ date_to|date:'Y-m-d' }}{% if party %}&amp;party={{ party.pk }}{% endif %}">Unified Ledger</a>
   {% endif %}
@@ -34,8 +35,16 @@
   {% endif %}
 </form>
 
+{% if tutorial_customer_ledger %}
+<aside id="tutorialPracticeLedger" class="panel" hidden>
+  <h2>Practice names (this tab)</h2>
+  <ul id="tutorialPracticeNames"></ul>
+  <p>The live ledger does not list them.</p>
+  <button type="button" class="btn" id="tutorialFinish">Finish</button>
+</aside>
+{% endif %}
 {% if party and ledger %}
-<table class="grid">
+<table class="grid" id="liveLedgerGrid">
 <thead><tr><th>Date</th><th>Particular</th><th>LF</th>
 <th class="num">Debit</th><th class="num">Credit</th><th class="num">Balance</th></tr></thead>
 <tbody>
@@ -57,7 +66,7 @@
 </tbody>
 </table>
 {% else %}
-<table class="grid">
+<table class="grid" id="liveLedgerGrid">
 <thead><tr><th>A/c Name</th><th>Code</th><th class="num">Outstanding</th><th class="no-print"></th></tr></thead>
 <tbody>
 {% for r in index_rows %}
@@ -73,5 +82,16 @@
 </tbody>
 </table>
 {% endif %}
+{% if tutorial_customer_ledger %}
+<div id="tutorialPhase" hidden data-phase="25" data-page="report" data-role="customer_ledger"
+     data-steps="{% static 'core/tutorial/phase-25.json' %}"
+     data-home="{% url 'dashboard' %}"
+     data-finish="1"></div>
+{% endif %}
 {% endblock %}
-{% block scripts %}{% include "core/_account_lookup_js.html" %}{% endblock %}
+{% block scripts %}
+{% include "core/_account_lookup_js.html" %}
+{% if tutorial_customer_ledger %}
+<script src="{% static 'core/tutorial.js' %}"></script>
+{% endif %}
+{% endblock %}

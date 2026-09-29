@@ -1,17 +1,17 @@
-<div class="actions no-print" style="flex-wrap:wrap">
+<div class="actions no-print" id="expenseNav" style="flex-wrap:wrap">
   {% if "expenses" in access_keys or "report.expenses" in access_keys %}
-  <a class="btn small secondary" href="{% url 'expense-dashboard' %}">Dashboard</a>
-  <a class="btn small secondary" href="{% url 'expense-ledger' %}">Ledger</a>
+  <a class="btn small secondary" id="expenseNavDashboard" href="{% url 'expense-dashboard' %}">Dashboard</a>
+  <a class="btn small secondary" id="expenseNavLedger" href="{% url 'expense-ledger' %}">Ledger</a>
   {% endif %}
-  {% if "electricity" in access_keys %}<a class="btn small secondary" href="{% url 'electricity-list' %}">Electricity</a>{% endif %}
+  {% if "electricity" in access_keys %}<a class="btn small secondary" id="expenseNavElectricity" href="{% url 'electricity-list' %}">Electricity</a>{% endif %}
   {% if "employees" in access_keys %}
-  <a class="btn small secondary" href="{% url 'employee-list' %}">Employees</a>
-  <a class="btn small secondary" href="{% url 'salary-dashboard' %}">Salary</a>
-  <a class="btn small secondary" href="{% url 'dihadi-list' %}">Dihadi</a>
+  <a class="btn small secondary" id="expenseNavEmployees" href="{% url 'employee-list' %}">Employees</a>
+  <a class="btn small secondary" id="expenseNavSalary" href="{% url 'salary-dashboard' %}">Salary</a>
+  <a class="btn small secondary" id="expenseNavDihadi" href="{% url 'dihadi-list' %}">Dihadi</a>
   {% endif %}
   {% if "sales_persons" in access_keys %}
-  <a class="btn small secondary" href="{% url 'salesperson-list' %}">Sales persons</a>
-  <a class="btn small secondary" href="{% url 'commission-list' %}">Commission</a>
+  <a class="btn small secondary" id="expenseNavSalespersons" href="{% url 'salesperson-list' %}">Sales persons</a>
+  <a class="btn small secondary" id="expenseNavCommission" href="{% url 'commission-list' %}">Commission</a>
   {% endif %}
   {% if "expenses" in access_keys %}<a class="btn small secondary" href="{% url 'other-expense-list' %}">Other</a>{% endif %}
   {% if "expenses" in access_keys or "report.expenses" in access_keys %}

@@ -1,9 +1,10 @@
 {% extends "core/base.html" %}
+{% load static %}
 {% block topbar_title %}Production Entry{% endblock %}
 {% block content %}
 <h1>Production Entry</h1>
 <div class="actions" style="flex-wrap:wrap;gap:8px">
-  <a class="btn" href="{% url 'production-new' %}">+ New production (F2)</a>
+  <a class="btn" id="productionNew" href="{% url 'production-new' %}">+ New production (F2)</a>
   <form method="get" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0">
     <label style="font-size:12.5px">Start <input type="date" name="from" value="{{ date_from }}"></label>
     <label style="font-size:12.5px">End <input type="date" name="to" value="{{ date_to }}"></label>
@@ -41,9 +42,16 @@
 {% empty %}<tr><td colspan="7">{% if date_from or date_to %}No production entries in this date range.{% else %}No production entries yet — press F2.{% endif %}</td></tr>{% endfor %}
 </tbody>
 </table>
+<div id="tutorialPhase" hidden data-phase="21" data-page="list" data-role="production"
+     data-steps="{% static 'core/tutorial/phase-21.json' %}"
+     data-new="{% url 'production-new' %}"
+     data-list="{% url 'production-list' %}"
+     data-home="{% url 'dashboard' %}"></div>
 {% endblock %}
 {% block scripts %}<script>
 document.addEventListener("keydown", e => {
   if (e.key === "F2") location.href = "{% url 'production-new' %}";
 });
-</script>{% endblock %}
+</script>
+<script src="{% static 'core/tutorial.js' %}"></script>
+{% endblock %}

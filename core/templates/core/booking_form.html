@@ -199,6 +199,12 @@ button.ibar{font-family:inherit}
   <form method="post" action="{% url 'booking-delete' booking.pk %}" id="bookingDeleteForm" class="hidden-forms">{% csrf_token %}</form>
   {% endif %}
 </div>
+<div id="tutorialBookingDetail" hidden class="panel" style="margin-top:14px">
+  <h2 style="margin-top:0">Practice booking</h2>
+  <p>A real booking reserves quantity. Confirm and Dispatch would move it toward a slip. Nothing stored.</p>
+  <button type="button" class="btn" id="bookingConfirm">Confirm</button>
+  <button type="button" class="btn" id="bookingDispatch">Dispatch</button>
+</div>
 {% endblock %}
 {% block scripts %}
 <script src="{% static 'core/lookup.js' %}"></script>
@@ -895,4 +901,11 @@ document.querySelectorAll("#bookingForm input, #bookingForm select, #bookingForm
 document.querySelectorAll(".lk-field").forEach(el => el.disabled = true);
 {% endif %}
 </script>
+<div id="tutorialPhase" hidden data-phase="23" data-page="form" data-role="booking"
+     data-steps="{% static 'core/tutorial/phase-23.json' %}"
+     data-new="{% url 'booking-new' %}"
+     data-list="{% url 'booking-list' %}"
+     data-home="{% url 'dashboard' %}"
+     data-next="{% url 'other-expense-new' %}"></div>
+<script src="{% static 'core/tutorial.js' %}"></script>
 {% endblock %}

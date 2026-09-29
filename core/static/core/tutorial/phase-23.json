@@ -1,0 +1,21 @@
+{
+  "phase": 23,
+  "pages": {
+    "list": [
+      {"target": "#bkGrid", "text": "This list is bookings. Practice Tutorial Customer, Tutorial FG qty 10 stays in this tab only."},
+      {"target": "#bookingNew", "text": "New opens a blank booking.", "go": "new"}
+    ],
+    "form": [
+      {"target": ".ibar.new", "text": "New opens a blank booking."},
+      {"target": ".ibar.edit", "text": "Modify opens a saved booking, or the list. Here it only opens the practice copy."},
+      {"target": ".ibar.del", "text": "Delete removes this booking. Here it only drops the practice copy."},
+      {"target": "#btnSave", "text": "Save would post the booking. Here it checks the practice fields and stores nothing."},
+      {"target": "#btnSavePrint", "text": "Save+Print stays in this tab. No print URL."},
+      {"target": ".ibar.exit", "text": "Exit returns to the list. It does not end the course."},
+      {"target": "#addProcessing", "text": "Add processing cost is named here. Leave it off."},
+      {"target": "#lineGrid", "text": "Kind Customer, party Tutorial Customer, product Tutorial FG, qty 10, rate 100, leave Add processing cost off, then press Save. A real booking reserves quantity. None of that is written.", "check": "booking"},
+      {"target": "#bookingConfirm", "text": "Confirm would reserve this order. Do not press it. Those actions are blocked while the cookie is set."},
+      {"target": "#bookingDispatch", "text": "Dispatch would move it toward a slip. Do not press it. Those actions are blocked while the cookie is set."}
+    ]
+  }
+}

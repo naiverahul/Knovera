@@ -49,12 +49,13 @@
   {% endif %}
   {% if not posted %}
   <div style="margin-top:14px">
-    <button class="btn" type="submit">Post empty return</button>
-    <a class="btn secondary" href="{% url 'empty-return-list' %}">Cancel</a>
+    <button class="btn" type="submit" id="emptyReturnSave">Post empty return</button>
+    <button class="btn secondary" type="button" id="emptyReturnPrint">Print</button>
+    <a class="btn secondary" id="emptyReturnExit" href="{% url 'empty-return-list' %}">Cancel</a>
   </div>
   {% else %}
-  <a class="btn secondary" href="{% url 'empty-return-list' %}">Back</a>
-  <a class="btn" href="{% url 'empty-return-print' obj.pk %}">Print</a>
+  <a class="btn secondary" id="emptyReturnExit" href="{% url 'empty-return-list' %}">Back</a>
+  <a class="btn" id="emptyReturnPrint" href="{% url 'empty-return-print' obj.pk %}">Print</a>
   {% endif %}
 </form>
 {% endblock %}
@@ -187,4 +188,11 @@
   }
 })();
 </script>
+<div id="tutorialPhase" hidden data-phase="22" data-page="form" data-role="empty_return"
+     data-steps="{% static 'core/tutorial/phase-22.json' %}"
+     data-new="{% url 'empty-return-new' %}"
+     data-list="{% url 'empty-return-list' %}"
+     data-home="{% url 'dashboard' %}"
+     data-next="{% url 'booking-new' %}"></div>
+<script src="{% static 'core/tutorial.js' %}"></script>
 {% endblock %}
