@@ -12,7 +12,20 @@ body.ul-page.ul-grid .sf-shell{flex:1;min-height:0}
   padding:8px 12px 12px;
 }
 body.ul-page.ul-grid .sf-work{padding-bottom:0;overflow:hidden}
-.ul-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
+.ul-nav{display:flex;align-items:center;gap:4px;flex:none}
+.ul-nav a,.ul-nav button{
+  display:inline-flex;align-items:center;justify-content:center;
+  min-width:28px;height:28px;padding:0 6px;box-sizing:border-box;
+  border:1px solid transparent;border-radius:8px;
+  background:transparent;color:var(--accent-on);
+  font:650 16px/1 var(--font-body);cursor:pointer;text-decoration:none;
+}
+.ul-nav a:hover,.ul-nav button:hover:not(:disabled){background:rgba(255,255,255,.12)}
+.ul-nav button:disabled{opacity:.35;cursor:default}
+.ul-nav__ledger{
+  font:500 13px/1 var(--font-body)!important;
+  padding:0 10px;border-color:rgba(255,255,255,.45);border-radius:980px;
+}
 body.ul-page.ul-grid{
   height:100vh;overflow:hidden;
   display:flex;flex-direction:column;
@@ -114,6 +127,18 @@ table.kvt td:last-child{text-align:right;font-variant-numeric:tabular-nums}
 </style>
 {% endblock %}
 {% block topbar_title %}Unified Ledger{% endblock %}
+{% block titlebar_left %}
+<nav class="ul-nav no-print" aria-label="Ledger actions">
+  {% if prev_url %}<a href="{{ prev_url }}" aria-label="Previous" title="Previous">&lt;</a>{% else %}<button type="button" disabled aria-label="Previous" title="Previous">&lt;</button>{% endif %}
+  {% if next_url %}<a href="{{ next_url }}" aria-label="Next" title="Next">&gt;</a>{% else %}<button type="button" disabled aria-label="Next" title="Next">&gt;</button>{% endif %}
+  <button type="button" data-pdf-landscape="1" onclick="print()" aria-label="Print" title="Print">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="7" rx="1"/></svg>
+  </button>
+  {% if party %}
+  <a class="ul-nav__ledger" href="{% url 'report-customer-ledger' %}?from={{ date_from|date:'Y-m-d' }}&amp;to={{ date_to|date:'Y-m-d' }}&amp;party={{ party.pk }}">Customer Ledger</a>
+  {% endif %}
+</nav>
+{% endblock %}
 {% block content %}
 <div class="sf-shell">
 <div class="sf-filter no-print" data-sf-filter data-sf-remember="sf-filter-unified-ledger" data-open="{% if party %}0{% else %}1{% endif %}">
@@ -163,14 +188,6 @@ table.kvt td:last-child{text-align:right;font-variant-numeric:tabular-nums}
 <h1>Unified Ledger</h1>
 <p class="ul-note">Pick an account. One grid: bills, lines, bookings, packing, receipts.</p>
 {% endif %}
-<div class="ul-actions no-print">
-  {% if prev_url %}<a class="btn small secondary" href="{{ prev_url }}">Previous</a>{% else %}<button class="btn small secondary" type="button" disabled>Previous</button>{% endif %}
-  {% if next_url %}<a class="btn small secondary" href="{{ next_url }}">Next</a>{% else %}<button class="btn small secondary" type="button" disabled>Next</button>{% endif %}
-  <button class="btn small secondary" type="button" data-pdf-landscape="1" onclick="print()">Print</button>
-  {% if party %}
-  <a class="btn small secondary" href="{% url 'report-customer-ledger' %}?from={{ date_from|date:'Y-m-d' }}&amp;to={{ date_to|date:'Y-m-d' }}&amp;party={{ party.pk }}">Customer Ledger</a>
-  {% endif %}
-</div>
 
 {% if party and report %}
 <p class="ul-sum">

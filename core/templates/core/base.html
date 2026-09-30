@@ -911,6 +911,7 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
         {% endif %}
       {% endif %}
     </div>
+    {% block titlebar_left %}{% endblock %}
     <span class="spacer"></span>
     {% if user.is_authenticated %}
     {% block titlebar_tools %}{% endblock %}
