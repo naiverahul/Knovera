@@ -4,6 +4,7 @@ Accounting + factory system: masters, receipts/payments, purchases, GST billing,
 
 - Chrome brand: **YTNA** (`STOCKFLOW_APP_NAME`). PDFs: **YTNA AI**. Clay + Intercom design: [DESIGN.md](DESIGN.md).
 - Search pane (not OS dropdowns): [SEARCH_MENU.md](SEARCH_MENU.md). Phone: [MOBILE_SEARCH.md](MOBILE_SEARCH.md)
+- Page filters (date, account, view): [FILTER_PANE.md](FILTER_PANE.md). Left rail, filter icon, then `>`.
 
 - Session / handoff: [CONTEXT.md](CONTEXT.md)
 - Product rules: [SPEC.md](SPEC.md)
