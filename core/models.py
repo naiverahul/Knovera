@@ -2257,6 +2257,21 @@ class Booking(models.Model):
         return (goods + self.processing_cost).quantize(Decimal("0.01"))
 
     @property
+    def print_rate(self):
+        """Locked goods rate for the list. One rate stays exact; mixed rates blend."""
+        rows = self.slip_goods()
+        if not rows:
+            return None
+        rates = {row["rate"] for row in rows}
+        if len(rates) == 1:
+            return next(iter(rates))
+        qty = self.print_qty
+        if not qty:
+            return None
+        goods = sum((row["amount"] for row in rows), Decimal("0"))
+        return (goods / qty).quantize(Decimal("0.01"))
+
+    @property
     def amount_in_words(self) -> str:
         return rupees_in_words(self.print_total)
 

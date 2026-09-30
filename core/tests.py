@@ -2192,7 +2192,10 @@ class CustomBookingWorkflowTests(TestCase):
 
         listing = self.client.get(reverse("booking-list"))
         self.assertContains(listing, "Kraft Paper")
+        self.assertContains(listing, "Qty (kg)")
+        self.assertContains(listing, "Rate ₹")
         self.assertContains(listing, "500")
+        self.assertContains(listing, "10.00")
         self.assertContains(listing, "5000.00")
 
         ledger = self.client.get(reverse("report-booking-ledger"), {"party": self.customer.pk, "all": "1"})
