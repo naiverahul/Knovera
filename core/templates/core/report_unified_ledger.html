@@ -4,7 +4,15 @@
 {% block head %}{% include "core/_account_lookup_head.html" %}
 <style>
 body.ul-page .page-title{display:none}
-body.ul-page .content.ul-fill{max-width:none;width:auto;padding:8px 12px 12px}
+body.ul-page .content.ul-fill{max-width:none;width:auto;padding:0}
+.sf-shell{display:flex;align-items:stretch;min-height:420px}
+body.ul-page.ul-grid .sf-shell{flex:1;min-height:0}
+.sf-work{
+  flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;
+  padding:8px 12px 12px;
+}
+body.ul-page.ul-grid .sf-work{padding-bottom:0;overflow:hidden}
+.ul-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 8px}
 body.ul-page.ul-grid{
   height:100vh;overflow:hidden;
   display:flex;flex-direction:column;
@@ -97,7 +105,9 @@ table.kvt td:last-child{text-align:right;font-variant-numeric:tabular-nums}
   body.ul-page.ul-grid{height:auto;overflow:visible;display:block}
   body.ul-page .content.ul-fill{display:block;overflow:visible;max-width:none}
   .ul-wrap{overflow:visible}
-  .ul-scrim,.ul-sheet{display:none!important}
+  .ul-scrim,.ul-sheet,.sf-filter{display:none!important}
+  .sf-shell{display:block;min-height:0}
+  .sf-work{padding:0;overflow:visible}
   table.ul{font-size:7px}
   table.ul th,table.ul td{position:static!important;box-shadow:none!important;padding:1px 3px}
 }
@@ -105,6 +115,43 @@ table.kvt td:last-child{text-align:right;font-variant-numeric:tabular-nums}
 {% endblock %}
 {% block topbar_title %}Unified Ledger{% endblock %}
 {% block content %}
+<div class="sf-shell">
+<div class="sf-filter no-print" data-sf-filter data-sf-remember="sf-filter-unified-ledger" data-open="{% if party %}0{% else %}1{% endif %}">
+  <button class="sf-filter__tab" id="sfFilterTab" type="button"
+          aria-expanded="{% if party %}false{% else %}true{% endif %}"
+          aria-controls="sfFilterPane"
+          aria-label="{% if party %}Show filters{% else %}Hide filters{% endif %}">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16l-6 7v6l-4 2v-8z"/></svg>
+    <span class="sf-filter__chev" aria-hidden="true">{% if party %}&gt;{% else %}&lt;{% endif %}</span>
+  </button>
+  <aside class="sf-filter__pane" id="sfFilterPane" aria-label="Filters"{% if party %} aria-hidden="true" inert{% else %} aria-hidden="false"{% endif %}>
+    <form class="sf-filter__form" method="get">
+      <p class="sf-filter__title">Filters</p>
+      <div><label for="ulFrom">From</label><input id="ulFrom" type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
+      <div><label for="ulTo">To</label><input id="ulTo" type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
+      {% include "core/_account_lookup.html" %}
+      <div><label for="ulView">View</label>
+        <select id="ulView" name="view">
+          <option value="master" {% if view != "item" %}selected{% endif %}>Master</option>
+          <option value="item" {% if view == "item" %}selected{% endif %}>Item-wise</option>
+        </select>
+      </div>
+      <div><label for="ulItem">Item</label>
+        <select id="ulItem" name="item">
+          <option value="">—</option>
+          {% if report %}{% for p in report.products %}
+          <option value="{{ p.pk }}" {% if item_id == p.pk|stringformat:"s" %}selected{% endif %}>{{ p.name }}</option>
+          {% endfor %}{% endif %}
+        </select>
+      </div>
+      <div class="sf-filter__actions">
+        <button class="btn small" type="submit">Show</button>
+        <a class="btn small secondary" href="?all=1{% if party %}&amp;party={{ party.pk }}{% endif %}{% if view == 'item' %}&amp;view=item{% endif %}{% if item_id %}&amp;item={{ item_id }}{% endif %}">All</a>
+      </div>
+    </form>
+  </aside>
+</div>
+<div class="sf-work">
 {% if party %}
 <h1>Unified Ledger {{ date_from|date:"d/m/Y" }} To {{ date_to|date:"d/m/Y" }}</h1>
 <p class="ul-note"><b>{{ party.name }}</b>
@@ -116,34 +163,14 @@ table.kvt td:last-child{text-align:right;font-variant-numeric:tabular-nums}
 <h1>Unified Ledger</h1>
 <p class="ul-note">Pick an account. One grid: bills, lines, bookings, packing, receipts.</p>
 {% endif %}
-
-<form class="filters no-print" method="get">
-  <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
-  <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
-  {% include "core/_account_lookup.html" %}
-  <div><label>View</label>
-    <select name="view">
-      <option value="master" {% if view != "item" %}selected{% endif %}>Master</option>
-      <option value="item" {% if view == "item" %}selected{% endif %}>Item-wise</option>
-    </select>
-  </div>
-  <div><label>Item</label>
-    <select name="item">
-      <option value="">—</option>
-      {% if report %}{% for p in report.products %}
-      <option value="{{ p.pk }}" {% if item_id == p.pk|stringformat:"s" %}selected{% endif %}>{{ p.name }}</option>
-      {% endfor %}{% endif %}
-    </select>
-  </div>
-  <button class="btn small" type="submit">Show</button>
-  <a class="btn small secondary" href="?all=1{% if party %}&amp;party={{ party.pk }}{% endif %}{% if view == 'item' %}&amp;view=item{% endif %}{% if item_id %}&amp;item={{ item_id }}{% endif %}">All</a>
+<div class="ul-actions no-print">
   {% if prev_url %}<a class="btn small secondary" href="{{ prev_url }}">Previous</a>{% else %}<button class="btn small secondary" type="button" disabled>Previous</button>{% endif %}
   {% if next_url %}<a class="btn small secondary" href="{{ next_url }}">Next</a>{% else %}<button class="btn small secondary" type="button" disabled>Next</button>{% endif %}
   <button class="btn small secondary" type="button" data-pdf-landscape="1" onclick="print()">Print</button>
   {% if party %}
   <a class="btn small secondary" href="{% url 'report-customer-ledger' %}?from={{ date_from|date:'Y-m-d' }}&amp;to={{ date_to|date:'Y-m-d' }}&amp;party={{ party.pk }}">Customer Ledger</a>
   {% endif %}
-</form>
+</div>
 
 {% if party and report %}
 <p class="ul-sum">
@@ -187,6 +214,8 @@ table.kvt td:last-child{text-align:right;font-variant-numeric:tabular-nums}
   <div class="ul-sheet__b" id="ulSheetBody"></div>
 </aside>
 {% endif %}
+</div>
+</div>
 {% endblock %}
 {% block scripts %}{% include "core/_account_lookup_js.html" %}
 <script>

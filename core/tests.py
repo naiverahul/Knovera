@@ -8346,6 +8346,9 @@ class CustomerARReportsTests(TestCase):
         self.assertContains(r, "1400.00 Dr")
         self.assertContains(r, self.a.name)
         self.assertContains(r, "ul-grid")
+        self.assertContains(r, 'id="sfFilterTab"')
+        self.assertContains(r, 'aria-controls="sfFilterPane"')
+        self.assertContains(r, "sf-filter__chev")
         self.assertContains(r, 'id="ulSheet"')
         import json
         import re
