@@ -30,6 +30,8 @@ button.ibar{font-family:inherit}
 #rpTable .rp-val:focus{outline:none;border:0;box-shadow:none;background:transparent}
 .lines-grid .num,.chg-grid .num{text-align:right;font-variant-numeric:tabular-nums}
 .lines-grid tr:hover,.chg-grid tr:hover{background:var(--surface-warm)}
+.lines-grid tfoot td{font-weight:600;background:var(--surface-warm)}
+.lines-grid tfoot tr:hover td{background:var(--surface-warm)}
 .lines-grid .row-del,.chg-grid .row-del{color:var(--danger);cursor:pointer;border:0;background:transparent;font-weight:600}
 .pur-lower{display:grid;grid-template-columns:1.35fr 320px;gap:12px;margin-top:10px}
 .chg-box{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px}
@@ -248,8 +250,18 @@ button.ibar{font-family:inherit}
               <th class="num" style="width:100px">Amount</th>{% if not readonly %}<th style="width:52px"></th>{% endif %}</tr>
         </thead>
         <tbody id="linesBody"></tbody>
+        <tfoot>
+          <tr>
+            <td></td>
+            <td class="num">T.QTY</td>
+            <td class="num" id="tQty">0.00</td>
+            <td></td><td></td>
+            {% if not is_challan %}<td></td>{% endif %}
+            <td></td>
+            {% if not readonly %}<td></td>{% endif %}
+          </tr>
+        </tfoot>
       </table>
-      <div style="text-align:right;font-size:12.5px;margin:4px 0 0;color:var(--muted)">T.QTY <b id="tQty">0</b></div>
       {% endif %}
 
       {% if show_charges or show_summary %}

@@ -61,6 +61,8 @@ button.ibar{font-family:inherit}
 .rp-extra .rp-chip input:not([type=checkbox]){width:72px;padding:2px 4px;text-align:right}
 .lines-grid .num,.chg-grid .num{text-align:right;font-variant-numeric:tabular-nums}
 .lines-grid tr:hover,.chg-grid tr:hover{background:var(--surface-warm)}
+.lines-grid tfoot td{font-weight:600;background:var(--surface-warm)}
+.lines-grid tfoot tr:hover td{background:var(--surface-warm)}
 .lines-grid .row-del,.chg-grid .row-del{color:var(--danger);cursor:pointer;border:0;background:transparent;font-weight:600}
 .lines-grid .row-edit{color:var(--fg);cursor:pointer;border:0;background:transparent;font-weight:600}
 .lines-grid .sub{font-size:11px;color:var(--fg-2)}
@@ -260,8 +262,16 @@ button.ibar{font-family:inherit}
               {% if not readonly %}<th style="width:52px"></th>{% endif %}</tr>
         </thead>
         <tbody id="linesBody"></tbody>
+        <tfoot>
+          <tr>
+            <td></td>
+            <td class="num">T.QTY</td>
+            <td class="num" id="tQty">0.000</td>
+            <td></td><td></td><td></td><td></td><td></td><td></td>
+            {% if not readonly %}<td></td>{% endif %}
+          </tr>
+        </tfoot>
       </table>
-      <div style="text-align:right;font-size:12.5px;margin:4px 0 0;color:var(--muted)">T.QTY <b id="tQty">0</b></div>
 
       <div class="sal-lower">
         <div class="chg-box">

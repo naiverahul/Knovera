@@ -8340,6 +8340,11 @@ class CustomerARReportsTests(TestCase):
     def test_unified_ledger_landscape_matches_customer_balance(self):
         r = self.client.get(f"/reports/unified-ledger/?party={self.a.pk}")
         self.assertContains(r, 'data-pdf-landscape="1"')
+        self.assertContains(r, 'aria-label="Previous"')
+        self.assertContains(r, 'aria-label="Next"')
+        self.assertContains(r, 'aria-label="Print"')
+        self.assertContains(r, "Customer Ledger")
+        self.assertContains(r, 'class="ul-nav no-print"')
         self.assertContains(r, "size: A4 landscape")
         self.assertContains(r, self.fresh.bill_no)
         self.assertContains(r, "400.00")
