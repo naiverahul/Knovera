@@ -72,9 +72,9 @@
 <table class="grid" id="bkGrid">
 <thead>
 <tr>
-  <th>ID</th><th>Kind</th><th>Party</th><th>Product</th>
-  <th class="num">Qty</th><th class="num">Amount ₹</th>
-  <th>Date</th><th>Delivery</th><th>Status</th>
+  <th>Booking</th><th>Party</th><th>Date</th>
+  <th class="num">Qty (kg)</th><th class="num">Rate ₹</th><th class="num">Amount ₹</th>
+  <th>Kind</th><th>Product</th><th>Delivery</th><th>Status</th>
   <th class="no-print"></th>
 </tr>
 </thead>
@@ -82,14 +82,15 @@
 {% for b in bookings %}
 <tr>
   <td><a href="{% url 'booking-edit' b.pk %}"><b>{{ b.booking_no }}</b></a></td>
-  <td>{% if b.kind == 'purchase' %}Order{% else %}Booking{% endif %}</td>
   <td>{{ b.party.name }}</td>
+  <td>{{ b.booking_date|date:"d/m/Y" }}</td>
+  <td class="num">{% if b.print_qty %}{{ b.print_qty }}{% else %}—{% endif %}</td>
+  <td class="num">{% if b.print_rate != None %}{{ b.print_rate|floatformat:2 }}{% else %}—{% endif %}</td>
+  <td class="num">{{ b.print_total }}</td>
+  <td>{% if b.kind == 'purchase' %}Order{% else %}Booking{% endif %}</td>
   <td>
     {% if b.product_label %}{{ b.product_label }}{% else %}—{% endif %}
   </td>
-  <td class="num">{% if b.print_qty %}{{ b.print_qty }}{% else %}—{% endif %}</td>
-  <td class="num">{{ b.print_total }}</td>
-  <td>{{ b.booking_date|date:"d/m/Y" }}</td>
   <td>{% if b.required_date %}{{ b.required_date|date:"d/m/Y" }}{% else %}—{% endif %}</td>
   <td><span class="pill {{ b.status }}">{{ b.get_status_display }}</span></td>
   <td class="no-print">
@@ -98,7 +99,7 @@
   </td>
 </tr>
 {% empty %}
-<tr><td colspan="10">No bookings in this range.</td></tr>
+<tr><td colspan="11">No bookings in this range.</td></tr>
 {% endfor %}
 </tbody>
 </table>
