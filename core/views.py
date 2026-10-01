@@ -2600,7 +2600,10 @@ def empty_return_form(request, pk=None):
         if blocked:
             return blocked
     obj = get_object_or_404(EmptyReturn, pk=pk) if pk else None
-    posted = bool(obj and obj.is_posted)
+    mode = request.GET.get("mode") or ("edit" if obj is None else "view")
+    if obj and "mode" not in request.GET and request.method == "GET":
+        mode = "view"
+    readonly = mode == "view"
     form = EmptyReturnForm(request.POST or None, instance=obj)
     formset = EmptyReturnLineFormSet(request.POST or None, instance=obj)
     PackingMaterial.ensure_defaults()
@@ -2623,15 +2626,12 @@ def empty_return_form(request, pk=None):
         ).order_by("name").values("id", "name", "code", "city", "gstin")
     )
     ctx = {
-        "form": form, "formset": formset, "obj": obj, "posted": posted,
+        "form": form, "formset": formset, "obj": obj, "readonly": readonly,
         "parties_json": json.dumps(parties, default=str),
         "packing_types_json": json.dumps(packing_types, default=str),
         "packing_outstanding_json": json.dumps(outstanding, default=str),
     }
-    if posted:
-        messages.info(request, f"{obj.slip_no} already posted — view only.")
-        return render(request, "core/empty_return_form.html", ctx)
-    if request.method == "POST" and form.is_valid() and formset.is_valid():
+    if request.method == "POST" and not readonly and form.is_valid() and formset.is_valid():
         if not any(f.cleaned_data and not f.cleaned_data.get("DELETE") for f in formset.forms):
             messages.error(request, "Add at least one packing line.")
         else:
@@ -2648,9 +2648,26 @@ def empty_return_form(request, pk=None):
                 for msg in getattr(exc, "messages", [str(exc)]):
                     messages.error(request, msg)
             else:
-                messages.success(request, f"Empty return {header.slip_no} posted.")
-                return redirect("empty-return-list")
+                messages.success(request, f"Empty return {header.slip_no} saved.")
+                return redirect(f"{reverse('empty-return-edit', args=[header.pk])}?mode=view")
     return render(request, "core/empty_return_form.html", ctx)
+
+
+@office
+def empty_return_delete(request, pk):
+    blocked = write_blocked(request)
+    if blocked:
+        return blocked
+    obj = get_object_or_404(EmptyReturn, pk=pk)
+    no = obj.slip_no
+    return _safe_delete(
+        request, obj,
+        blockers=[],
+        fail_url=reverse("empty-return-edit", args=[pk]),
+        ok_url="empty-return-list",
+        ok_message=f"Deleted empty return {no}. Packing counts reversed.",
+        label=f"empty return {no}",
+    )
 
 
 @office

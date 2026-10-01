@@ -392,15 +392,19 @@ def customer_weight(party, packing_material) -> Decimal:
     return -(agg["s"] or ZERO)
 
 
-def empty_return_cap_messages(party, totals: dict) -> list[str]:
+def empty_return_cap_messages(party, totals: dict, *, credit=None) -> list[str]:
     """Reject returns above customer outstanding qty or weight.
 
     ``totals`` maps packing material → (qty, weight).
+    ``credit`` maps material pk → (qty, weight) already posted on this slip,
+    so a correction is checked against outstanding plus this slip.
     """
+    credit = credit or {}
     msgs = []
     for ptype, (qty, weight) in totals.items():
-        hold_qty = customer_qty(party, ptype)
-        hold_wt = customer_weight(party, ptype)
+        extra_qty, extra_wt = credit.get(getattr(ptype, "pk", None), (ZERO, ZERO))
+        hold_qty = customer_qty(party, ptype) + _qty(extra_qty)
+        hold_wt = customer_weight(party, ptype) + _qty(extra_wt)
         label = getattr(ptype, "code", ptype)
         if qty > hold_qty:
             msgs.append(
@@ -1089,13 +1093,12 @@ def reverse_bill_packing(bill, user=None) -> bool:
 
 @transaction.atomic
 def post_empty_return(empty_return, user=None) -> bool:
-    """Empties physically come back: one positive factory row per line.
+    """Empties physically come back: one positive factory row per material.
 
-    Qty and weight cannot exceed the customer's outstanding balance.
+    A later save rewrites those rows. Qty and weight cannot exceed what the
+    customer still holds, plus what this slip already posted.
     """
     Tx = PackingTransaction.TransactionType
-    if PackingTransaction.objects.filter(empty_return=empty_return).exists():
-        return False
     lines = list(empty_return.lines.select_related("packaging_type"))
     totals = defaultdict(lambda: [ZERO, ZERO])
     for line in lines:
@@ -1104,22 +1107,52 @@ def post_empty_return(empty_return, user=None) -> bool:
             continue
         totals[line.packaging_type][0] += qty
         totals[line.packaging_type][1] += _qty(line.actual_weight_kg)
-    msgs = empty_return_cap_messages(empty_return.party, totals)
+    existing = list(
+        PackingTransaction.objects.filter(empty_return=empty_return)
+        .select_related("packing_material")
+        .order_by("id")
+    )
+    credit = defaultdict(lambda: [ZERO, ZERO])
+    for row in existing:
+        if row.party_id != empty_return.party_id:
+            continue
+        credit[row.packing_material_id][0] += _qty(row.quantity)
+        credit[row.packing_material_id][1] += _qty(row.actual_weight_kg)
+    msgs = empty_return_cap_messages(empty_return.party, totals, credit=credit)
     if msgs:
         raise ValidationError(msgs)
-    created = []
+    by_mid = defaultdict(list)
+    for row in existing:
+        by_mid[row.packing_material_id].append(row)
     note = f"Return {empty_return.slip_no}"
-    for line in lines:
-        qty = _qty(line.qty)
-        if qty <= 0:
-            continue
-        created.extend(_create_movement(
-            None, line.packaging_type, qty, _qty(line.actual_weight_kg),
-            Tx.EMPTY_RETURN, note, user,
-            party=empty_return.party, empty_return=empty_return,
-        ))
-    _stamp_created(created, empty_return_ledger_when(empty_return))
-    return bool(created)
+    created = []
+    for ptype, (qty, weight) in totals.items():
+        rows = by_mid.pop(ptype.pk, [])
+        if rows:
+            row = rows[0]
+            row.quantity = qty
+            row.actual_weight_kg = weight
+            row.party = empty_return.party
+            row.note = note
+            row.transaction_type = Tx.EMPTY_RETURN
+            row.save(update_fields=[
+                "quantity", "actual_weight_kg", "party", "note", "transaction_type",
+            ])
+            for extra in rows[1:]:
+                extra.delete()
+        else:
+            created.extend(_create_movement(
+                None, ptype, qty, weight, Tx.EMPTY_RETURN, note, user,
+                party=empty_return.party, empty_return=empty_return,
+            ))
+    for leftover in by_mid.values():
+        for row in leftover:
+            row.delete()
+    when = empty_return_ledger_when(empty_return)
+    if when is not None:
+        _stamp_created(created, when)
+        PackingTransaction.objects.filter(empty_return=empty_return).update(created_at=when)
+    return bool(totals) or bool(existing)
 
 
 @transaction.atomic

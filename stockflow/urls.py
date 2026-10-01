@@ -101,6 +101,7 @@ urlpatterns = [
     path("reels/returns/", views.empty_return_list, name="empty-return-list"),
     path("reels/returns/new/", views.empty_return_form, name="empty-return-new"),
     path("reels/returns/<int:pk>/", views.empty_return_form, name="empty-return-edit"),
+    path("reels/returns/<int:pk>/delete/", views.empty_return_delete, name="empty-return-delete"),
     path("reels/returns/<int:pk>/print/", views.empty_return_print, name="empty-return-print"),
 
     path("booking/", views.booking_list, name="booking-list"),

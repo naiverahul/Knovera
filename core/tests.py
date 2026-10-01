@@ -5038,7 +5038,7 @@ class UserAccessGrantTests(TestCase):
         self.assertContains(form, 'id="emptyReturnSave"')
         self.assertContains(form, 'id="emptyReturnPrint"')
         self.assertContains(form, 'id="emptyReturnExit"')
-        self.assertContains(form, "Post empty return")
+        self.assertContains(form, ">Save</button>")
         self.assertContains(form, "Cancel")
         self.assertContains(form, 'id="id_lines-0-packaging_type"')
         self.assertContains(form, 'id="id_lines-0-qty"')

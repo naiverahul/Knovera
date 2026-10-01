@@ -158,6 +158,7 @@ URL_FEATURES = {
     "empty-return-list": "dispatch",
     "empty-return-new": "dispatch",
     "empty-return-edit": "dispatch",
+    "empty-return-delete": "dispatch",
     "empty-return-print": "dispatch",
     "dispatch-link-bill": "bills",
     "dispatch-make-bill": "bills",

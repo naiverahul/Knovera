@@ -17,8 +17,25 @@
 {% endblock %}
 {% block content %}
 <h1>{% if obj %}Empty return {{ obj.slip_no }}{% else %}New empty packing return{% endif %}</h1>
-{% if posted %}<p style="color:var(--muted)">Posted to the empties account. Counts cannot be edited.</p>{% endif %}
-<form method="post" class="panel" id="emptyReturnForm">{% csrf_token %}
+<form method="post" class="panel" id="emptyReturnForm" {% if readonly %}onsubmit="return false"{% endif %}>{% csrf_token %}
+  <div class="intac-bar no-print">
+    <a class="ibar new" id="emptyReturnNew" href="{% url 'empty-return-new' %}" title="F2 New"><span class="ii">NW</span>New</a>
+    {% if obj %}
+    <a class="ibar edit" href="{% url 'empty-return-edit' obj.pk %}?mode=edit" title="F3 Modify"><span class="ii">ED</span>Modify</a>
+    <button class="ibar del" type="submit" form="emptyReturnDeleteForm" title="F4 Delete"
+            onclick="return confirm('Delete empty return {{ obj.slip_no|escapejs }}? Packing counts will reverse.');"><span class="ii">✕</span>Delete</button>
+    {% else %}
+    <span class="ibar edit disabled"><span class="ii">ED</span>Modify</span>
+    <span class="ibar del disabled"><span class="ii">✕</span>Delete</span>
+    {% endif %}
+    <button class="ibar save" type="submit" id="emptyReturnSave" title="F5 Save"{% if readonly %} disabled{% endif %}><span class="ii">SV</span>Save</button>
+    {% if obj %}
+    <a class="ibar print" id="emptyReturnPrint" href="{% url 'empty-return-print' obj.pk %}" title="F6 Print"><span class="ii">PR</span>Print</a>
+    {% else %}
+    <button class="ibar print" type="button" id="emptyReturnPrint" title="F6 Print"><span class="ii">PR</span>Print</button>
+    {% endif %}
+    <a class="ibar exit" id="emptyReturnExit" href="{% url 'empty-return-list' %}" title="Esc Exit"><span class="ii">EX</span>{% if obj %}Exit{% else %}Cancel{% endif %}</a>
+  </div>
   {{ form.non_field_errors }}
   {% for field in form %}
   <div class="frow"><label>{{ field.label }}</label><div>{{ field }}{{ field.errors }}</div></div>
@@ -29,17 +46,19 @@
     <thead><tr><th>Packing type</th><th class="num">Qty</th><th class="num">Weight kg</th><th></th></tr></thead>
     <tbody id="emptyReturnBody">
     {% for f in formset %}
+    {% if not readonly or f.instance.pk %}
     <tr class="erline-row{% if f.instance.pk %} has-id{% endif %}">
       <td>{% for hidden in f.hidden_fields %}{{ hidden }}{% endfor %}{{ f.packaging_type }}{{ f.packaging_type.errors }}
         <span class="erline-del">{{ f.DELETE }}</span></td>
       <td>{{ f.qty }}{{ f.qty.errors }}</td>
       <td>{{ f.actual_weight_kg }}{{ f.actual_weight_kg.errors }}</td>
-      <td class="erline-act">{% if not posted %}<button type="button" class="erline-remove" title="Remove" aria-label="Remove">✕</button>{% endif %}</td>
+      <td class="erline-act">{% if not readonly %}<button type="button" class="erline-remove" title="Remove" aria-label="Remove">✕</button>{% endif %}</td>
     </tr>
+    {% endif %}
     {% endfor %}
     </tbody>
   </table>
-  {% if not posted %}
+  {% if not readonly %}
   <div style="margin-top:8px">
     <button type="button" class="btn secondary" id="erlineAdd">+ Add packing</button>
   </div>
@@ -47,22 +66,16 @@
     Packing type opens a search pane — type name or code, ↑↓ Enter to pick. Add a row per packing item.
   </p>
   {% endif %}
-  {% if not posted %}
-  <div style="margin-top:14px">
-    <button class="btn" type="submit" id="emptyReturnSave">Post empty return</button>
-    <button class="btn secondary" type="button" id="emptyReturnPrint">Print</button>
-    <a class="btn secondary" id="emptyReturnExit" href="{% url 'empty-return-list' %}">Cancel</a>
-  </div>
-  {% else %}
-  <a class="btn secondary" id="emptyReturnExit" href="{% url 'empty-return-list' %}">Back</a>
-  <a class="btn" id="emptyReturnPrint" href="{% url 'empty-return-print' obj.pk %}">Print</a>
-  {% endif %}
 </form>
+{% if obj %}
+<form method="post" action="{% url 'empty-return-delete' obj.pk %}" id="emptyReturnDeleteForm">{% csrf_token %}</form>
+{% endif %}
 {% endblock %}
 {% block scripts %}
 <script src="{% static 'core/lookup.js' %}"></script>
 <script>
 (function () {
+  const READONLY = {{ readonly|yesno:"true,false" }};
   if (!window.Lookup) return;
   const PARTIES = {{ parties_json|default:"[]"|safe }};
   const PACK_TYPES = {{ packing_types_json|default:"[]"|safe }};
@@ -186,6 +199,45 @@
       else if (sel) sel.focus();
     });
   }
+
+  if (READONLY) {
+    document.querySelectorAll("#emptyReturnForm input, #emptyReturnForm select, #emptyReturnForm textarea").forEach(el => {
+      if (el.type === "hidden" || el.closest(".intac-bar")) return;
+      el.disabled = true;
+    });
+    document.querySelectorAll("#emptyReturnForm .lk-field").forEach(el => { el.disabled = true; });
+  }
+
+  document.addEventListener("keydown", e => {
+    if (e.key === "F2") {
+      e.preventDefault();
+      location.href = "{% url 'empty-return-new' %}";
+    }
+    {% if obj %}
+    if (e.key === "F3") {
+      e.preventDefault();
+      location.href = "{% url 'empty-return-edit' obj.pk %}?mode=edit";
+    }
+    if (e.key === "F4") {
+      e.preventDefault();
+      if (confirm("Delete empty return {{ obj.slip_no|escapejs }}? Packing counts will reverse.")) {
+        document.getElementById("emptyReturnDeleteForm").submit();
+      }
+    }
+    if (e.key === "F6") {
+      e.preventDefault();
+      location.href = "{% url 'empty-return-print' obj.pk %}";
+    }
+    {% endif %}
+    if (e.key === "F5" && !READONLY) {
+      e.preventDefault();
+      document.getElementById("emptyReturnForm").requestSubmit();
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      location.href = "{% url 'empty-return-list' %}";
+    }
+  });
 })();
 </script>
 <div id="tutorialPhase" hidden data-phase="22" data-page="form" data-role="empty_return"
