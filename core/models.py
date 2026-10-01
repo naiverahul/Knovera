@@ -2030,6 +2030,11 @@ class EmptyReturn(models.Model):
 
         return post_empty_return(self, user=user)
 
+    @transaction.atomic
+    def delete(self, *args, **kwargs):
+        PackingTransaction.objects.filter(empty_return=self).delete()
+        super().delete(*args, **kwargs)
+
 
 class EmptyReturnLine(models.Model):
     empty_return = models.ForeignKey(EmptyReturn, on_delete=models.CASCADE, related_name="lines")

@@ -370,6 +370,88 @@ class ReturnablePackingTests(TestCase):
         self.assertEqual(returnable.customer_qty(self.party, self.white), Decimal("5"))
         self.assertEqual(returnable.customer_weight(self.party, self.white), Decimal("12.200"))
 
+    def _posted_return(self, qty="3", weight="6.2"):
+        slip = _slip(self.party, self.fin, "10", {"white": "8"}, {"white": "18.4"})
+        slip.gate_scan(user=self.user)
+        er = EmptyReturn.objects.create(party=self.party, notes="gate")
+        line = EmptyReturnLine.objects.create(
+            empty_return=er, packaging_type=self.white,
+            qty=Decimal(qty), actual_weight_kg=Decimal(weight),
+        )
+        er.post(user=self.user)
+        return er, line
+
+    def _edit_payload(self, er, line, qty, weight, party=None):
+        return {
+            "party": str(party or er.party_id),
+            "return_date": er.return_date.isoformat(),
+            "notes": "edited",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "1",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-id": str(line.pk),
+            "lines-0-packaging_type": str(line.packaging_type_id),
+            "lines-0-qty": qty,
+            "lines-0-actual_weight_kg": weight,
+        }
+
+    def test_empty_return_view_offers_modify_and_delete(self):
+        self.client.force_login(self.user)
+        er, _line = self._posted_return()
+        page = self.client.get(reverse("empty-return-edit", args=[er.pk]))
+        self.assertContains(page, "Modify")
+        self.assertContains(page, "Delete")
+        self.assertContains(page, 'id="emptyReturnDeleteForm"')
+        self.assertContains(page, 'id="emptyReturnSave" title="F5 Save" disabled')
+        self.assertNotContains(page, "cannot be edited")
+        listing = self.client.get(reverse("empty-return-list"))
+        self.assertContains(listing, "?mode=edit")
+        self.assertContains(listing, "Delete")
+
+    def test_empty_return_edit_rewrites_ledger(self):
+        self.client.force_login(self.user)
+        er, line = self._posted_return()
+        tx_pk = PackingTransaction.objects.get(empty_return=er).pk
+        r = self.client.post(
+            reverse("empty-return-edit", args=[er.pk]) + "?mode=edit",
+            self._edit_payload(er, line, "5", "10"),
+        )
+        self.assertEqual(r.status_code, 302, r.content[:800])
+        self.assertEqual(returnable.customer_qty(self.party, self.white), Decimal("3"))
+        self.assertEqual(returnable.customer_weight(self.party, self.white), Decimal("8.400"))
+        tx = PackingTransaction.objects.get(empty_return=er)
+        self.assertEqual(tx.pk, tx_pk)
+        self.assertEqual(tx.quantity, Decimal("5"))
+        self.assertEqual(tx.actual_weight_kg, Decimal("10"))
+        line.refresh_from_db()
+        self.assertEqual(line.qty, Decimal("5"))
+
+    def test_empty_return_edit_rejects_over_original_outstanding(self):
+        self.client.force_login(self.user)
+        er, line = self._posted_return()
+        r = self.client.post(
+            reverse("empty-return-edit", args=[er.pk]) + "?mode=edit",
+            self._edit_payload(er, line, "9", "1"),
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Cannot return 9 white")
+        self.assertContains(r, "customer holds 8")
+        line.refresh_from_db()
+        self.assertEqual(line.qty, Decimal("3"))
+        self.assertEqual(returnable.customer_qty(self.party, self.white), Decimal("5"))
+
+    def test_empty_return_delete_reverses_packing(self):
+        self.client.force_login(self.user)
+        er, _line = self._posted_return()
+        r = self.client.post(reverse("empty-return-delete", args=[er.pk]))
+        self.assertEqual(r.status_code, 302)
+        self.assertFalse(EmptyReturn.objects.filter(pk=er.pk).exists())
+        self.assertFalse(PackingTransaction.objects.filter(empty_return_id=er.pk).exists())
+        self.assertEqual(returnable.customer_qty(self.party, self.white), Decimal("8"))
+        self.assertEqual(returnable.customer_weight(self.party, self.white), Decimal("18.400"))
+        self.assertEqual(returnable.plant_qty(self.white), Decimal("-8"))
+
     def test_empty_return_qty_html_step_accepts_integers(self):
         # min=0.001 + step=1 makes 240 invalid (nearest 239.001 / 240.001).
         attrs = EmptyReturnLineForm().fields["qty"].widget.attrs

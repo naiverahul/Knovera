@@ -5,7 +5,7 @@
 {% block content %}
 <h1>Empty packing returns</h1>
 <div class="actions">
-  <a class="btn" id="emptyReturnNew" href="{% url 'empty-return-new' %}">+ Empty return</a>
+  <a class="btn" id="emptyReturnNew" href="{% url 'empty-return-new' %}">+ New (F2)</a>
   {% if "report.stock" in access_keys %}<a class="btn secondary" href="{% url 'report-reels' %}">Packing with customers</a>{% endif %}
 </div>
 <table class="grid" id="emptyReturnGrid">
@@ -17,7 +17,17 @@
     <td>{{ r.return_date|date:"d/m/Y" }}</td>
     <td>{{ r.party.name }}</td>
     <td>{% for ln in r.lines.all %}{{ ln.qty|floatformat:0 }} {{ ln.packaging_type.short_label }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td>
-    <td><a class="btn small secondary" href="{% url 'empty-return-print' r.pk %}">Print</a></td>
+    <td style="white-space:nowrap">
+      <a href="{% url 'empty-return-edit' r.pk %}?mode=edit"><b>Modify</b></a>
+      ·
+      <form method="post" action="{% url 'empty-return-delete' r.pk %}" style="display:inline"
+            onsubmit="return confirm('Delete empty return {{ r.slip_no }}? Packing counts will reverse.');">
+        {% csrf_token %}
+        <button type="submit" class="btn small danger">Delete</button>
+      </form>
+      ·
+      <a class="btn small secondary" href="{% url 'empty-return-print' r.pk %}">Print</a>
+    </td>
   </tr>
   {% empty %}
   <tr><td colspan="5" style="color:var(--muted)">No empty returns yet. Customer sends empties back — this is not a copper purchase.</td></tr>
@@ -38,5 +48,10 @@
      data-home="{% url 'dashboard' %}"></div>
 {% endblock %}
 {% block scripts %}
+<script>
+document.addEventListener("keydown", e => {
+  if (e.key === "F2") location.href = "{% url 'empty-return-new' %}";
+});
+</script>
 <script src="{% static 'core/tutorial.js' %}"></script>
 {% endblock %}
