@@ -2321,6 +2321,219 @@
       };
     });
   }
+  const VCH_INFO = `<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r="0.8" fill="currentColor" stroke="none"/></svg>`;
+  let vchKeysBound = false;
+  function vchQtyf(n) {
+    const x = Number(n);
+    return isFinite(x) ? String(Number(x.toFixed(4))) : "";
+  }
+  function normalizeBom(rows) {
+    return (rows || []).map((b) => ({
+      name: b.name || "",
+      unit: b.unit || "",
+      qty_per_unit: b.qty_per_unit != null ? b.qty_per_unit : b.per,
+    }));
+  }
+  function vchLineModel(ln, extra) {
+    return productLine({
+      id: ln.product_id || ln.id,
+      name: ln.name,
+      code: ln.code || "",
+      unit: ln.unit || "",
+    }, Object.assign({
+      key: "l" + (ln.id || Date.now()),
+      qty: ln.qty == null ? "" : String(ln.qty),
+      remarks: ln.remarks || "",
+      stock: ln.stock != null && ln.stock !== "" ? String(ln.stock) : (ln.qty_on_hand != null ? String(ln.qty_on_hand) : ""),
+      bom: normalizeBom(ln.bom),
+      packing_material_id: ln.packing_material_id || "",
+      packing_name: ln.packing_name || ln.reel || "",
+      reel_qty: ln.reel_qty == null || ln.reel_qty === "" ? "" : String(ln.reel_qty),
+    }, extra || {}));
+  }
+  function vchBomInner(ln) {
+    const bom = ln.bom || [];
+    if (!bom.length) {
+      return `<p class="vch-rate">No composition on ${esc(ln.name || "this product")}. Add the BOM on the product master.</p>`;
+    }
+    const produced = Number(ln.qty) || 0;
+    return bom.map((b) => {
+      const per = Number(b.qty_per_unit);
+      const need = produced && isFinite(per) ? vchQtyf(per * produced) + " " + (b.unit || "") : "—";
+      const rate = isFinite(per) ? vchQtyf(per) : "";
+      return `<div class="vch-bom-row"><span class="vch-bom-name">${esc(b.name)}</span><span class="num">${esc(need)}</span></div>
+        <p class="vch-rate">${esc(rate)} ${esc(b.unit || "")} per 1 ${esc(ln.unit || "unit")} produced</p>`;
+    }).join("");
+  }
+  function vchSummary(lines) {
+    if (!lines.length) return { count: "Nothing to post", qty: "" };
+    const count = lines.length === 1 ? "1 product" : lines.length + " products";
+    const units = [];
+    lines.forEach((l) => {
+      const u = l.unit || "";
+      if (units.indexOf(u) < 0) units.push(u);
+    });
+    if (units.length !== 1) return { count: count, qty: "Mixed units" };
+    let sum = 0;
+    lines.forEach((l) => { sum += Number(l.qty) || 0; });
+    const unit = units[0];
+    return { count: count, qty: (sum ? vchQtyf(sum) : "0") + (unit ? " " + unit : "") };
+  }
+  function vchStockCopy(ln) {
+    if (ln.stock == null || ln.stock === "") return "Not loaded";
+    return vchQtyf(ln.stock) + (ln.unit ? " " + ln.unit : "") + " on hand";
+  }
+  function vchLineHtml(ln, edit) {
+    const bom = `<div class="vch-bom" data-bom><p class="vch-kicker">This line consumes</p>${vchBomInner(ln)}</div>`;
+    const info = `<button type="button" class="vch-info" data-info aria-expanded="false" aria-haspopup="dialog" aria-label="Stock for ${esc(ln.name)}">${VCH_INFO}</button>`;
+    if (!edit) {
+      const pack = ln.packing_name
+        ? `<div class="vch-pack-view"><span>${esc(ln.packing_name)}</span><span class="num">${ln.reel_qty ? esc(ln.reel_qty) : ""}</span></div>`
+        : "";
+      const note = ln.remarks ? `<p class="vch-help">${esc(ln.remarks)}</p>` : "";
+      return `<article class="vch-line" data-i="${ln._i}">
+        <div class="vch-line-top">
+          <div class="vch-product">
+            <span class="vch-kicker">Finished product</span>
+            <span class="vch-product-name">${esc(ln.name)}</span>
+          </div>
+          ${info}
+        </div>
+        <div class="vch-qty-wrap">
+          <div class="vch-qty-label">Quantity</div>
+          <div class="vch-qty"><span class="vch-qty-val num">${esc(vchQtyf(ln.qty))}</span><span class="vch-unit">${esc(ln.unit || "")}</span></div>
+        </div>
+        ${bom}${pack}${note}
+      </article>`;
+    }
+    const packBtn = pickHtml({
+      id: "pack-" + ln.key,
+      name: ln.packing_name,
+      placeholder: "Packing material",
+    });
+    return `<article class="vch-line" data-line="${esc(ln.key)}">
+      <div class="vch-line-top">
+        <button type="button" class="vch-product" data-change aria-haspopup="dialog" aria-label="Change ${esc(ln.name)}">
+          <span class="vch-kicker">Finished product</span>
+          <span class="vch-product-name">${esc(ln.name)}</span>
+          <span class="vch-hint">Change</span>
+        </button>
+        ${info}
+        <button type="button" class="vch-remove" data-del aria-label="Remove ${esc(ln.name)}">Remove</button>
+      </div>
+      <div class="vch-qty-wrap">
+        <label class="vch-qty-label" for="qty-${esc(ln.key)}">Quantity</label>
+        <div class="vch-qty">
+          <input id="qty-${esc(ln.key)}" data-qty inputmode="decimal" autocomplete="off" value="${esc(ln.qty)}" aria-label="Quantity in ${esc(ln.unit || "")}" />
+          <span class="vch-unit">${esc(ln.unit || "")}</span>
+        </div>
+      </div>
+      ${bom}
+      <div class="vch-pack">
+        <div class="field">
+          <label>Packing material</label>
+          ${packBtn}
+        </div>
+        <div class="field">
+          <label for="pm-${esc(ln.key)}">No. of PM</label>
+          <input id="pm-${esc(ln.key)}" data-reel inputmode="numeric" value="${esc(ln.reel_qty || "")}" />
+        </div>
+      </div>
+      <div class="field vch-line-note">
+        <label for="rmk-${esc(ln.key)}">Line remarks</label>
+        <input id="rmk-${esc(ln.key)}" data-rmk maxlength="200" value="${esc(ln.remarks || "")}" />
+      </div>
+    </article>`;
+  }
+  function bindVchKeys() {
+    if (vchKeysBound) return;
+    vchKeysBound = true;
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      const pop = document.getElementById("vchInfo");
+      if (pop && pop.classList.contains("open")) { e.preventDefault(); closeVchInfo(); }
+    });
+  }
+  function ensureVchInfo() {
+    if (document.getElementById("vchInfo")) return;
+    const bg = document.createElement("button");
+    bg.className = "vch-pop-bg";
+    bg.type = "button";
+    bg.id = "vchInfoBg";
+    bg.setAttribute("aria-label", "Close stock");
+    const pop = document.createElement("div");
+    pop.className = "vch-pop";
+    pop.id = "vchInfo";
+    pop.setAttribute("role", "dialog");
+    pop.setAttribute("aria-modal", "true");
+    pop.setAttribute("aria-hidden", "true");
+    pop.setAttribute("aria-labelledby", "vchInfoTitle");
+    pop.innerHTML = `<div class="vch-pop-top"><p class="vch-kicker">Stock</p>
+      <button type="button" class="icon-btn" id="vchInfoClose" aria-label="Close">${svg('<path d="M6 6l12 12M18 6L6 18"/>')}</button></div>
+      <h2 id="vchInfoTitle"></h2><p class="vch-pop-copy" id="vchInfoBody"></p>`;
+    document.body.appendChild(bg);
+    document.body.appendChild(pop);
+    bg.addEventListener("click", closeVchInfo);
+    document.getElementById("vchInfoClose").addEventListener("click", closeVchInfo);
+    bindVchKeys();
+  }
+  function closeVchInfo() {
+    const pop = document.getElementById("vchInfo");
+    const bg = document.getElementById("vchInfoBg");
+    if (!pop || !pop.classList.contains("open")) return;
+    pop.classList.remove("open");
+    if (bg) bg.classList.remove("open");
+    pop.setAttribute("aria-hidden", "true");
+    document.querySelectorAll("[data-info]").forEach((b) => b.setAttribute("aria-expanded", "false"));
+    setPageInert(false);
+  }
+  function openVchInfo(ln, btn) {
+    ensureVchInfo();
+    document.getElementById("vchInfoTitle").textContent = ln.name || "Product";
+    document.getElementById("vchInfoBody").textContent = vchStockCopy(ln);
+    document.querySelectorAll("[data-info]").forEach((b) => b.setAttribute("aria-expanded", "false"));
+    if (btn) btn.setAttribute("aria-expanded", "true");
+    const pop = document.getElementById("vchInfo");
+    const bg = document.getElementById("vchInfoBg");
+    pop.setAttribute("aria-hidden", "false");
+    if (bg) bg.classList.add("open");
+    pop.classList.add("open");
+    setPageInert(true);
+    const close = document.getElementById("vchInfoClose");
+    if (close) close.focus();
+  }
+  function pickFinished(title, cb, opener) {
+    openSearchMenu({
+      title: title,
+      placeholder: "Product name or number…",
+      opener: opener,
+      fetch: (q) => api("/api/mobile/lookups/?kind=products&with=bom&q=" + encodeURIComponent(q)).then((d) => d.items || []),
+      onPick: (item) => { if (cb) cb(item); },
+    });
+  }
+  function pickPacking(cb, opener) {
+    openSearchMenu({
+      title: "Packing material",
+      placeholder: "Packing material…",
+      opener: opener,
+      fetch: (q) => api("/api/mobile/lookups/?kind=packing&q=" + encodeURIComponent(q)).then((d) => {
+        const items = d.items || [];
+        if (q) return items;
+        return [{ id: "", name: "No packing", code: "" }].concat(items);
+      }),
+      onPick: (item) => { if (cb) cb(item); },
+    });
+  }
+  function bindVchInfo(lines) {
+    root.querySelectorAll("[data-info]").forEach((b) => {
+      b.onclick = (ev) => {
+        ev.stopPropagation();
+        const article = b.closest("[data-i]");
+        const ln = article ? lines[+article.getAttribute("data-i")] : null;
+        if (ln) openVchInfo(ln, b);
+      };
+    });
+  }
   async function renderProduction(id, mode) {
     navOn("more");
     if (!id) {
@@ -2337,21 +2550,26 @@
     if (id === "new" || mode === "edit") return renderProductionForm(id === "new" ? null : id);
     try {
       const d = await api("/api/mobile/production/" + id + "/");
+      const lines = (d.lines || []).map((ln, i) => vchLineModel(ln, { _i: i }));
       const editBtn = can("production")
         ? `<a class="icon-btn" href="#/production/${id}/edit" aria-label="Modify">${svg('<path d="M4 20h4l10-10-4-4L4 16v4zM14 6l4 4"/>')}</a>`
         : "";
-      root.innerHTML = `${top("PR #" + d.doc_no, { fallback: "/production", right: editBtn })}
-      <main class="page">${(d.lines || []).map((ln) => `<div class="card">
-        <div class="h3">${esc(ln.name)}</div>
-        <div class="kv"><span class="k">Qty</span><span class="v">${esc(ln.qty)} ${esc(ln.unit)}</span></div>
-        <div class="sec">BOM consumed</div>
-        ${(ln.bom || []).map((b) => `<div class="kv"><span class="k">${esc(b.name)}</span><span class="v">${esc(b.qty)} ${esc(b.unit)}</span></div>`).join("") || empty("No BOM")}
-      </div>`).join("")}
-      ${d.remarks ? `<div class="card"><div class="kv"><span class="k">Remarks</span><span class="v">${esc(d.remarks)}</span></div><div class="kv"><span class="k">Date</span><span class="v">${esc(d.date)}</span></div></div>` : `<div class="card"><div class="kv"><span class="k">Date</span><span class="v">${esc(d.date)}</span></div></div>`}
-      ${can("production") ? `<div class="stack-actions">
-        <a class="btn" href="#/production/${id}/edit">Modify</a>
-        <button type="button" class="btn danger" id="delPr">Delete</button>
-      </div>` : ""}</main>`;
+      root.innerHTML = `${top("Production", { fallback: "/production", sub: "Doc #" + d.doc_no, right: editBtn })}
+      <main class="page vch">
+        <section class="vch-group vch-pad">
+          <div class="vch-doc">
+            <div><p class="vch-kicker">Voucher</p><h1 class="vch-no">#${esc(d.doc_no)}</h1></div>
+            <div><p class="vch-kicker">Date</p><p class="vch-date">${esc(d.date)}</p></div>
+          </div>
+          ${d.remarks ? `<p class="vch-note">${esc(d.remarks)}</p>` : ""}
+        </section>
+        <section class="vch-group">${lines.map((ln) => vchLineHtml(ln, false)).join("") || `<p class="vch-empty">No finished product on this voucher yet.</p>`}</section>
+        ${can("production") ? `<div class="stack-actions">
+          <a class="btn" href="#/production/${id}/edit">Modify</a>
+          <button type="button" class="btn danger" id="delPr">Delete</button>
+        </div>` : ""}
+      </main>`;
+      bindVchInfo(lines);
       const del = document.getElementById("delPr");
       if (del) del.onclick = async () => {
         if (!confirm("Delete production #" + d.doc_no + "? Stock will reverse.")) return;
@@ -2365,63 +2583,230 @@
   }
   async function renderProductionForm(id) {
     let existing = null;
-    let previous = [];
+    let docNo = "";
     if (id) {
       try { existing = await api("/api/mobile/production/" + id + "/"); }
       catch (e) { root.innerHTML = top("Production") + `<main class="page">${failBox(e)}</main>`; return; }
+      docNo = existing.doc_no || "";
     } else {
       try {
-        const d = await api("/api/mobile/production/");
-        previous = sortProductionEntries(d.entries);
-      } catch (e) { previous = []; }
+        const d = await api("/api/mobile/production/?limit=1");
+        docNo = d.next_doc_no || "";
+      } catch (e) { docNo = ""; }
     }
     const draft = {
-      lines: (existing && existing.lines ? existing.lines : []).map((ln) => productLine(ln, { qty: ln.qty, remarks: ln.remarks || "" })),
+      lines: (existing && existing.lines ? existing.lines : []).map((ln) => vchLineModel(ln)),
       remarks: (existing && existing.remarks) || "",
       date: (existing && existing.entry_date) || isoDateLocal(),
     };
+    function readDom() {
+      const rmk = document.getElementById("rmk");
+      const dt = document.getElementById("prDate");
+      if (rmk) draft.remarks = rmk.value;
+      if (dt && dt.value) draft.date = dt.value;
+      root.querySelectorAll("[data-line]").forEach((el) => {
+        const ln = draft.lines.find((l) => l.key === el.getAttribute("data-line"));
+        if (!ln) return;
+        const q = el.querySelector("[data-qty]");
+        const r = el.querySelector("[data-rmk]");
+        const n = el.querySelector("[data-reel]");
+        if (q) ln.qty = q.value;
+        if (r) ln.remarks = r.value;
+        if (n) ln.reel_qty = n.value;
+      });
+    }
+    function showErr(msg) {
+      const el = document.getElementById("vchErr");
+      if (!el) { toast(msg); return; }
+      el.hidden = false;
+      el.textContent = msg;
+    }
+    function clearErr() {
+      const el = document.getElementById("vchErr");
+      if (!el) return;
+      el.hidden = true;
+      el.textContent = "";
+    }
+    function paintSummary() {
+      const s = vchSummary(draft.lines);
+      const c = document.getElementById("saveCount");
+      const q = document.getElementById("saveQty");
+      if (c) c.textContent = s.count;
+      if (q) q.textContent = s.qty;
+    }
+    function validate() {
+      readDom();
+      if (!draft.date) return "Enter the voucher date.";
+      if (!draft.lines.length) return "Add at least one product.";
+      for (let i = 0; i < draft.lines.length; i++) {
+        const ln = draft.lines[i];
+        const name = ln.name || "A line";
+        if (!ln.qty || !(Number(ln.qty) > 0)) return name + " needs a quantity above zero.";
+        const raw = String(ln.reel_qty || "").trim();
+        const packed = !!ln.packing_material_id;
+        if (raw && !packed) return "Pick the packing material for " + name + ".";
+        if ((packed && (!raw || Number(raw) < 1)) || (raw && !/^\d+$/.test(raw))) {
+          return "No. of PM for " + name + " must be a whole number.";
+        }
+      }
+      return "";
+    }
+    function applyPicked(ln, p) {
+      ln.product_id = p.id;
+      ln.name = p.name || "";
+      ln.code = p.code || "";
+      ln.unit = p.unit || "";
+      ln.stock = p.qty != null ? String(p.qty) : "";
+      ln.bom = normalizeBom(p.bom);
+    }
     function paint() {
-      const rmk = (document.getElementById("rmk") || {}).value;
-      const dt = (document.getElementById("prDate") || {}).value;
-      if (rmk != null && rmk !== undefined && document.getElementById("rmk")) draft.remarks = rmk;
-      if (dt) draft.date = dt;
-      const addBtn = `<button type="button" class="icon-btn" id="addLine" aria-label="Add product">${svg('<path d="M12 5v14M5 12h14"/>')}</button>`;
-      const prevHtml = !id && previous.length
-        ? `<div class="sec">Previous entries</div>${previous.map((x) => productionCardHtml(x)).join("")}`
-        : (!id ? `<a class="more-link" href="#/production"><span>Previous entries</span><span class="arrow">›</span></a>` : "");
-      root.innerHTML = `${top(id ? "Modify production" : "Production entry", { fallback: "/production", right: addBtn })}
-      <main class="page">
-        <div id="lines">${lineCardsHtml(draft.lines, ["qty", "remarks"], { stock: true, empty: "Add a finished product" })}</div>
-        ${dateFieldHtml("prDate", draft.date)}
-        <div class="field"><label>Remarks</label><input id="rmk" value="${esc(draft.remarks)}"></div>
-        ${sticky("Save production", "savePr")}
-        ${prevHtml}
+      if (document.getElementById("rmk") || document.querySelector("[data-line]")) readDom();
+      closeVchInfo();
+      const sum = vchSummary(draft.lines);
+      const sub = docNo ? "Doc #" + docNo : "New";
+      root.innerHTML = `${top("Production", { fallback: "/production", sub: sub })}
+      <main class="page vch">
+        <section class="vch-group vch-pad" data-od-id="voucher-header">
+          <div class="vch-doc">
+            <div>
+              <p class="vch-kicker">Voucher</p>
+              <h1 class="vch-no">#${esc(docNo || "—")}</h1>
+            </div>
+            ${dateFieldHtml("prDate", draft.date)}
+          </div>
+          <div class="field vch-remarks">
+            <label for="rmk">Voucher remarks</label>
+            <textarea id="rmk" maxlength="200" rows="2">${esc(draft.remarks)}</textarea>
+          </div>
+        </section>
+        <section class="vch-group" data-od-id="lines">
+          <div id="lineList">${draft.lines.length
+            ? draft.lines.map((ln) => vchLineHtml(ln, true)).join("")
+            : `<p class="vch-empty">No finished product on this voucher yet.</p>`}</div>
+          <button type="button" class="vch-add" id="addProduct" aria-label="Add product">${svg('<path d="M12 5v14M5 12h14"/>')}Add product</button>
+        </section>
+        <div class="sticky-save">
+          <p class="vch-err" id="vchErr" hidden></p>
+          <div class="vch-save-meta">
+            <span id="saveCount">${esc(sum.count)}</span>
+            <span class="num" id="saveQty">${esc(sum.qty)}</span>
+          </div>
+          <button class="btn" type="button" id="savePr">Save production</button>
+        </div>
       </main>`;
-      bindLineCards(draft.lines, paint);
-      bindDateFace("prDate", (v) => { draft.date = v; });
-      document.getElementById("addLine").onclick = function () {
-        pickProduct((p) => {
-          draft.lines.push(productLine(p, { stock: p.qty || "0" }));
+      bindDateFace("prDate", (v) => { draft.date = v; clearErr(); });
+      const rmk = document.getElementById("rmk");
+      if (rmk) rmk.oninput = () => { draft.remarks = rmk.value; clearErr(); };
+      const list = document.getElementById("lineList");
+      list.addEventListener("input", (e) => {
+        const article = e.target.closest("[data-line]");
+        if (!article) return;
+        const ln = draft.lines.find((l) => l.key === article.getAttribute("data-line"));
+        if (!ln) return;
+        clearErr();
+        if (e.target.matches("[data-qty]")) {
+          ln.qty = e.target.value;
+          const box = article.querySelector("[data-bom]");
+          if (box) box.innerHTML = `<p class="vch-kicker">This line consumes</p>${vchBomInner(ln)}`;
+          paintSummary();
+        } else if (e.target.matches("[data-rmk]")) {
+          ln.remarks = e.target.value;
+        } else if (e.target.matches("[data-reel]")) {
+          ln.reel_qty = e.target.value;
+        }
+      });
+      list.addEventListener("click", (e) => {
+        const article = e.target.closest("[data-line]");
+        const ln = article ? draft.lines.find((l) => l.key === article.getAttribute("data-line")) : null;
+        if (!ln) return;
+        const infoBtn = e.target.closest("[data-info]");
+        if (infoBtn) { openVchInfo(ln, infoBtn); return; }
+        if (e.target.closest("[data-del]")) {
+          if (!confirm("Remove " + (ln.name || "this line") + " from this voucher?")) return;
+          draft.lines = draft.lines.filter((l) => l.key !== ln.key);
           paint();
+          return;
+        }
+        if (e.target.closest("[data-change]")) {
+          pickFinished("Finished product", (p) => { applyPicked(ln, p); paint(); }, e.target.closest("[data-change]"));
+          return;
+        }
+        const packBtn = e.target.closest(".pick");
+        if (packBtn) {
+          pickPacking((item) => {
+            if (!item.id) {
+              ln.packing_material_id = "";
+              ln.packing_name = "";
+              ln.reel_qty = "";
+            } else {
+              ln.packing_material_id = item.id;
+              ln.packing_name = item.name || "";
+            }
+            paint();
+          }, packBtn);
+        }
+      });
+      document.getElementById("addProduct").onclick = function () {
+        pickFinished("Add product", (p) => {
+          draft.lines.push(productLine(p, {
+            key: "l" + Date.now(),
+            qty: "",
+            remarks: "",
+            stock: p.qty != null ? String(p.qty) : "0",
+            bom: normalizeBom(p.bom),
+            packing_material_id: "",
+            packing_name: "",
+            reel_qty: "",
+          }));
+          paint();
+          const added = document.querySelector("[data-line]:last-child [data-qty]");
+          if (added) added.focus();
         }, this);
       };
-      document.getElementById("savePr").onclick = () => confirmLines(draft.lines, { onOk: postPr });
+      document.getElementById("savePr").onclick = () => {
+        const msg = validate();
+        if (msg) { showErr(msg); return; }
+        clearErr();
+        confirmLines(draft.lines.map((ln) => ({
+          name: ln.name + (ln.packing_name ? " · " + ln.packing_name : ""),
+          qty: ln.qty,
+          unit: ln.unit,
+        })), { title: "Check production", onOk: postPr });
+      };
       async function postPr() {
         const btn = document.getElementById("savePr");
         if (!btn || btn.disabled) return;
         btn.disabled = true; btn.textContent = "Saving…";
+        readDom();
         try {
           const body = {
-            lines: draft.lines,
-            remarks: document.getElementById("rmk").value,
+            lines: draft.lines.map((ln) => {
+              const row = {
+                product_id: ln.product_id,
+                qty: ln.qty,
+                remarks: ln.remarks || "",
+              };
+              if (ln.packing_material_id) {
+                row.packing_material_id = ln.packing_material_id;
+                row.reel_qty = String(ln.reel_qty || "").trim();
+              }
+              return row;
+            }),
+            remarks: (document.getElementById("rmk").value || "").slice(0, 200),
             entry_date: document.getElementById("prDate").value,
           };
           const res = id
             ? await api("/api/mobile/production/" + id + "/", { method: "POST", body })
             : await api("/api/mobile/production/", { method: "POST", body });
-          toast(id ? "Production updated" : "Production posted");
+          const no = res.doc_no || docNo;
+          toast((id ? "Production updated" : "Production posted") + (no ? " · #" + no : ""));
           go("/production/" + (res.id || id), { replace: true });
-        } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Save production"; }
+        } catch (e) {
+          showErr(e.message);
+          toast(e.message);
+          btn.disabled = false;
+          btn.textContent = "Save production";
+        }
       }
     }
     paint();
