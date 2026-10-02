@@ -1,71 +1,113 @@
 {% extends "core/base.html" %}
 {% load static %}
-{% block head %}{% include "core/_account_lookup_head.html" %}{% endblock %}
+{% block head %}{% include "core/_account_lookup_head.html" %}
+<link rel="stylesheet" href="{% static 'core/ledger-desk.css' %}">
+{% endblock %}
+{% block body_class %}{% endblock %}
+{% block content_wrap_class %}content ledger-page{% endblock %}
 {% block topbar_title %}{% firstof title "Customer Ledger" %}{% endblock %}
 {% block content %}
-{% if party %}
-<h1>{% firstof title "Customer Ledger" %} {{ date_from|date:"d/m/Y" }} To {{ date_to|date:"d/m/Y" }}</h1>
-<p><b>Balance:
-  {{ ledger.closing|floatformat:2 }}
-  {% if ledger.closing >= 0 %}Dr{% else %}Cr{% endif %}
-</b>
- · {{ party.name }}
- {% if party.city %}· {{ party.city }}{% endif %}
- {% if party.gstin %}· GSTIN {{ party.gstin }}{% endif %}
-</p>
+{% if party and ledger %}
+<div class="ledger-desk" data-od-id="ledger-desk">
+  <header class="ledger-id" data-od-id="identity">
+    <h1 data-od-id="account-name">{{ party.name }}</h1>
+    {% if party.city or party.gstin %}
+    <p class="ledger-sub">{% if party.city %}{{ party.city }}{% endif %}{% if party.city and party.gstin %} · {% endif %}{% if party.gstin %}{{ party.gstin }}{% endif %}</p>
+    {% endif %}
+    <p class="ledger-live" id="ledgerLive" aria-live="polite"></p>
+  </header>
+
+  <form class="filters no-print" method="get" id="ledgerFilters" data-od-id="filters">
+    <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
+    <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
+    {% include "core/_account_lookup.html" %}
+    <button class="btn small" type="submit" id="ledgerShow" data-od-id="btn-show">Show</button>
+    <a class="btn small secondary" href="?all=1&amp;party={{ party.pk }}">All</a>
+    {% if prev_url %}<a class="btn small secondary" href="{{ prev_url }}">Previous</a>{% else %}<button class="btn small secondary" type="button" disabled>Previous</button>{% endif %}
+    {% if next_url %}<a class="btn small secondary" href="{{ next_url }}">Next</a>{% else %}<button class="btn small secondary" type="button" disabled>Next</button>{% endif %}
+    <button class="btn small secondary" type="button" id="ledgerPrint" onclick="print()" data-od-id="btn-print">Print</button>
+    {% if alter_type != "supplier" %}
+    <a class="btn small secondary" href="{% url 'report-unified-ledger' %}?from={{ date_from|date:'Y-m-d' }}&amp;to={{ date_to|date:'Y-m-d' }}&amp;party={{ party.pk }}">Unified Ledger</a>
+    {% endif %}
+    <a class="btn small secondary" href="{% url 'party-edit' party.pk %}?type={% firstof alter_type 'customer' %}&amp;mode=view">Alter Ledger</a>
+  </form>
+
+  <div class="ledger-work" data-od-id="workspace">
+    <div class="ledger-book" data-od-id="ledger">
+      <div class="ledger-scroll" id="ledgerScroll">
+        <table class="ledger-table" id="liveLedgerGrid">
+          <thead>
+            <tr>
+              <th class="date">Date</th>
+              <th class="particular">Particular</th>
+              <th class="lf">LF</th>
+              <th class="amt">Debit</th>
+              <th class="amt">Credit</th>
+              <th class="amt">Balance</th>
+            </tr>
+          </thead>
+          <tbody id="ledgerBody">
+            {% if ledger.show_opening %}
+            <tr>
+              <td class="date">{{ date_from|date:"d/m/Y" }}</td>
+              <td class="particular">Opening balance</td>
+              <td class="lf"></td>
+              <td class="amt"></td>
+              <td class="amt"></td>
+              <td class="amt {% if ledger.opening < 0 %}cr{% else %}dr{% endif %}">{% if ledger.opening < 0 %}{{ ledger.opening|floatformat:2|cut:"-" }}{% else %}{{ ledger.opening|floatformat:2 }}{% endif %} <span class="side">{% if ledger.opening < 0 %}Cr{% else %}Dr{% endif %}</span></td>
+            </tr>
+            {% endif %}
+            {% for r in ledger.rows %}
+            <tr {% if r.summary %}data-row="{{ forloop.counter0 }}" tabindex="0"{% endif %}>
+              <td class="date">{{ r.date|date:"d/m/Y" }}</td>
+              <td class="particular" title="{{ r.particular }}">{{ r.particular }}</td>
+              <td class="lf">{{ r.lf }}</td>
+              <td class="amt {% if r.debit %}dr{% endif %}">{% if r.debit %}{{ r.debit|floatformat:2 }} <span class="side">Dr</span>{% endif %}</td>
+              <td class="amt {% if r.credit %}cr{% endif %}">{% if r.credit %}{{ r.credit|floatformat:2 }} <span class="side">Cr</span>{% endif %}</td>
+              <td class="amt {% if r.balance < 0 %}cr{% else %}dr{% endif %}">{% if r.balance < 0 %}{{ r.balance|floatformat:2|cut:"-" }}{% else %}{{ r.balance|floatformat:2 }}{% endif %} <span class="side">{% if r.balance < 0 %}Cr{% else %}Dr{% endif %}</span></td>
+            </tr>
+            {% empty %}
+            <tr class="empty-row"><td colspan="6">No transactions in this period.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="ledger-foot">
+        <table class="ledger-table">
+          <tbody>
+            <tr data-od-id="ledger-total">
+              <td class="date"></td>
+              <td class="particular">Total :</td>
+              <td class="lf"></td>
+              <td class="amt dr">{{ ledger.total_dr|floatformat:2 }} <span class="side">Dr</span></td>
+              <td class="amt cr">{{ ledger.total_cr|floatformat:2 }} <span class="side">Cr</span></td>
+              <td class="amt {% if ledger.closing < 0 %}cr{% else %}dr{% endif %}">{% if ledger.closing < 0 %}{{ ledger.closing|floatformat:2|cut:"-" }}{% else %}{{ ledger.closing|floatformat:2 }}{% endif %} <span class="side">{% if ledger.closing < 0 %}Cr{% else %}Dr{% endif %}</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <aside class="ledger-sum is-empty" id="ledgerSum" data-od-id="voucher-summary">
+      <p class="ledger-empty" id="ledgerEmpty">Select a voucher to view details.</p>
+      <div class="ledger-full" id="ledgerFull" hidden></div>
+      <div class="ledger-strip" id="ledgerStrip" hidden></div>
+    </aside>
+  </div>
+</div>
+{{ ledger.summaries|json_script:"ledgerSummaries" }}
 {% else %}
 <h1>{% firstof title "Customer Ledger" %}</h1>
 <p style="color:var(--muted);margin:-6px 0 14px">Pick an account, or print the outstanding index below.</p>
-{% endif %}
-
 <form class="filters no-print" method="get" id="ledgerFilters">
   <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
   <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
   {% include "core/_account_lookup.html" %}
   <button class="btn small" type="submit" id="ledgerShow">Show</button>
-  <a class="btn small secondary" href="?all=1{% if party %}&amp;party={{ party.pk }}{% endif %}">All</a>
-  {% if prev_url %}<a class="btn small secondary" href="{{ prev_url }}">Previous</a>{% else %}<button class="btn small secondary" type="button" disabled>Previous</button>{% endif %}
-  {% if next_url %}<a class="btn small secondary" href="{{ next_url }}">Next</a>{% else %}<button class="btn small secondary" type="button" disabled>Next</button>{% endif %}
+  <a class="btn small secondary" href="?all=1">All</a>
+  <button class="btn small secondary" type="button" disabled>Previous</button>
+  <button class="btn small secondary" type="button" disabled>Next</button>
   <button class="btn small secondary" type="button" id="ledgerPrint" onclick="print()">Print</button>
-  {% if alter_type != "supplier" %}
-  <a class="btn small secondary" href="{% url 'report-unified-ledger' %}?from={{ date_from|date:'Y-m-d' }}&amp;to={{ date_to|date:'Y-m-d' }}{% if party %}&amp;party={{ party.pk }}{% endif %}">Unified Ledger</a>
-  {% endif %}
-  {% if party %}
-  <a class="btn small secondary" href="{% url 'party-edit' party.pk %}?type={% firstof alter_type 'customer' %}&amp;mode=view">Alter Ledger</a>
-  {% endif %}
 </form>
-
-{% if tutorial_customer_ledger %}
-<aside id="tutorialPracticeLedger" class="panel" hidden>
-  <h2>Practice names (this tab)</h2>
-  <ul id="tutorialPracticeNames"></ul>
-  <p>The live ledger does not list them.</p>
-  <button type="button" class="btn" id="tutorialFinish">Finish</button>
-</aside>
-{% endif %}
-{% if party and ledger %}
-<table class="grid" id="liveLedgerGrid">
-<thead><tr><th>Date</th><th>Particular</th><th>LF</th>
-<th class="num">Debit</th><th class="num">Credit</th><th class="num">Balance</th></tr></thead>
-<tbody>
-{% if ledger.show_opening %}
-<tr><td>{{ date_from|date:"d/m/Y" }}</td><td>Opening balance</td><td></td>
-    <td class="num"></td><td class="num"></td>
-    <td class="num">{{ ledger.opening|floatformat:2 }} {% if ledger.opening >= 0 %}Dr{% else %}Cr{% endif %}</td></tr>
-{% endif %}
-{% for r in ledger.rows %}
-<tr><td>{{ r.date|date:"d/m/Y" }}</td><td>{{ r.particular }}</td><td>{{ r.lf }}</td>
-    <td class="num">{% if r.debit %}{{ r.debit|floatformat:2 }}{% endif %}</td>
-    <td class="num">{% if r.credit %}{{ r.credit|floatformat:2 }}{% endif %}</td>
-    <td class="num">{{ r.balance|floatformat:2 }} {% if r.balance >= 0 %}Dr{% else %}Cr{% endif %}</td></tr>
-{% empty %}<tr><td colspan="6">No transactions in this period.</td></tr>{% endfor %}
-<tr class="total"><td colspan="3">Total :</td>
-  <td class="num">{{ ledger.total_dr|floatformat:2 }}</td>
-  <td class="num">{{ ledger.total_cr|floatformat:2 }}</td>
-  <td class="num">{{ ledger.closing|floatformat:2 }} {% if ledger.closing >= 0 %}Dr{% else %}Cr{% endif %}</td></tr>
-</tbody>
-</table>
-{% else %}
 <table class="grid" id="liveLedgerGrid">
 <thead><tr><th>A/c Name</th><th>Code</th><th class="num">Outstanding</th><th class="no-print"></th></tr></thead>
 <tbody>
@@ -82,7 +124,14 @@
 </tbody>
 </table>
 {% endif %}
+
 {% if tutorial_customer_ledger %}
+<aside id="tutorialPracticeLedger" class="panel" hidden>
+  <h2>Practice names (this tab)</h2>
+  <ul id="tutorialPracticeNames"></ul>
+  <p>The live ledger does not list them.</p>
+  <button type="button" class="btn" id="tutorialFinish">Finish</button>
+</aside>
 <div id="tutorialPhase" hidden data-phase="25" data-page="report" data-role="customer_ledger"
      data-steps="{% static 'core/tutorial/phase-25.json' %}"
      data-home="{% url 'dashboard' %}"
@@ -91,6 +140,9 @@
 {% endblock %}
 {% block scripts %}
 {% include "core/_account_lookup_js.html" %}
+{% if party and ledger %}
+<script src="{% static 'core/ledger-desk.js' %}"></script>
+{% endif %}
 {% if tutorial_customer_ledger %}
 <script src="{% static 'core/tutorial.js' %}"></script>
 {% endif %}
