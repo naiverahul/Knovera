@@ -4678,39 +4678,29 @@ def report_stock(request):
     products = list(qs[:REPORT_ROW_CAP])
     ids = [p.pk for p in products]
     qty_map = StockQty.qty_map(ids)
-    prod = (
-        StockLedger.objects.filter(
-            product_id__in=ids, reason=StockLedger.Reason.PRODUCTION,
-        )
-        .values("product_id")
-        .annotate(
-            machine=Coalesce(Sum("delta_kg", filter=Q(entry_mode=EntryMode.MACHINE)), DEC0),
-            manual=Coalesce(Sum("delta_kg", filter=Q(entry_mode=EntryMode.MANUAL)), DEC0),
-        )
-    )
-    prod_map = {r["product_id"]: r for r in prod}
+    by_size = {}
+    for reel in returnable.factory_reel_rows():
+        by_size.setdefault(reel["size"], []).append(reel)
     rows = []
+    tot_nos = Decimal("0")
     for p in products:
         qty = qty_map.get(p.pk, Decimal("0"))
-        pm = prod_map.get(p.pk)
-        machine_kg = pm["machine"] if pm else Decimal("0")
-        manual_kg = pm["manual"] if pm else Decimal("0")
-        negative = qty < 0
+        reels = returnable.reels_for_product_name(p.name, by_size)
+        for reel in reels:
+            tot_nos += reel["qty"] or Decimal("0")
         rows.append({
             "p": p, "qty": qty,
             "unit": p.unit.code if p.unit_id else "NOS",
-            "machine_kg": machine_kg, "manual_kg": manual_kg,
-            "value": qty * p.sale_rate,
-            "negative": negative,
+            "nos": ", ".join(returnable.reel_count_text(reel["qty"]) for reel in reels),
+            "pm_type": ", ".join(reel["type"] for reel in reels),
+            "negative": qty < 0,
         })
     zero = Decimal("0")
     return render(request, "core/report_stock.html", {
         "rows": rows,
         "goods": goods,
         "tot_qty": sum((r["qty"] for r in rows), zero),
-        "tot_machine": sum((r["machine_kg"] for r in rows), zero),
-        "tot_manual": sum((r["manual_kg"] for r in rows), zero),
-        "tot_value": sum((r["value"] for r in rows), zero),
+        "tot_nos": returnable.reel_count_text(tot_nos) if rows else "",
     })
 
 

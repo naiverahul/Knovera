@@ -8,6 +8,7 @@ Empty return restores plant and clears the customer account.
 from __future__ import annotations
 
 import json
+import re
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 
@@ -464,6 +465,33 @@ def factory_reel_rows() -> list[dict]:
             "material": mat,
         })
     return rows
+
+
+_REEL_SIZE_IN_NAME = re.compile(r"\d+")
+
+
+def reels_for_product_name(name, by_size=None) -> list[dict]:
+    """Factory reels whose size appears in the product name.
+
+    ``Copper 190/7.5`` matches 190. ``Copper 16 No.`` does not, because 16
+    is not a reel size on the sheet.
+    """
+    if by_size is None:
+        by_size = {}
+        for row in factory_reel_rows():
+            by_size.setdefault(row["size"], []).append(row)
+    for token in _REEL_SIZE_IN_NAME.findall(name or ""):
+        size = int(token)
+        if size in by_size:
+            return by_size[size]
+    return []
+
+
+def reel_count_text(qty) -> str:
+    qty = qty if isinstance(qty, Decimal) else Decimal(str(qty or 0))
+    if qty == qty.to_integral_value():
+        return str(int(qty))
+    return format(qty.normalize(), "f")
 
 
 @transaction.atomic
