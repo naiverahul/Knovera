@@ -95,7 +95,7 @@ from .models import (
 )
 from . import (
     ar_reports, booking_position, booking_reports, costing, detail_reports, factory_stock,
-    hot_cache, purchase_reports, rate_engine, rate_eval_cache, returnable, sales_reports,
+    hot_cache, ledger_desk, purchase_reports, rate_engine, rate_eval_cache, returnable, sales_reports,
     stock_reports, supplier_reports, unified_ledger,
 )
 from .party_balance import ar_ap_totals, balances_as_of
@@ -3359,6 +3359,7 @@ def report_customer_ledger(request):
     ledger = None
     if party is not None:
         ledger = ar_reports.ledger_period(party, date_from, date_to)
+        ledger["summaries"] = ledger_desk.decorate(ledger["rows"], party)
     else:
         index_rows = _ledger_index_rows(customers, date_to)
         return render(request, "core/report_customer_ledger.html", {
@@ -3745,6 +3746,7 @@ def report_supplier_ledger(request):
             **_account_lookup_ctx(suppliers, autosubmit=True),
         })
     ledger = ar_reports.ledger_period(party, date_from, date_to)
+    ledger["summaries"] = ledger_desk.decorate(ledger["rows"], party)
     return render(request, "core/report_customer_ledger.html", {
         **_ap_meta(),
         "party": party, "ledger": ledger, "index_rows": None,
