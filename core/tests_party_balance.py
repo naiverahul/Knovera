@@ -13,7 +13,7 @@ from .models import (
     Bill, CompanyProfile, Party, PartyBalanceSnapshot, PartyVoucher, PartyVoucherLine,
     Product, Purchase, Unit,
 )
-from .party_balance import ar_ap_totals, movement_sum
+from .party_balance import ar_ap_totals, balances_as_of, movement_sum
 
 
 @override_settings(REQUIRE_OWNER_2FA=False, TWO_FACTOR_ENABLED=False)
@@ -205,3 +205,76 @@ class PartyCachedBalanceTests(TestCase):
         rebuilt = self.customer.balance_as_of(old)
         self.assertEqual(rebuilt, Decimal("1035.00"))
         self.assertEqual(movement_sum(self.customer.pk), Decimal("35.00"))
+
+    def test_outstanding_index_is_party_balance_left(self):
+        """Index Outstanding is the ledger balance, not open-invoice totals.
+
+        Opening and an unallocated receipt stay in the party balance. Invoice
+        outstanding would drop both.
+        """
+        Bill.objects.create(
+            party=self.customer, grand_total=Decimal("250.00"), bill_date=self.today,
+        )
+        PartyVoucher.objects.create(
+            party=self.customer, voucher_type=PartyVoucher.Type.RECEIPT,
+            amount=Decimal("200.00"), voucher_date=self.today,
+        )
+        Purchase.objects.create(
+            party=self.supplier, grand_total=Decimal("80.00"), purchase_date=self.today,
+        )
+        PartyVoucher.objects.create(
+            party=self.supplier, voucher_type=PartyVoucher.Type.PAYMENT,
+            amount=Decimal("30.00"), voucher_date=self.today,
+        )
+
+        cust = self.client.get("/reports/customer-ledger/")
+        self.assertEqual(cust.status_code, 200)
+        rows = {row["party"].pk: row["balance"] for row in cust.context["index_rows"]}
+        self.assertEqual(rows[self.customer.pk], Decimal("1050.00"))
+        self.assertContains(cust, "1,050.00")
+        self.assertContains(cust, "Dr")
+        opened = self.client.get("/reports/customer-ledger/", {"party": self.customer.pk})
+        self.assertEqual(opened.context["ledger"]["closing"], rows[self.customer.pk])
+
+        sup = self.client.get("/reports/supplier-ledger/")
+        srows = {row["party"].pk: row["balance"] for row in sup.context["index_rows"]}
+        self.assertEqual(srows[self.supplier.pk], Decimal("-50.00"))
+        self.assertContains(sup, "Cr")
+        opened_s = self.client.get("/reports/supplier-ledger/", {"party": self.supplier.pk})
+        self.assertEqual(opened_s.context["ledger"]["closing"], srows[self.supplier.pk])
+
+        with CaptureQueriesContext(connection) as ctx:
+            self.client.get("/reports/customer-ledger/")
+        sql = " ".join(q["sql"] for q in ctx.captured_queries).lower()
+        self.assertNotIn("core_bill", sql)
+        self.assertNotIn("core_purchase", sql)
+
+    def test_outstanding_index_as_of_past_matches_ledger(self):
+        old = self.today - timedelta(days=12)
+        Bill.objects.create(
+            party=self.customer, grand_total=Decimal("40.00"), bill_date=old,
+        )
+        Bill.objects.create(
+            party=self.customer, grand_total=Decimal("9.00"), bill_date=self.today,
+        )
+        voucher = PartyVoucher.objects.create(
+            party=self.supplier, voucher_type=PartyVoucher.Type.PAYMENT,
+            amount=Decimal("999.00"), voucher_date=old,
+        )
+        PartyVoucherLine.objects.create(voucher=voucher, party=self.supplier, amount=Decimal("15.00"))
+        PartyVoucherLine.objects.create(voucher=voucher, party=self.other, amount=Decimal("4.00"))
+        got = balances_as_of([self.customer.pk, self.supplier.pk, self.other.pk], old)
+        for party in (self.customer, self.supplier, self.other):
+            self.assertEqual(got[party.pk], party.balance_as_of(old))
+
+        page = self.client.get(
+            "/reports/customer-ledger/",
+            {"from": old.isoformat(), "to": old.isoformat()},
+        )
+        rows = {row["party"].pk: row["balance"] for row in page.context["index_rows"]}
+        self.assertEqual(rows[self.customer.pk], Decimal("1040.00"))
+        opened = self.client.get(
+            "/reports/customer-ledger/",
+            {"party": self.customer.pk, "from": old.isoformat(), "to": old.isoformat()},
+        )
+        self.assertEqual(opened.context["ledger"]["closing"], Decimal("1040.00"))

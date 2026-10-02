@@ -98,7 +98,7 @@ from . import (
     hot_cache, purchase_reports, rate_engine, rate_eval_cache, returnable, sales_reports,
     stock_reports, supplier_reports, unified_ledger,
 )
-from .party_balance import ar_ap_totals
+from .party_balance import ar_ap_totals, balances_as_of
 
 DEC0 = Value(Decimal("0"), output_field=DecimalField())
 
@@ -3324,6 +3324,15 @@ def _ar_nav(request, party):
     return customers, prev_url, next_url
 
 
+def _ledger_index_rows(parties, date_to):
+    """Outstanding index: each party's ledger balance left as of date_to."""
+    bals = balances_as_of([p.pk for p in parties], date_to)
+    return [
+        {"party": p, "balance": bals.get(p.pk, ar_reports.ZERO)}
+        for p in parties
+    ][:REPORT_ROW_CAP]
+
+
 def _ar_csv(filename, headers, rows):
     buf = io.StringIO()
     writer = csv.writer(buf)
@@ -3351,15 +3360,7 @@ def report_customer_ledger(request):
     if party is not None:
         ledger = ar_reports.ledger_period(party, date_from, date_to)
     else:
-        as_of = date_to
-        outstanding = {
-            r["party"].pk: r["balance"]
-            for r in ar_reports.party_summary(ar_reports.load_invoice_rows(as_of=as_of))
-        }
-        index_rows = [
-            {"party": p, "balance": outstanding.get(p.pk, ar_reports.ZERO)}
-            for p in customers
-        ][:REPORT_ROW_CAP]
+        index_rows = _ledger_index_rows(customers, date_to)
         return render(request, "core/report_customer_ledger.html", {
             "party": None, "ledger": None, "index_rows": index_rows,
             "customers": customers, "date_from": date_from, "date_to": date_to,
@@ -3734,14 +3735,7 @@ def report_supplier_ledger(request):
     party = _get_supplier(request)
     suppliers, prev_url, next_url = _ap_nav(request, party)
     if party is None:
-        outstanding = {
-            r["party"].pk: r["balance"]
-            for r in ar_reports.party_summary(supplier_reports.load_invoice_rows(as_of=date_to))
-        }
-        index_rows = [
-            {"party": p, "balance": outstanding.get(p.pk, ar_reports.ZERO)}
-            for p in suppliers
-        ][:REPORT_ROW_CAP]
+        index_rows = _ledger_index_rows(suppliers, date_to)
         return render(request, "core/report_customer_ledger.html", {
             **_ap_meta(),
             "party": None, "ledger": None, "index_rows": index_rows,
