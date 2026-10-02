@@ -21,7 +21,7 @@ button.ibar{font-family:inherit}
 .entry-strip > .strip-prod{flex:1.6 1 180px;min-width:0}
 .entry-strip > .strip-copy{flex:1.2 1 140px;min-width:0}
 .entry-strip > .strip-qty{flex:0 0 140px}
-.entry-strip > .strip-reel{flex:0 0 130px}
+.entry-strip > .strip-reel{flex:0 0 180px}
 .entry-strip > .strip-reels{flex:0 0 90px}
 .entry-strip > .strip-rmk{flex:1.4 1 140px;min-width:0}
 .entry-strip > .strip-clear{flex:0 0 36px}
@@ -134,8 +134,8 @@ button.ibar{font-family:inherit}
           <tr>
             <th>Product</th>
             <th class="num" style="width:120px">Qty</th>
-            <th style="width:120px">Reel</th>
-            <th class="num" style="width:80px">Reels</th>
+            <th style="width:160px">Packing material</th>
+            <th class="num" style="width:90px">No. of PM</th>
             <th>Line remarks</th>
             {% if not readonly %}<th style="width:150px"></th>{% endif %}
           </tr>
@@ -166,11 +166,11 @@ button.ibar{font-family:inherit}
             </div>
           </div>
           <div class="strip-reel">
-            <label>Reel</label>
-            <select id="eReel"{% if readonly %} disabled{% endif %}><option value="">— reel —</option></select>
+            <label>Packing material</label>
+            <select id="eReel"{% if readonly %} disabled{% endif %}><option value="">— packing material —</option></select>
           </div>
           <div class="strip-reels">
-            <label>No. of reels</label>
+            <label>No. of PM</label>
             <input type="number" id="eReelQty" step="1" min="1"{% if readonly %} disabled{% endif %}>
           </div>
           {% if not readonly %}
@@ -191,7 +191,7 @@ button.ibar{font-family:inherit}
         <a class="btn-mini" href="{% url 'product-new' %}" target="_blank" rel="noopener">Add New Product</a>
       </div>
       {% endif %}
-      <p style="color:var(--muted);font-size:12px;margin:0 0 8px">Reel type and count stay on this voucher. They do not change packing stock — the reel has not left the plant.</p>
+      <p style="color:var(--muted);font-size:12px;margin:0 0 8px">Packing material and count stay on this voucher. They do not change packing stock — the material has not left the plant.</p>
 
       <table class="lines-grid" id="linesTable">
         <thead>
@@ -324,9 +324,9 @@ function readReel(){
   const type = document.getElementById("eReel")?.value || "";
   const raw = (document.getElementById("eReelQty")?.value || "").trim();
   if(!type && !raw) return {ok: true, type: "", qty: ""};
-  if(!type){ alert("Pick the reel type."); return {ok: false}; }
+  if(!type){ alert("Pick the packing material."); return {ok: false}; }
   if(!/^\d+$/.test(raw) || Number(raw) < 1){
-    alert("Number of reels must be a whole number.");
+    alert("Number of packing material must be a whole number.");
     return {ok: false};
   }
   return {ok: true, type, qty: String(Number(raw))};

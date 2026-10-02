@@ -1340,8 +1340,7 @@ class ProductionDoesNotTouchPackingTests(TestCase):
         self.assertEqual(returnable.plant_qty(self.white), plant_before)
 
     def test_reel_on_entry_is_recorded_not_issued(self):
-        mats = returnable.ensure_factory_reels()
-        reel = next(m for m in mats if m.code == "165-w")
+        reel = self.white
         plant_before = returnable.plant_qty(reel)
         txn_before = PackingTransaction.objects.count()
         self.client.force_login(self.user)
@@ -1375,7 +1374,7 @@ class ProductionDoesNotTouchPackingTests(TestCase):
         self.assertEqual(page.status_code, 200)
         prod = [row for row in page.context["ledger"]["rows"] if row["receipts"]]
         self.assertEqual(prod[0]["packing"], [
-            {"qty": "49", "abbrev": "165W", "name": "165 W"},
+            {"qty": "49", "abbrev": "WHIT", "name": "White"},
         ])
         self.assertContains(page, "Qty (Reels)")
 

@@ -7735,6 +7735,40 @@ class StockReportsTests(TestCase):
         self.assertNotContains(fin, "Copper 16 No.")
         self.assertContains(fin, "5.000")
 
+    def test_stock_on_hand_splits_black_and_white_and_maps_011(self):
+        from . import returnable
+
+        returnable.align_factory_reel_stock(user=self.user)
+        Product.objects.create(
+            name="Copper 165", unit=self.kg, sale_rate=Decimal("1"),
+            goods_type=Product.GoodsType.FINISHED_GOODS,
+        )
+        Product.objects.create(
+            name="Copper 195/7.7", unit=self.kg, sale_rate=Decimal("1"),
+            goods_type=Product.GoodsType.FINISHED_GOODS,
+        )
+        copper_011 = Product.objects.create(
+            name="Copper 011", unit=self.kg, sale_rate=Decimal("1"),
+            goods_type=Product.GoodsType.RAW_MATERIAL,
+        )
+        page = self.client.get("/reports/stock/")
+        self.assertEqual(page.status_code, 200)
+        by_name = {}
+        for row in page.context["rows"]:
+            by_name.setdefault(row["p"].name, []).append(row)
+        self.assertEqual(by_name["Copper 165"][0]["qty"], Decimal("177.030"))
+        self.assertEqual(by_name["Copper 165"][0]["nos"], "49")
+        self.assertEqual(by_name["Copper 165"][0]["pm_type"], "W")
+        split = by_name["Copper 195/7.7"]
+        self.assertEqual(
+            [(r["pm_type"], r["qty"], r["nos"]) for r in split],
+            [("B", Decimal("189.000"), "40"), ("W", Decimal("220.750"), "65")],
+        )
+        self.assertNotContains(page, "409.750")
+        self.assertEqual(by_name["Copper 011"][0]["p"].pk, copper_011.pk)
+        self.assertEqual(by_name["Copper 011"][0]["nos"], "84")
+        self.assertEqual(by_name["Copper 011"][0]["pm_type"], "W")
+
     def test_summary_splits_opening_receipts_issued(self):
         from .models import Dispatch, DispatchLine
 
@@ -8368,6 +8402,36 @@ class PurchaseVoucherKindsTests(TestCase):
         )
         due = {row["purchase"].pk: row["due_amt"] for row in self.supplier.outstanding_bills()}
         self.assertEqual(due.get(pur.pk), pur.grand_total)
+
+    def test_stock_summary_reads_purchase_voucher_date(self):
+        from datetime import date
+
+        from .models import local_noon
+        from .stock_reports import stock_summary
+
+        old = date(2026, 10, 27)
+        new = date(2026, 9, 27)
+        pur = Purchase.objects.create(party=self.supplier, purchase_date=old)
+        PurchaseLine.objects.create(
+            purchase=pur, product=self.product, qty=Decimal("385.050"), rate=Decimal("1"),
+        )
+        row = StockLedger.objects.get(purchase=pur)
+        pur.purchase_date = new
+        pur.save()
+        row.refresh_from_db()
+        self.assertEqual(timezone.localtime(row.created_at).date(), new)
+
+        StockLedger.objects.filter(pk=row.pk).update(created_at=local_noon(old))
+        window = stock_summary(date(2026, 4, 1), date(2026, 10, 2))
+        hit = next(item for item in window["rows"] if item["p"].pk == self.product.pk)
+        self.assertEqual(hit["receipts"], Decimal("385.050"))
+        self.assertEqual(hit["balance"], Decimal("385.050"))
+        later = stock_summary(date(2026, 10, 1), date(2026, 10, 2))
+        carried = next(item for item in later["rows"] if item["p"].pk == self.product.pk)
+        self.assertEqual(carried["op"], Decimal("385.050"))
+        self.assertEqual(carried["receipts"], Decimal("0"))
+        before = stock_summary(date(2026, 9, 1), date(2026, 9, 26))
+        self.assertFalse(any(item["p"].pk == self.product.pk for item in before["rows"]))
 
     def test_service_purchase_credits_supplier_without_stock(self):
         before = self.product.on_hand
