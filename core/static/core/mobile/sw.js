@@ -1,5 +1,5 @@
 /* YTNA mobile PWA — cache app shell only. Never cache stock POSTs. */
-const CACHE = "knovera-app-v13";
+const CACHE = "knovera-app-v15";
 const SHELL = [
   "/app/",
   "/app/manifest.json",

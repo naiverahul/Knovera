@@ -25,6 +25,8 @@ from .models import (
     PartyVoucher,
     Product,
     ProductCategory,
+    BomLine,
+    PackingMaterial,
     ProductionEntry,
     ProductionEntryLine,
     Purchase,
@@ -181,7 +183,7 @@ class MobilePwaTests(TestCase):
         shell = self.client.get("/app/")
         self.assertContains(shell, 'data-od-id="topbar"')
         sw = self.client.get("/app/sw.js").content.decode()
-        self.assertIn("knovera-app-v13", sw)
+        self.assertIn("knovera-app-v15", sw)
         self.assertIn("caches.match(key)", sw)
         self.assertIn("if (hit)", sw)
         self.assertNotIn("knovera-app-v10", sw)
@@ -237,16 +239,24 @@ class MobilePwaTests(TestCase):
         start = js.find("function isoDateLocal")
         self.assertGreater(start, 0)
         chunk = js[start:js.find("async function renderMaterials", start)]
-        self.assertIn('id="addLine"', chunk)
+        self.assertIn('id="addProduct"', chunk)
         self.assertIn('aria-label="Add product"', chunk)
-        self.assertIn("right: addBtn", chunk)
-        self.assertNotIn(">Add product</button>", chunk)
-        self.assertIn("lineCardsHtml", chunk)
-        self.assertIn("stock: true", chunk)
+        self.assertIn("Add product</button>", chunk)
+        self.assertNotIn("right: addBtn", chunk)
+        self.assertNotIn("lineCardsHtml", chunk)
         self.assertIn("productLine", chunk)
         self.assertIn("p.qty", chunk)
         self.assertIn("confirmLines", chunk)
-        self.assertIn("Previous entries", chunk)
+        self.assertIn("Packing material", chunk)
+        self.assertIn("No. of PM", chunk)
+        self.assertIn("This line consumes", chunk)
+        self.assertIn("packing_material_id", chunk)
+        self.assertIn("with=bom", chunk)
+        self.assertIn("kind=packing", chunk)
+        self.assertNotIn('id="btnPrint"', chunk)
+        self.assertNotIn("Print slip", chunk)
+        self.assertIn('id="vchErr"', chunk)
+        self.assertIn("data-info", chunk)
         self.assertIn('dateFieldHtml("prDate"', chunk)
         self.assertIn("date-wrap", chunk)
         self.assertIn("date-face", chunk)
@@ -263,6 +273,10 @@ class MobilePwaTests(TestCase):
         self.assertIn(".date-face", css)
         self.assertIn("opacity: 0", css)
         self.assertIn(".date-wrap:focus-within", css)
+        self.assertIn(".vch-group", css)
+        self.assertIn(".vch-qty", css)
+        self.assertIn(".vch-pop", css)
+        self.assertIn("#app:has(.vch)", css)
 
     def test_line_cards_shared_across_draft_vouchers(self):
         js = self.client.get("/app/app.js").content.decode()
@@ -278,7 +292,6 @@ class MobilePwaTests(TestCase):
             ("async function renderBillForm", "async function renderPurchases"),
             ("async function renderPurchaseForm", "async function renderVoucher"),
             ("function renderBookingForm", "async function renderProduction"),
-            ("function renderProductionForm", "async function renderMaterials"),
         ]
         for start_token, end_token in chunks:
             start = js.find(start_token)
@@ -302,7 +315,8 @@ class MobilePwaTests(TestCase):
         chunk = js[start:js.find("async function renderMaterials", start)]
         self.assertIn("Modify", chunk)
         self.assertIn("Delete", chunk)
-        self.assertIn("Previous entries", chunk)
+        self.assertIn("Voucher", chunk)
+        self.assertIn("This line consumes", chunk)
 
     def test_mobile_production_api_sort_update_delete(self):
         self.client.force_login(self.owner)
@@ -341,6 +355,64 @@ class MobilePwaTests(TestCase):
         self.assertEqual(gone.status_code, 200, gone.content)
         self.assertFalse(ProductionEntry.objects.filter(pk=newer.pk).exists())
         self.assertTrue(ProductionEntry.objects.filter(pk=older.pk).exists())
+
+    def test_mobile_production_voucher_wires_packing_bom_and_stock(self):
+        self.client.force_login(self.owner)
+        PackingMaterial.ensure_defaults()
+        white = PackingMaterial.objects.get(code="white")
+        BomLine.objects.create(
+            finished_product=self.wire, raw_material=self.rod, qty_per_unit=Decimal("1"),
+        )
+        self.wire.refresh_from_db()
+        made = self.client.post(
+            "/api/mobile/production/",
+            {
+                "remarks": "cover",
+                "entry_date": timezone.localdate().isoformat(),
+                "lines": [{
+                    "product_id": self.wire.pk,
+                    "qty": "2.5",
+                    "remarks": "line note",
+                    "packing_material_id": white.pk,
+                    "reel_qty": "3",
+                }],
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(made.status_code, 201, made.content)
+        detail = self.client.get(f"/api/mobile/production/{made.json()['id']}/")
+        self.assertEqual(detail.status_code, 200, detail.content)
+        line = detail.json()["lines"][0]
+        self.assertEqual(line["packing_material_id"], white.pk)
+        self.assertEqual(line["reel"], "White")
+        self.assertEqual(line["reel_qty"], 3)
+        self.assertEqual(line["remarks"], "line note")
+        self.assertEqual(line["bom"][0]["name"], "Copper Rod")
+        self.assertEqual(line["bom"][0]["per"], "1")
+        self.assertEqual(line["bom"][0]["qty"], "2.5")
+        self.assertTrue(line["stock"] != "")
+        bare = self.client.post(
+            "/api/mobile/production/",
+            {"lines": [{"product_id": self.wire.pk, "qty": "1", "reel_qty": "2"}]},
+            content_type="application/json",
+        )
+        self.assertEqual(bare.status_code, 422, bare.content)
+        self.assertIn("packing material", bare.json()["error"].lower())
+        listed = self.client.get("/api/mobile/production/?limit=1")
+        self.assertIn("next_doc_no", listed.json())
+        packs = self.client.get("/api/mobile/lookups/?kind=packing")
+        self.assertEqual(packs.status_code, 200, packs.content)
+        self.assertIn("White", [row["name"] for row in packs.json()["items"]])
+        sized = PackingMaterial.objects.create(code="reel-16", name="Reel 16", size=16)
+        names = [row["name"] for row in self.client.get("/api/mobile/lookups/?kind=packing").json()["items"]]
+        self.assertNotIn(sized.name, names)
+        found = self.client.get("/api/mobile/lookups/?kind=products&with=bom&q=PVC")
+        self.assertEqual(found.status_code, 200, found.content)
+        hit = found.json()["items"][0]
+        self.assertEqual(hit["bom"][0]["name"], "Copper Rod")
+        self.assertEqual(hit["bom"][0]["qty_per_unit"], "1")
+        plain = self.client.get("/api/mobile/lookups/?kind=products&q=PVC")
+        self.assertNotIn("bom", plain.json()["items"][0])
 
     def test_mobile_production_date_filter_uses_entry_date(self):
         self.client.force_login(self.owner)
@@ -679,7 +751,7 @@ class MobilePwaTests(TestCase):
         self.assertIn(b'"theme_color": "#000000"', r.content)
         r = self.client.get("/app/sw.js")
         self.assertEqual(r.status_code, 200)
-        self.assertIn(b"knovera-app-v13", r.content)
+        self.assertIn(b"knovera-app-v15", r.content)
         self.assertIn("no-store", r["Cache-Control"])
         self.assertNotIn(b"jsQR.js", r.content)
         self.assertIn(b"gate_offline.js", r.content)

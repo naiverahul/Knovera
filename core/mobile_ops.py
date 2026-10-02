@@ -1129,6 +1129,7 @@ def _production_detail_payload(e):
             "qty": _dec(ln.qty),
             "remarks": ln.remarks or "",
             "unit": ln.product.unit.code if ln.product.unit_id else "",
+            "stock": _dec(ln.product.cached_stock if ln.product.cached_stock is not None else ZERO),
             "packing_material_id": ln.packing_material_id,
             "reel_qty": ln.reel_qty,
             "reel": ln.packing_material.name if ln.packing_material_id else "",
@@ -1573,7 +1574,10 @@ def mobile_lookups(request):
     if kind in ("products", "product"):
         if not has_any(request.user, "products", "bills", "purchases", "dispatch", "production", "bookings"):
             return _fail("You do not have access to that.", 403)
+        want_bom = (request.query_params.get("with") or "") == "bom"
         qs = Product.objects.filter(is_active=True).select_related("unit", "category")
+        if want_bom:
+            qs = qs.prefetch_related("bom_lines__raw_material__unit")
         if q:
             qs = qs.filter(Q(name__icontains=q) | Q(code__icontains=q))
         ids = list(qs.values_list("id", flat=True)[:40])
@@ -1586,7 +1590,7 @@ def mobile_lookups(request):
             avail = qty - res
             if avail < 0:
                 avail = ZERO
-            items.append({
+            item = {
                 "id": p.pk, "name": p.name, "code": p.code,
                 "unit": p.unit.code if p.unit_id else "NOS",
                 "gst": _dec(p.gst_percent),
@@ -1594,7 +1598,25 @@ def mobile_lookups(request):
                 "rate": str(p.sale_rate or 0),
                 "qty": _dec(qty),
                 "available": _dec(avail),
-            })
+            }
+            if want_bom:
+                item["bom"] = [
+                    {
+                        "name": b.raw_material.name,
+                        "qty_per_unit": _dec(b.qty_per_unit),
+                        "unit": b.raw_material.unit.code if b.raw_material.unit_id else "",
+                    }
+                    for b in p.bom_lines.all()
+                ]
+            items.append(item)
+        return Response({"ok": True, "items": items})
+    if kind == "packing":
+        if not has_any(request.user, "production", "dispatch", "products", "bills", "purchases"):
+            return _fail("You do not have access to that.", 403)
+        qs = PackingMaterial.choosable()
+        if q:
+            qs = qs.filter(Q(name__icontains=q) | Q(code__icontains=q))
+        items = [{"id": m.pk, "name": m.name, "code": m.code} for m in qs[:40]]
         return Response({"ok": True, "items": items})
     if kind == "bills":
         if not has_access(request.user, "bills"):
