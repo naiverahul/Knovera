@@ -4767,13 +4767,11 @@ def report_stock_ledger(request):
         prev_id, next_id = stock_reports.product_nav(product)
     else:
         ledgers = stock_reports.ledgers_for_period(date_from, date_to)
-    returnable.ensure_factory_reels()
     return render(request, "core/report_stock_ledger.html", {
         "product": product,
         "ledger": ledger,
         "ledgers": ledgers,
         "products": products,
-        "factory_reels": returnable.factory_reel_rows(),
         "date_from": date_from, "date_to": date_to,
         "sel_product": str(product.pk) if product else "",
         "prev_id": prev_id, "next_id": next_id,
