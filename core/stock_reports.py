@@ -29,10 +29,11 @@ EMERGENCY_ROW_CAP = 300
 
 
 def stock_doc_date_expr():
-    """Business date: production voucher / credit bill, else ledger stamp."""
+    """Business date: production voucher, credit bill, or purchase voucher, else ledger stamp."""
     return Coalesce(
         F("production_line__entry__entry_date"),
         F("bill__bill_date"),
+        F("purchase__purchase_date"),
         TruncDate("created_at"),
         output_field=DateField(),
     )
@@ -43,14 +44,16 @@ def annotate_stock_doc_date(qs):
 
 
 def _doc_date_q(lookup, value):
-    """Match related document date; fall back to created_at only when no voucher/bill."""
+    """Match the voucher date. Ledger stamp only when the row has no voucher."""
     prod = {f"production_line__entry__entry_date__{lookup}": value}
     bill = {f"bill__bill_date__{lookup}": value}
+    pur = {f"purchase__purchase_date__{lookup}": value}
     stamp = {f"created_at__date__{lookup}": value}
     return (
         Q(production_line__isnull=False, **prod)
         | Q(production_line__isnull=True, bill__isnull=False, **bill)
-        | Q(production_line__isnull=True, bill__isnull=True, **stamp)
+        | Q(production_line__isnull=True, bill__isnull=True, purchase__isnull=False, **pur)
+        | Q(production_line__isnull=True, bill__isnull=True, purchase__isnull=True, **stamp)
     )
 
 
@@ -77,6 +80,9 @@ def stock_row_day(row) -> date:
     bill = getattr(row, "bill", None)
     if bill is not None and getattr(bill, "bill_date", None):
         return bill.bill_date
+    purchase = getattr(row, "purchase", None)
+    if purchase is not None and getattr(purchase, "purchase_date", None):
+        return purchase.purchase_date
     when = row.created_at
     if when is None:
         return timezone.localdate()
@@ -268,7 +274,7 @@ def _qty_maps(product_ids, *, before=None, date_from=None, date_to=None, cancel_
         cancel_index = _production_cancel_index(product_ids)
     phantom_ids = cancel_index
     qs = StockLedger.objects.filter(product_id__in=product_ids).select_related(
-        "product", "product__unit", "dispatch", "production_line__entry", "bill",
+        "product", "product__unit", "dispatch", "production_line__entry", "bill", "purchase",
     )
     qs = filter_stock_dates(qs, before=before, date_from=date_from, date_to=date_to)
     for row in qs.iterator(chunk_size=2000):
@@ -499,6 +505,7 @@ _LEDGER_SELECT = (
     "product", "product__unit",
     "dispatch", "dispatch__party",
     "bill", "bill__party",
+    "purchase",
     "production_line", "production_line__entry",
     "production_line__packing_material",
     "weigh_line", "weigh_line__batch",
@@ -820,7 +827,9 @@ def aging_report(as_of, buckets, category_id=None, value_wise=False):
                 date_to=as_of,
             )
         )
-        .select_related("product", "product__unit", "dispatch", "production_line__entry", "bill")
+        .select_related(
+            "product", "product__unit", "dispatch", "production_line__entry", "bill", "purchase",
+        )
         .order_by("product_id", "doc_date", "id")
     )
     by_product = defaultdict(list)
