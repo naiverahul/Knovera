@@ -444,18 +444,82 @@ function localDrawn(lineId){
     .reduce((s, l) => s + (Number(l.qty) || 0), 0);
 }
 
-function renderStanding(){
-  const box = document.getElementById("standingBox");
-  const list = document.getElementById("standingList");
-  if(!box || !list) return;
-  const rows = [];
+/* Open purchase-booking lots after this voucher's lines, oldest first.
+   Linked lines hit their lot. Unlinked lines still draw FIFO, same as save. */
+function openLots(){
+  const lots = [];
   STANDING.forEach(b => {
     (b.lines || []).forEach(ln => {
       const rem = Math.max(0, Number(ln.remaining) - localDrawn(ln.id));
       if(rem <= 0) return;
-      rows.push({...ln, booking_no: b.booking_no, remaining: rem});
+      lots.push({
+        id: ln.id,
+        product_id: ln.product_id,
+        code: ln.code,
+        booking_no: b.booking_no,
+        remaining: rem,
+        booked_rate: ln.booked_rate,
+      });
     });
   });
+  const need = {};
+  lines.filter(l => !l.DELETE && l.product && !l.booking_line).forEach(l => {
+    const k = String(l.product);
+    need[k] = (need[k] || 0) + (Number(l.qty) || 0);
+  });
+  lots.forEach(lot => {
+    const k = String(lot.product_id);
+    const n = need[k] || 0;
+    if(n <= 0) return;
+    const take = Math.min(lot.remaining, n);
+    lot.remaining -= take;
+    need[k] = n - take;
+  });
+  return lots.filter(lot => lot.remaining > 0.0000001);
+}
+
+function fifoStandingDraws(productId, qty){
+  const draws = [];
+  let left = Number(qty) || 0;
+  openLots().forEach(lot => {
+    if(left <= 0) return;
+    if(String(lot.product_id) !== String(productId)) return;
+    const take = lot.remaining < left ? lot.remaining : left;
+    draws.push({id: lot.id, qty: take, rate: lot.booked_rate});
+    left -= take;
+  });
+  return {draws, leftover: left};
+}
+
+function liveBalance(pid){
+  const server = MATERIAL_BALANCES[String(pid)] || {};
+  const known = STANDING.some(b => (b.lines || []).some(ln => String(ln.product_id) === String(pid)));
+  if(!known){
+    return {
+      remaining: Number(server.remaining || 0),
+      fifo_rate: Number(server.fifo_rate || 0),
+      fifo_qty: Number(server.fifo_qty || 0),
+    };
+  }
+  const lots = openLots().filter(l => String(l.product_id) === String(pid));
+  const fifoRate = lots.length ? Number(lots[0].booked_rate) || 0 : 0;
+  let fifoQty = 0;
+  for(const lot of lots){
+    if((Number(lot.booked_rate) || 0) !== fifoRate) break;
+    fifoQty += lot.remaining;
+  }
+  return {
+    remaining: lots.reduce((s, l) => s + l.remaining, 0),
+    fifo_rate: fifoRate,
+    fifo_qty: fifoQty,
+  };
+}
+
+function renderStanding(){
+  const box = document.getElementById("standingBox");
+  const list = document.getElementById("standingList");
+  if(!box || !list) return;
+  const rows = openLots();
   if(!rows.length){ box.style.display = "none"; list.innerHTML = ""; return; }
   box.style.display = "block";
   list.innerHTML = rows.map(r =>
@@ -512,13 +576,14 @@ function orderedCopperRows(product){
     const raw = bom.find(r => String(r.product_id) === pid)
       || PRODUCTS.find(p => String(p.id) === pid)
       || {};
+    const live = liveBalance(pid);
     return {
       product_id: pid,
       name: balance.name || raw.name || pid,
       unit: balance.unit || raw.unit__code || raw.unit || "",
-      remaining: Number(balance.remaining || 0),
-      fifo_rate: Number(balance.fifo_rate || 0),
-      fifo_qty: Number(balance.fifo_qty || 0),
+      remaining: live.remaining,
+      fifo_rate: live.fifo_rate,
+      fifo_qty: live.fifo_qty,
       last_rate: Number(balance.last_rate || 0),
       average_rate: Number(balance.average_rate || 0),
     };
@@ -586,9 +651,10 @@ function renderMaterialBalances(){
   empty.style.display = "none";
   table.style.display = "";
   bodyEl.innerHTML = rows.map(d => {
-    const rem = Number(d.remaining || 0);
-    const fifo = Number(d.fifo_rate || 0);
-    const fifoQty = Number(d.fifo_qty || 0);
+    const live = liveBalance(d.product_id);
+    const rem = live.remaining;
+    const fifo = live.fifo_rate;
+    const fifoQty = live.fifo_qty;
     const avg = Number(d.average_rate || 0);
     return `<tr>
       <td>${esc(d.name || "")} <span style="color:var(--muted)">${esc(d.code || "")}</span></td>
@@ -633,13 +699,16 @@ async function loadMaterialBalances(){
 function bookedRodRate(product){
   const bom = product?.bom || [];
   for(const raw of bom){
-    const rate = fifoOrderedRate(MATERIAL_BALANCES[String(raw.product_id)]);
-    if(rate != null) return rate;
+    const live = liveBalance(raw.product_id);
+    if(live.remaining > 0 && live.fifo_rate > 0) return live.fifo_rate;
   }
-  const direct = fifoOrderedRate(MATERIAL_BALANCES[String(product?.id)]);
-  if(direct != null) return direct;
-  const leftover = Object.values(MATERIAL_BALANCES).find(b => fifoOrderedRate(b) != null);
-  return leftover ? fifoOrderedRate(leftover) : null;
+  const direct = liveBalance(product?.id);
+  if(direct.remaining > 0 && direct.fifo_rate > 0) return direct.fifo_rate;
+  const leftover = Object.values(MATERIAL_BALANCES).find(b => {
+    const live = liveBalance(b.product_id);
+    return live.remaining > 0 && live.fifo_rate > 0;
+  });
+  return leftover ? liveBalance(leftover.product_id).fifo_rate : null;
 }
 
 function regionLabel(r){
@@ -1324,7 +1393,10 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     document.getElementById("eHsn").value = opt.dataset.hsn || "";
     // Default rate: FIFO open PO leftover, else leave blank for vendor typing.
-    const booked = fifoOrderedRate(MATERIAL_BALANCES[opt.value]);
+    const live = liveBalance(opt.value);
+    const booked = (live.remaining > 0 && live.fifo_rate > 0)
+      ? live.fifo_rate
+      : fifoOrderedRate(MATERIAL_BALANCES[opt.value]);
     if(booked != null) document.getElementById("eRate").value = money(booked);
     if(hintEl) hintEl.textContent = booked != null
       ? `FIFO ordered leftover: ₹${money(booked)}`
@@ -1370,26 +1442,53 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
     const usingEngine = product && rp && String(rp.productId) === String(product);
-    const ln = {
-      id: editIdx !== null ? (lines[editIdx].id || "") : "",
-      product: packing_material ? "" : product,
-      packing_material: packing_material || "",
-      qty, rate, actual_weight_kg,
-      discount_percent: document.getElementById("eDisc")?.value || "0",
-      description: document.getElementById("eDesc").value || "",
-      hsn_code: document.getElementById("eHsn").value || "",
-      gst_percent: "0",
-      rate_calc: usingEngine ? {
-        category: rp.category,
-        inputs: Object.assign({}, rp.values),
-        results: rp.rows.slice(),
-      } : null,
-      booking_line: (editIdx !== null && String(lines[editIdx].product) === String(product))
-        ? (lines[editIdx].booking_line || "") : "",
-      DELETE: false,
-    };
-    if(editIdx !== null){ lines[editIdx] = ln; editIdx = null; updateAddBtn(); }
-    else { lines.push(ln); }
+    const disc = document.getElementById("eDisc")?.value || "0";
+    const description = document.getElementById("eDesc").value || "";
+    const hsn = document.getElementById("eHsn").value || "";
+    const calc = usingEngine ? {
+      category: rp.category,
+      inputs: Object.assign({}, rp.values),
+      results: rp.rows.slice(),
+    } : null;
+    const split = (editIdx === null && product)
+      ? fifoStandingDraws(product, qty) : {draws: [], leftover: 0};
+    const weightTotal = Number(actual_weight_kg) || 0;
+    const qtyTotal = Number(qty) || 0;
+    const shareWeight = part => (!weightTotal || !qtyTotal) ? "0" : (weightTotal * part / qtyTotal).toFixed(3);
+    if(split.draws.length){
+      split.draws.forEach(d => {
+        lines.push({
+          id: "", product, packing_material: "",
+          qty: Number(d.qty).toFixed(3), rate: money(d.rate),
+          actual_weight_kg: shareWeight(d.qty),
+          discount_percent: disc, description, hsn_code: hsn, gst_percent: "0",
+          rate_calc: null, booking_line: d.id, DELETE: false,
+        });
+      });
+      if(split.leftover > 0.0005){
+        lines.push({
+          id: "", product, packing_material: "",
+          qty: Number(split.leftover).toFixed(3), rate,
+          actual_weight_kg: shareWeight(split.leftover),
+          discount_percent: disc, description, hsn_code: hsn, gst_percent: "0",
+          rate_calc: calc, booking_line: "", DELETE: false,
+        });
+      }
+    } else {
+      const ln = {
+        id: editIdx !== null ? (lines[editIdx].id || "") : "",
+        product: packing_material ? "" : product,
+        packing_material: packing_material || "",
+        qty, rate, actual_weight_kg,
+        discount_percent: disc, description, hsn_code: hsn, gst_percent: "0",
+        rate_calc: calc,
+        booking_line: (editIdx !== null && String(lines[editIdx].product) === String(product))
+          ? (lines[editIdx].booking_line || "") : "",
+        DELETE: false,
+      };
+      if(editIdx !== null){ lines[editIdx] = ln; editIdx = null; updateAddBtn(); }
+      else { lines.push(ln); }
+    }
     document.getElementById("eQty").value = "";
     document.getElementById("eRate").value = "";
     if(document.getElementById("eWeight")) document.getElementById("eWeight").value = "";

@@ -3989,6 +3989,103 @@ class Purchase(models.Model):
         super().delete(*args, **kwargs)
         Booking.refresh_status_ids(booking_ids)
 
+    def allocate_open_bookings(self):
+        """Draw unlinked invoice lines from this supplier's open purchase bookings.
+
+        Same rule as a sales invoice: oldest leftover first. The form stamps
+        ``booking_line`` when the line is added; this still links a bill saved
+        without that stamp. Qty past every open lot stays unlinked.
+        """
+        if self.doc_type != self.DocType.INVOICE:
+            return []
+        pending = list(
+            self.lines.filter(product__isnull=False, booking_line__isnull=True).order_by("id")
+        )
+        if not pending:
+            return []
+        booking_lines = list(
+            BookingLine.objects.filter(
+                booking__party_id=self.party_id,
+                booking__kind=Booking.Kind.PURCHASE,
+                booking__status__in=Booking.COMMITTED_STATUSES,
+                product_id__in={ln.product_id for ln in pending},
+            )
+            .prefetch_related("purchase_draws", "bill_draws")
+            .order_by("booking__booking_date", "booking__created_at", "pk")
+        )
+        remaining = {
+            bl.pk: bl.remaining_qty(exclude_purchase_id=self.pk) for bl in booking_lines
+        }
+        by_product = {}
+        for bl in booking_lines:
+            by_product.setdefault(bl.product_id, []).append(bl)
+
+        touched = []
+        q3 = Decimal("0.001")
+        for line in pending:
+            lots = [
+                bl for bl in by_product.get(line.product_id, [])
+                if remaining.get(bl.pk, Decimal("0")) > 0
+            ]
+            if not lots:
+                continue
+            left = line.qty
+            weight_total = line.actual_weight_kg or Decimal("0")
+            qty_total = line.qty or Decimal("0")
+            weight_used = Decimal("0")
+            placed = False
+            for bl in lots:
+                if left <= 0:
+                    break
+                avail = remaining[bl.pk]
+                take = avail if avail < left else left
+                if take <= 0:
+                    continue
+                w = (weight_total * take / qty_total).quantize(q3) if qty_total else Decimal("0")
+                if not placed and take == line.qty:
+                    PurchaseLine.objects.filter(pk=line.pk).update(booking_line_id=bl.pk)
+                    placed = True
+                elif not placed:
+                    line.qty = take
+                    line.actual_weight_kg = w
+                    line.booking_line = bl
+                    line.rate_calc = None
+                    line.save()
+                    placed = True
+                else:
+                    PurchaseLine.objects.create(
+                        purchase=self,
+                        product_id=line.product_id,
+                        qty=take,
+                        actual_weight_kg=w,
+                        rate=line.rate,
+                        discount_percent=line.discount_percent,
+                        description=line.description,
+                        hsn_code=line.hsn_code,
+                        gst_percent=line.gst_percent,
+                        booking_line=bl,
+                    )
+                remaining[bl.pk] = avail - take
+                left -= take
+                weight_used += w
+                touched.append(bl.booking_id)
+            if placed and left > 0:
+                rest_w = weight_total - weight_used
+                if rest_w < 0:
+                    rest_w = Decimal("0")
+                PurchaseLine.objects.create(
+                    purchase=self,
+                    product_id=line.product_id,
+                    qty=left,
+                    actual_weight_kg=rest_w.quantize(q3),
+                    rate=line.rate,
+                    discount_percent=line.discount_percent,
+                    description=line.description,
+                    hsn_code=line.hsn_code,
+                    gst_percent=line.gst_percent,
+                )
+        return touched
+
 
 class PurchaseLine(models.Model):
     purchase = models.ForeignKey(Purchase, on_delete=models.CASCADE, related_name="lines")

@@ -1158,6 +1158,7 @@ def purchase_form(request, pk=None):
                             formset.instance = obj
                             charge_formset.instance = obj
                             formset.save()
+                            allocated = obj.allocate_open_bookings()
                             if not is_challan:
                                 charge_formset.save()
                             tax_posted = form.cleaned_data.get("tax_amount")
@@ -1167,7 +1168,7 @@ def purchase_form(request, pk=None):
                             )
                             if obj.hits_ledger and obj.grand_total <= 0:
                                 raise ValidationError("Voucher amount must be greater than zero.")
-                            Booking.refresh_status_ids(set(prev_ids) | set(touched))
+                            Booking.refresh_status_ids(set(prev_ids) | set(touched) | set(allocated))
                     except ValidationError as exc:
                         form.add_error(
                             None,

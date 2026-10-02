@@ -1712,6 +1712,112 @@ class BookingReserveTests(TestCase):
         self.assertEqual(bl.remaining_qty(), Decimal("20"))
         self.assertEqual(b.status, Booking.Status.CONFIRMED)
 
+    def test_purchase_invoice_draws_booking_without_apply(self):
+        """A purchase bill reduces the open PO even when the line has no booking link.
+
+        Sales invoices draw the oldest leftover on save. Purchase used to leave
+        the booking untouched unless the user clicked Apply.
+        """
+        from django.db.models import Sum
+        from .models import Booking, PurchaseLine, StockLedger
+
+        supplier = Party.objects.create(
+            name="AMT 16", party_type="supplier", state_code="07",
+        )
+        b = Booking.create_reserved(
+            party=supplier, kind=Booking.Kind.PURCHASE,
+            lines=[{"product_id": self.sheet.pk, "qty": "629.800", "rate": "1469"}],
+        )
+        bl = b.lines.get()
+        self.client.force_login(self.user)
+        r = self.client.post("/purchases/new/", {
+            "party": supplier.pk,
+            "purchase_date": "2026-09-20",
+            "supplier_bill_no": "11",
+            "gst_percent": "0",
+            "tax_amount": "0",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-product": str(self.sheet.pk),
+            "lines-0-qty": "319.800",
+            "lines-0-rate": "1469",
+            "lines-0-discount_percent": "0",
+            "lines-0-gst_percent": "0",
+            "lines-0-booking_line": "",
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+        })
+        self.assertEqual(r.status_code, 302, r.content[:800])
+        bl.refresh_from_db()
+        self.assertEqual(bl.remaining_qty(), Decimal("310.000"))
+        line = PurchaseLine.objects.get()
+        self.assertEqual(line.booking_line_id, bl.pk)
+        b.refresh_from_db()
+        self.assertEqual(b.status, Booking.Status.PARTIAL)
+        bought = StockLedger.objects.filter(
+            product=self.sheet, reason=StockLedger.Reason.RAW_PURCHASE,
+        ).aggregate(s=Sum("delta_units"))["s"]
+        self.assertEqual(bought, Decimal("319.800"))
+
+    def test_purchase_invoice_splits_across_open_bookings(self):
+        from django.db.models import Sum
+        from .models import Booking, PurchaseLine, StockLedger
+
+        supplier = Party.objects.create(
+            name="Mill Split", party_type="supplier", state_code="07",
+        )
+        first = Booking.create_reserved(
+            party=supplier, kind=Booking.Kind.PURCHASE,
+            lines=[{"product_id": self.sheet.pk, "qty": "400", "rate": "10"}],
+        )
+        second = Booking.create_reserved(
+            party=supplier, kind=Booking.Kind.PURCHASE,
+            lines=[{"product_id": self.sheet.pk, "qty": "500", "rate": "11"}],
+        )
+        self.client.force_login(self.user)
+        r = self.client.post("/purchases/new/", {
+            "party": supplier.pk,
+            "purchase_date": "2026-09-20",
+            "gst_percent": "0",
+            "tax_amount": "0",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-product": str(self.sheet.pk),
+            "lines-0-qty": "1000",
+            "lines-0-rate": "10",
+            "lines-0-discount_percent": "0",
+            "lines-0-gst_percent": "0",
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+        })
+        self.assertEqual(r.status_code, 302, r.content[:800])
+        lines = list(PurchaseLine.objects.order_by("id"))
+        self.assertEqual([ln.qty for ln in lines], [
+            Decimal("400.000"), Decimal("500.000"), Decimal("100.000"),
+        ])
+        self.assertEqual(lines[0].booking_line_id, first.lines.get().pk)
+        self.assertEqual(lines[1].booking_line_id, second.lines.get().pk)
+        self.assertIsNone(lines[2].booking_line_id)
+        self.assertEqual(first.lines.get().remaining_qty(), Decimal("0"))
+        self.assertEqual(second.lines.get().remaining_qty(), Decimal("0"))
+        first.refresh_from_db()
+        second.refresh_from_db()
+        self.assertEqual(first.status, Booking.Status.FULFILLED)
+        self.assertEqual(second.status, Booking.Status.FULFILLED)
+        # setUp already posted 10 NOS of production. Split must not double the buy.
+        net = StockLedger.objects.filter(product=self.sheet).aggregate(
+            s=Sum("delta_units"),
+        )["s"]
+        self.assertEqual(net, Decimal("1010.000"))
+
     def test_supplier_balances_keep_last_rate_after_cancel(self):
         from .models import Booking
 
