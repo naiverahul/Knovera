@@ -1899,6 +1899,51 @@ class BookingReserveTests(TestCase):
         age_page = self.client.get(reverse("report-booking-age"))
         self.assertEqual(age_page.status_code, 200)
 
+    def test_supplier_booking_ledger_lists_purchase_orders(self):
+        from datetime import date
+        from django.urls import reverse
+
+        from .models import Booking
+
+        supplier = Party.objects.create(
+            name="AMT 16 NO.", party_type="supplier", state_code="07",
+        )
+        po = Booking.create_reserved(
+            party=supplier, kind=Booking.Kind.PURCHASE,
+            lines=[{"product_id": self.sheet.pk, "qty": "500", "rate": "1495"}],
+        )
+        bl = po.lines.get()
+        purchase = Purchase.objects.create(
+            party=supplier, purchase_date=date(2026, 9, 20), supplier_bill_no="11",
+        )
+        PurchaseLine.objects.create(
+            purchase=purchase, product=self.sheet, qty=Decimal("200"),
+            rate=Decimal("1495"), booking_line=bl,
+        )
+        note = Purchase.objects.create(
+            party=supplier, purchase_date=date(2026, 9, 21),
+            doc_type=Purchase.DocType.DEBIT_NOTE, supplier_bill_no="DN",
+        )
+        PurchaseLine.objects.create(
+            purchase=note, product=self.sheet, qty=Decimal("40"),
+            rate=Decimal("1495"), booking_line=bl,
+        )
+        self.client.force_login(self.user)
+        page = self.client.get(reverse("report-booking-ledger"), {
+            "side": "supplier", "party": supplier.pk, "all": "1",
+        })
+        self.assertEqual(page.status_code, 200)
+        body = page.content.decode()
+        self.assertIn("Supplier Party Wise", body)
+        self.assertIn(po.booking_no, body)
+        self.assertIn("500.000", body)
+        self.assertIn("200.000", body)
+        self.assertIn("300.000", body)
+        self.assertIn("Purchase 11", body)
+        self.assertNotIn("Purchase DN", body)
+        customer = self.client.get(reverse("report-booking-ledger"), {"all": "1"})
+        self.assertNotIn(po.booking_no, customer.content.decode())
+
     def _note_post(self, url, party, product, qty, rate, booking_line_id, *, kind, side, line_id=""):
         """POST a debit or credit note that tries to name a booking line."""
         if side == "purchase":

@@ -26,7 +26,7 @@
   {% endif %}
   <a class="btn secondary" href="{% url 'booking-print' booking.pk %}">{% if booking.kind == 'purchase' %}Print order{% else %}Customer slip{% endif %}</a>
   <a class="btn secondary" href="{% url 'booking-sheet' booking.pk %}">Internal sheet</a>
-  <a class="btn secondary" href="{% url 'report-booking-ledger' %}">Ledger</a>
+  <a class="btn secondary" href="{% url 'report-booking-ledger' %}?{% if booking.kind == 'purchase' %}side=supplier&amp;{% endif %}party={{ booking.party_id }}&amp;all=1">Ledger</a>
   <a class="btn secondary" href="{% url 'material-dashboard' %}">Material</a>
 </div>
 
