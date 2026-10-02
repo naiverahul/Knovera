@@ -1108,6 +1108,9 @@ class StockLedger(models.Model):
     bill = models.ForeignKey(
         "Bill", null=True, blank=True, on_delete=models.SET_NULL, related_name="stock_rows",
     )
+    purchase = models.ForeignKey(
+        "Purchase", null=True, blank=True, on_delete=models.SET_NULL, related_name="stock_rows",
+    )
     note = models.CharField(max_length=200, blank=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -1882,6 +1885,11 @@ class PackingMaterial(models.Model):
 
     def __str__(self):
         return self.name
+
+    @classmethod
+    def choosable(cls):
+        """Packing types a voucher can pick. Size buckets are not packing materials."""
+        return cls.objects.filter(is_active=True, size__isnull=True).order_by("sort_order", "name")
 
     def save(self, *args, **kwargs):
         self.code = (self.code or "").strip().lower()
@@ -3994,6 +4002,11 @@ class Purchase(models.Model):
         )
 
     def save(self, *args, **kwargs):
+        prev_date = None
+        if self.pk:
+            prev_date = type(self).objects.filter(pk=self.pk).values_list(
+                "purchase_date", flat=True,
+            ).first()
         if not self.purchase_no:
             today = timezone.localdate()
             prefix = self.NUMBER_PREFIX.get(self.doc_type, "PUR")
@@ -4005,6 +4018,13 @@ class Purchase(models.Model):
             seq = int(last[len(series):]) + 1 if last else 1
             self.purchase_no = f"{series}{seq:04d}"
         super().save(*args, **kwargs)
+        if prev_date is not None and prev_date != self.purchase_date:
+            self.align_stock_to_date()
+
+    def align_stock_to_date(self, day=None):
+        """Point stock rows at this voucher date, not the original insert stamp."""
+        pks = StockLedger.objects.filter(purchase=self).values_list("pk", flat=True)
+        stamp_created_at(pks, day or self.purchase_date)
 
     def recompute_totals(self, tax_override=None):
         """Recalc Purchase Amt / O.Chg / Taxable / Tax / Bill Amt.
@@ -4307,6 +4327,7 @@ class PurchaseLine(models.Model):
             delta_kg=dk,
             reason=reason,
             entry_mode=EntryMode.MANUAL,
+            purchase=purchase,
             note=note,
             created_by=purchase.created_by,
         )
@@ -4344,6 +4365,7 @@ class PurchaseLine(models.Model):
             delta_kg=-dk,
             reason=StockLedger.Reason.ADJUSTMENT,
             entry_mode=EntryMode.MANUAL,
+            purchase=purchase,
             note=f"Reverse {purchase.voucher_title} {purchase.purchase_no}",
             created_by=user or purchase.created_by,
         )

@@ -470,6 +470,17 @@ def factory_reel_rows() -> list[dict]:
 _REEL_SIZE_IN_NAME = re.compile(r"\d+")
 
 
+def sheet_lines_for_product(name, by_size=None) -> list[dict]:
+    """Sheet rows for this product. Copper 011 is size 280. Other sizes match the name."""
+    if by_size is None:
+        by_size = {}
+        for row in factory_reel_rows():
+            by_size.setdefault(row["size"], []).append(row)
+    if (name or "").strip().casefold() == "copper 011":
+        return list(by_size.get(280, []))
+    return reels_for_product_name(name, by_size)
+
+
 def reels_for_product_name(name, by_size=None) -> list[dict]:
     """Factory reels whose size appears in the product name.
 

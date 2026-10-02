@@ -1216,9 +1216,7 @@ def purchase_form(request, pk=None):
         )
     )
     packing_materials = list(
-        PackingMaterial.objects.filter(is_active=True)
-        .order_by("sort_order", "name")
-        .values("id", "name", "code")
+        PackingMaterial.choosable().values("id", "name", "code")
     )
     categories = list(
         ProductCategory.objects.filter(is_active=True).values("id", "name", "code", "goods_type")
@@ -1510,12 +1508,10 @@ def production_form(request, pk=None):
                 messages.success(request, f"Production #{obj.doc_no} saved; stock updated.")
                 return redirect(f"{reverse('production-edit', args=[obj.pk])}?mode=view")
 
-    returnable.ensure_factory_reels()
+    PackingMaterial.ensure_defaults()
     reels = [
         {"id": m.pk, "label": m.name}
-        for m in PackingMaterial.objects.filter(
-            is_active=True, size__isnull=False,
-        ).order_by("sort_order", "id")
+        for m in PackingMaterial.choosable()
     ]
     return render(request, "core/production_form.html", {
         "form": form,
@@ -1752,7 +1748,7 @@ def dispatch_form(request, pk=None):
             "code": t.code,
             "name": returnable.packing_full_name(t),
         }
-        for t in PackingMaterial.objects.filter(is_active=True).order_by("sort_order", "name")
+        for t in PackingMaterial.choosable()
     ]
     return render(request, "core/dispatch_form.html", {
         "form": form, "formset": formset, "dispatch": dispatch,
@@ -2171,7 +2167,7 @@ def bill_form(request, pk=None):
             "id": t.pk, "code": t.code, "name": t.name,
             "label": t.short_label or t.name,
         }
-        for t in PackingMaterial.objects.filter(is_active=True)
+        for t in PackingMaterial.choosable()
     ]
     show_against = kind in ("credit", "credit_no_inv", "debit") or (bill and bill.is_note)
     invoices_payload = []
@@ -2375,7 +2371,7 @@ def dispatch_cancel(request, pk):
 def packaging_type_list(request):
     PackingMaterial.ensure_defaults()
     return render(request, "core/packaging_type_list.html", {
-        "rows": returnable.plant_balances(),
+        "rows": [row for row in returnable.plant_balances() if not row["type"].size],
     })
 
 
@@ -2657,7 +2653,7 @@ def empty_return_form(request, pk=None):
             "id": t.pk, "code": t.code, "name": t.name,
             "label": t.short_label or t.name,
         }
-        for t in PackingMaterial.objects.filter(is_active=True)
+        for t in PackingMaterial.choosable()
     ]
     outstanding = {}
     for row in returnable.customer_balances():
@@ -4684,17 +4680,28 @@ def report_stock(request):
     rows = []
     tot_nos = Decimal("0")
     for p in products:
-        qty = qty_map.get(p.pk, Decimal("0"))
-        reels = returnable.reels_for_product_name(p.name, by_size)
-        for reel in reels:
-            tot_nos += reel["qty"] or Decimal("0")
-        rows.append({
-            "p": p, "qty": qty,
-            "unit": p.unit.code if p.unit_id else "NOS",
-            "nos": ", ".join(returnable.reel_count_text(reel["qty"]) for reel in reels),
-            "pm_type": ", ".join(reel["type"] for reel in reels),
-            "negative": qty < 0,
-        })
+        ledger_qty = qty_map.get(p.pk, Decimal("0"))
+        unit = p.unit.code if p.unit_id else "NOS"
+        lines = returnable.sheet_lines_for_product(p.name, by_size)
+        # Two types (195 B and 195 W) are two rows. Qty is the sheet weight,
+        # so 189 + 220.750 replaces the combined product qty. Size 165 shows
+        # the sheet weight 177.030. Every other match keeps the ledger qty.
+        split_weight = len(lines) > 1 or (len(lines) == 1 and lines[0]["size"] == 165)
+        if not lines:
+            rows.append({
+                "p": p, "qty": ledger_qty, "unit": unit,
+                "nos": "", "pm_type": "", "negative": ledger_qty < 0,
+            })
+            continue
+        for line in lines:
+            shown = line["weight"] if split_weight else ledger_qty
+            nos = returnable.reel_count_text(line["qty"])
+            tot_nos += line["qty"] or Decimal("0")
+            rows.append({
+                "p": p, "qty": shown, "unit": unit,
+                "nos": nos, "pm_type": line["type"],
+                "negative": shown < 0,
+            })
     zero = Decimal("0")
     return render(request, "core/report_stock.html", {
         "rows": rows,

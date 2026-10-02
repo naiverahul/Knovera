@@ -375,9 +375,7 @@ class PurchaseLineForm(forms.ModelForm):
         self.fields["qty"].required = False
         self.fields["rate"].required = False
         self.fields["actual_weight_kg"].required = False
-        self.fields["packing_material"].queryset = PackingMaterial.objects.filter(
-            is_active=True,
-        ).order_by("sort_order", "name")
+        self.fields["packing_material"].queryset = PackingMaterial.choosable()
 
     def clean_actual_weight_kg(self):
         val = self.cleaned_data.get("actual_weight_kg")
@@ -784,10 +782,8 @@ class ProductionEntryLineForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.fields["packing_material"].required = False
         self.fields["reel_qty"].required = False
-        self.fields["packing_material"].queryset = PackingMaterial.objects.filter(
-            is_active=True, size__isnull=False,
-        ).order_by("sort_order", "size", "short_label")
-        self.fields["packing_material"].empty_label = "— reel —"
+        self.fields["packing_material"].queryset = PackingMaterial.choosable()
+        self.fields["packing_material"].empty_label = "— packing material —"
 
     def clean(self):
         cleaned = super().clean()
@@ -796,9 +792,9 @@ class ProductionEntryLineForm(forms.ModelForm):
         material = cleaned.get("packing_material")
         reel_qty = cleaned.get("reel_qty")
         if material and not reel_qty:
-            self.add_error("reel_qty", "Enter the number of reels.")
+            self.add_error("reel_qty", "Enter the number of packing material.")
         if reel_qty and not material:
-            self.add_error("packing_material", "Pick the reel type.")
+            self.add_error("packing_material", "Pick the packing material.")
         return cleaned
 
 
@@ -981,7 +977,7 @@ class EmptyReturnLineForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         PackingMaterial.ensure_defaults()
-        self.fields["packaging_type"].queryset = PackingMaterial.objects.filter(is_active=True)
+        self.fields["packaging_type"].queryset = PackingMaterial.choosable()
         self.fields["packaging_type"].empty_label = "— packing type —"
         self.fields["actual_weight_kg"].required = False
 

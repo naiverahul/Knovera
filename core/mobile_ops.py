@@ -1058,21 +1058,21 @@ def _parse_reel(raw):
     if mid in (None, "", 0, "0") and qty_raw in (None, ""):
         return None, None
     try:
-        material = PackingMaterial.objects.filter(pk=int(mid or 0), size__isnull=False).first()
+        material = PackingMaterial.objects.filter(pk=int(mid or 0), size__isnull=True, is_active=True).first()
     except (TypeError, ValueError):
         material = None
     if material is None:
-        raise ValidationError("Pick the reel type.")
+        raise ValidationError("Pick the packing material.")
     if isinstance(qty_raw, bool) or isinstance(qty_raw, float) and not qty_raw.is_integer():
-        raise ValidationError("Number of reels must be a whole number.")
+        raise ValidationError("Number of packing material must be a whole number.")
     if isinstance(qty_raw, str) and not qty_raw.strip().isdigit():
-        raise ValidationError("Number of reels must be a whole number.")
+        raise ValidationError("Number of packing material must be a whole number.")
     try:
         reel_qty = int(qty_raw)
     except (TypeError, ValueError):
         reel_qty = 0
     if reel_qty < 1:
-        raise ValidationError("Number of reels must be a whole number.")
+        raise ValidationError("Number of packing material must be a whole number.")
     return material, reel_qty
 
 
