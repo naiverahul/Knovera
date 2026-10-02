@@ -87,6 +87,71 @@ def _opening(party_id) -> Decimal:
     return money(val)
 
 
+def _grouped_sum(qs, expr) -> dict:
+    return {
+        row["party_id"]: row["s"]
+        for row in qs.values("party_id").annotate(s=Coalesce(Sum(expr), DEC0))
+    }
+
+
+def balances_as_of(party_ids, as_of=None) -> dict:
+    """Ledger balance per party at end of ``as_of``. Same figure as the party ledger.
+
+    Today or later reads ``cached_balance``. Earlier dates use opening plus
+    movements through that day (same terms as ``movement_sum``).
+    """
+    from .models import Bill, Party, PartyVoucher, PartyVoucherLine, Purchase
+
+    ids = []
+    for pid in party_ids:
+        if pid and pid not in ids:
+            ids.append(pid)
+    if not ids:
+        return {}
+
+    today = timezone.localdate()
+    if as_of is None or as_of >= today:
+        return {
+            pk: money(bal)
+            for pk, bal in Party.objects.filter(pk__in=ids).values_list("pk", "cached_balance")
+        }
+
+    openings = dict(Party.objects.filter(pk__in=ids).values_list("pk", "opening_balance"))
+    bill_map = _grouped_sum(
+        Bill.objects.filter(party_id__in=ids, bill_date__lte=as_of),
+        Bill.signed_total_expr(),
+    )
+    purch_map = _grouped_sum(
+        Purchase.objects.filter(party_id__in=ids, purchase_date__lte=as_of),
+        Purchase.signed_expr("grand_total"),
+    )
+    line_map = _grouped_sum(
+        PartyVoucherLine.objects.filter(
+            party_id__in=ids, voucher__voucher_date__lte=as_of,
+        ),
+        _voucher_line_signed(),
+    )
+    lined = PartyVoucherLine.objects.filter(
+        party_id=OuterRef("party_id"), voucher_id=OuterRef("pk"),
+    )
+    head_map = _grouped_sum(
+        PartyVoucher.objects.filter(party_id__in=ids, voucher_date__lte=as_of).filter(
+            ~Exists(lined)
+        ),
+        _voucher_header_signed(),
+    )
+    out = {}
+    for pid in ids:
+        out[pid] = money(
+            (openings.get(pid) or Decimal("0"))
+            + (bill_map.get(pid) or Decimal("0"))
+            - (purch_map.get(pid) or Decimal("0"))
+            + (line_map.get(pid) or Decimal("0"))
+            + (head_map.get(pid) or Decimal("0"))
+        )
+    return out
+
+
 def balance_as_of(party_id, as_of=None, *, store=False) -> Decimal:
     """Balance at end of ``as_of`` (inclusive). None / future → cached current.
 

@@ -73,7 +73,7 @@
 <tr>
   <td>{{ r.party.name }}</td>
   <td>{{ r.party.code }}</td>
-  <td class="num">{{ r.balance|floatformat:2 }}</td>
+  <td class="num">{{ r.balance|floatformat:2 }} {% if r.balance > 0 %}Dr{% elif r.balance < 0 %}Cr{% endif %}</td>
   <td class="no-print"><a href="?party={{ r.party.pk }}&amp;from={{ date_from|date:'Y-m-d' }}&amp;to={{ date_to|date:'Y-m-d' }}">Ledger</a></td>
 </tr>
 {% empty %}
