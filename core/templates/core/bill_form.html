@@ -423,6 +423,7 @@ const PARTY_EDIT_TPL = "{% url 'party-edit' 0 %}";
 const PARTY_RATES_URL = "{% url 'bill-party-rates' 0 %}";
 const STANDING_URL = "{{ standing_url }}";
 const MATERIAL_BALANCES_URL = "{{ material_balances_url }}";
+const LINKS_BOOKINGS = {{ links_bookings|yesno:"true,false" }};
 let PARTY_RATES = {};   // product_id -> {rate, bill_no, date} for the selected customer
 let STANDING = [];
 let MATERIAL_BALANCES = {};
@@ -650,6 +651,14 @@ function renderStanding(){
 }
 
 async function loadStanding(){
+  if(!LINKS_BOOKINGS){
+    STANDING = [];
+    const box = document.getElementById("standingBox");
+    if(box) box.style.display = "none";
+    const mat = document.getElementById("materialBalanceBox");
+    if(mat) mat.style.display = "none";
+    return;
+  }
   STANDING = [];
   const pid = currentPartyId();
   if(!pid){ renderStanding(); return; }
@@ -796,6 +805,11 @@ function applyCopperLot(d){
 }
 
 async function loadMaterialBalances(){
+  if(!LINKS_BOOKINGS){
+    MATERIAL_BALANCES = {};
+    materialBalanceError = "";
+    return;
+  }
   MATERIAL_BALANCES = {};
   materialBalanceError = "";
   const pid = currentPartyId();
@@ -2166,7 +2180,7 @@ document.addEventListener("DOMContentLoaded", () => {
     await PARTY_RATES_READY;
     // Default rate: FIFO leftover booking > last billed > product master.
     const last = PARTY_RATES[opt.value];
-    const booked = fifoBookedRate(MATERIAL_BALANCES[opt.value]);
+    const booked = LINKS_BOOKINGS ? fifoBookedRate(MATERIAL_BALANCES[opt.value]) : null;
     if(!draftComps.length){
       if(booked != null) document.getElementById("eRate").value = money(booked);
       else if(last) document.getElementById("eRate").value = money(last.rate);
@@ -2216,9 +2230,9 @@ document.addEventListener("DOMContentLoaded", () => {
     // left over. Only on a fresh add; editing one existing line stays single.
     // Finished-good BookingLine lots take priority; if none apply, fall back
     // to raw-material (copper) lots behind this product.
-    const fgSplit = editIdx === null && product
+    const fgSplit = (LINKS_BOOKINGS && editIdx === null && product)
       ? fifoStandingDraws(product, units) : {draws: [], leftover: 0};
-    const copperSplit = (!fgSplit.draws.length && editIdx === null && product && usingEngine && hasBookedCopper())
+    const copperSplit = (LINKS_BOOKINGS && !fgSplit.draws.length && editIdx === null && product && usingEngine && hasBookedCopper())
       ? fifoCopperDraws(product, units) : {draws: [], leftover: 0};
     const copperSplitNeeded = copperSplit.draws.length > 1
       || (copperSplit.draws.length === 1 && copperSplit.leftover > 0.0005);

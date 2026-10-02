@@ -1899,6 +1899,216 @@ class BookingReserveTests(TestCase):
         age_page = self.client.get(reverse("report-booking-age"))
         self.assertEqual(age_page.status_code, 200)
 
+    def _note_post(self, url, party, product, qty, rate, booking_line_id, *, kind, side, line_id=""):
+        """POST a debit or credit note that tries to name a booking line."""
+        if side == "purchase":
+            data = {
+                "kind": kind,
+                "party": party.pk,
+                "purchase_date": "2026-10-02",
+                "gst_percent": "0",
+                "tax_amount": "0",
+                "lines-TOTAL_FORMS": "1",
+                "lines-INITIAL_FORMS": "1" if line_id else "0",
+                "lines-MIN_NUM_FORMS": "0",
+                "lines-MAX_NUM_FORMS": "1000",
+                "lines-0-id": line_id,
+                "lines-0-product": str(product.pk),
+                "lines-0-qty": str(qty),
+                "lines-0-rate": str(rate),
+                "lines-0-discount_percent": "0",
+                "lines-0-gst_percent": "0",
+                "lines-0-booking_line": str(booking_line_id),
+                "charges-TOTAL_FORMS": "0",
+                "charges-INITIAL_FORMS": "0",
+                "charges-MIN_NUM_FORMS": "0",
+                "charges-MAX_NUM_FORMS": "1000",
+            }
+        else:
+            data = {
+                "kind": kind,
+                "party": str(party.pk),
+                "bill_date": "2026-10-02",
+                "bill_no": "",
+                "tax_amount": "0",
+                "doc_type": Bill.kind_to_doc_type(kind),
+                "sales_account": Bill.default_sales_account(kind),
+                "apply_round_off": "on",
+                "declared_amount": "0",
+                "supply_type": "B2B",
+                "lines-TOTAL_FORMS": "1",
+                "lines-INITIAL_FORMS": "1" if line_id else "0",
+                "lines-MIN_NUM_FORMS": "0",
+                "lines-MAX_NUM_FORMS": "1000",
+                "lines-0-id": line_id,
+                "lines-0-description": product.name,
+                "lines-0-product": str(product.pk),
+                "lines-0-units": str(qty),
+                "lines-0-unit_label": "NOS",
+                "lines-0-rate": str(rate),
+                "lines-0-discount_percent": "0",
+                "lines-0-gst_percent": "0",
+                "lines-0-hsn_code": "",
+                "lines-0-sort_order": "0",
+                "lines-0-components": "[]",
+                "lines-0-rate_calc": "",
+                "lines-0-booking_line": str(booking_line_id),
+                "charges-TOTAL_FORMS": "0",
+                "charges-INITIAL_FORMS": "0",
+                "charges-MIN_NUM_FORMS": "0",
+                "charges-MAX_NUM_FORMS": "1000",
+            }
+        return self.client.post(url, data)
+
+    def test_debit_note_does_not_touch_booking_ledger(self):
+        """Debit note adjusts stock and the supplier ledger, never the PO."""
+        from django.db.models import Sum
+        from .models import Booking, Purchase, PurchaseLine, StockLedger
+
+        supplier = Party.objects.create(
+            name="AMT 16 NO.", party_type="supplier", state_code="07",
+        )
+        b = Booking.create_reserved(
+            party=supplier, kind=Booking.Kind.PURCHASE,
+            lines=[{"product_id": self.sheet.pk, "qty": "500", "rate": "1495"}],
+        )
+        bl = b.lines.get()
+        before = self.sheet.on_hand
+        self.client.force_login(self.user)
+        page = self.client.get("/purchases/new/?kind=debit")
+        self.assertContains(page, "const LINKS_BOOKINGS = false")
+        r = self._note_post(
+            "/purchases/new/?kind=debit", supplier, self.sheet, "40", "1495", bl.pk,
+            kind="debit", side="purchase",
+        )
+        self.assertEqual(r.status_code, 302, r.content[:800])
+        note = Purchase.objects.get()
+        self.assertEqual(note.doc_type, Purchase.DocType.DEBIT_NOTE)
+        line = note.lines.get()
+        self.assertIsNone(line.booking_line_id)
+        bl.refresh_from_db()
+        b.refresh_from_db()
+        self.assertEqual(bl.remaining_qty(), Decimal("500"))
+        self.assertEqual(b.status, Booking.Status.CONFIRMED)
+        self.assertEqual(self.sheet.on_hand, before - Decimal("40"))
+        self.assertTrue(
+            StockLedger.objects.filter(reason=StockLedger.Reason.PURCHASE_RETURN).exists()
+        )
+        self.assertTrue(any(row["debit"] == note.grand_total for row in supplier.ledger_rows()))
+
+        # Edit and delete must leave the booking where it was.
+        edit = self._note_post(
+            f"/purchases/{note.pk}/?mode=edit", supplier, self.sheet, "40", "1495", bl.pk,
+            kind="debit", side="purchase", line_id=str(line.pk),
+        )
+        self.assertEqual(edit.status_code, 302, edit.content[:800])
+        self.assertEqual(PurchaseLine.objects.get().booking_line_id, None)
+        bl.refresh_from_db()
+        b.refresh_from_db()
+        self.assertEqual(bl.remaining_qty(), Decimal("500"))
+        self.assertEqual(b.status, Booking.Status.CONFIRMED)
+        note.delete()
+        bl.refresh_from_db()
+        b.refresh_from_db()
+        self.assertEqual(bl.remaining_qty(), Decimal("500"))
+        self.assertEqual(b.status, Booking.Status.CONFIRMED)
+        self.assertEqual(
+            StockLedger.objects.filter(product=self.sheet).aggregate(s=Sum("delta_units"))["s"],
+            before,
+        )
+
+    def test_credit_note_does_not_touch_booking_ledger(self):
+        """Credit note returns stock and credits the customer. Booking qty stays."""
+        from .models import Bill, Booking, StockLedger
+
+        b = Booking.create_reserved(
+            party=self.customer, kind=Booking.Kind.SALE,
+            lines=[{"product_id": self.sheet.pk, "qty": "6", "rate": "100"}],
+        )
+        bl = b.lines.get()
+        before = self.sheet.on_hand
+        self.client.force_login(self.user)
+        page = self.client.get("/bills/new/?kind=credit&source=blank")
+        self.assertContains(page, "const LINKS_BOOKINGS = false")
+        r = self._note_post(
+            "/bills/new/?kind=credit&source=blank", self.customer, self.sheet, "2", "100", bl.pk,
+            kind="credit", side="sale",
+        )
+        self.assertEqual(r.status_code, 302, r.content[:800])
+        note = Bill.objects.get()
+        self.assertEqual(note.doc_type, Bill.DocType.CREDIT_NOTE)
+        self.assertIsNone(note.lines.get().booking_line_id)
+        bl.refresh_from_db()
+        b.refresh_from_db()
+        self.assertEqual(bl.remaining_qty(), Decimal("6"))
+        self.assertEqual(b.status, Booking.Status.CONFIRMED)
+        self.assertEqual(self.sheet.on_hand, before + Decimal("2"))
+        self.assertTrue(
+            StockLedger.objects.filter(bill=note, reason=StockLedger.Reason.SALES_RETURN).exists()
+        )
+        self.assertTrue(any(row["credit"] == note.grand_total for row in self.customer.ledger_rows()))
+        note.delete()
+        bl.refresh_from_db()
+        b.refresh_from_db()
+        self.assertEqual(bl.remaining_qty(), Decimal("6"))
+        self.assertEqual(b.status, Booking.Status.CONFIRMED)
+        self.assertEqual(self.sheet.on_hand, before)
+
+    def test_sales_debit_note_does_not_touch_booking_ledger(self):
+        from .models import Bill, Booking
+
+        b = Booking.create_reserved(
+            party=self.customer, kind=Booking.Kind.SALE,
+            lines=[{"product_id": self.sheet.pk, "qty": "4", "rate": "80"}],
+        )
+        bl = b.lines.get()
+        before = self.sheet.on_hand
+        self.client.force_login(self.user)
+        r = self._note_post(
+            "/bills/new/?kind=debit&source=blank", self.customer, self.sheet, "1", "80", bl.pk,
+            kind="debit", side="sale",
+        )
+        self.assertEqual(r.status_code, 302, r.content[:800])
+        note = Bill.objects.get()
+        self.assertEqual(note.doc_type, Bill.DocType.DEBIT_NOTE)
+        self.assertIsNone(note.lines.get().booking_line_id)
+        bl.refresh_from_db()
+        b.refresh_from_db()
+        self.assertEqual(bl.remaining_qty(), Decimal("4"))
+        self.assertEqual(b.status, Booking.Status.CONFIRMED)
+        self.assertEqual(self.sheet.on_hand, before)
+        self.assertTrue(any(row["debit"] == note.grand_total for row in self.customer.ledger_rows()))
+
+    def test_stale_note_link_does_not_reduce_booking_and_detach_clears_it(self):
+        """A booking_line forced onto a note (bypassing save) still does not draw."""
+        from .models import Booking, Purchase, PurchaseLine
+
+        supplier = Party.objects.create(name="Mill", party_type="supplier", state_code="07")
+        b = Booking.create_reserved(
+            party=supplier, kind=Booking.Kind.PURCHASE,
+            lines=[{"product_id": self.sheet.pk, "qty": "100", "rate": "10"}],
+        )
+        bl = b.lines.get()
+        note = Purchase.objects.create(
+            party=supplier, doc_type=Purchase.DocType.DEBIT_NOTE,
+        )
+        line = PurchaseLine.objects.create(
+            purchase=note, product=self.sheet, qty=Decimal("100"), rate=Decimal("10"),
+            booking_line=bl,
+        )
+        line.refresh_from_db()
+        self.assertIsNone(line.booking_line_id)
+        PurchaseLine.objects.filter(pk=line.pk).update(booking_line_id=bl.pk)
+        b.status = Booking.Status.FULFILLED
+        b.save(update_fields=["status"])
+        self.assertEqual(bl.remaining_qty(), Decimal("100"))
+        Booking.detach_note_draws()
+        line.refresh_from_db()
+        b.refresh_from_db()
+        self.assertIsNone(line.booking_line_id)
+        self.assertEqual(bl.remaining_qty(), Decimal("100"))
+        self.assertEqual(b.status, Booking.Status.CONFIRMED)
+
 
 @override_settings(REQUIRE_OWNER_2FA=False)
 class CustomBookingWorkflowTests(TestCase):

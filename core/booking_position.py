@@ -183,7 +183,7 @@ def _sort_key(row):
 
 def remaining_sale_rows(product_ids, exclude_booking_id=None):
     """Open sale remaining qty per line, FIFO order (delivery, then booking date)."""
-    from .models import Booking, BookingLine
+    from .models import Booking, BookingLine, prefetch_booking_draws
 
     pids = [p for p in product_ids if p]
     if not pids:
@@ -197,7 +197,7 @@ def remaining_sale_rows(product_ids, exclude_booking_id=None):
         )
         .exclude(booking_id=exclude_booking_id or 0)
         .select_related("booking", "booking__party", "product")
-        .prefetch_related("bill_draws", "purchase_draws")
+        .prefetch_related(*prefetch_booking_draws("bill_draws", "purchase_draws"))
         .order_by(
             F("booking__required_date").asc(nulls_last=True),
             "booking__booking_date",
@@ -234,7 +234,7 @@ def committed_map(product_ids, exclude_booking_id=None) -> dict:
 
 def incoming_map(product_ids) -> dict:
     """Remaining qty on confirmed/partial purchase bookings."""
-    from .models import Booking, BookingLine
+    from .models import Booking, BookingLine, prefetch_booking_draws
 
     pids = [p for p in product_ids if p]
     if not pids:
@@ -246,7 +246,7 @@ def incoming_map(product_ids) -> dict:
             booking__status__in=committed_statuses(),
         )
         .select_related("booking")
-        .prefetch_related("bill_draws", "purchase_draws")
+        .prefetch_related(*prefetch_booking_draws("bill_draws", "purchase_draws"))
     )
     out = {}
     for ln in qs:

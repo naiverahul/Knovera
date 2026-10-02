@@ -143,6 +143,8 @@ def _incoming_map(product_ids: list[int]) -> dict:
             booking_line__product_id__in=pids,
             booking_line__booking__status__in=Booking.COMMITTED_STATUSES,
             booking_line__booking__kind=Booking.Kind.PURCHASE,
+        ).exclude(
+            purchase__doc_type__in=Purchase.BOOKING_FREE_TYPES,
         ).values("booking_line__product_id").annotate(q=Sum("qty"))
     }
     out = {}
@@ -783,7 +785,11 @@ def mobile_bill_save(request):
                     gst_percent=gst,
                     hsn_code=(product.hsn_code if product else "") or "",
                     sort_order=i,
-                    booking_line_id=int(raw["booking_line_id"]) if raw.get("booking_line_id") else None,
+                    booking_line_id=(
+                        int(raw["booking_line_id"])
+                        if raw.get("booking_line_id") and not bill.ignores_booking_ledger
+                        else None
+                    ),
                 )
             bill.recompute_totals()
             if bill.grand_total <= 0:
@@ -921,7 +927,11 @@ def mobile_purchase_save(request):
                     discount_percent=disc,
                     gst_percent=gst,
                     hsn_code=(product.hsn_code if product else "") or "",
-                    booking_line_id=int(raw["booking_line_id"]) if raw.get("booking_line_id") else None,
+                    booking_line_id=(
+                        int(raw["booking_line_id"])
+                        if raw.get("booking_line_id") and not obj.ignores_booking_ledger
+                        else None
+                    ),
                 )
             obj.recompute_totals()
             if obj.hits_ledger and obj.grand_total <= 0:
