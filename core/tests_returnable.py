@@ -1338,3 +1338,101 @@ class ProductionDoesNotTouchPackingTests(TestCase):
         entry.delete()
         self.assertEqual(PackingTransaction.objects.count(), txn_before)
         self.assertEqual(returnable.plant_qty(self.white), plant_before)
+
+    def test_reel_on_entry_is_recorded_not_issued(self):
+        mats = returnable.ensure_factory_reels()
+        reel = next(m for m in mats if m.code == "165-w")
+        plant_before = returnable.plant_qty(reel)
+        txn_before = PackingTransaction.objects.count()
+        self.client.force_login(self.user)
+        r = self.client.post(reverse("production-new"), {
+            "doc_no": "9",
+            "entry_date": timezone.localdate().isoformat(),
+            "remarks": "",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-product": str(self.fin.pk),
+            "lines-0-qty": "10",
+            "lines-0-packing_material": str(reel.pk),
+            "lines-0-reel_qty": "49",
+            "lines-0-sort_order": "0",
+        })
+        self.assertEqual(r.status_code, 302, r.content[:800])
+        line = ProductionEntryLine.objects.get()
+        self.assertEqual(line.reel_qty, 49)
+        self.assertEqual(line.packing_material_id, reel.pk)
+        self.assertEqual(self.fin.on_hand, Decimal("10"))
+        self.assertEqual(PackingTransaction.objects.count(), txn_before)
+        self.assertEqual(returnable.plant_qty(reel), plant_before)
+
+        page = self.client.get(reverse("report-stock-ledger"), {
+            "product": self.fin.pk,
+            "from": timezone.localdate().isoformat(),
+            "to": timezone.localdate().isoformat(),
+        })
+        self.assertEqual(page.status_code, 200)
+        prod = [row for row in page.context["ledger"]["rows"] if row["receipts"]]
+        self.assertEqual(prod[0]["packing"], [
+            {"qty": "49", "abbrev": "165W", "name": "165 W"},
+        ])
+        self.assertContains(page, "Qty (Reels)")
+
+    def test_reel_count_must_be_a_whole_number_with_a_type(self):
+        mats = returnable.ensure_factory_reels()
+        reel = mats[0]
+        self.client.force_login(self.user)
+        missing_type = self.client.post(reverse("production-new"), {
+            "doc_no": "11",
+            "entry_date": timezone.localdate().isoformat(),
+            "remarks": "",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-product": str(self.fin.pk),
+            "lines-0-qty": "10",
+            "lines-0-reel_qty": "4",
+            "lines-0-sort_order": "0",
+        })
+        self.assertEqual(missing_type.status_code, 200)
+        self.assertFalse(ProductionEntry.objects.filter(doc_no=11).exists())
+
+        half = self.client.post(reverse("production-new"), {
+            "doc_no": "12",
+            "entry_date": timezone.localdate().isoformat(),
+            "remarks": "",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-product": str(self.fin.pk),
+            "lines-0-qty": "10",
+            "lines-0-packing_material": str(reel.pk),
+            "lines-0-reel_qty": "1.5",
+            "lines-0-sort_order": "0",
+        })
+        self.assertEqual(half.status_code, 200)
+        self.assertFalse(ProductionEntry.objects.filter(doc_no=12).exists())
+
+    def test_factory_reel_sheet_is_the_plant_balance(self):
+        before = PackingTransaction.objects.count()
+        posted = returnable.align_factory_reel_stock(user=self.user)
+        self.assertEqual(posted, len(returnable.FACTORY_REEL_STOCK))
+        self.assertEqual(PackingTransaction.objects.count(), before + posted)
+        rows = {(r["size"], r["type"]): r for r in returnable.factory_reel_rows()}
+        self.assertEqual(rows[(165, "W")]["qty"], Decimal("49"))
+        self.assertEqual(rows[(165, "W")]["weight"], Decimal("177.030"))
+        self.assertEqual(rows[(195, "B")]["qty"], Decimal("40"))
+        self.assertEqual(rows[(195, "W")]["qty"], Decimal("65"))
+        self.assertEqual(rows[(275, "W")]["qty"], Decimal("20"))
+        self.assertEqual(rows[(275, "W")]["weight"], Decimal("98.700"))
+        self.assertEqual(sum((r["qty"] for r in rows.values()), Decimal("0")), Decimal("789"))
+        self.assertEqual(returnable.align_factory_reel_stock(user=self.user), 0)
+        self.assertEqual(returnable.plant_qty(self.white), Decimal("100"))
+        self.client.force_login(self.user)
+        page = self.client.get(reverse("report-stock-ledger"))
+        self.assertContains(page, "177.030")
+        self.assertContains(page, "98.700")
+        self.assertContains(page, ">49<")

@@ -1411,7 +1411,9 @@ def _production_product_meta():
 
 
 def _copy_docs_payload(exclude_pk=None):
-    qs = ProductionEntry.objects.prefetch_related("lines__product").order_by("-entry_date", "-doc_no")
+    qs = ProductionEntry.objects.prefetch_related(
+        "lines__product", "lines__packing_material",
+    ).order_by("-entry_date", "-doc_no")
     if exclude_pk:
         qs = qs.exclude(pk=exclude_pk)
     docs = []
@@ -1425,6 +1427,8 @@ def _copy_docs_payload(exclude_pk=None):
                 {
                     "product": ln.product_id, "qty": str(ln.qty),
                     "remarks": ln.remarks or "",
+                    "packing_material": ln.packing_material_id or "",
+                    "reel_qty": ln.reel_qty or "",
                 }
                 for ln in e.lines.all()
             ],
@@ -1468,7 +1472,8 @@ def production_form(request, pk=None):
         if blocked:
             return blocked
     entry = get_object_or_404(
-        ProductionEntry.objects.prefetch_related("lines__product"), pk=pk,
+        ProductionEntry.objects.prefetch_related("lines__product", "lines__packing_material"),
+        pk=pk,
     ) if pk else None
 
     mode = request.GET.get("mode") or ("edit" if entry is None else "view")
@@ -1505,6 +1510,13 @@ def production_form(request, pk=None):
                 messages.success(request, f"Production #{obj.doc_no} saved; stock updated.")
                 return redirect(f"{reverse('production-edit', args=[obj.pk])}?mode=view")
 
+    returnable.ensure_factory_reels()
+    reels = [
+        {"id": m.pk, "label": m.name}
+        for m in PackingMaterial.objects.filter(
+            is_active=True, size__isnull=False,
+        ).order_by("sort_order", "id")
+    ]
     return render(request, "core/production_form.html", {
         "form": form,
         "formset": formset,
@@ -1513,6 +1525,7 @@ def production_form(request, pk=None):
         "readonly": readonly,
         "products_json": json.dumps(_production_product_meta(), default=str),
         "copy_docs_json": json.dumps(_copy_docs_payload(exclude_pk=entry.pk if entry else None), default=str),
+        "reels_json": json.dumps(reels),
         "next_doc_no": ProductionEntry.next_doc_no() if entry is None else entry.doc_no,
     })
 
@@ -1604,6 +1617,7 @@ def production_print(request, pk):
         ProductionEntry.objects.prefetch_related(
             "lines__product__unit",
             "lines__product__bom_lines__raw_material__unit",
+            "lines__packing_material",
         ), pk=pk,
     )
     blocks = []
@@ -1619,11 +1633,15 @@ def production_print(request, pk):
                 "required": (bom.qty_per_unit * ln.qty).quantize(Decimal("0.0001")),
                 "unit": unit,
             })
+        reel = ""
+        if ln.reel_qty and ln.packing_material_id:
+            reel = f"{ln.reel_qty} × {ln.packing_material.name}"
         blocks.append({
             "product": ln.product,
             "qty": ln.qty,
             "unit": StockQty.unit_code(ln.product),
             "remarks": ln.remarks or "",
+            "reel": reel,
             "boms": boms,
         })
     return render(request, "core/production_print.html", {
@@ -2714,13 +2732,20 @@ def report_reels(request):
     party = None
     if party_id.isdigit():
         party = Party.objects.filter(pk=int(party_id)).first()
-    plant = returnable.plant_balances()
+    returnable.ensure_factory_reels()
+    factory_reels = returnable.factory_reel_rows()
+    sized = {row["material"].pk for row in factory_reels if row["material"] is not None}
+    other_plant = [
+        row for row in returnable.plant_balances()
+        if row["type"].pk not in sized and (row["qty"] or row["weight"])
+    ]
     customers = returnable.customer_balances(party=party)
     parties = Party.objects.filter(
         party_type__in=[Party.Type.CUSTOMER, Party.Type.BOTH], is_active=True,
     ).order_by("name")
     return render(request, "core/report_reels.html", {
-        "plant": plant,
+        "plant": factory_reels,
+        "other_plant": other_plant,
         "customers": customers,
         "party": party,
         "parties": parties,
@@ -4644,7 +4669,13 @@ def report_purchase_journal_credit(request):
 def report_stock(request):
     from .stock import StockQty
 
-    products = list(Product.objects.filter(is_active=True).select_related("unit")[:REPORT_ROW_CAP])
+    goods = (request.GET.get("goods") or "").strip()
+    if goods not in (Product.GoodsType.RAW_MATERIAL, Product.GoodsType.FINISHED_GOODS):
+        goods = ""
+    qs = Product.objects.filter(is_active=True).select_related("unit", "category")
+    if goods:
+        qs = qs.filter(Product.goods_type_q(goods))
+    products = list(qs[:REPORT_ROW_CAP])
     ids = [p.pk for p in products]
     qty_map = StockQty.qty_map(ids)
     prod = (
@@ -4672,8 +4703,14 @@ def report_stock(request):
             "value": qty * p.sale_rate,
             "negative": negative,
         })
+    zero = Decimal("0")
     return render(request, "core/report_stock.html", {
         "rows": rows,
+        "goods": goods,
+        "tot_qty": sum((r["qty"] for r in rows), zero),
+        "tot_machine": sum((r["machine_kg"] for r in rows), zero),
+        "tot_manual": sum((r["manual_kg"] for r in rows), zero),
+        "tot_value": sum((r["value"] for r in rows), zero),
     })
 
 
@@ -4737,11 +4774,13 @@ def report_stock_ledger(request):
         prev_id, next_id = stock_reports.product_nav(product)
     else:
         ledgers = stock_reports.ledgers_for_period(date_from, date_to)
+    returnable.ensure_factory_reels()
     return render(request, "core/report_stock_ledger.html", {
         "product": product,
         "ledger": ledger,
         "ledgers": ledgers,
         "products": products,
+        "factory_reels": returnable.factory_reel_rows(),
         "date_from": date_from, "date_to": date_to,
         "sel_product": str(product.pk) if product else "",
         "prev_id": prev_id, "next_id": next_id,

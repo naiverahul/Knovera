@@ -418,9 +418,20 @@ def _packing_rows(raw, types):
 
 
 def _row_packing_qty(row, dispatch_packing):
-    """Only dispatch moves packing — production carries none."""
+    """Dispatch issue shows the reels that left. A production receipt shows the
+    reels recorded on the voucher. That record does not move packing stock.
+    Raw-material consumption rows stay blank.
+    """
     if row.dispatch_id:
         return dispatch_packing.get((row.dispatch_id, row.product_id)) or {}
+    line = getattr(row, "production_line", None)
+    if (
+        row.reason == StockLedger.Reason.PRODUCTION
+        and line is not None
+        and line.reel_qty
+        and line.packing_material_id
+    ):
+        return {line.packing_material.code: str(line.reel_qty)}
     return {}
 
 
@@ -489,6 +500,7 @@ _LEDGER_SELECT = (
     "dispatch", "dispatch__party",
     "bill", "bill__party",
     "production_line", "production_line__entry",
+    "production_line__packing_material",
     "weigh_line", "weigh_line__batch",
 )
 

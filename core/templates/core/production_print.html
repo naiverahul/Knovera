@@ -30,6 +30,7 @@
   {% for block in blocks %}
     <h2>{{ block.product.name }} <span class="muted">{{ block.product.code }}</span>
       · {{ block.qty }} {{ block.unit }}</h2>
+    {% if block.reel %}<p class="muted">Reels: {{ block.reel }}</p>{% endif %}
     {% if block.remarks %}<p class="muted">{{ block.remarks }}</p>{% endif %}
     <table>
       <thead><tr>

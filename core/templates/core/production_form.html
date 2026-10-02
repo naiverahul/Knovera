@@ -21,6 +21,8 @@ button.ibar{font-family:inherit}
 .entry-strip > .strip-prod{flex:1.6 1 180px;min-width:0}
 .entry-strip > .strip-copy{flex:1.2 1 140px;min-width:0}
 .entry-strip > .strip-qty{flex:0 0 140px}
+.entry-strip > .strip-reel{flex:0 0 130px}
+.entry-strip > .strip-reels{flex:0 0 90px}
 .entry-strip > .strip-rmk{flex:1.4 1 140px;min-width:0}
 .entry-strip > .strip-clear{flex:0 0 36px}
 .strip-x{width:32px;height:32px;padding:0;border:1px solid var(--danger);background:var(--danger-bg, color-mix(in srgb, var(--danger) 12%, var(--bg)));color:var(--danger);border-radius:var(--radius-sm);font:700 16px/1 var(--font-display);cursor:pointer}
@@ -53,9 +55,11 @@ button.ibar{font-family:inherit}
 .btn-mini{padding:4px 10px;font-size:12px;border:1px solid var(--border);background:var(--table-hover);border-radius:var(--radius-sm);cursor:pointer;font-weight:600;color:var(--fg)}
 .btn-mini:hover{background:var(--border)}
 .errlist{color:var(--danger);font-size:12px;margin:0 0 8px}
-.prod-pick{display:flex;align-items:center;gap:6px}
-.prod-pick select{flex:1;min-width:0}
-.profile-btn{width:28px;height:28px;border-radius:50%;border:1px solid var(--border);background:var(--bg);color:var(--fg);font:500 13px/1 var(--font-mono);cursor:pointer;flex-shrink:0}
+.prod-pick{display:flex;align-items:center;gap:6px;min-width:0;width:100%}
+.prod-pick select,
+.prod-pick .lk-field{flex:1 1 0%;width:0;min-width:0;max-width:100%;overflow:hidden}
+.prod-pick .lk-label{flex:1 1 auto;min-width:0}
+.profile-btn{width:28px;height:28px;flex:0 0 28px;border-radius:50%;border:1px solid var(--border);background:var(--bg);color:var(--fg);font:500 13px/1 var(--font-mono);cursor:pointer}
 .profile-btn:hover{background:var(--surface-warm);border-color:var(--fg)}
 .profile-btn:disabled{opacity:.4;cursor:not-allowed}
 .profile-overlay{display:none;position:fixed;inset:0;z-index:80;background:rgba(15,23,42,.35);align-items:center;justify-content:center;padding:16px}
@@ -130,6 +134,8 @@ button.ibar{font-family:inherit}
           <tr>
             <th>Product</th>
             <th class="num" style="width:120px">Qty</th>
+            <th style="width:120px">Reel</th>
+            <th class="num" style="width:80px">Reels</th>
             <th>Line remarks</th>
             {% if not readonly %}<th style="width:150px"></th>{% endif %}
           </tr>
@@ -159,6 +165,14 @@ button.ibar{font-family:inherit}
               <span class="unit-tag" id="eQtyUnit"></span>
             </div>
           </div>
+          <div class="strip-reel">
+            <label>Reel</label>
+            <select id="eReel"{% if readonly %} disabled{% endif %}><option value="">— reel —</option></select>
+          </div>
+          <div class="strip-reels">
+            <label>No. of reels</label>
+            <input type="number" id="eReelQty" step="1" min="1"{% if readonly %} disabled{% endif %}>
+          </div>
           {% if not readonly %}
           <div class="strip-rmk">
             <label>Line remarks</label>
@@ -177,6 +191,7 @@ button.ibar{font-family:inherit}
         <a class="btn-mini" href="{% url 'product-new' %}" target="_blank" rel="noopener">Add New Product</a>
       </div>
       {% endif %}
+      <p style="color:var(--muted);font-size:12px;margin:0 0 8px">Reel type and count stay on this voucher. They do not change packing stock — the reel has not left the plant.</p>
 
       <table class="lines-grid" id="linesTable">
         <thead>
@@ -195,7 +210,7 @@ button.ibar{font-family:inherit}
       {{ formset.management_form }}
       {% for f in formset %}
         <div class="line-form" data-index="{{ forloop.counter0 }}">
-          {{ f.id }}{{ f.DELETE }}{{ f.product }}{{ f.qty }}{{ f.remarks }}{{ f.sort_order }}
+          {{ f.id }}{{ f.DELETE }}{{ f.product }}{{ f.qty }}{{ f.remarks }}{{ f.sort_order }}{{ f.packing_material }}{{ f.reel_qty }}
         </div>
       {% endfor %}
     </div>
@@ -241,6 +256,7 @@ button.ibar{font-family:inherit}
 <script>
 const PRODUCTS = {{ products_json|safe }};
 const COPY = {{ copy_docs_json|safe }};
+const REELS = {{ reels_json|safe }};
 const READONLY = {{ readonly|yesno:"true,false" }};
 const PROFILE_URL = "{% url 'production-profile' 0 %}";
 const stockLines = [];
@@ -288,6 +304,34 @@ function fillProductSelect(){
   }
 }
 
+function reelLabel(id){
+  const hit = REELS.find(r => String(r.id) === String(id));
+  return hit ? hit.label : "";
+}
+
+function fillReelSelect(){
+  const sel = document.getElementById("eReel");
+  if(!sel) return;
+  REELS.forEach(r => {
+    const o = document.createElement("option");
+    o.value = r.id;
+    o.textContent = r.label;
+    sel.appendChild(o);
+  });
+}
+
+function readReel(){
+  const type = document.getElementById("eReel")?.value || "";
+  const raw = (document.getElementById("eReelQty")?.value || "").trim();
+  if(!type && !raw) return {ok: true, type: "", qty: ""};
+  if(!type){ alert("Pick the reel type."); return {ok: false}; }
+  if(!/^\d+$/.test(raw) || Number(raw) < 1){
+    alert("Number of reels must be a whole number.");
+    return {ok: false};
+  }
+  return {ok: true, type, qty: String(Number(raw))};
+}
+
 function fillCopySelect(){
   const sel = document.getElementById("copyFrom");
   if(!sel) return;
@@ -309,6 +353,8 @@ function loadFromHidden(){
       product,
       qty: get("qty")?.value || "",
       remarks: get("remarks")?.value || "",
+      packing_material: get("packing_material")?.value || "",
+      reel_qty: get("reel_qty")?.value || "",
       DELETE: !!(get("DELETE") && get("DELETE").checked),
     });
   });
@@ -367,7 +413,7 @@ function renderStockLines(){
   if(!body) return;
   const alive = stockLines.map((l, i) => ({l, i})).filter(x => !x.l.DELETE && x.l.product);
   if(!alive.length){
-    body.innerHTML = `<tr><td colspan="${READONLY ? 3 : 4}" style="color:var(--muted)">No products yet — pick a product and click Add product.</td></tr>`;
+    body.innerHTML = `<tr><td colspan="${READONLY ? 5 : 6}" style="color:var(--muted)">No products yet — pick a product and click Add product.</td></tr>`;
     return;
   }
   body.innerHTML = "";
@@ -377,6 +423,8 @@ function renderStockLines(){
     if(i === focusIdx || i === editIdx) tr.className = "active";
     tr.innerHTML = `<td>${escAttr(p.name || l.product)} <span style="color:var(--meta);font-size:11px">${escAttr(p.code || "")}</span></td>
       <td class="num">${escAttr(l.qty)} <span class="unit-cell">${escAttr(p.unit || "")}</span></td>
+      <td>${escAttr(reelLabel(l.packing_material))}</td>
+      <td class="num">${escAttr(l.reel_qty || "")}</td>
       <td class="line-rmk">${escAttr(l.remarks || "")}</td>
       ${READONLY ? "" : `<td style="white-space:nowrap">
         <button type="button" class="btn-mini" data-edit="${i}" title="Edit this line">Edit</button>
@@ -425,6 +473,10 @@ function editLine(i){
   if(qty) qty.value = ln.qty || "";
   const rmk = document.getElementById("eLineRemarks");
   if(rmk) rmk.value = ln.remarks || "";
+  const reel = document.getElementById("eReel");
+  if(reel) reel.value = ln.packing_material || "";
+  const reelQty = document.getElementById("eReelQty");
+  if(reelQty) reelQty.value = ln.reel_qty || "";
   setQtyUnit();
   updateAddBtn();
   renderStockLines();
@@ -442,6 +494,10 @@ function clearStrip(){
   if(qty) qty.value = "";
   const rmk = document.getElementById("eLineRemarks");
   if(rmk) rmk.value = "";
+  const reel = document.getElementById("eReel");
+  if(reel) reel.value = "";
+  const reelQty = document.getElementById("eReelQty");
+  if(reelQty) reelQty.value = "";
   setQtyUnit();
 }
 
@@ -457,8 +513,10 @@ function addStripLine(){
   const product = document.getElementById("eProduct")?.value || "";
   const qty = document.getElementById("eQty")?.value || "";
   const remarks = (document.getElementById("eLineRemarks")?.value || "").trim();
+  const reel = readReel();
   if(!product){ alert("Select a product."); return false; }
   if(!qty || Number(qty) <= 0){ alert("Enter quantity."); return false; }
+  if(!reel.ok) return false;
   if(editIdx !== null && stockLines[editIdx] && !stockLines[editIdx].DELETE){
     const existing = stockLines[editIdx];
     stockLines[editIdx] = {
@@ -466,13 +524,18 @@ function addStripLine(){
       product,
       qty,
       remarks,
+      packing_material: reel.type,
+      reel_qty: reel.qty,
       DELETE: false,
     };
     focusIdx = editIdx;
     editIdx = null;
     updateAddBtn();
   } else {
-    stockLines.push({id: "", product, qty, remarks, DELETE: false});
+    stockLines.push({
+      id: "", product, qty, remarks,
+      packing_material: reel.type, reel_qty: reel.qty, DELETE: false,
+    });
     focusIdx = stockLines.length - 1;
   }
   clearStrip();
@@ -494,6 +557,8 @@ function writeHidden(){
     html += `<input type="hidden" name="lines-${idx}-product" value="${escAttr(ln.product || "")}">`;
     html += `<input type="hidden" name="lines-${idx}-qty" value="${escAttr(ln.qty || "")}">`;
     html += `<input type="hidden" name="lines-${idx}-remarks" value="${escAttr(ln.remarks || "")}">`;
+    html += `<input type="hidden" name="lines-${idx}-packing_material" value="${escAttr(ln.packing_material || "")}">`;
+    html += `<input type="hidden" name="lines-${idx}-reel_qty" value="${escAttr(ln.reel_qty || "")}">`;
     html += `<input type="hidden" name="lines-${idx}-sort_order" value="${idx}">`;
     if(ln.DELETE) html += `<input type="hidden" name="lines-${idx}-DELETE" value="on">`;
   });
@@ -502,6 +567,7 @@ function writeHidden(){
 
 document.addEventListener("DOMContentLoaded", () => {
   fillProductSelect();
+  fillReelSelect();
   fillCopySelect();
   loadFromHidden();
   setQtyUnit();
@@ -528,7 +594,10 @@ document.addEventListener("DOMContentLoaded", () => {
     doc.lines.forEach(ln => {
       stockLines.push({
         id: "", product: String(ln.product || ""), qty: ln.qty || "",
-        remarks: ln.remarks || "", DELETE: false,
+        remarks: ln.remarks || "",
+        packing_material: ln.packing_material ? String(ln.packing_material) : "",
+        reel_qty: ln.reel_qty || "",
+        DELETE: false,
       });
     });
     const remarks = document.getElementById("id_remarks");

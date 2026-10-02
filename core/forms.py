@@ -771,6 +771,37 @@ class BillFormatForm(forms.ModelForm):
         return name
 
 
+class ProductionEntryLineForm(forms.ModelForm):
+    class Meta:
+        model = ProductionEntryLine
+        fields = ["product", "qty", "remarks", "sort_order", "packing_material", "reel_qty"]
+        widgets = {
+            "remarks": forms.TextInput(attrs={"maxlength": "200"}),
+            "reel_qty": forms.NumberInput(attrs={"min": "1", "step": "1"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["packing_material"].required = False
+        self.fields["reel_qty"].required = False
+        self.fields["packing_material"].queryset = PackingMaterial.objects.filter(
+            is_active=True, size__isnull=False,
+        ).order_by("sort_order", "size", "short_label")
+        self.fields["packing_material"].empty_label = "— reel —"
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get("DELETE"):
+            return cleaned
+        material = cleaned.get("packing_material")
+        reel_qty = cleaned.get("reel_qty")
+        if material and not reel_qty:
+            self.add_error("reel_qty", "Enter the number of reels.")
+        if reel_qty and not material:
+            self.add_error("packing_material", "Pick the reel type.")
+        return cleaned
+
+
 class ProductionEntryForm(forms.ModelForm):
     class Meta:
         model = ProductionEntry
@@ -793,11 +824,8 @@ class ProductionEntryForm(forms.ModelForm):
 
 ProductionEntryLineFormSet = inlineformset_factory(
     ProductionEntry, ProductionEntryLine,
-    fields=["product", "qty", "remarks", "sort_order"],
+    form=ProductionEntryLineForm,
     extra=0, can_delete=True,
-    widgets={
-        "remarks": forms.TextInput(attrs={"maxlength": "200"}),
-    },
 )
 
 
