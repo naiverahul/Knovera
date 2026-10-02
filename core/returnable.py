@@ -8,6 +8,7 @@ Empty return restores plant and clears the customer account.
 from __future__ import annotations
 
 import json
+import re
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 
@@ -32,6 +33,27 @@ FULL_NAME = {
     PackingMaterial.CODE_WHITE: "White Reel",
     PackingMaterial.CODE_BLACK: "Black Reel",
 }
+
+# Physical reels at the factory. Size + W/B. Not a product stock row.
+FACTORY_REEL_STOCK = (
+    {"size": 165, "type": "W", "qty": Decimal("49"), "weight": Decimal("177.030")},
+    {"size": 190, "type": "W", "qty": Decimal("74"), "weight": Decimal("305.680")},
+    {"size": 195, "type": "B", "qty": Decimal("40"), "weight": Decimal("189.000")},
+    {"size": 195, "type": "W", "qty": Decimal("65"), "weight": Decimal("220.750")},
+    {"size": 203, "type": "W", "qty": Decimal("9"), "weight": Decimal("38.830")},
+    {"size": 208, "type": "W", "qty": Decimal("5"), "weight": Decimal("15.550")},
+    {"size": 215, "type": "W", "qty": Decimal("52"), "weight": Decimal("243.230")},
+    {"size": 223, "type": "W", "qty": Decimal("72"), "weight": Decimal("321.330")},
+    {"size": 232, "type": "W", "qty": Decimal("68"), "weight": Decimal("223.710")},
+    {"size": 240, "type": "W", "qty": Decimal("70"), "weight": Decimal("318.510")},
+    {"size": 248, "type": "W", "qty": Decimal("58"), "weight": Decimal("279.960")},
+    {"size": 260, "type": "W", "qty": Decimal("1"), "weight": Decimal("9.870")},
+    {"size": 265, "type": "W", "qty": Decimal("70"), "weight": Decimal("324.850")},
+    {"size": 280, "type": "W", "qty": Decimal("84"), "weight": Decimal("354.730")},
+    {"size": 290, "type": "W", "qty": Decimal("52"), "weight": Decimal("245.840")},
+    {"size": 275, "type": "W", "qty": Decimal("20"), "weight": Decimal("98.700")},
+)
+_REEL_Q3 = Decimal("0.001")
 
 
 def _qty(value) -> Decimal:
@@ -366,6 +388,144 @@ def plant_qty(packing_material) -> Decimal:
         packing_material=packing_material,
     ).aggregate(s=Sum("quantity"))
     return agg["s"] or ZERO
+
+
+def plant_weight(packing_material) -> Decimal:
+    agg = PackingTransaction.objects.filter(
+        packing_material=packing_material,
+    ).aggregate(s=Sum("actual_weight_kg"))
+    return agg["s"] or ZERO
+
+
+def factory_reel_code(size, letter) -> str:
+    return f"{int(size)}-{str(letter).strip().lower()}"
+
+
+def ensure_factory_reels():
+    """Masters for the physical reel sheet. Does not post quantities."""
+    out = []
+    for i, spec in enumerate(FACTORY_REEL_STOCK):
+        code = factory_reel_code(spec["size"], spec["type"])
+        name = f"{spec['size']} {spec['type']}"
+        mat, _created = PackingMaterial.objects.get_or_create(
+            code=code,
+            defaults={
+                "name": name,
+                "short_label": spec["type"],
+                "sort_order": 100 + i,
+                "size": spec["size"],
+                "is_active": True,
+            },
+        )
+        dirty = []
+        if mat.size != spec["size"]:
+            mat.size = spec["size"]
+            dirty.append("size")
+        if mat.short_label != spec["type"]:
+            mat.short_label = spec["type"]
+            dirty.append("short_label")
+        if mat.name != name:
+            mat.name = name
+            dirty.append("name")
+        if mat.sort_order != 100 + i:
+            mat.sort_order = 100 + i
+            dirty.append("sort_order")
+        if not mat.is_active:
+            mat.is_active = True
+            dirty.append("is_active")
+        if dirty:
+            mat.save(update_fields=dirty)
+        out.append(mat)
+    return out
+
+
+def factory_reel_rows() -> list[dict]:
+    """Plant balance for the reel sheet, in sheet order."""
+    codes = [factory_reel_code(spec["size"], spec["type"]) for spec in FACTORY_REEL_STOCK]
+    mats = {m.code: m for m in PackingMaterial.objects.filter(code__in=codes)}
+    grouped = {}
+    if mats:
+        grouped = {
+            row["packing_material_id"]: (row["q"] or ZERO, row["w"] or ZERO)
+            for row in (
+                PackingTransaction.objects.filter(packing_material_id__in=[m.pk for m in mats.values()])
+                .values("packing_material_id")
+                .annotate(q=Sum("quantity"), w=Sum("actual_weight_kg"))
+            )
+        }
+    rows = []
+    for spec in FACTORY_REEL_STOCK:
+        mat = mats.get(factory_reel_code(spec["size"], spec["type"]))
+        qty, weight = grouped.get(mat.pk, (ZERO, ZERO)) if mat is not None else (ZERO, ZERO)
+        rows.append({
+            "size": spec["size"],
+            "type": spec["type"],
+            "qty": qty,
+            "weight": weight,
+            "material": mat,
+        })
+    return rows
+
+
+_REEL_SIZE_IN_NAME = re.compile(r"\d+")
+
+
+def reels_for_product_name(name, by_size=None) -> list[dict]:
+    """Factory reels whose size appears in the product name.
+
+    ``Copper 190/7.5`` matches 190. ``Copper 16 No.`` does not, because 16
+    is not a reel size on the sheet.
+    """
+    if by_size is None:
+        by_size = {}
+        for row in factory_reel_rows():
+            by_size.setdefault(row["size"], []).append(row)
+    for token in _REEL_SIZE_IN_NAME.findall(name or ""):
+        size = int(token)
+        if size in by_size:
+            return by_size[size]
+    return []
+
+
+def reel_count_text(qty) -> str:
+    qty = qty if isinstance(qty, Decimal) else Decimal(str(qty or 0))
+    if qty == qty.to_integral_value():
+        return str(int(qty))
+    return format(qty.normalize(), "f")
+
+
+@transaction.atomic
+def align_factory_reel_stock(user=None) -> int:
+    """Make plant qty and weight match the physical reel sheet. Idempotent.
+
+    Posts the difference only. Does not touch unsized packing (White / Black / Charak)
+    and does not touch product stock.
+    """
+    note = "Factory reel count"
+    mats = {m.code: m for m in ensure_factory_reels()}
+    posted = 0
+    for spec in FACTORY_REEL_STOCK:
+        mat = mats[factory_reel_code(spec["size"], spec["type"])]
+        cur_q = plant_qty(mat)
+        cur_w = plant_weight(mat)
+        target_q = Decimal(spec["qty"])
+        target_w = Decimal(spec["weight"])
+        dq = (target_q - cur_q).quantize(_REEL_Q3)
+        dw = (target_w - cur_w).quantize(_REEL_Q3)
+        if dq == 0 and dw == 0:
+            continue
+        kind = (
+            PackingTransaction.TransactionType.OPENING
+            if cur_q == 0 and cur_w == 0
+            else PackingTransaction.TransactionType.ADJUSTMENT
+        )
+        PackingTransaction.objects.create(
+            packing_material=mat, party=None,
+            quantity=dq, actual_weight_kg=dw,
+            transaction_type=kind, note=note, created_by=user,
+        )
+        posted += 1
+    return posted
 
 
 def customer_qty(party, packing_material) -> Decimal:

@@ -268,6 +268,9 @@ class Product(models.Model):
             return self.category.goods_type or ""
         return ""
 
+    def goods_type_label(self) -> str:
+        return dict(self.GoodsType.choices).get(self.effective_goods_type(), "")
+
     @classmethod
     def goods_type_q(cls, goods_type: str):
         from django.db.models import Q
@@ -1308,6 +1311,15 @@ class ProductionEntryLine(models.Model):
         validators=[MinValueValidator(Decimal("0.001"))],
     )
     remarks = models.CharField(max_length=200, blank=True)
+    packing_material = models.ForeignKey(
+        "PackingMaterial", null=True, blank=True, on_delete=models.PROTECT,
+        related_name="production_lines",
+        help_text="Reel on this entry. A record only — the reel stays in the plant.",
+    )
+    reel_qty = models.PositiveIntegerField(
+        null=True, blank=True,
+        help_text="Number of reels. Does not move the packing ledger.",
+    )
     stock_posted = models.BooleanField(default=False)
     sort_order = models.PositiveSmallIntegerField(default=0)
 
@@ -1607,8 +1619,7 @@ class Dispatch(models.Model):
         """Mark material dispatched. Idempotent. Stock-out only — billing stays separate.
 
         Reduces finished stock by each line's qty (that product's unit).
-        If composition exists and those units were not produced, also deducts
-        raw materials in each raw's unit (1 BOX → N KG copper).
+        Raw material is not touched here. A production entry consumes the BOM.
         Negative stock is allowed — over-dispatch is reported under Reports → Stock Reports → Negative Stock.
         """
         locked = type(self).objects.select_for_update().get(pk=self.pk)
@@ -1624,10 +1635,7 @@ class Dispatch(models.Model):
             raise ValidationError("Slip is not published yet — save the dispatch slip first.")
         from .stock import StockQty
 
-        for line in self.lines.select_related("product", "product__unit").prefetch_related(
-            "product__bom_lines__raw_material__unit",
-        ):
-            implied = self.implied_issue_qty(line.product.on_hand, line.units)
+        for line in self.lines.select_related("product", "product__unit"):
             du, dk = StockQty.to_deltas(line.product, line.units)
             if line.weight_kg is not None and not StockQty.is_weight(line.product):
                 dk = line.weight_kg
@@ -1640,7 +1648,6 @@ class Dispatch(models.Model):
                 dispatch=self,
                 created_by=user,
             )
-            self._post_bom_consumption(line.product, implied, user=user)
         from .returnable import post_dispatch_issue
 
         post_dispatch_issue(self, user=user)
@@ -1716,35 +1723,8 @@ class Dispatch(models.Model):
         return changed
 
     def ensure_implied_bom(self, user=None) -> bool:
-        """Post missing composition consumption for an already-gated slip. Idempotent."""
-        if self.gated_at is None:
-            return False
-        if StockLedger.objects.filter(
-            dispatch=self, reason=StockLedger.Reason.RAW_CONSUMPTION,
-        ).exists():
-            return False
-        from collections import defaultdict
-        from .stock import StockQty
-
-        dispatched = defaultdict(lambda: Decimal("0"))
-        products = {}
-        for line in self.lines.select_related("product", "product__unit"):
-            dispatched[line.product_id] += line.units
-            products[line.product_id] = line.product
-        posted = False
-        for pid, qty in dispatched.items():
-            product = products[pid]
-            led_qty = Decimal("0")
-            for row in StockLedger.objects.filter(
-                dispatch=self, product_id=pid, reason=StockLedger.Reason.DISPATCH,
-            ).select_related("product", "product__unit"):
-                led_qty += StockQty.from_deltas(row.product, row.delta_units, row.delta_kg)
-            qty_before = product.on_hand - led_qty
-            implied = self.implied_issue_qty(qty_before, qty)
-            if implied > 0:
-                self._post_bom_consumption(product, implied, user=user)
-                posted = True
-        return posted
+        """Dispatch does not consume raw material. Production entry does."""
+        return False
 
     def mark_billed(self):
         """Billed slips are always published."""
@@ -1890,6 +1870,10 @@ class PackingMaterial(models.Model):
         max_length=16, blank=True,
         help_text="Print shorthand, e.g. W / B / Charak.",
     )
+    size = models.PositiveSmallIntegerField(
+        null=True, blank=True,
+        help_text="Reel size. Blank on unsized masters such as White / Black / Charak.",
+    )
     sort_order = models.PositiveSmallIntegerField(default=0)
     is_active = models.BooleanField(default=True)
 
@@ -1919,6 +1903,7 @@ class PackingMaterial(models.Model):
         _n(self.purchase_lines.all(), "purchase line")
         _n(self.bill_packing_rows.all(), "bill packing line")
         _n(self.emptyreturnline_set.all(), "empty-return line")
+        _n(self.production_lines.all(), "production entry line")
         return blockers
 
     def can_delete(self) -> bool:

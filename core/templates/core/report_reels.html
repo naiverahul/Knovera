@@ -7,7 +7,7 @@
 {% endblock %}
 {% block content %}
 <h1>Returnable packing material</h1>
-<p style="color:var(--muted)">Plant stock falls when a dispatch issues packing. Customer = packing they still hold (issued − returned), in both NOS and KG. Finished product qty is the stock ledger, not this report.</p>
+<p style="color:var(--muted)">Factory reel stock. A stock entry records reels on the voucher and does not change this count — the reel is still in the plant. Dispatch and sale reduce it.</p>
 
 <form method="get" class="actions" style="gap:10px;align-items:end">
   <div>
@@ -26,9 +26,29 @@
 
 <h2>At plant</h2>
 <table class="grid">
-  <thead><tr><th>Packing type</th><th class="num">Qty (NOS)</th><th class="num">Weight (KG)</th></tr></thead>
+  <thead><tr>
+    <th class="num">Size</th>
+    <th class="num">Qty (Reels)</th>
+    <th>Type</th>
+    <th class="num">Weight (Kg)</th>
+  </tr></thead>
   <tbody>
   {% for row in plant %}
+  <tr>
+    <td class="num">{{ row.size }}</td>
+    <td class="num">{{ row.qty|floatformat:0 }}</td>
+    <td>{{ row.type }}</td>
+    <td class="num">{{ row.weight|floatformat:3 }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if other_plant %}
+<h2>Other packing at plant</h2>
+<table class="grid">
+  <thead><tr><th>Packing type</th><th class="num">Qty (NOS)</th><th class="num">Weight (KG)</th></tr></thead>
+  <tbody>
+  {% for row in other_plant %}
   <tr>
     <td>{{ row.type.name }}</td>
     <td class="num">{{ row.qty|floatformat:"-3" }}</td>
@@ -37,6 +57,7 @@
   {% endfor %}
   </tbody>
 </table>
+{% endif %}
 
 <h2>With customers</h2>
 <table class="grid">

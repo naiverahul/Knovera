@@ -2,24 +2,40 @@
 {% block topbar_title %}Stock report{% endblock %}
 {% block content %}
 <h1>Stock on hand</h1>
-<div class="actions">
+<form class="filters no-print" method="get">
+  <div>
+    <label>Product</label>
+    <select name="goods" onchange="this.form.submit()">
+      <option value="" {% if not goods %}selected{% endif %}>All</option>
+      <option value="raw_material" {% if goods == "raw_material" %}selected{% endif %}>Raw material</option>
+      <option value="finished_goods" {% if goods == "finished_goods" %}selected{% endif %}>Finished goods</option>
+    </select>
+  </div>
   <input class="filterbox" data-filter="#sGrid" placeholder="Search product… ( / )">
   <button class="btn small secondary" type="button" onclick="print()">Print</button>
-</div>
+</form>
 <table class="grid" id="sGrid">
 <thead><tr><th>Code</th><th>Product</th><th>Unit</th><th class="num">Qty</th>
-<th class="num">Machine kg in</th><th class="num">Manual kg in</th><th class="num">Value ₹</th></tr></thead>
+<th class="num">NOS</th><th>Type of PM</th></tr></thead>
 <tbody>
 {% for r in rows %}
 <tr{% if r.negative %} style="background:var(--danger-bg)"{% endif %}>
   <td>{{ r.p.code }}</td><td>{{ r.p.name }}</td>
   <td>{{ r.unit }}</td>
   <td class="num"{% if r.qty < 0 %} style="color:var(--danger);font-weight:600"{% endif %}>{{ r.qty|floatformat:3 }}</td>
-  <td class="num">{{ r.machine_kg|floatformat:1 }}</td>
-  <td class="num">{{ r.manual_kg|floatformat:1 }}</td>
-  <td class="num">{{ r.value|floatformat:0 }}</td></tr>
-{% empty %}<tr><td colspan="7">No products.</td></tr>{% endfor %}
+  <td class="num">{{ r.nos }}</td>
+  <td>{{ r.pm_type }}</td>
+</tr>
+{% empty %}<tr><td colspan="6">No products.</td></tr>{% endfor %}
+{% if rows %}
+<tr class="total">
+  <td></td><td>Total</td><td></td>
+  <td class="num">{{ tot_qty|floatformat:3 }}</td>
+  <td class="num">{{ tot_nos }}</td>
+  <td></td>
+</tr>
+{% endif %}
 </tbody>
 </table>
-<p style="color:var(--muted)">Machine vs manual shows how much production weight came from the scale (accurate) vs typed entries. Red rows = negative balance (allowed).</p>
+<p style="color:var(--muted)">NOS and type of packing material follow the factory reel sheet for that size. Red rows = negative qty (allowed).</p>
 {% endblock %}

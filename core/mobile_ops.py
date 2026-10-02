@@ -31,6 +31,7 @@ from .models import (
     CompanyProfile,
     Dispatch,
     DispatchLine,
+    PackingMaterial,
     Party,
     PartyVoucher,
     Product,
@@ -1045,8 +1046,34 @@ def _parse_production_lines(lines_in):
         if qty <= 0:
             raise ValidationError("Qty must be greater than zero.")
         remarks = str(raw.get("remarks") or "")[:200]
-        parsed.append((product, qty, remarks, i))
+        material, reel_qty = _parse_reel(raw)
+        parsed.append((product, qty, remarks, i, material, reel_qty))
     return parsed
+
+
+def _parse_reel(raw):
+    """Optional reel type + whole-number count. Neither moves packing stock."""
+    mid = raw.get("packing_material_id") or raw.get("reel_type_id") or ""
+    qty_raw = raw.get("reel_qty")
+    if mid in (None, "", 0, "0") and qty_raw in (None, ""):
+        return None, None
+    try:
+        material = PackingMaterial.objects.filter(pk=int(mid or 0), size__isnull=False).first()
+    except (TypeError, ValueError):
+        material = None
+    if material is None:
+        raise ValidationError("Pick the reel type.")
+    if isinstance(qty_raw, bool) or isinstance(qty_raw, float) and not qty_raw.is_integer():
+        raise ValidationError("Number of reels must be a whole number.")
+    if isinstance(qty_raw, str) and not qty_raw.strip().isdigit():
+        raise ValidationError("Number of reels must be a whole number.")
+    try:
+        reel_qty = int(qty_raw)
+    except (TypeError, ValueError):
+        reel_qty = 0
+    if reel_qty < 1:
+        raise ValidationError("Number of reels must be a whole number.")
+    return material, reel_qty
 
 
 def _apply_production_header(obj, data):
@@ -1060,9 +1087,10 @@ def _apply_production_header(obj, data):
 def _replace_production_lines(entry, parsed):
     for ln in list(entry.lines.all()):
         ln.delete()
-    for product, qty, remarks, i in parsed:
+    for product, qty, remarks, i, material, reel_qty in parsed:
         ProductionEntryLine.objects.create(
             entry=entry, product=product, qty=qty, remarks=remarks, sort_order=i,
+            packing_material=material, reel_qty=reel_qty,
         )
 
 
@@ -1101,6 +1129,9 @@ def _production_detail_payload(e):
             "qty": _dec(ln.qty),
             "remarks": ln.remarks or "",
             "unit": ln.product.unit.code if ln.product.unit_id else "",
+            "packing_material_id": ln.packing_material_id,
+            "reel_qty": ln.reel_qty,
+            "reel": ln.packing_material.name if ln.packing_material_id else "",
             "posted": ln.stock_posted,
             "bom": bom,
         })
@@ -1117,6 +1148,7 @@ def _production_detail_payload(e):
 def _load_production(pk):
     return ProductionEntry.objects.filter(pk=pk).prefetch_related(
         "lines__product__unit", "lines__product__bom_lines__raw_material__unit",
+        "lines__packing_material",
     ).first()
 
 

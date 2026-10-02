@@ -189,7 +189,7 @@ class EntryBatchAdmin(admin.ModelAdmin):
 class ProductionEntryLineInline(admin.TabularInline):
     model = ProductionEntryLine
     extra = 0
-    fields = ("product", "qty", "remarks", "sort_order")
+    fields = ("product", "qty", "packing_material", "reel_qty", "remarks", "sort_order")
 
 
 @admin.register(ProductionEntry)

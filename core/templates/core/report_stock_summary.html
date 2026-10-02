@@ -16,7 +16,7 @@
 </form>
 <table class="grid" id="sumGrid">
 <thead><tr>
-  <th>Part No</th><th>Product</th>
+  <th>Part No</th><th>Product</th><th>Category</th>
   <th class="num">Op Bal</th><th class="num">Receipts</th>
   <th class="num">Issued</th><th class="num">Balance</th>
 </tr></thead>
@@ -25,17 +25,18 @@
 <tr>
   <td>{{ r.p.code }}</td>
   <td>{{ r.p.name }}</td>
+  <td>{% if r.p.goods_type_label %}{{ r.p.goods_type_label }}{% else %}—{% endif %}</td>
   <td class="num">{{ r.op|floatformat:2 }}</td>
   <td class="num">{{ r.receipts|floatformat:2 }}</td>
   <td class="num">{{ r.issued|floatformat:2 }}</td>
   <td class="num"{% if r.balance < 0 %} style="color:var(--danger)"{% endif %}>{{ r.balance|floatformat:2 }}</td>
 </tr>
 {% empty %}
-<tr><td colspan="6">No movements in this period.</td></tr>
+<tr><td colspan="7">No movements in this period.</td></tr>
 {% endfor %}
 {% if rows %}
 <tr class="total">
-  <td></td><td>Total :</td>
+  <td></td><td>Total :</td><td></td>
   <td class="num">{{ tot_op|floatformat:2 }}</td>
   <td class="num">{{ tot_in|floatformat:2 }}</td>
   <td class="num">{{ tot_out|floatformat:2 }}</td>

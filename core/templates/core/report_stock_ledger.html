@@ -35,6 +35,25 @@
 {% endblock %}
 {% block content %}
 <h1>Stock ledger {{ date_from|date:"d/m/Y" }} To {{ date_to|date:"d/m/Y" }}</h1>
+<h2>Factory reel stock</h2>
+<table class="grid">
+  <thead><tr>
+    <th class="num">Size</th>
+    <th class="num">Qty (Reels)</th>
+    <th>Type</th>
+    <th class="num">Weight (Kg)</th>
+  </tr></thead>
+  <tbody>
+  {% for row in factory_reels %}
+  <tr>
+    <td class="num">{{ row.size }}</td>
+    <td class="num">{{ row.qty|floatformat:0 }}</td>
+    <td>{{ row.type }}</td>
+    <td class="num">{{ row.weight|floatformat:3 }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
 <form class="filters no-print" method="get">
   <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
   <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>

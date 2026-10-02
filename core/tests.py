@@ -1162,6 +1162,11 @@ class RateEngineViewTests(TestCase):
             name="Copper Rod", unit=unit, goods_type=Product.GoodsType.RAW_MATERIAL,
         )
         self.assertEqual(prod.effective_goods_type(), Product.GoodsType.RAW_MATERIAL)
+        self.assertEqual(prod.goods_type_label(), "Raw Material")
+        finished = Product.objects.create(
+            name="EVO Wire", unit=unit, goods_type=Product.GoodsType.FINISHED_GOODS,
+        )
+        self.assertEqual(finished.goods_type_label(), "Finished Goods")
         r = self.client.get("/products/new/")
         self.assertContains(r, "Goods Type")
         self.assertContains(r, "Raw Material")
@@ -7013,7 +7018,7 @@ class StockQtyUnitConsistencyTests(TestCase):
             {"qty": "12", "abbrev": "BLAC", "name": "Black"},
         ])
 
-    def test_box_dispatch_deducts_copper_kg_from_composition(self):
+    def test_box_dispatch_does_not_deduct_raw_material(self):
         from .models import Dispatch, DispatchLine, Purchase, PurchaseLine
 
         box_u = Unit.objects.get(code="BOX")
@@ -7036,11 +7041,10 @@ class StockQtyUnitConsistencyTests(TestCase):
         self.assertEqual(box_row.qty, Decimal("-3"))
         self.assertEqual(box_row.unit_code, "BOX")
         self.assertEqual(box.on_hand, Decimal("-3"))
-
-        copper_row = StockLedger.objects.get(dispatch=slip, product=self.raw)
-        self.assertEqual(copper_row.qty, Decimal("-7.500"))
-        self.assertEqual(copper_row.unit_code, "KG")
-        self.assertEqual(self.raw.on_hand, Decimal("92.500"))
+        self.assertFalse(
+            StockLedger.objects.filter(dispatch=slip, product=self.raw).exists()
+        )
+        self.assertEqual(self.raw.on_hand, Decimal("100"))
 
     def test_produced_stock_dispatch_does_not_double_consume_bom(self):
         from .models import Dispatch, DispatchLine, EntryBatch, WeighLine
@@ -7069,7 +7073,7 @@ class StockQtyUnitConsistencyTests(TestCase):
             ).exists()
         )
 
-    def test_shortfall_dispatch_consumes_bom_only_for_unproduced_qty(self):
+    def test_shortfall_dispatch_leaves_raw_material_on_production(self):
         from .models import Dispatch, DispatchLine, EntryBatch, WeighLine
 
         sheet = Product.objects.create(name="Sheet short", unit=self.nos)
@@ -7086,9 +7090,14 @@ class StockQtyUnitConsistencyTests(TestCase):
         slip.save()
         DispatchLine.objects.create(dispatch=slip, product=sheet, units=Decimal("5"))
         slip.gate_scan(user=self.user)
-        # 3 produced already consumed 6 kg; extra 2 boxes consume 4 kg more
+        # Shortfall stays on finished goods. Raw material already fell on production.
         self.assertEqual(sheet.on_hand, Decimal("-2"))
-        self.assertEqual(self.raw.on_hand, Decimal("-10"))
+        self.assertEqual(self.raw.on_hand, Decimal("-6"))
+        self.assertFalse(
+            StockLedger.objects.filter(
+                dispatch=slip, reason=StockLedger.Reason.RAW_CONSUMPTION,
+            ).exists()
+        )
 
     def test_legacy_gated_slip_ensure_implied_bom_without_rewriting_dispatch_row(self):
         from .models import Dispatch, DispatchLine, EntryMode
@@ -7112,13 +7121,12 @@ class StockQtyUnitConsistencyTests(TestCase):
         slip.gated_at = timezone.now()
         slip.save(update_fields=["gated_at"])
         before_ids = set(StockLedger.objects.filter(dispatch=slip).values_list("pk", flat=True))
-        self.assertTrue(slip.ensure_implied_bom(user=self.user))
-        self.assertEqual(self.raw.on_hand, Decimal("-4"))
+        self.assertFalse(slip.ensure_implied_bom(user=self.user))
+        self.assertEqual(self.raw.on_hand, Decimal("0"))
         self.assertEqual(
-            set(StockLedger.objects.filter(dispatch=slip, product=box).values_list("pk", flat=True)),
+            set(StockLedger.objects.filter(dispatch=slip).values_list("pk", flat=True)),
             before_ids,
         )
-        self.assertFalse(slip.ensure_implied_bom(user=self.user))
 
     def test_stamp_existing_dispatch_backdates_to_mdb_trndate(self):
         from datetime import date
@@ -7636,6 +7644,7 @@ class StockReportsTests(TestCase):
         )
         self.raw = Product.objects.create(
             name="Copper 16 No.", unit=self.kg, sale_rate=Decimal("70"),
+            goods_type=Product.GoodsType.RAW_MATERIAL,
         )
         self.user = User.objects.create_user("stock-rep", password="x", is_superuser=True)
         self.client.force_login(self.user)
@@ -7699,6 +7708,33 @@ class StockReportsTests(TestCase):
         self.assertContains(r, "Stock on hand")
         self.assertNotContains(r, "Negative stock")
 
+    def test_stock_on_hand_filters_goods_type_and_totals(self):
+        from .models import Purchase, PurchaseLine
+
+        finished = Product.objects.create(
+            name="EVO 1.5", unit=self.kg, sale_rate=Decimal("80"),
+            goods_type=Product.GoodsType.FINISHED_GOODS,
+        )
+        self._buy("100")
+        PurchaseLine.objects.create(
+            purchase=Purchase.objects.create(party=self.supplier),
+            product=finished, qty=Decimal("5"), rate=Decimal("80"),
+        )
+        raw = self.client.get("/reports/stock/", {"goods": "raw_material"})
+        self.assertContains(raw, "Copper 16 No.")
+        self.assertNotContains(raw, "EVO 1.5")
+        self.assertContains(raw, "Total")
+        self.assertContains(raw, "100.000")
+        self.assertContains(raw, "Type of PM")
+        self.assertContains(raw, ">NOS<")
+        self.assertNotContains(raw, "Machine kg in")
+        self.assertNotContains(raw, "Manual kg in")
+        self.assertNotContains(raw, "Value ₹")
+        fin = self.client.get("/reports/stock/", {"goods": "finished_goods"})
+        self.assertContains(fin, "EVO 1.5")
+        self.assertNotContains(fin, "Copper 16 No.")
+        self.assertContains(fin, "5.000")
+
     def test_summary_splits_opening_receipts_issued(self):
         from .models import Dispatch, DispatchLine
 
@@ -7716,9 +7752,24 @@ class StockReportsTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "Stock summary")
         self.assertContains(r, "Op Bal")
+        self.assertContains(r, "Raw Material")
         self.assertContains(r, "100.00")
         self.assertContains(r, "40.00")
         self.assertContains(r, "60.00")
+        from .models import Purchase, PurchaseLine
+        finished = Product.objects.create(
+            name="EVO 1.5", unit=self.kg,
+            goods_type=Product.GoodsType.FINISHED_GOODS,
+        )
+        PurchaseLine.objects.create(
+            purchase=Purchase.objects.create(party=self.supplier),
+            product=finished, qty=Decimal("5"), rate=Decimal("80"),
+        )
+        r = self.client.get("/reports/stock-summary/", {
+            "from": today.isoformat(), "to": today.isoformat(),
+        })
+        self.assertContains(r, "Finished Goods")
+        self.assertContains(r, "EVO 1.5")
 
     def test_cancelled_dispatch_excluded_from_summary_turnover(self):
         from .models import Dispatch, DispatchLine
