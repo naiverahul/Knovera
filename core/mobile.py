@@ -592,6 +592,8 @@ def mobile_stock(request):
             booking_line__product_id__in=ids,
             booking_line__booking__status__in=Booking.COMMITTED_STATUSES,
             booking_line__booking__kind=Booking.Kind.PURCHASE,
+        ).exclude(
+            purchase__doc_type__in=Purchase.BOOKING_FREE_TYPES,
         ).values("booking_line__product_id").annotate(q=Sum("qty"))
     }
     q = (request.query_params.get("q") or "").strip().lower()

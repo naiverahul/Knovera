@@ -145,6 +145,17 @@ def _safe_delete(request, obj, *, blockers, fail_url, ok_url, ok_message, label=
     return redirect(ok_url)
 
 
+def _drop_booking_links(formset):
+    """Debit/credit notes must not store a booking line, even if the form posted one."""
+    for f in formset.forms:
+        cd = getattr(f, "cleaned_data", None)
+        if not cd:
+            continue
+        cd["booking_line"] = None
+        if getattr(f, "instance", None) is not None:
+            f.instance.booking_line_id = None
+
+
 def _booking_draw_items(formset, qty_field):
     items = []
     for f in formset.forms:
@@ -1116,8 +1127,9 @@ def purchase_form(request, pk=None):
             return blocked
     if request.method == "POST" and not readonly:
         if form.is_valid() and formset.is_valid() and charge_formset.is_valid():
+            ignores_booking = doc_type in Purchase.BOOKING_FREE_TYPES
             prev_ids = []
-            if purchase is not None:
+            if purchase is not None and not ignores_booking:
                 prev_ids = list(
                     purchase.lines.filter(booking_line_id__isnull=False)
                     .values_list("booking_line__booking_id", flat=True)
@@ -1135,11 +1147,15 @@ def purchase_form(request, pk=None):
                 form.add_error(None, "Add at least one product or packing line.")
             if not form.errors:
                 try:
-                    touched = Booking.validate_draws(
-                        party=form.cleaned_data["party"], kind=Booking.Kind.PURCHASE,
-                        items=_booking_draw_items(formset, "qty"),
-                        exclude_purchase_id=purchase.pk if purchase else None,
-                    )
+                    if ignores_booking:
+                        touched = []
+                        _drop_booking_links(formset)
+                    else:
+                        touched = Booking.validate_draws(
+                            party=form.cleaned_data["party"], kind=Booking.Kind.PURCHASE,
+                            items=_booking_draw_items(formset, "qty"),
+                            exclude_purchase_id=purchase.pk if purchase else None,
+                        )
                 except ValidationError as exc:
                     form.add_error(
                         None,
@@ -1244,6 +1260,7 @@ def purchase_form(request, pk=None):
         "amount_only": amount_only,
         "is_challan": is_challan,
         "show_lines": not amount_only,
+        "links_bookings": kind not in ("debit", "debit_no_inv", "journal_credit"),
         "show_charges": not is_challan,
         "show_summary": not is_challan,
         "show_against": kind in ("debit", "debit_no_inv"),
@@ -1943,18 +1960,23 @@ def bill_form(request, pk=None):
 
     if request.method == "POST" and not readonly:
         if form.is_valid() and formset.is_valid() and charge_formset.is_valid():
+            ignores_booking = kind in ("credit", "credit_no_inv", "debit")
             prev_ids = []
-            if bill is not None:
+            if bill is not None and not ignores_booking:
                 prev_ids = list(
                     bill.lines.filter(booking_line_id__isnull=False)
                     .values_list("booking_line__booking_id", flat=True)
                 )
             try:
-                touched = Booking.validate_draws(
-                    party=form.cleaned_data["party"], kind=Booking.Kind.SALE,
-                    items=_booking_draw_items(formset, "units"),
-                    exclude_bill_id=bill.pk if bill else None,
-                )
+                if ignores_booking:
+                    touched = []
+                    _drop_booking_links(formset)
+                else:
+                    touched = Booking.validate_draws(
+                        party=form.cleaned_data["party"], kind=Booking.Kind.SALE,
+                        items=_booking_draw_items(formset, "units"),
+                        exclude_bill_id=bill.pk if bill else None,
+                    )
                 if kind in ("invoice", "export"):
                     Booking.validate_customer_material_cap(
                         form.cleaned_data["party"],
@@ -2172,6 +2194,7 @@ def bill_form(request, pk=None):
         ),
         "bill_first": bill.is_bill_first if bill else kind in ("invoice", "export"),
         "standing_url": reverse("booking-standing"),
+        "links_bookings": kind not in ("credit", "credit_no_inv", "debit"),
         "blockers": bill.delete_blockers() if bill else [],
         "kind": kind,
         "voucher_title": title,

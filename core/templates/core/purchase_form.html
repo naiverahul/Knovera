@@ -404,6 +404,7 @@ const MATERIAL_BALANCES_URL = "{{ material_balances_url }}";
 const AMOUNT_ONLY = {{ amount_only|yesno:"true,false" }};
 const IS_CHALLAN = {{ is_challan|yesno:"true,false" }};
 const SHOW_LINES = {{ show_lines|yesno:"true,false" }};
+const LINKS_BOOKINGS = {{ links_bookings|yesno:"true,false" }};
 const NEW_HREF = "{{ new_href }}";
 let STANDING = [];
 let MATERIAL_BALANCES = {};
@@ -543,6 +544,14 @@ function renderStanding(){
 }
 
 async function loadStanding(){
+  if(!LINKS_BOOKINGS){
+    STANDING = [];
+    const box = document.getElementById("standingBox");
+    if(box) box.style.display = "none";
+    const mat = document.getElementById("materialBalanceBox");
+    if(mat) mat.style.display = "none";
+    return;
+  }
   STANDING = [];
   const pid = currentPartyId();
   if(!pid){ renderStanding(); return; }
@@ -668,6 +677,11 @@ function renderMaterialBalances(){
 }
 
 async function loadMaterialBalances(){
+  if(!LINKS_BOOKINGS){
+    MATERIAL_BALANCES = {};
+    materialBalanceError = "";
+    return;
+  }
   MATERIAL_BALANCES = {};
   materialBalanceError = "";
   const pid = currentPartyId();
@@ -1393,10 +1407,13 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     document.getElementById("eHsn").value = opt.dataset.hsn || "";
     // Default rate: FIFO open PO leftover, else leave blank for vendor typing.
-    const live = liveBalance(opt.value);
-    const booked = (live.remaining > 0 && live.fifo_rate > 0)
-      ? live.fifo_rate
-      : fifoOrderedRate(MATERIAL_BALANCES[opt.value]);
+    // Debit notes do not price off a booking.
+    const live = LINKS_BOOKINGS ? liveBalance(opt.value) : {remaining: 0, fifo_rate: 0};
+    const booked = !LINKS_BOOKINGS ? null : (
+      (live.remaining > 0 && live.fifo_rate > 0)
+        ? live.fifo_rate
+        : fifoOrderedRate(MATERIAL_BALANCES[opt.value])
+    );
     if(booked != null) document.getElementById("eRate").value = money(booked);
     if(hintEl) hintEl.textContent = booked != null
       ? `FIFO ordered leftover: ₹${money(booked)}`
@@ -1450,7 +1467,7 @@ document.addEventListener("DOMContentLoaded", () => {
       inputs: Object.assign({}, rp.values),
       results: rp.rows.slice(),
     } : null;
-    const split = (editIdx === null && product)
+    const split = (LINKS_BOOKINGS && editIdx === null && product)
       ? fifoStandingDraws(product, qty) : {draws: [], leftover: 0};
     const weightTotal = Number(actual_weight_kg) || 0;
     const qtyTotal = Number(qty) || 0;

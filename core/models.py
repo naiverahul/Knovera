@@ -2304,7 +2304,7 @@ class Booking(models.Model):
         qs = (
             BookingLine.objects.filter(booking__booking_date__range=(date_from, date_to))
             .select_related("booking__party", "product__unit")
-            .prefetch_related("bill_draws", "purchase_draws")
+            .prefetch_related(*prefetch_booking_draws("bill_draws", "purchase_draws"))
             .order_by("booking__booking_date", "booking__booking_no", "id")
         )
         if kind in cls.Kind.values:
@@ -2411,7 +2411,7 @@ class Booking(models.Model):
         ).exclude(
             booking__status=cls.Status.DRAFT,
         ).select_related("booking", "product", "product__unit").prefetch_related(
-            "purchase_draws", "bill_draws",
+            *prefetch_booking_draws("purchase_draws", "bill_draws"),
         ).order_by(
             "booking__booking_date", "booking__created_at", "pk",
         )
@@ -2502,6 +2502,8 @@ class Booking(models.Model):
                 booking_line__booking__status__in=cls.COMMITTED_STATUSES,
                 booking_line__booking__kind=cls.Kind.SALE,
                 booking_line__booking__mode=cls.Mode.CUST_FG,
+            ).exclude(
+                bill__doc_type__in=Bill.NOTE_TYPES,
             ).values("booking_line__product_id").annotate(q=models.Sum("units"))
         }
         out = {}
@@ -2526,7 +2528,10 @@ class Booking(models.Model):
                 party_id=party_id, kind=kind, status__in=cls.COMMITTED_STATUSES,
             )
             .select_related("party")
-            .prefetch_related("lines__product", "lines__bill_draws", "lines__purchase_draws")
+            .prefetch_related(
+                "lines__product",
+                *prefetch_booking_draws("lines__bill_draws", "lines__purchase_draws"),
+            )
             .order_by("booking_date", "booking_no")
         )
         rows = []
@@ -2728,7 +2733,7 @@ class Booking(models.Model):
             return
         now = timezone.now()
         for booking in cls.objects.filter(pk__in=ids).select_related("dispatch").prefetch_related(
-            "lines__bill_draws", "lines__purchase_draws",
+            *prefetch_booking_draws("lines__bill_draws", "lines__purchase_draws"),
         ):
             if booking.status in (cls.Status.CANCELLED, cls.Status.DRAFT):
                 continue
@@ -2754,6 +2759,37 @@ class Booking(models.Model):
                 booking.status = cls.Status.FULFILLED
                 booking.fulfilled_at = now
                 booking.save(update_fields=["status", "fulfilled_at"])
+
+    @classmethod
+    def detach_note_draws(cls):
+        """Drop booking links on debit/credit notes and restatus those bookings.
+
+        Notes must not consume a booking. Historical links are cleared once;
+        remaining qty already ignores note doc types.
+        """
+        pur_ids = set(
+            PurchaseLine.objects.filter(
+                booking_line_id__isnull=False,
+                purchase__doc_type__in=Purchase.BOOKING_FREE_TYPES,
+            ).values_list("booking_line__booking_id", flat=True)
+        )
+        bill_ids = set(
+            BillLine.objects.filter(
+                booking_line_id__isnull=False,
+                bill__doc_type__in=Bill.NOTE_TYPES,
+            ).values_list("booking_line__booking_id", flat=True)
+        )
+        if pur_ids:
+            PurchaseLine.objects.filter(
+                booking_line_id__isnull=False,
+                purchase__doc_type__in=Purchase.BOOKING_FREE_TYPES,
+            ).update(booking_line=None)
+        if bill_ids:
+            BillLine.objects.filter(
+                booking_line_id__isnull=False,
+                bill__doc_type__in=Bill.NOTE_TYPES,
+            ).update(booking_line=None)
+        cls.refresh_status_ids(pur_ids | bill_ids)
 
     @classmethod
     @transaction.atomic
@@ -2944,7 +2980,7 @@ class Booking(models.Model):
             parsed.append({"product_id": pid, "qty": qty, "rate": rate, "rate_calc": calc})
 
         existing = list(self.lines.select_related("product").prefetch_related(
-            "bill_draws", "purchase_draws",
+            *prefetch_booking_draws("bill_draws", "purchase_draws"),
         ))
         drawn_map = {ln.product_id: ln.drawn_qty() for ln in existing}
         any_drawn = any(q > 0 for q in drawn_map.values())
@@ -3107,7 +3143,7 @@ class Booking(models.Model):
         )
         dispatch.save()
         for line in self.lines.select_related("product").prefetch_related(
-            "bill_draws", "purchase_draws",
+            *prefetch_booking_draws("bill_draws", "purchase_draws"),
         ):
             units = line.remaining_qty().quantize(Decimal("0.01"))
             if units < Decimal("0.01"):
@@ -3121,6 +3157,22 @@ class Booking(models.Model):
         self.dispatch = dispatch
         self.save(update_fields=["dispatch"])
         return dispatch
+
+
+def prefetch_booking_draws(*lookups):
+    """Prefetch voucher lines with parent doc type so note draws can be skipped."""
+    from django.db.models import Prefetch
+
+    out = []
+    for lookup in lookups:
+        if lookup.endswith("purchase_draws"):
+            qs = PurchaseLine.objects.select_related("purchase")
+        elif lookup.endswith("bill_draws"):
+            qs = BillLine.objects.select_related("bill")
+        else:
+            raise ValueError(lookup)
+        out.append(Prefetch(lookup, queryset=qs))
+    return out
 
 
 class BookingLine(models.Model):
@@ -3157,20 +3209,60 @@ class BookingLine(models.Model):
     def drawn_qty(self, *, exclude_bill_id=None, exclude_purchase_id=None) -> Decimal:
         """Qty already drawn from this booking line (sale bills + purchases).
 
+        Debit notes, credit notes, and journal credit notes are not draws.
         Sums the prefetched ``bill_draws``/``purchase_draws`` collections in
         Python. When a queryset prefetches these relations the sum is a cache hit
         (0 queries); otherwise ``.all()`` issues one query per relation — same cost
         as the old aggregates, but never defeats the prefetch cache. Draws per line
         are bounded (a few bills/purchases), so Python summation is safe.
+        Parent doc type comes from ``select_related`` on the prefetch when present,
+        else one lookup for the uncached parents on this line.
         """
+        bill_draws = [
+            d for d in self.bill_draws.all()
+            if not (exclude_bill_id and d.bill_id == exclude_bill_id)
+        ]
+        pur_draws = [
+            d for d in self.purchase_draws.all()
+            if not (exclude_purchase_id and d.purchase_id == exclude_purchase_id)
+        ]
+        bill_types = {}
+        pur_types = {}
+        missing_bills = {
+            d.bill_id for d in bill_draws
+            if d.bill_id and "bill" not in d._state.fields_cache
+        }
+        missing_purs = {
+            d.purchase_id for d in pur_draws
+            if d.purchase_id and "purchase" not in d._state.fields_cache
+        }
+        if missing_bills:
+            bill_types = dict(
+                Bill.objects.filter(pk__in=missing_bills).values_list("pk", "doc_type")
+            )
+        if missing_purs:
+            pur_types = dict(
+                Purchase.objects.filter(pk__in=missing_purs).values_list("pk", "doc_type")
+            )
+
+        def bill_doc(draw):
+            parent = draw._state.fields_cache.get("bill")
+            if parent is not None:
+                return parent.doc_type
+            return bill_types.get(draw.bill_id)
+
+        def pur_doc(draw):
+            parent = draw._state.fields_cache.get("purchase")
+            if parent is not None:
+                return parent.doc_type
+            return pur_types.get(draw.purchase_id)
+
         sold = sum(
-            (d.units for d in self.bill_draws.all()
-             if not (exclude_bill_id and d.bill_id == exclude_bill_id)),
+            (d.units for d in bill_draws if bill_doc(d) not in Bill.NOTE_TYPES),
             Decimal("0"),
         )
         bought = sum(
-            (d.qty for d in self.purchase_draws.all()
-             if not (exclude_purchase_id and d.purchase_id == exclude_purchase_id)),
+            (d.qty for d in pur_draws if pur_doc(d) not in Purchase.BOOKING_FREE_TYPES),
             Decimal("0"),
         )
         return sold + bought
@@ -3697,6 +3789,8 @@ class Purchase(models.Model):
         JOURNAL_CREDIT = "JCN", "Journal credit note"
 
     DEBIT_TYPES = (DocType.DEBIT_NOTE, DocType.DEBIT_NO_INV)
+    # Stock and party ledgers only. Never draw, restore, or settle a booking.
+    BOOKING_FREE_TYPES = DEBIT_TYPES + (DocType.JOURNAL_CREDIT,)
     AMOUNT_ONLY_TYPES = (DocType.SERVICE, DocType.DEBIT_NO_INV, DocType.JOURNAL_CREDIT)
     STOCK_IN_TYPES = (DocType.INVOICE,)
     STOCK_OUT_TYPES = (DocType.DEBIT_NOTE,)
@@ -3793,6 +3887,10 @@ class Purchase(models.Model):
     @property
     def is_debit(self) -> bool:
         return self.doc_type in self.DEBIT_TYPES
+
+    @property
+    def ignores_booking_ledger(self) -> bool:
+        return self.doc_type in self.BOOKING_FREE_TYPES
 
     @property
     def is_amount_only(self) -> bool:
@@ -3979,10 +4077,12 @@ class Purchase(models.Model):
 
     @transaction.atomic
     def delete(self, *args, **kwargs):
-        booking_ids = list(
-            self.lines.filter(booking_line_id__isnull=False)
-            .values_list("booking_line__booking_id", flat=True)
-        )
+        booking_ids = []
+        if not self.ignores_booking_ledger:
+            booking_ids = list(
+                self.lines.filter(booking_line_id__isnull=False)
+                .values_list("booking_line__booking_id", flat=True)
+            )
         from .expense import cancel_purchase_expenses
         cancel_purchase_expenses(self)
         self.reverse_stock()
@@ -4241,9 +4341,23 @@ class PurchaseLine(models.Model):
         self.stock_posted = False
         type(self).objects.filter(pk=self.pk).update(stock_posted=False)
 
+    def _clear_booking_link_if_note(self):
+        if not self.booking_line_id or not self.purchase_id:
+            return
+        parent = self._state.fields_cache.get("purchase")
+        if parent is not None and parent.pk == self.purchase_id:
+            doc = parent.doc_type
+        else:
+            doc = Purchase.objects.filter(pk=self.purchase_id).values_list(
+                "doc_type", flat=True,
+            ).first()
+        if doc in Purchase.BOOKING_FREE_TYPES:
+            self.booking_line = None
+
     @transaction.atomic
     def save(self, *args, **kwargs):
         posting = kwargs.pop("post_stock", True)
+        self._clear_booking_link_if_note()
         if not self.hsn_code and self.product_id:
             self.hsn_code = self.product.hsn_code or ""
         if (self.rate_calc or {}).get("inputs") is not None:
@@ -4611,6 +4725,11 @@ class Bill(models.Model):
 
     @property
     def is_note(self) -> bool:
+        return self.doc_type in self.NOTE_TYPES
+
+    @property
+    def ignores_booking_ledger(self) -> bool:
+        """Credit notes and sales debit notes never touch the booking ledger."""
         return self.doc_type in self.NOTE_TYPES
 
     @property
@@ -5377,10 +5496,12 @@ class Bill(models.Model):
 
     @transaction.atomic
     def delete(self, *args, **kwargs):
-        booking_ids = list(
-            self.lines.filter(booking_line_id__isnull=False)
-            .values_list("booking_line__booking_id", flat=True)
-        )
+        booking_ids = []
+        if not self.ignores_booking_ledger:
+            booking_ids = list(
+                self.lines.filter(booking_line_id__isnull=False)
+                .values_list("booking_line__booking_id", flat=True)
+            )
         if self.affects_stock_in:
             self.reverse_return_stock()
         from .returnable import reverse_bill_packing
@@ -5525,7 +5646,21 @@ class BillLine(models.Model):
             })
         return rows
 
+    def _clear_booking_link_if_note(self):
+        if not self.booking_line_id or not self.bill_id:
+            return
+        parent = self._state.fields_cache.get("bill")
+        if parent is not None and parent.pk == self.bill_id:
+            doc = parent.doc_type
+        else:
+            doc = Bill.objects.filter(pk=self.bill_id).values_list(
+                "doc_type", flat=True,
+            ).first()
+        if doc in Bill.NOTE_TYPES:
+            self.booking_line = None
+
     def save(self, *args, **kwargs):
+        self._clear_booking_link_if_note()
         if self.product_id:
             if not self.hsn_code:
                 self.hsn_code = self.product.hsn_code or ""
