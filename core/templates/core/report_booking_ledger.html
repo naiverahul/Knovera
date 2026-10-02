@@ -1,20 +1,23 @@
 {% extends "core/base.html" %}
-{% block topbar_title %}Booking Report — Party Wise{% endblock %}
+{% block topbar_title %}Booking Report — {% if side == "supplier" %}Supplier{% else %}Customer{% endif %} Party Wise{% endblock %}
 {% block content %}
-<h1>Booking Report — Party Wise {{ date_from|date:"d/m/Y" }} To {{ date_to|date:"d/m/Y" }}</h1>
+<h1>Booking Report — {% if side == "supplier" %}Supplier{% else %}Customer{% endif %} Party Wise {{ date_from|date:"d/m/Y" }} To {{ date_to|date:"d/m/Y" }}</h1>
 <p style="color:var(--muted);margin:-6px 0 14px">
-  Each lot is <b>qty @ rate</b>. Bills under that lot draw it. Left is what remains on that lot.
+  Each lot is <b>qty @ rate</b>.
+  {% if side == "supplier" %}Purchase invoices under that order draw it. Left is what remains on that purchase order.
+  {% else %}Bills under that lot draw it. Left is what remains on that lot.{% endif %}
 </p>
 {% include "core/_booking_report_nav.html" %}
 {% if party %}<p><b>{{ party.name }}</b>{% if party.code %} · {{ party.code }}{% endif %}</p>{% endif %}
 
 <form class="filters no-print" method="get">
+  {% if side == "supplier" %}<input type="hidden" name="side" value="supplier">{% endif %}
   <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
   <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
   <div><label>Account</label>
     <select name="party" onchange="this.form.submit()">
       <option value="">— All —</option>
-      {% for p in customers %}
+      {% for p in accounts %}
       <option value="{{ p.id }}" {% if party and party.id == p.id %}selected{% endif %}>{{ p.name }} ({{ p.code }})</option>
       {% endfor %}
     </select>
@@ -28,11 +31,11 @@
     </select>
   </div>
   <button class="btn small" type="submit">Show</button>
-  <a class="btn small secondary" href="?all=1{% if party %}&amp;party={{ party.pk }}{% endif %}{% if product_id %}&amp;product={{ product_id }}{% endif %}">All</a>
+  <a class="btn small secondary" href="?{{ side_q }}all=1{% if party %}&amp;party={{ party.pk }}{% endif %}{% if product_id %}&amp;product={{ product_id }}{% endif %}">All</a>
   {% if prev_url %}<a class="btn small secondary" href="{{ prev_url }}">Previous</a>{% else %}<button class="btn small secondary" type="button" disabled>Previous</button>{% endif %}
   {% if next_url %}<a class="btn small secondary" href="{{ next_url }}">Next</a>{% else %}<button class="btn small secondary" type="button" disabled>Next</button>{% endif %}
   <button class="btn small secondary" type="button" onclick="print()">Print</button>
-  <a class="btn small secondary" href="?from={{ date_from|date:'Y-m-d' }}&amp;to={{ date_to|date:'Y-m-d' }}{% if party %}&amp;party={{ party.pk }}{% endif %}{% if product_id %}&amp;product={{ product_id }}{% endif %}&amp;csv=1">CSV</a>
+  <a class="btn small secondary" href="?{{ side_q }}from={{ date_from|date:'Y-m-d' }}&amp;to={{ date_to|date:'Y-m-d' }}{% if party %}&amp;party={{ party.pk }}{% endif %}{% if product_id %}&amp;product={{ product_id }}{% endif %}&amp;csv=1">CSV</a>
 </form>
 
 {% if party %}
@@ -62,7 +65,9 @@
 {% for d in s.draws %}
 <tr>
   <td style="padding-left:28px">
-    {% if d.bill_id %}
+    {% if d.purchase_id %}
+      <a href="{% url 'purchase-edit' d.purchase_id %}">Purchase {{ d.doc }}</a>
+    {% elif d.bill_id %}
       <a href="{% url 'bill-edit' d.bill_id %}">Bill {{ d.doc }}</a>
     {% else %}{{ d.doc }}{% endif %}
   </td>
@@ -77,7 +82,7 @@
 </tbody>
 </table>
 {% empty %}
-<p>No raw-material bookings for this account.</p>
+<p>{% if side == "supplier" %}No purchase orders for this account.{% else %}No raw-material bookings for this account.{% endif %}</p>
 {% endfor %}
 {% else %}
 <table class="grid">
@@ -98,10 +103,10 @@
   <td class="num" style="text-align:center;white-space:nowrap">
     {% if g.closing.fifo_qty %}{{ g.closing.fifo_qty }} @ ₹{{ g.closing.fifo_rate }}{% else %}—{% endif %}
   </td>
-  <td class="no-print"><a href="?party={{ g.party.pk }}&amp;from={{ date_from|date:'Y-m-d' }}&amp;to={{ date_to|date:'Y-m-d' }}{% if product_id %}&amp;product={{ product_id }}{% endif %}">Ledger</a></td>
+  <td class="no-print"><a href="?{{ side_q }}party={{ g.party.pk }}&amp;from={{ date_from|date:'Y-m-d' }}&amp;to={{ date_to|date:'Y-m-d' }}{% if product_id %}&amp;product={{ product_id }}{% endif %}">Ledger</a></td>
 </tr>
 {% empty %}
-<tr><td colspan="5">No raw-material bookings in this range.</td></tr>
+<tr><td colspan="5">{% if side == "supplier" %}No purchase orders in this range.{% else %}No raw-material bookings in this range.{% endif %}</td></tr>
 {% endfor %}
 </tbody>
 </table>

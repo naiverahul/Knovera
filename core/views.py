@@ -3168,25 +3168,39 @@ def _booking_csv_rows(groups, *, include_party=True):
 @office
 def report_booking_ledger(request):
     date_from, date_to = _booking_report_period(request)
-    party = _get_customer(request)
-    customers, prev_url, next_url = _ar_nav(request, party)
     product = _booking_product(request)
-    groups = booking_reports.party_groups(
-        date_from, date_to,
-        party_id=party.pk if party else None,
-        product_id=product.pk if product else None,
-    )
+    side = "supplier" if request.GET.get("side") == "supplier" else "customer"
+    if side == "supplier":
+        party = _get_supplier(request)
+        accounts, prev_url, next_url = _ap_nav(request, party)
+        groups = booking_reports.supplier_party_groups(
+            date_from, date_to,
+            party_id=party.pk if party else None,
+            product_id=product.pk if product else None,
+        )
+        products = booking_reports.supplier_booked_products()
+    else:
+        party = _get_customer(request)
+        accounts, prev_url, next_url = _ar_nav(request, party)
+        groups = booking_reports.party_groups(
+            date_from, date_to,
+            party_id=party.pk if party else None,
+            product_id=product.pk if product else None,
+        )
+        products = booking_reports.booked_products()
     if request.GET.get("csv") == "1":
         resp = HttpResponse(
             _booking_csv_rows(groups), content_type="text/csv",
         )
+        who = "supplier" if side == "supplier" else "party"
         resp["Content-Disposition"] = (
-            f'attachment; filename="booking-party-{date_from}-to-{date_to}.csv"'
+            f'attachment; filename="booking-{who}-{date_from}-to-{date_to}.csv"'
         )
         return resp
     return render(request, "core/report_booking_ledger.html", {
-        "party": party, "groups": groups,
-        "customers": customers, "products": booking_reports.booked_products(),
+        "party": party, "groups": groups, "side": side,
+        "side_q": "side=supplier&" if side == "supplier" else "",
+        "accounts": accounts, "products": products,
         "product_id": str(product.pk) if product else "",
         "date_from": date_from, "date_to": date_to,
         "prev_url": prev_url, "next_url": next_url,

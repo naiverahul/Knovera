@@ -15,7 +15,8 @@
 </p>
 <div class="actions no-print">
   <a class="btn" id="bookingNew" href="{% url 'booking-new' %}">+ Book order (F2)</a>
-  <a class="btn secondary" href="{% url 'report-booking-ledger' %}">Ledger</a>
+  <a class="btn secondary" href="{% url 'report-booking-ledger' %}">Customer ledger</a>
+  <a class="btn secondary" href="{% url 'report-booking-ledger' %}?side=supplier">Supplier ledger</a>
   <a class="btn secondary" href="{% url 'material-dashboard' %}">Material</a>
   <a class="btn secondary" href="{% url 'report-booking-pnl' %}">Profit / loss</a>
   <input class="filterbox" data-filter="#bkGrid" placeholder="Search id / party / product… ( / )">

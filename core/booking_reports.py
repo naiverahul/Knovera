@@ -9,7 +9,7 @@ from decimal import Decimal
 
 from . import booking_fifo
 from .ar_reports import aging_labels, bucket_index
-from .models import Booking, BookingMaterial, Product
+from .models import Booking, BookingLine, BookingMaterial, Product, Purchase, prefetch_booking_draws
 
 ZERO = Decimal("0")
 QTY = Decimal("0.001")
@@ -104,3 +104,161 @@ def booked_products():
         .select_related("unit")
         .order_by("name")
     )
+
+
+def supplier_booked_products():
+    ids = BookingLine.objects.filter(
+        booking__kind=Booking.Kind.PURCHASE,
+    ).exclude(
+        booking__status__in=[Booking.Status.DRAFT, Booking.Status.CANCELLED],
+    ).values_list("product_id", flat=True).distinct()
+    return list(
+        Product.objects.filter(pk__in=ids, is_active=True)
+        .select_related("unit")
+        .order_by("name")
+    )
+
+
+def _merge_purchase_draw(draws, *, purchase_id, doc, date, qty, remaining):
+    qty = _q(qty, QTY)
+    remaining = _q(remaining, QTY)
+    for draw in draws:
+        if draw["purchase_id"] == purchase_id:
+            draw["qty"] += qty
+            draw["remaining"] = remaining
+            return
+    draws.append({
+        "kind": "purchase",
+        "purchase_id": purchase_id,
+        "bill_id": None,
+        "doc": doc,
+        "date": date,
+        "qty": qty,
+        "remaining": remaining,
+    })
+
+
+def _fifo_open(lots):
+    """Oldest leftover supplier lot. Consecutive same-rate lots pool."""
+    rate = None
+    qty = ZERO
+    for left, lot_rate in lots:
+        if left <= 0:
+            continue
+        if rate is None:
+            rate = lot_rate
+            qty = left
+        elif lot_rate == rate:
+            qty += left
+        else:
+            break
+    return _q(rate or ZERO, Decimal("0.01")), _q(qty, QTY)
+
+
+def supplier_party_groups(date_from, date_to, *, party_id=None, product_id=None):
+    """Supplier PO ledger. Same shape as the customer party-wise booking report.
+
+    Each purchase-order line is a lot (qty @ booked rate). Purchase invoices
+    linked to that line draw it. Debit notes do not. Left matches the open
+    qty on the purchase voucher.
+    """
+    qs = (
+        BookingLine.objects.filter(booking__kind=Booking.Kind.PURCHASE)
+        .exclude(booking__status__in=[Booking.Status.DRAFT, Booking.Status.CANCELLED])
+        .select_related("booking__party", "product__unit")
+        .prefetch_related(*prefetch_booking_draws("purchase_draws"))
+        .order_by("booking__booking_date", "booking__created_at", "pk")
+    )
+    if party_id:
+        qs = qs.filter(booking__party_id=party_id)
+    if product_id:
+        qs = qs.filter(product_id=product_id)
+
+    grouped = {}
+    order = []
+    for line in qs:
+        day = line.booking.booking_date
+        if date_to is not None and day > date_to:
+            continue
+        key = (line.booking.party_id, line.product_id)
+        if key not in grouped:
+            grouped[key] = {
+                "party": line.booking.party,
+                "product": line.product,
+                "statements": [],
+                "lots": [],
+            }
+            order.append(key)
+        bucket = grouped[key]
+        before = date_from is not None and day < date_from
+        counted = []
+        for draw in line.purchase_draws.all():
+            purchase = draw.purchase
+            if purchase.doc_type in Purchase.BOOKING_FREE_TYPES:
+                continue
+            pday = purchase.purchase_date
+            if date_to is not None and pday > date_to:
+                continue
+            counted.append((pday, purchase.pk, draw))
+        counted.sort(key=lambda item: (item[0], item[1]))
+        taken = ZERO
+        draws = []
+        visible = not before
+        running = line.qty
+        for pday, _pid, draw in counted:
+            qty = draw.qty or ZERO
+            taken += qty
+            running -= qty
+            if running < 0:
+                running = ZERO
+            if date_from is not None and pday < date_from:
+                continue
+            visible = True
+            purchase = draw.purchase
+            doc = (purchase.supplier_bill_no or "").strip() or purchase.purchase_no
+            _merge_purchase_draw(
+                draws,
+                purchase_id=purchase.pk,
+                doc=doc,
+                date=pday,
+                qty=qty,
+                remaining=running,
+            )
+        left = line.qty - taken
+        if left < 0:
+            left = ZERO
+        left = _q(left, QTY)
+        bucket["lots"].append((left, line.booked_rate))
+        if not visible:
+            continue
+        bucket["statements"].append({
+            "booking_id": line.booking_id,
+            "doc": line.booking.booking_no,
+            "date": day,
+            "qty": _q(line.qty, QTY),
+            "rate": _q(line.booked_rate, Decimal("0.01")),
+            "drawn": _q(taken, QTY),
+            "remaining": left,
+            "draws": draws,
+        })
+
+    out = []
+    for key in order:
+        bucket = grouped[key]
+        statements = bucket["statements"]
+        statements.sort(key=lambda s: (s["date"], s["doc"], s["booking_id"]))
+        remaining = _q(sum((left for left, _rate in bucket["lots"]), ZERO), QTY)
+        fifo_rate, fifo_qty = _fifo_open(bucket["lots"])
+        if not statements and remaining <= 0:
+            continue
+        out.append({
+            "party": bucket["party"],
+            "product": bucket["product"],
+            "statements": statements,
+            "closing": {
+                "remaining": remaining,
+                "fifo_rate": fifo_rate,
+                "fifo_qty": fifo_qty,
+            },
+        })
+    return out
