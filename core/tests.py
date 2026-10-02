@@ -2924,6 +2924,67 @@ class CustomBookingWorkflowTests(TestCase):
         used = CustomerMaterialUsage.objects.filter(bill_line__bill=bill)
         self.assertEqual(sum((u.qty for u in used), Decimal("0")), Decimal("200.0000"))
 
+    def test_copper_invoice_fulfills_booking_when_qty_is_finished(self):
+        from .models import Booking
+
+        done = Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "120", "rate": "1441"}],
+        )
+        partial = Booking.create_reserved(
+            party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
+            materials=[{"product_id": self.raw.pk, "qty": "80", "rate": "1500"}],
+        )
+        self.client.force_login(self.user)
+
+        def post(qty):
+            return self.client.post("/bills/new/?kind=invoice&source=blank", {
+                "party": str(self.customer.pk),
+                "bill_date": timezone.localdate().isoformat(),
+                "bill_no": "",
+                "tax_amount": "0",
+                "doc_type": "INV",
+                "kind": "invoice",
+                "sales_account": "SALE A/C",
+                "apply_round_off": "on",
+                "declared_amount": "0",
+                "supply_type": "B2B",
+                "lines-TOTAL_FORMS": "1",
+                "lines-INITIAL_FORMS": "0",
+                "lines-MIN_NUM_FORMS": "0",
+                "lines-MAX_NUM_FORMS": "1000",
+                "charges-TOTAL_FORMS": "0",
+                "charges-INITIAL_FORMS": "0",
+                "charges-MIN_NUM_FORMS": "0",
+                "charges-MAX_NUM_FORMS": "1000",
+                "lines-0-description": self.raw.name,
+                "lines-0-product": str(self.raw.pk),
+                "lines-0-units": str(qty),
+                "lines-0-unit_label": "KG",
+                "lines-0-rate": "1441",
+                "lines-0-discount_percent": "0",
+                "lines-0-gst_percent": "0",
+                "lines-0-hsn_code": "",
+                "lines-0-sort_order": "0",
+                "lines-0-components": "[]",
+                "lines-0-rate_calc": "",
+                "lines-0-booking_line": "",
+            })
+
+        # FIFO takes the older 120 first. Billing 120 finishes that booking
+        # and leaves the 80 open.
+        full = post(120)
+        self.assertEqual(full.status_code, 302, full.content[:400])
+        done.refresh_from_db()
+        partial.refresh_from_db()
+        self.assertEqual(done.status, Booking.Status.FULFILLED)
+        self.assertEqual(partial.status, Booking.Status.CONFIRMED)
+
+        half = post(30)
+        self.assertEqual(half.status_code, 302, half.content[:400])
+        partial.refresh_from_db()
+        self.assertEqual(partial.status, Booking.Status.PARTIAL)
+
     def test_invoice_caps_fifo_copper_when_fg_has_no_bom(self):
         from .models import Bill, Booking
 

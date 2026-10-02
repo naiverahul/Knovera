@@ -149,7 +149,7 @@ def _fifo_head(lots):
 
 def walk(
     party_id=None, product_id=None, date_from=None, date_to=None,
-    *, exclude_bill_id=None, exclude_booking_id=None,
+    *, exclude_bill_id=None, exclude_booking_id=None, cap=300,
 ):
     """Yield party/product groups with booking statements and leftover lots."""
     materials = _load_materials(party_id, product_id, exclude_booking_id)
@@ -292,7 +292,19 @@ def walk(
             "lots": list(lots),
             "last_rate": last_rate or ZERO,
         })
-    return out[:300]
+    return out if cap is None else out[:cap]
+
+
+def material_position_by_booking(party_id) -> dict:
+    """booking_id → copper remaining and drawn, from the same FIFO walk as the bill."""
+    groups = walk(party_id=party_id, cap=None)
+    pos = {}
+    for group in groups:
+        for stmt in group["statements"]:
+            rec = pos.setdefault(stmt["booking_id"], {"remaining": ZERO, "drawn": ZERO})
+            rec["remaining"] += stmt["remaining"]
+            rec["drawn"] += stmt["drawn"]
+    return pos
 
 
 def material_balances(

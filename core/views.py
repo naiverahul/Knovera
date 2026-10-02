@@ -2040,7 +2040,10 @@ def bill_form(request, pk=None):
                         obj.recompute_totals(tax_override=tax_posted if tax_manual else None)
                         if obj.grand_total <= 0:
                             raise ValidationError("Voucher amount must be greater than zero.")
-                        Booking.refresh_status_ids(set(prev_ids) | set(touched))
+                        Booking.refresh_status_ids(
+                            set(prev_ids) | set(touched)
+                            | set(Booking.sale_status_ids_for_party(obj.party_id))
+                        )
                         if claimed is not None:
                             from .notify import on_dispatch_billed
 
