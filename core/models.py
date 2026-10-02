@@ -2727,14 +2727,33 @@ class Booking(models.Model):
         return touched
 
     @classmethod
+    def sale_status_ids_for_party(cls, party_id):
+        """Sale bookings whose status a bill can still move."""
+        if not party_id:
+            return []
+        return list(
+            cls.objects.filter(party_id=party_id, kind=cls.Kind.SALE)
+            .exclude(status__in=(cls.Status.DRAFT, cls.Status.CANCELLED))
+            .values_list("pk", flat=True)
+        )
+
+    @classmethod
     def refresh_status_ids(cls, booking_ids):
         ids = {i for i in booking_ids if i}
         if not ids:
             return
         now = timezone.now()
-        for booking in cls.objects.filter(pk__in=ids).select_related("dispatch").prefetch_related(
-            *prefetch_booking_draws("lines__bill_draws", "lines__purchase_draws"),
-        ):
+        bookings = list(
+            cls.objects.filter(pk__in=ids).select_related("dispatch").prefetch_related(
+                *prefetch_booking_draws("lines__bill_draws", "lines__purchase_draws"),
+            )
+        )
+        from .booking_fifo import material_position_by_booking
+
+        positions = {}
+        for party_id in {b.party_id for b in bookings if b.kind == cls.Kind.SALE}:
+            positions.update(material_position_by_booking(party_id))
+        for booking in bookings:
             if booking.status in (cls.Status.CANCELLED, cls.Status.DRAFT):
                 continue
             leftover = False
@@ -2744,6 +2763,12 @@ class Booking(models.Model):
                 if rem > 0:
                     leftover = True
                 if rem < ln.qty:
+                    drawn = True
+            pos = positions.get(booking.pk) if booking.kind == cls.Kind.SALE else None
+            if pos is not None:
+                if pos["remaining"] > 0:
+                    leftover = True
+                if pos["drawn"] > 0:
                     drawn = True
             if leftover:
                 gated = booking.dispatch_id and booking.dispatch and booking.dispatch.gated_at
@@ -5507,7 +5532,10 @@ class Bill(models.Model):
         from .returnable import reverse_bill_packing
 
         reverse_bill_packing(self, user=self.created_by)
+        party_id = self.party_id
         super().delete(*args, **kwargs)
+        if party_id and not self.ignores_booking_ledger:
+            booking_ids.extend(Booking.sale_status_ids_for_party(party_id))
         Booking.refresh_status_ids(booking_ids)
 
 
