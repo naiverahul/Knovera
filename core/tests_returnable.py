@@ -1376,7 +1376,7 @@ class ProductionDoesNotTouchPackingTests(TestCase):
         self.assertEqual(prod[0]["packing"], [
             {"qty": "49", "abbrev": "WHIT", "name": "White"},
         ])
-        self.assertContains(page, "Qty (Reels)")
+        self.assertNotContains(page, "Factory reel stock")
 
     def test_reel_count_must_be_a_whole_number_with_a_type(self):
         mats = returnable.ensure_factory_reels()
@@ -1431,7 +1431,9 @@ class ProductionDoesNotTouchPackingTests(TestCase):
         self.assertEqual(returnable.align_factory_reel_stock(user=self.user), 0)
         self.assertEqual(returnable.plant_qty(self.white), Decimal("100"))
         self.client.force_login(self.user)
-        page = self.client.get(reverse("report-stock-ledger"))
+        ledger = self.client.get(reverse("report-stock-ledger"))
+        self.assertNotContains(ledger, "Factory reel stock")
+        page = self.client.get(reverse("report-reels"))
         self.assertContains(page, "177.030")
         self.assertContains(page, "98.700")
         self.assertContains(page, ">49<")
