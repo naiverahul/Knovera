@@ -74,7 +74,10 @@ class PackingAcceptanceTests(TestCase):
     def test_1_master_has_no_weight_field(self):
         names = {f.name for f in PackingMaterial._meta.local_fields}
         self.assertEqual(
-            names, {"id", "code", "name", "short_label", "size", "sort_order", "is_active"},
+            names, {
+                "id", "code", "name", "short_label", "size", "product",
+                "sort_order", "is_active",
+            },
         )
         self.assertEqual(PackingMaterial.objects.filter(is_active=True).count(), 3)
 
