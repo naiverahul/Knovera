@@ -7734,6 +7734,67 @@ class StockReportsTests(TestCase):
         self.assertContains(fin, "EVO 1.5")
         self.assertNotContains(fin, "Copper 16 No.")
         self.assertContains(fin, "5.000")
+        self.assertContains(fin, "Positive")
+        self.assertContains(fin, "Negative")
+
+    def test_stock_on_hand_sign_filter(self):
+        from .models import StockLedger
+
+        self._buy("100")
+        Product.objects.create(
+            name="Idle wire", unit=self.kg, sale_rate=Decimal("1"),
+            goods_type=Product.GoodsType.FINISHED_GOODS,
+        )
+        over = Product.objects.create(
+            name="Overdrawn", unit=self.kg, sale_rate=Decimal("1"),
+            goods_type=Product.GoodsType.FINISHED_GOODS,
+        )
+        StockLedger.objects.create(
+            product=over, delta_units=Decimal("0"), delta_kg=Decimal("-4"),
+            reason=StockLedger.Reason.ADJUSTMENT, entry_mode=EntryMode.MANUAL,
+        )
+        positive = self.client.get("/reports/stock/", {"sign": "positive"})
+        self.assertContains(positive, "Copper 16 No.")
+        self.assertNotContains(positive, "Overdrawn")
+        self.assertNotContains(positive, "Idle wire")
+        self.assertContains(positive, "100.000")
+        negative = self.client.get("/reports/stock/", {"sign": "negative"})
+        self.assertContains(negative, "Overdrawn")
+        self.assertContains(negative, "-4.000")
+        self.assertNotContains(negative, "Copper 16 No.")
+        self.assertNotContains(negative, "Idle wire")
+
+
+        self.assertContains(fin, "Positive")
+        self.assertContains(fin, "Negative")
+
+    def test_stock_on_hand_sign_filter(self):
+        from .models import StockLedger
+
+        self._buy("100")
+        Product.objects.create(
+            name="Idle wire", unit=self.kg, sale_rate=Decimal("1"),
+            goods_type=Product.GoodsType.FINISHED_GOODS,
+        )
+        over = Product.objects.create(
+            name="Overdrawn", unit=self.kg, sale_rate=Decimal("1"),
+            goods_type=Product.GoodsType.FINISHED_GOODS,
+        )
+        StockLedger.objects.create(
+            product=over, delta_units=Decimal("0"), delta_kg=Decimal("-4"),
+            reason=StockLedger.Reason.ADJUSTMENT, entry_mode=EntryMode.MANUAL,
+        )
+        positive = self.client.get("/reports/stock/", {"sign": "positive"})
+        self.assertContains(positive, "Copper 16 No.")
+        self.assertNotContains(positive, "Overdrawn")
+        self.assertNotContains(positive, "Idle wire")
+        self.assertContains(positive, "100.000")
+        negative = self.client.get("/reports/stock/", {"sign": "negative"})
+        self.assertContains(negative, "Overdrawn")
+        self.assertContains(negative, "-4.000")
+        self.assertNotContains(negative, "Copper 16 No.")
+        self.assertNotContains(negative, "Idle wire")
+
 
     def test_stock_on_hand_splits_black_and_white_and_maps_011(self):
         from . import returnable
