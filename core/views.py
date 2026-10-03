@@ -4670,39 +4670,34 @@ def report_stock(request):
     products = list(qs[:REPORT_ROW_CAP])
     ids = [p.pk for p in products]
     qty_map = StockQty.qty_map(ids)
-    by_size = {}
-    for reel in returnable.factory_reel_rows():
-        by_size.setdefault(reel["size"], []).append(reel)
+    reel_map = returnable.product_reel_lines(ids)
     rows = []
     tot_nos = Decimal("0")
     for p in products:
         ledger_qty = qty_map.get(p.pk, Decimal("0"))
         unit = p.unit.code if p.unit_id else "NOS"
-        lines = returnable.sheet_lines_for_product(p.name, by_size)
-        # Two types (195 B and 195 W) are two rows. Qty is the sheet weight,
-        # so 189 + 220.750 replaces the combined product qty. Size 165 shows
-        # the sheet weight 177.030. Every other match keeps the ledger qty.
-        split_weight = len(lines) > 1 or (len(lines) == 1 and lines[0]["size"] == 165)
+        lines = reel_map.get(p.pk) or []
         if not lines:
             rows.append({
                 "p": p, "qty": ledger_qty, "unit": unit,
                 "nos": "", "pm_type": "", "negative": ledger_qty < 0,
             })
             continue
-        for line in lines:
-            shown = line["weight"] if split_weight else ledger_qty
+        for i, line in enumerate(lines):
             nos = returnable.reel_count_text(line["qty"])
             tot_nos += line["qty"] or Decimal("0")
             rows.append({
-                "p": p, "qty": shown, "unit": unit,
+                "p": p,
+                "qty": ledger_qty if i == 0 else None,
+                "unit": unit,
                 "nos": nos, "pm_type": line["type"],
-                "negative": shown < 0,
+                "negative": ledger_qty < 0 or line["qty"] < 0,
             })
     zero = Decimal("0")
     return render(request, "core/report_stock.html", {
         "rows": rows,
         "goods": goods,
-        "tot_qty": sum((r["qty"] for r in rows), zero),
+        "tot_qty": sum((r["qty"] for r in rows if r["qty"] is not None), zero),
         "tot_nos": returnable.reel_count_text(tot_nos) if rows else "",
     })
 

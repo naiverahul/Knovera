@@ -7756,18 +7756,105 @@ class StockReportsTests(TestCase):
         by_name = {}
         for row in page.context["rows"]:
             by_name.setdefault(row["p"].name, []).append(row)
-        self.assertEqual(by_name["Copper 165"][0]["qty"], Decimal("177.030"))
+        self.assertEqual(by_name["Copper 165"][0]["qty"], Decimal("0"))
         self.assertEqual(by_name["Copper 165"][0]["nos"], "49")
         self.assertEqual(by_name["Copper 165"][0]["pm_type"], "W")
         split = by_name["Copper 195/7.7"]
         self.assertEqual(
             [(r["pm_type"], r["qty"], r["nos"]) for r in split],
-            [("B", Decimal("189.000"), "40"), ("W", Decimal("220.750"), "65")],
+            [("B", Decimal("0"), "40"), ("W", None, "65")],
         )
         self.assertNotContains(page, "409.750")
         self.assertEqual(by_name["Copper 011"][0]["p"].pk, copper_011.pk)
-        self.assertEqual(by_name["Copper 011"][0]["nos"], "84")
-        self.assertEqual(by_name["Copper 011"][0]["pm_type"], "W")
+        self.assertEqual(by_name["Copper 011"][0]["nos"], "")
+        self.assertEqual(by_name["Copper 011"][0]["pm_type"], "")
+
+    def test_reels_follow_the_product_not_the_size_in_the_name(self):
+        from datetime import date
+
+        from . import returnable
+        from .models import (
+            Bill, BillLine, BillPackingLine, Dispatch, PackingMaterial,
+            ProductionEntry, ProductionEntryLine,
+        )
+
+        PackingMaterial.ensure_defaults()
+        white = PackingMaterial.objects.get(code="white")
+        returnable.align_factory_reel_stock(user=self.user)
+        plain = Product.objects.create(
+            name="Copper 290/11.4", unit=self.kg, sale_rate=Decimal("1"),
+            goods_type=Product.GoodsType.FINISHED_GOODS,
+        )
+        ccr = Product.objects.create(
+            name="Copper 290/11.4 CCR", unit=self.kg, sale_rate=Decimal("1"),
+            goods_type=Product.GoodsType.FINISHED_GOODS,
+        )
+        copper_220 = Product.objects.create(
+            name="Copper 220", unit=self.kg, sale_rate=Decimal("1"),
+            goods_type=Product.GoodsType.FINISHED_GOODS,
+        )
+        sept = ProductionEntry.objects.create(
+            entry_date=date(2026, 9, 30), created_by=self.user,
+        )
+        ProductionEntryLine.objects.create(
+            entry=sept, product=plain, qty=Decimal("1"),
+            packing_material=white, reel_qty=5,
+        )
+        page = self.client.get("/reports/stock/")
+        by_name = {}
+        for row in page.context["rows"]:
+            by_name.setdefault(row["p"].name, []).append(row)
+        self.assertEqual(by_name["Copper 290/11.4"][0]["nos"], "52")
+        self.assertEqual(by_name["Copper 290/11.4"][0]["pm_type"], "W")
+        self.assertEqual(by_name["Copper 290/11.4 CCR"][0]["nos"], "")
+        self.assertEqual(by_name["Copper 220"][0]["nos"], "")
+
+        ProductionEntryLine.objects.create(
+            entry=ProductionEntry.objects.create(
+                entry_date=date(2026, 10, 2), created_by=self.user,
+            ),
+            product=plain, qty=Decimal("1"),
+            packing_material=white, reel_qty=2,
+        )
+        bill = Bill.objects.create(
+            party=self.customer, bill_date=date(2026, 10, 1), created_by=self.user,
+        )
+        ccr_line = BillLine.objects.create(
+            bill=bill, product=ccr, description="CCR", units=Decimal("1"), rate=Decimal("1"),
+        )
+        BillPackingLine.objects.create(
+            bill=bill, bill_line=ccr_line, packaging_type=white, qty=Decimal("1"),
+        )
+        line_220 = BillLine.objects.create(
+            bill=bill, product=copper_220, description="220",
+            units=Decimal("12"), rate=Decimal("1"),
+        )
+        BillPackingLine.objects.create(
+            bill=bill, bill_line=line_220, packaging_type=white, qty=Decimal("12"),
+        )
+        cancelled = Bill.objects.create(
+            party=self.customer, bill_date=date(2026, 10, 1), created_by=self.user,
+        )
+        cancelled_line = BillLine.objects.create(
+            bill=cancelled, product=ccr, description="CCR",
+            units=Decimal("9"), rate=Decimal("1"),
+        )
+        BillPackingLine.objects.create(
+            bill=cancelled, bill_line=cancelled_line, packaging_type=white, qty=Decimal("9"),
+        )
+        cancelled.dispatch.status = Dispatch.Status.CANCELLED
+        cancelled.dispatch.save(update_fields=["status"])
+        white_before = returnable.plant_qty(white)
+        page = self.client.get("/reports/stock/")
+        self.assertEqual(returnable.plant_qty(white), white_before)
+        by_name = {}
+        for row in page.context["rows"]:
+            by_name.setdefault(row["p"].name, []).append(row)
+        self.assertEqual(by_name["Copper 290/11.4"][0]["nos"], "54")
+        self.assertEqual(by_name["Copper 290/11.4 CCR"][0]["nos"], "-1")
+        self.assertEqual(by_name["Copper 290/11.4 CCR"][0]["pm_type"], "W")
+        self.assertEqual(by_name["Copper 220"][0]["nos"], "-12")
+        self.assertEqual(by_name["Copper 220"][0]["pm_type"], "W")
 
     def test_summary_splits_opening_receipts_issued(self):
         from .models import Dispatch, DispatchLine
