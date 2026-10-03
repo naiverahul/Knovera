@@ -1877,6 +1877,11 @@ class PackingMaterial(models.Model):
         null=True, blank=True,
         help_text="Reel size. Blank on unsized masters such as White / Black / Charak.",
     )
+    product = models.ForeignKey(
+        "Product", null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="opening_reels",
+        help_text="Product that owns this size's opening reel count. Set once.",
+    )
     sort_order = models.PositiveSmallIntegerField(default=0)
     is_active = models.BooleanField(default=True)
 

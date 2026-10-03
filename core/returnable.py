@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
+from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
@@ -18,7 +19,7 @@ from django.db.models import Q, Sum
 
 from .models import (
     Bill, BillPackingLine, Dispatch, DispatchPackingLine, PackingMaterial,
-    PackingTransaction, local_noon,
+    PackingTransaction, Product, ProductionEntryLine, local_noon,
 )
 
 ZERO = Decimal("0")
@@ -496,6 +497,128 @@ def reels_for_product_name(name, by_size=None) -> list[dict]:
         if size in by_size:
             return by_size[size]
     return []
+
+
+# Bills and production on/after this date move the product's reel count.
+# Earlier stock is the opening reel sheet, stored on one product.
+REEL_MOVE_FROM = date(2026, 10, 1)
+
+
+def _reel_letter(label, code) -> str:
+    letter = (label or "").strip()
+    if letter:
+        return letter
+    return (code or "").strip()
+
+
+def _single_reel_owner(matches):
+    """One product owns a size. The shortest name wins when it is unique."""
+    if not matches:
+        return None
+    best = min(len(p.name or "") for p in matches)
+    tied = [p for p in matches if len(p.name or "") == best]
+    if len(tied) == 1:
+        return tied[0]
+    return None
+
+
+def link_opening_reels() -> int:
+    """Attach each unlinked size reel to one product id. Linked rows stay put."""
+    mats = list(PackingMaterial.objects.filter(size__isnull=False, product__isnull=True))
+    if not mats:
+        return 0
+    by_size = defaultdict(list)
+    for product in Product.objects.filter(is_active=True).only("id", "name"):
+        for token in _REEL_SIZE_IN_NAME.findall(product.name or ""):
+            by_size[int(token)].append(product)
+    linked = 0
+    for mat in mats:
+        owner = _single_reel_owner(by_size.get(mat.size) or [])
+        if owner is None:
+            continue
+        mat.product_id = owner.pk
+        mat.save(update_fields=["product"])
+        linked += 1
+    return linked
+
+
+def product_reel_lines(product_ids) -> dict[int, list[dict]]:
+    """product id → reel rows {type, qty}.
+
+    Opening (through 30 Sept) is the size reel's plant balance, on the one
+    product linked to that size. From 1 Oct, production reel counts add and
+    bill packing on that product subtracts. This does not write the packing ledger.
+    """
+    ids = [pk for pk in product_ids if pk]
+    if not ids:
+        return {}
+    link_opening_reels()
+    nets = defaultdict(lambda: defaultdict(lambda: ZERO))
+
+    mats = list(
+        PackingMaterial.objects.filter(product_id__in=ids, size__isnull=False)
+    )
+    if mats:
+        grouped = {
+            row["packing_material_id"]: row["q"] or ZERO
+            for row in (
+                PackingTransaction.objects.filter(packing_material_id__in=[m.pk for m in mats])
+                .values("packing_material_id")
+                .annotate(q=Sum("quantity"))
+            )
+        }
+        for mat in mats:
+            qty = grouped.get(mat.pk, ZERO)
+            if qty == 0:
+                continue
+            nets[mat.product_id][_reel_letter(mat.short_label, mat.code)] += qty
+
+    for row in (
+        ProductionEntryLine.objects.filter(
+            product_id__in=ids,
+            reel_qty__gt=0,
+            entry__entry_date__gte=REEL_MOVE_FROM,
+        )
+        .values("product_id", "packing_material__short_label", "packing_material__code")
+        .annotate(q=Sum("reel_qty"))
+    ):
+        letter = _reel_letter(row["packing_material__short_label"], row["packing_material__code"])
+        if not letter:
+            continue
+        nets[row["product_id"]][letter] += Decimal(row["q"] or 0)
+
+    for row in (
+        BillPackingLine.objects.filter(
+            bill__bill_date__gte=REEL_MOVE_FROM,
+            bill_line__product_id__in=ids,
+            bill__doc_type__in=(Bill.DocType.INVOICE, Bill.DocType.CREDIT_NOTE),
+        )
+        .exclude(bill__dispatch__status=Dispatch.Status.CANCELLED)
+        .values(
+            "bill_line__product_id",
+            "bill__doc_type",
+            "packaging_type__short_label",
+            "packaging_type__code",
+        )
+        .annotate(q=Sum("qty"))
+    ):
+        letter = _reel_letter(row["packaging_type__short_label"], row["packaging_type__code"])
+        if not letter:
+            continue
+        sign = Decimal("-1") if row["bill__doc_type"] == Bill.DocType.INVOICE else Decimal("1")
+        nets[row["bill_line__product_id"]][letter] += sign * (row["q"] or ZERO)
+
+    out = {}
+    for pid, by_type in nets.items():
+        lines = []
+        for letter in sorted(by_type):
+            qty = by_type[letter]
+            if qty == 0:
+                continue
+            lines.append({"type": letter, "qty": qty})
+        if lines:
+            out[pid] = lines
+    return out
 
 
 def reel_count_text(qty) -> str:

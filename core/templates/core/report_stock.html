@@ -22,7 +22,7 @@
 <tr{% if r.negative %} style="background:var(--danger-bg)"{% endif %}>
   <td>{{ r.p.code }}</td><td>{{ r.p.name }}</td>
   <td>{{ r.unit }}</td>
-  <td class="num"{% if r.qty < 0 %} style="color:var(--danger);font-weight:600"{% endif %}>{{ r.qty|floatformat:3 }}</td>
+  <td class="num"{% if r.qty != None and r.qty < 0 %} style="color:var(--danger);font-weight:600"{% endif %}>{% if r.qty != None %}{{ r.qty|floatformat:3 }}{% endif %}</td>
   <td class="num">{{ r.nos }}</td>
   <td>{{ r.pm_type }}</td>
 </tr>
@@ -37,5 +37,5 @@
 {% endif %}
 </tbody>
 </table>
-<p style="color:var(--muted)">NOS and type of packing material follow the factory reel sheet for that size. Red rows = negative qty (allowed).</p>
+<p style="color:var(--muted)">NOS is this product's reels. Stock through 30 Sept stays on the product it was entered against. From 1 Oct, production adds reels and a bill subtracts them. Red rows = negative qty or reels (allowed).</p>
 {% endblock %}
