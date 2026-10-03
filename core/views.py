@@ -1494,7 +1494,13 @@ def production_form(request, pk=None):
                     obj.created_by = request.user
                 obj.save()
                 formset.instance = obj
-                formset.save()
+                saved = formset.save()
+                # Unchanged lines are not saved by the formset, so a resave with
+                # the same qty would skip the bill of material. Recalculate those.
+                saved_ids = {row.pk for row in saved}
+                for line in obj.lines.all():
+                    if line.pk not in saved_ids:
+                        line.save()
                 if is_new:
                     n = obj.lines.count()
                     qty = obj.lines.aggregate(s=Coalesce(Sum("qty"), DEC0))["s"]
