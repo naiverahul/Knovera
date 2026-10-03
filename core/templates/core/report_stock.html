@@ -11,6 +11,14 @@
       <option value="finished_goods" {% if goods == "finished_goods" %}selected{% endif %}>Finished goods</option>
     </select>
   </div>
+  <div>
+    <label>Stock</label>
+    <select name="sign" onchange="this.form.submit()">
+      <option value="" {% if not sign %}selected{% endif %}>All</option>
+      <option value="positive" {% if sign == "positive" %}selected{% endif %}>Positive</option>
+      <option value="negative" {% if sign == "negative" %}selected{% endif %}>Negative</option>
+    </select>
+  </div>
   <input class="filterbox" data-filter="#sGrid" placeholder="Search product… ( / )">
   <button class="btn small secondary" type="button" onclick="print()">Print</button>
 </form>

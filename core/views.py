@@ -4664,6 +4664,9 @@ def report_stock(request):
     goods = (request.GET.get("goods") or "").strip()
     if goods not in (Product.GoodsType.RAW_MATERIAL, Product.GoodsType.FINISHED_GOODS):
         goods = ""
+    sign = (request.GET.get("sign") or "").strip()
+    if sign not in ("positive", "negative"):
+        sign = ""
     qs = Product.objects.filter(is_active=True).select_related("unit", "category")
     if goods:
         qs = qs.filter(Product.goods_type_q(goods))
@@ -4672,7 +4675,6 @@ def report_stock(request):
     qty_map = StockQty.qty_map(ids)
     reel_map = returnable.product_reel_lines(ids)
     rows = []
-    tot_nos = Decimal("0")
     for p in products:
         ledger_qty = qty_map.get(p.pk, Decimal("0"))
         unit = p.unit.code if p.unit_id else "NOS"
@@ -4685,7 +4687,6 @@ def report_stock(request):
             continue
         for i, line in enumerate(lines):
             nos = returnable.reel_count_text(line["qty"])
-            tot_nos += line["qty"] or Decimal("0")
             rows.append({
                 "p": p,
                 "qty": ledger_qty if i == 0 else None,
@@ -4693,13 +4694,38 @@ def report_stock(request):
                 "nos": nos, "pm_type": line["type"],
                 "negative": ledger_qty < 0 or line["qty"] < 0,
             })
+    if sign == "negative":
+        rows = [r for r in rows if r["negative"]]
+    elif sign == "positive":
+        rows = [r for r in rows if _positive_stock_row(r)]
+    tot_nos = sum(
+        (Decimal(r["nos"]) for r in rows if r["nos"] not in ("", None)),
+        Decimal("0"),
+    )
     zero = Decimal("0")
     return render(request, "core/report_stock.html", {
         "rows": rows,
         "goods": goods,
+        "sign": sign,
         "tot_qty": sum((r["qty"] for r in rows if r["qty"] is not None), zero),
         "tot_nos": returnable.reel_count_text(tot_nos) if rows else "",
     })
+
+
+def _positive_stock_row(row) -> bool:
+    """On hand above zero. A negative reel count stays on the negative filter."""
+    if row["negative"]:
+        return False
+    qty = row["qty"]
+    if qty is not None and qty > 0:
+        return True
+    nos = (row.get("nos") or "").strip()
+    if not nos:
+        return False
+    try:
+        return Decimal(nos) > 0
+    except InvalidOperation:
+        return False
 
 
 @office
