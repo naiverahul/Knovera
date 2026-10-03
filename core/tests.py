@@ -8028,15 +8028,64 @@ class StockReportsTests(TestCase):
         self.assertEqual(r.status_code, 200)
         ledger = r.context["ledger"]
         cancelled = [row for row in ledger["rows"] if row["cancelled"]]
-        self.assertEqual(len(cancelled), 1)
-        self.assertTrue(any("Production" in str(row["doc_no"]) for row in cancelled))
-        self.assertFalse(any("Reverse" in str(row["doc_no"]) for row in ledger["rows"]))
+        self.assertEqual(cancelled, [])
+        self.assertFalse(any("Production" in str(row["doc_no"]) for row in ledger["rows"]))
         self.assertEqual(ledger["total_in"], Decimal("0"))
         self.assertEqual(ledger["total_out"], Decimal("0"))
         self.assertEqual(ledger["closing"], Decimal("0"))
-        self.assertContains(r, "cancelled")
         self.assertNotContains(r, "Reverse production")
         self.assertNotContains(r, "938.600")
+
+    def test_resave_same_qty_applies_bom_added_later(self):
+        from .models import BomLine, ProductionEntry, ProductionEntryLine
+
+        fin = Product.objects.create(name="Copper 275/10.8", unit=self.kg)
+        entry = ProductionEntry.objects.create(
+            doc_no=15, entry_date=timezone.localdate(), created_by=self.user,
+        )
+        line = ProductionEntryLine.objects.create(entry=entry, product=fin, qty=Decimal("98.700"))
+        self.assertEqual(fin.on_hand, Decimal("98.700"))
+        self.assertEqual(self.raw.on_hand, Decimal("0"))
+        BomLine.objects.create(
+            finished_product=fin, raw_material=self.raw, qty_per_unit=Decimal("1"),
+        )
+        r = self.client.post(f"/production/{entry.pk}/?mode=edit", {
+            "doc_no": "15",
+            "entry_date": timezone.localdate().isoformat(),
+            "remarks": "",
+            "lines-TOTAL_FORMS": "1",
+            "lines-INITIAL_FORMS": "1",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-id": str(line.pk),
+            "lines-0-product": str(fin.pk),
+            "lines-0-qty": "98.700",
+            "lines-0-sort_order": "0",
+            "lines-0-DELETE": "",
+        })
+        self.assertEqual(r.status_code, 302, getattr(r, "content", b"")[:400])
+        fin.refresh_from_db()
+        self.raw.refresh_from_db()
+        self.assertEqual(fin.on_hand, Decimal("98.700"))
+        self.assertEqual(self.raw.on_hand, Decimal("-98.700"))
+        self.assertFalse(StockLedger.objects.filter(note__startswith="Reverse production").exists())
+
+    def test_edit_production_qty_reposts_finished_and_raw(self):
+        from .models import BomLine, ProductionEntry, ProductionEntryLine
+
+        fin = Product.objects.create(name="Copper 203", unit=self.kg)
+        BomLine.objects.create(
+            finished_product=fin, raw_material=self.raw, qty_per_unit=Decimal("1"),
+        )
+        entry = ProductionEntry.objects.create(doc_no=4, created_by=self.user)
+        line = ProductionEntryLine.objects.create(entry=entry, product=fin, qty=Decimal("100"))
+        line.qty = Decimal("50")
+        line.save()
+        fin.refresh_from_db()
+        self.raw.refresh_from_db()
+        self.assertEqual(fin.on_hand, Decimal("50"))
+        self.assertEqual(self.raw.on_hand, Decimal("-50"))
+        self.assertFalse(StockLedger.objects.filter(note__startswith="Reverse production").exists())
 
     def test_edited_production_keeps_live_qty_hides_reverse(self):
         from django.urls import reverse
@@ -8060,7 +8109,7 @@ class StockReportsTests(TestCase):
         ledger = r.context["ledger"]
         cancelled = [row for row in ledger["rows"] if row["cancelled"]]
         live = [row for row in ledger["rows"] if not row["cancelled"]]
-        self.assertEqual(len(cancelled), 1)
+        self.assertEqual(cancelled, [])
         self.assertEqual(len(live), 1)
         self.assertEqual(live[0]["receipts"], Decimal("8"))
         self.assertEqual(ledger["total_in"], Decimal("8"))
@@ -8107,9 +8156,8 @@ class StockReportsTests(TestCase):
         self.assertEqual(r.context["total_in"], Decimal("25"))
         self.assertEqual(r.context["total_out"], Decimal("0"))
         cancelled = [row for row in r.context["rows"] if row["cancelled"]]
-        self.assertEqual(len(cancelled), 1)
+        self.assertEqual(cancelled, [])
         self.assertFalse(any("Reverse" in str(row["doc_no"]) for row in r.context["rows"]))
-        self.assertContains(r, "cancelled")
         self.assertNotContains(r, "Reverse production")
 
     def test_reversed_production_bom_still_nets_on_raw(self):

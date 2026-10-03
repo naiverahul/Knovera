@@ -1371,50 +1371,36 @@ class ProductionEntryLine(models.Model):
         type(self).objects.filter(pk=self.pk).update(stock_posted=True)
 
     def reverse_stock(self, user=None):
+        """Remove this line's posted stock rows. Writes nothing in their place.
+
+        A reverse row would stay on the ledger as stock in plus stock out and
+        show as cancelled, which adds a phantom pair to the totals.
+        """
+        del user
         if not self.stock_posted:
             return
-        rows = list(
+        row_ids = list(
             self.ledger_rows.filter(
                 reason__in=[
                     StockLedger.Reason.PRODUCTION,
                     StockLedger.Reason.RAW_CONSUMPTION,
                 ]
-            )
+            ).values_list("pk", flat=True)
         )
-        pks = []
-        for row in rows:
-            adj = StockLedger.objects.create(
-                product=row.product,
-                delta_units=-row.delta_units,
-                delta_kg=-row.delta_kg,
-                reason=StockLedger.Reason.ADJUSTMENT,
-                entry_mode=EntryMode.MANUAL,
-                note=f"Reverse production #{self.entry.doc_no}",
-                created_by=user or self.entry.created_by,
-            )
-            pks.append(adj.pk)
-        StockLedger.objects.filter(pk__in=[r.pk for r in rows]).update(production_line=None)
-        stamp_created_at(pks, self.entry.entry_date)
         self.stock_posted = False
         type(self).objects.filter(pk=self.pk).update(stock_posted=False)
+        StockLedger.objects.filter(pk__in=row_ids).delete()
 
     @transaction.atomic
     def save(self, *args, **kwargs):
         posting = kwargs.pop("post_stock", True)
-        was_posted = False
-        old_product_id = old_qty = None
-        if self.pk:
-            prev = type(self).objects.filter(pk=self.pk).values(
-                "stock_posted", "product_id", "qty",
-            ).first()
-            if prev:
-                was_posted = prev["stock_posted"]
-                old_product_id = prev["product_id"]
-                old_qty = prev["qty"]
-        changed = old_product_id != self.product_id or old_qty != self.qty
-        if was_posted and changed:
-            old = type(self).objects.get(pk=self.pk)
-            old.reverse_stock()
+        was_posted = bool(
+            self.pk and type(self).objects.filter(pk=self.pk, stock_posted=True).exists()
+        )
+        # Any save of a posted line recalculates. A later bill of material, or a
+        # qty edit (100 → 50), replaces the old finished-goods and raw rows.
+        if posting and was_posted:
+            type(self).objects.get(pk=self.pk).reverse_stock()
             self.stock_posted = False
         super().save(*args, **kwargs)
         if posting and not self.stock_posted:
