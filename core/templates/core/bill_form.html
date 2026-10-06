@@ -165,27 +165,6 @@ button.ibar{font-family:inherit}
       <ul class="errlist">{% for field, errs in form.errors.items %}{% for e in errs %}<li>{{ field }}: {{ e }}</li>{% endfor %}{% endfor %}</ul>
       {% endif %}
 
-      {% if kind == "credit" %}
-      <div id="emptyReelBox" style="display:none;margin:0 0 10px;padding:8px 10px;background:var(--cr-bg);border:1px solid var(--border);border-radius:var(--radius-sm);font-size:12.5px">
-        <b>Empty reel.</b> Residual copper kilograms go to {{ copper_name|default:"Copper 16 No." }}.
-        The reel count comes back into empty-reel stock and off the customer.
-        <div style="display:flex;gap:12px;margin-top:8px;align-items:end">
-          <div>
-            <label style="display:block;font-size:11px;color:var(--muted)">Reel type</label>
-            <select id="emptyReelType">
-              <option value="">— packing type —</option>
-              {% for t in packing_types %}
-              <option value="{{ t.id }}">{{ t.label }}</option>
-              {% endfor %}
-            </select>
-          </div>
-          <div>
-            <label style="display:block;font-size:11px;color:var(--muted)">Reel count</label>
-            <input type="number" id="emptyReelNos" min="1" step="1" style="width:90px">
-          </div>
-        </div>
-      </div>
-      {% endif %}
         <div>
           <div class="sal-row"><label>Customer</label>{{ form.party }}</div>
           <div class="party-hint" id="partyHint">{% if bill %}{{ bill.party.code }}{% if bill.party.city %} · {{ bill.party.city }}{% endif %}{% endif %}</div>
@@ -1725,15 +1704,22 @@ function renderPackNote(){
   if(!el) return;
   const type = millTypeById(draftPacking.typeId) || activePackType();
   const nos = Number(draftPacking.nos) || 0;
+  const emptyReturn = KIND === "credit" && reelReturnMode() === "empty";
   if(!type || nos <= 0){
     el.textContent = PACK_EDIT
-      ? (BILL_FIRST
-        ? "No packing on this line — packing stock is not reduced."
-        : "Type the returned kg in Qty. Nos and P.WT are the reels coming back.")
+      ? (emptyReturn
+        ? "Type residual copper kg in Qty. Pack and Nos post empty reels to empty-reel stock."
+        : (BILL_FIRST
+          ? "No packing on this line — packing stock is not reduced."
+          : "Type the returned kg in Qty. Nos and P.WT are the reels coming back."))
       : "Packing comes from the dispatch slip.";
     return;
   }
   const name = PACK_FULL[type.code] || type.name;
+  if(emptyReturn){
+    el.innerHTML = `Empty reels: <b>${esc(name)}</b> — ${nos} NOS back into empty-reel stock, off the customer.`;
+    return;
+  }
   const unit = Number(draftPacking.unitWt) || 0;
   const gwRow = millRowByCodes(MILL_GW);
   const gw = gwRow ? Number(rp.values[gwRow.code]) : NaN;
@@ -2166,11 +2152,10 @@ function reelReturnMode(){
 
 function applyReelReturnMode(){
   const empty = reelReturnMode() === "empty";
-  const box = document.getElementById("emptyReelBox");
-  if(box) box.style.display = empty ? "block" : "none";
   const prod = document.getElementById("eProduct");
   const qtyLabel = document.querySelector(".strip-qty label");
   if(qtyLabel) qtyLabel.textContent = empty ? "Residual copper kg" : "Qty";
+  renderPackNote();
   if(!prod) return;
   if(empty && COPPER_ID){
     prod.value = COPPER_ID;
@@ -2276,15 +2261,13 @@ document.addEventListener("DOMContentLoaded", () => {
     const units = document.getElementById("eQty").value;
     let description = document.getElementById("eDesc").value;
     if(reelReturnMode() === "empty"){
-      const typeId = document.getElementById("emptyReelType")?.value || "";
-      const nos = document.getElementById("emptyReelNos")?.value || "";
+      const type = millTypeById(draftPacking.typeId) || activePackType();
+      const nos = Number(draftPacking.nos) || 0;
       if(!COPPER_ID){ alert("Copper 16 No. is not set up."); return; }
-      if(!typeId || !(Number(nos) > 0)){ alert("Enter the empty reel type and how many came back."); return; }
+      if(!type || nos <= 0){ alert("Enter packing Nos for the empty reels coming back."); return; }
       if(!(Number(units) > 0)){ alert("Enter the residual copper kilograms."); return; }
       product = COPPER_ID;
-      draftPacking.typeId = typeId;
-      draftPacking.nos = String(nos);
-      draftPacking.unitWt = "0";
+      draftPacking.typeId = String(type.id);
       const copper = PRODUCTS.find(x => String(x.id) === String(COPPER_ID));
       if(copper && !description) description = copper.name;
     }
