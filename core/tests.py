@@ -8138,7 +8138,9 @@ class StockReportsTests(TestCase):
         from .models import BomLine, ProductionEntry, ProductionEntryLine
 
         fin = Product.objects.create(name="Copper 275/10.8", unit=self.kg)
-        entry = ProductionEntry.objects.create(doc_no=15, entry_date=timezone.localdate(), created_by=self.user)
+        entry = ProductionEntry.objects.create(
+            doc_no=15, entry_date=timezone.localdate(), created_by=self.user,
+        )
         line = ProductionEntryLine.objects.create(entry=entry, product=fin, qty=Decimal("98.700"))
         self.assertEqual(fin.on_hand, Decimal("98.700"))
         self.assertEqual(self.raw.on_hand, Decimal("0"))
@@ -8164,6 +8166,7 @@ class StockReportsTests(TestCase):
         self.raw.refresh_from_db()
         self.assertEqual(fin.on_hand, Decimal("98.700"))
         self.assertEqual(self.raw.on_hand, Decimal("-98.700"))
+        self.assertFalse(StockLedger.objects.filter(note__startswith="Reverse production").exists())
 
     def test_edit_production_qty_reposts_finished_and_raw(self):
         from .models import BomLine, ProductionEntry, ProductionEntryLine
@@ -8180,6 +8183,7 @@ class StockReportsTests(TestCase):
         self.raw.refresh_from_db()
         self.assertEqual(fin.on_hand, Decimal("50"))
         self.assertEqual(self.raw.on_hand, Decimal("-50"))
+        self.assertFalse(StockLedger.objects.filter(note__startswith="Reverse production").exists())
 
     def test_edited_production_keeps_live_qty_hides_reverse(self):
         from django.urls import reverse
