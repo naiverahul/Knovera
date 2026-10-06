@@ -291,6 +291,9 @@ class PackingAcceptanceTests(TestCase):
         self.assertIn("rp-pack-sel", html)
         self.assertNotIn("showCreditPackingPanel", html)
         self.assertNotIn("product = COPPER_ID", html)
+        self.assertNotContains(page, "This customer's booked copper")
+        gate_pack = html.split("function activePackType")[1].split("function ")[0]
+        self.assertIn("if(!rp)", gate_pack)
         gate = html.split("function syncProductGate")[1].split("function loadPartyRates")[0]
         self.assertIn("sel.disabled = !currentPartyId();", gate)
         self.assertNotIn("reelReturnMode()", gate)

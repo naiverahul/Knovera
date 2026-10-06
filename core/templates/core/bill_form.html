@@ -188,6 +188,7 @@ button.ibar{font-family:inherit}
         </div>
       </div>
 
+      {% if links_bookings %}
       <div id="materialBalanceBox">
         <h2>This customer's booked copper</h2>
         <p id="materialBalanceEmpty" style="margin:0;color:var(--muted);font-size:13px">Pick a customer. Quantity left, FIFO booked rate and average load here.</p>
@@ -205,6 +206,7 @@ button.ibar{font-family:inherit}
           <tbody id="materialBalanceBody"></tbody>
         </table>
       </div>
+      {% endif %}
 
       {% if not readonly and show_lines %}
       <div class="entry-strip" id="entryStrip">
@@ -1576,7 +1578,7 @@ function millTypeById(id){
 }
 
 function packQtyCode(type){
-  if(!type) return "";
+  if(!type || !rp) return "";
   const flagged = (rp.rows || []).find(r => r.kind === "input" && String(r.packing_type_id) === String(type.id));
   if(flagged) return flagged.code;
   for(const code of (PACK_QTY_ALIAS[type.code] || [])){
@@ -1602,6 +1604,8 @@ function activePackType(){
   const types = millPackTypes();
   if(!types.length) return null;
   const pick = id => types.find(t => String(t.id) === String(id));
+  // Page load renders the note before a product is picked. rp is null then.
+  if(!rp) return pick(draftPacking.typeId) || null;
   return pick(draftPacking.typeId) || pick(rp.packTypeId)
     || types.find(t => { const q = packQtyCode(t); return q && Number(rp.values[q]) > 0; })
     || types[0];
@@ -1720,7 +1724,7 @@ function renderPackNote(){
   const name = PACK_FULL[type.code] || type.name;
   const unit = Number(draftPacking.unitWt) || 0;
   const gwRow = millRowByCodes(MILL_GW);
-  const gw = gwRow ? Number(rp.values[gwRow.code]) : NaN;
+  const gw = gwRow && rp ? Number(rp.values[gwRow.code]) : NaN;
   const net = Number.isFinite(gw) ? Math.round(Math.max(0, gw - packTotalKg()) * 1000) / 1000 : null;
   el.innerHTML = `Packing reduced: <b>${esc(name)}</b> — ${nos} NOS × ${unit} kg = <b>${packTotalKg()} kg</b>`
     + (net !== null ? ` · Net Weight = ${gw} − ${packTotalKg()} = <b>${net} kg</b>` : "")
