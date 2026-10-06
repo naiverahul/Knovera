@@ -5464,7 +5464,7 @@ class UserAccessGrantTests(TestCase):
         self.assertContains(note, 'id="reelReturnSwitch"')
         self.assertContains(note, 'value="empty"')
         self.assertContains(note, 'value="full"')
-        self.assertContains(note, 'id="emptyReelBox"')
+        self.assertNotContains(note, 'id="emptyReelBox"')
         production = self.client.get("/production/new/")
         self.assertContains(production, 'data-next="/reels/returns/new/"')
         self.assertNotContains(self.client.get("/booking/new/"), "phase-22.json")

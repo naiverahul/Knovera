@@ -286,7 +286,7 @@ class PackingAcceptanceTests(TestCase):
         slip.gate_scan(user=self.user)
         page = self.client.get(reverse("bill-new") + "?kind=credit&source=blank")
         self.assertContains(page, 'id="reelReturnSwitch"')
-        self.assertContains(page, 'id="emptyReelBox"')
+        self.assertNotContains(page, 'id="emptyReelBox"')
         r = self.client.post(reverse("bill-new") + "?kind=credit&source=blank", {
             "party": self.party.pk, "bill_date": "2026-10-06",
             "doc_type": Bill.DocType.CREDIT_NOTE, "kind": "credit",
