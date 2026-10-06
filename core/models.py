@@ -2479,20 +2479,29 @@ class Booking(models.Model):
                 booking__mode=cls.Mode.CUST_FG,
             ).values("product_id").annotate(q=models.Sum("qty"))
         }
+        draw_qs = BillLine.objects.filter(
+            booking_line__product_id__in=pids,
+            booking_line__booking__status__in=cls.COMMITTED_STATUSES,
+            booking_line__booking__kind=cls.Kind.SALE,
+            booking_line__booking__mode=cls.Mode.CUST_FG,
+        )
         drawn = {
             r["booking_line__product_id"]: r["q"] or Decimal("0")
-            for r in BillLine.objects.filter(
-                booking_line__product_id__in=pids,
-                booking_line__booking__status__in=cls.COMMITTED_STATUSES,
-                booking_line__booking__kind=cls.Kind.SALE,
-                booking_line__booking__mode=cls.Mode.CUST_FG,
-            ).exclude(
+            for r in draw_qs.exclude(
                 bill__doc_type__in=Bill.NOTE_TYPES,
+            ).values("booking_line__product_id").annotate(q=models.Sum("units"))
+        }
+        # A full credit note puts qty back on the booking the invoice drew.
+        returned = {
+            r["booking_line__product_id"]: r["q"] or Decimal("0")
+            for r in draw_qs.filter(
+                bill__doc_type=Bill.DocType.CREDIT_NOTE,
+                bill__reel_return="full",
             ).values("booking_line__product_id").annotate(q=models.Sum("units"))
         }
         out = {}
         for pid, qty in booked.items():
-            rem = qty - drawn.get(pid, Decimal("0"))
+            rem = qty - drawn.get(pid, Decimal("0")) + returned.get(pid, Decimal("0"))
             if rem > 0:
                 out[pid] = rem
         return out
@@ -3218,8 +3227,9 @@ class BookingLine(models.Model):
     def drawn_qty(self, *, exclude_bill_id=None, exclude_purchase_id=None) -> Decimal:
         """Qty already drawn from this booking line (sale bills + purchases).
 
-        Debit notes, credit notes, and journal credit notes are not draws.
-        Sums the prefetched ``bill_draws``/``purchase_draws`` collections in
+        Debit notes and empty credit notes are not draws. A full credit note
+        gives its qty back, so remaining rises. Sums the prefetched
+        ``bill_draws``/``purchase_draws`` collections in
         Python. When a queryset prefetches these relations the sum is a cache hit
         (0 queries); otherwise ``.all()`` issues one query per relation — same cost
         as the old aggregates, but never defeats the prefetch cache. Draws per line
@@ -3236,6 +3246,7 @@ class BookingLine(models.Model):
             if not (exclude_purchase_id and d.purchase_id == exclude_purchase_id)
         ]
         bill_types = {}
+        bill_reels = {}
         pur_types = {}
         missing_bills = {
             d.bill_id for d in bill_draws
@@ -3246,9 +3257,11 @@ class BookingLine(models.Model):
             if d.purchase_id and "purchase" not in d._state.fields_cache
         }
         if missing_bills:
-            bill_types = dict(
-                Bill.objects.filter(pk__in=missing_bills).values_list("pk", "doc_type")
-            )
+            for pk, doc, reel in Bill.objects.filter(pk__in=missing_bills).values_list(
+                "pk", "doc_type", "reel_return",
+            ):
+                bill_types[pk] = doc
+                bill_reels[pk] = reel
         if missing_purs:
             pur_types = dict(
                 Purchase.objects.filter(pk__in=missing_purs).values_list("pk", "doc_type")
@@ -3257,8 +3270,8 @@ class BookingLine(models.Model):
         def bill_doc(draw):
             parent = draw._state.fields_cache.get("bill")
             if parent is not None:
-                return parent.doc_type
-            return bill_types.get(draw.bill_id)
+                return parent.doc_type, parent.reel_return or ""
+            return bill_types.get(draw.bill_id), bill_reels.get(draw.bill_id, "")
 
         def pur_doc(draw):
             parent = draw._state.fields_cache.get("purchase")
@@ -3266,10 +3279,14 @@ class BookingLine(models.Model):
                 return parent.doc_type
             return pur_types.get(draw.purchase_id)
 
-        sold = sum(
-            (d.units for d in bill_draws if bill_doc(d) not in Bill.NOTE_TYPES),
-            Decimal("0"),
-        )
+        sold = Decimal("0")
+        for draw in bill_draws:
+            doc, reel = bill_doc(draw)
+            units = draw.units or Decimal("0")
+            if doc == Bill.DocType.CREDIT_NOTE and reel == "full":
+                sold -= units
+            elif doc not in Bill.NOTE_TYPES:
+                sold += units
         bought = sum(
             (d.qty for d in pur_draws if pur_doc(d) not in Purchase.BOOKING_FREE_TYPES),
             Decimal("0"),
@@ -5445,8 +5462,22 @@ class Bill(models.Model):
 
     @transaction.atomic
     def sync_return_stock(self, user=None):
-        """Restore finished-goods qty for an inventory credit note. Idempotent on modify."""
+        """Post a credit note into the ledger its toggle names. Idempotent on modify.
+
+        ``empty`` — empty-reel ledger only. The product you picked stays, and
+        stock does not move.
+        ``full`` — stock ledger only. Reels typed on the row stay on the
+        voucher and do not move the empty-reel ledger.
+        Blank — older notes that return stock and the original bill's reels.
+        """
         if not self.affects_stock_in:
+            return
+        from .returnable import copy_return_packing_from_original, sync_return_packing
+
+        mode = self.reel_return or ""
+        if mode == "empty":
+            self.reverse_return_stock(user=user)
+            sync_return_packing(self, user=user)
             return
         from collections import defaultdict
 
@@ -5462,8 +5493,9 @@ class Bill(models.Model):
             delta = desired.get(pid, Decimal("0")) - current.get(pid, Decimal("0"))
             if delta and pid in products:
                 self._post_return_delta(products[pid], delta, user=user)
-        from .returnable import copy_return_packing_from_original, sync_return_packing
-
+        if mode == "full":
+            sync_return_packing(self, user=user, desired={})
+            return
         copy_return_packing_from_original(self)
         sync_return_packing(self, user=user)
 
@@ -5536,8 +5568,14 @@ class Bill(models.Model):
 
         reverse_bill_packing(self, user=self.created_by)
         party_id = self.party_id
+        full_return = self.reel_return == "full"
+        if full_return:
+            booking_ids.extend(
+                self.lines.filter(booking_line_id__isnull=False)
+                .values_list("booking_line__booking_id", flat=True)
+            )
         super().delete(*args, **kwargs)
-        if party_id and not self.ignores_booking_ledger:
+        if party_id and (not self.ignores_booking_ledger or full_return):
             booking_ids.extend(Booking.sale_status_ids_for_party(party_id))
         Booking.refresh_status_ids(booking_ids)
 
@@ -5688,6 +5726,18 @@ class BillLine(models.Model):
                 "doc_type", flat=True,
             ).first()
         if doc in Bill.NOTE_TYPES:
+            # A full return keeps the booking the original bill drew, so
+            # remaining qty comes back. Every other note stays unlinked.
+            if doc == Bill.DocType.CREDIT_NOTE:
+                parent = self._state.fields_cache.get("bill")
+                if parent is not None and parent.pk == self.bill_id:
+                    reel = parent.reel_return or ""
+                else:
+                    reel = Bill.objects.filter(pk=self.bill_id).values_list(
+                        "reel_return", flat=True,
+                    ).first() or ""
+                if reel == "full":
+                    return
             self.booking_line = None
 
     def save(self, *args, **kwargs):

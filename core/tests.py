@@ -1949,7 +1949,7 @@ class BookingReserveTests(TestCase):
         customer = self.client.get(reverse("report-booking-ledger"), {"all": "1"})
         self.assertNotIn(po.booking_no, customer.content.decode())
 
-    def _note_post(self, url, party, product, qty, rate, booking_line_id, *, kind, side, line_id=""):
+    def _note_post(self, url, party, product, qty, rate, booking_line_id, *, kind, side, line_id="", extra=None):
         """POST a debit or credit note that tries to name a booking line."""
         if side == "purchase":
             data = {
@@ -2008,6 +2008,8 @@ class BookingReserveTests(TestCase):
                 "charges-MIN_NUM_FORMS": "0",
                 "charges-MAX_NUM_FORMS": "1000",
             }
+        if extra:
+            data.update(extra)
         return self.client.post(url, data)
 
     def test_debit_note_does_not_touch_booking_ledger(self):
@@ -2102,6 +2104,61 @@ class BookingReserveTests(TestCase):
         b.refresh_from_db()
         self.assertEqual(bl.remaining_qty(), Decimal("6"))
         self.assertEqual(b.status, Booking.Status.CONFIRMED)
+        self.assertEqual(self.sheet.on_hand, before)
+
+    def test_full_credit_note_restores_booking_at_booked_rate(self):
+        """Full return puts qty back on the booking the original bill drew."""
+        from .models import Bill, BillLine, Booking
+
+        b = Booking.create_reserved(
+            party=self.customer, kind=Booking.Kind.SALE,
+            lines=[{"product_id": self.sheet.pk, "qty": "6", "rate": "125"}],
+        )
+        bl = b.lines.get()
+        inv = Bill.objects.create(party=self.customer, doc_type=Bill.DocType.INVOICE)
+        BillLine.objects.create(
+            bill=inv, product=self.sheet, description=self.sheet.name,
+            units=Decimal("2"), rate=Decimal("80"), booking_line=bl,
+        )
+        self.assertEqual(bl.remaining_qty(), Decimal("4"))
+        before = self.sheet.on_hand
+        self.client.force_login(self.user)
+        over = self._note_post(
+            "/bills/new/?kind=credit&source=blank", self.customer, self.sheet, "5", "10", "",
+            kind="credit", side="sale",
+            extra={"against_bill": str(inv.pk), "reel_return": "full"},
+        )
+        self.assertEqual(over.status_code, 200, over.content[:800])
+        self.assertContains(over, "exceeds")
+        self.assertEqual(bl.remaining_qty(), Decimal("4"))
+        self.assertEqual(self.sheet.on_hand, before)
+
+        empty = self._note_post(
+            "/bills/new/?kind=credit&source=blank", self.customer, self.sheet, "2", "10", bl.pk,
+            kind="credit", side="sale",
+            extra={"against_bill": str(inv.pk), "reel_return": "empty"},
+        )
+        self.assertEqual(empty.status_code, 200, empty.content[:800])
+        self.assertContains(empty, "empty reel")
+        self.assertEqual(bl.remaining_qty(), Decimal("4"))
+        self.assertEqual(self.sheet.on_hand, before)
+
+        r = self._note_post(
+            "/bills/new/?kind=credit&source=blank", self.customer, self.sheet, "2", "10", "",
+            kind="credit", side="sale",
+            extra={"against_bill": str(inv.pk), "reel_return": "full"},
+        )
+        self.assertEqual(r.status_code, 302, r.content[:800])
+        note = Bill.objects.get(doc_type=Bill.DocType.CREDIT_NOTE)
+        line = note.lines.get()
+        self.assertEqual(line.booking_line_id, bl.pk)
+        self.assertEqual(line.rate, Decimal("125"))
+        self.assertEqual(line.product_id, self.sheet.pk)
+        bl.refresh_from_db()
+        self.assertEqual(bl.remaining_qty(), Decimal("6"))
+        self.assertEqual(self.sheet.on_hand, before + Decimal("2"))
+        note.delete()
+        self.assertEqual(bl.remaining_qty(), Decimal("4"))
         self.assertEqual(self.sheet.on_hand, before)
 
     def test_sales_debit_note_does_not_touch_booking_ledger(self):
