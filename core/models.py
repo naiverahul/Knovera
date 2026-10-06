@@ -4648,6 +4648,10 @@ class Bill(models.Model):
         max_length=80, blank=True, default="SALE A/C", verbose_name="Sales A/c",
     )
     is_cash = models.BooleanField(default=False, verbose_name="Cash Sales")
+    reel_return = models.CharField(
+        max_length=8, blank=True, default="",
+        help_text="Credit note only. empty = empty reel plus residual copper. full = packed reel on the product.",
+    )
     declared_amount = models.DecimalField(
         max_digits=14, decimal_places=2, default=Decimal("0"),
         verbose_name="Amount",
@@ -5345,6 +5349,7 @@ class Bill(models.Model):
             cls.objects.exclude(dispatch_id=None)
             .exclude(dispatch__status=Dispatch.Status.CANCELLED)
             .select_related("dispatch")
+            .defer("reel_return")
         )
         for bill in bills:
             if not bill.needs_dispatch:

@@ -594,6 +594,7 @@ def product_reel_lines(product_ids) -> dict[int, list[dict]]:
             bill__doc_type__in=(Bill.DocType.INVOICE, Bill.DocType.CREDIT_NOTE),
         )
         .exclude(bill__dispatch__status=Dispatch.Status.CANCELLED)
+        .exclude(bill__reel_return="empty")
         .values(
             "bill_line__product_id",
             "bill__doc_type",
@@ -1309,7 +1310,8 @@ def copy_return_packing_from_original(bill) -> None:
         if rows:
             by_product.setdefault(bl.product_id, []).append((bl.units or ZERO, rows))
     for line in bill.lines.filter(product__isnull=False):
-        BillPackingLine.objects.filter(bill_line=line).delete()
+        if line.packing_items.exists():
+            continue
         bucket = by_product.get(line.product_id)
         if not bucket:
             continue
@@ -1357,6 +1359,13 @@ def sync_return_packing(bill, user=None, *, desired=None) -> bool:
         dw = want_wt - have_wt
         if dq == 0 and dw == 0:
             continue
+        if getattr(bill, "reel_return", "") == "empty" and want_qty > have_qty:
+            msgs = empty_return_cap_messages(
+                bill.party, {ptype: (want_qty, ZERO)},
+                credit={ptype.pk: (have_qty, ZERO)},
+            )
+            if msgs:
+                raise ValidationError(msgs)
         note = credit_note if dq > 0 else reverse_note
         created.extend(_create_movement(
             dispatch, ptype, dq, dw, Tx.ADJUSTMENT, note, user,

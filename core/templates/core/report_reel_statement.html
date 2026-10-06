@@ -23,7 +23,7 @@
     </label>
   </form>
   <a class="btn secondary" href="{% url 'report-reels' %}">Back</a>
-  {% if "dispatch" in access_keys %}<a class="btn secondary" href="{% url 'empty-return-new' %}">Record return</a>{% endif %}
+  {% if "dispatch" in access_keys %}<a class="btn secondary" href="{% url 'bill-new' %}?kind=credit&source=blank">Credit note</a>{% endif %}
 </div>
 <div class="doc">
   <h2>{{ company.name }}</h2>

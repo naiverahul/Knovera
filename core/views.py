@@ -1836,7 +1836,11 @@ def remove_auto_slips_beside_linked_challans():
     from .returnable import reverse_dispatch_issue
 
     removed = 0
-    bills = Bill.objects.exclude(dispatch_id=None).select_related("dispatch")
+    bills = (
+        Bill.objects.exclude(dispatch_id=None)
+        .select_related("dispatch")
+        .defer("reel_return")
+    )
     for bill in bills:
         auto = bill.dispatch
         if auto is None:
@@ -1890,6 +1894,40 @@ def _slip_link_rows():
 def dispatch_link_bill(request, pk):
     """Old slip action. Billing now starts from the sales voucher."""
     return redirect(f"{reverse('bill-new')}?source=blank&slip={pk}")
+
+
+def _residual_copper():
+    """Raw copper that receives residual kilograms from an empty-reel return."""
+    hit = Product.objects.filter(is_active=True, name__iexact="Copper 16 No.").select_related("unit").first()
+    if hit:
+        return hit
+    return (
+        Product.objects.filter(
+            is_active=True,
+            goods_type=Product.GoodsType.RAW_MATERIAL,
+            name__istartswith="Copper",
+        )
+        .select_related("unit")
+        .order_by("name")
+        .first()
+    )
+
+
+def _apply_empty_reel_return(bill):
+    """Point an empty-reel credit note at raw copper and require a reel count."""
+    copper = _residual_copper()
+    if copper is None:
+        raise ValidationError("Add raw material Copper 16 No. before an empty-reel return.")
+    lines = list(bill.lines.all())
+    if not lines or not any((ln.units or 0) > 0 for ln in lines):
+        raise ValidationError("Enter the residual copper kilograms.")
+    if not bill.lines.filter(packing_items__qty__gt=0).exists():
+        raise ValidationError("Enter the empty reel type and count.")
+    for line in lines:
+        line.product = copper
+        line.description = line.description or copper.name
+        line.unit_label = copper.unit.code if copper.unit_id else "KG"
+        line.save(update_fields=["product", "description", "unit_label"])
 
 
 # ---------------------------------------------------------------- billing
@@ -2032,15 +2070,16 @@ def bill_form(request, pk=None):
                         # The bill was fetched with prefetched lines; totals must
                         # read what the formset just wrote, not that stale cache.
                         obj._prefetched_objects_cache = {}
-                        if obj.is_bill_first:
-                            # Typed-direct invoice: the bill owns packing entry.
+                        if obj.is_bill_first or obj.affects_stock_in:
+                            # Typed-direct invoice owns packing. A credit note
+                            # does too when the return row names the reels.
                             for line_form in formset.forms:
                                 line = line_form.instance
                                 if not line.pk or line_form.cleaned_data.get("DELETE"):
                                     continue
-                                returnable.save_bill_line_packing(
-                                    line, line_form.cleaned_data.get("_packing_payload"),
-                                )
+                                payload = line_form.cleaned_data.get("_packing_payload")
+                                if obj.is_bill_first or payload:
+                                    returnable.save_bill_line_packing(line, payload)
                         obj.sync_customer_material_usage()
                         charge_formset.save()
                         if (
@@ -2055,6 +2094,8 @@ def bill_form(request, pk=None):
                                 rate=obj.declared_amount,
                                 gst_percent=Decimal("0"),
                             )
+                        if obj.reel_return == "empty":
+                            _apply_empty_reel_return(obj)
                         tax_manual = request.POST.get("tax_manual") == "1"
                         tax_posted = form.cleaned_data.get("tax_amount")
                         obj.recompute_totals(tax_override=tax_posted if tax_manual else None)
@@ -2168,13 +2209,15 @@ def bill_form(request, pk=None):
                 }
                 for row in ln.packing_items.all()
             ]
-    packing_types_json = [
+    packing_types = [
         {
             "id": t.pk, "code": t.code, "name": t.name,
             "label": t.short_label or t.name,
         }
         for t in PackingMaterial.choosable()
     ]
+    packing_types_json = packing_types
+    copper = _residual_copper()
     show_against = kind in ("credit", "credit_no_inv", "debit") or (bill and bill.is_note)
     invoices_payload = []
     if show_against:
@@ -2209,6 +2252,9 @@ def bill_form(request, pk=None):
         "invoices_json": json.dumps(invoices_payload, default=str),
         "banks_json": json.dumps(banks, default=str),
         "packing_types_json": json.dumps(packing_types_json),
+        "packing_types": packing_types,
+        "copper_product_id": copper.pk if copper else "",
+        "copper_name": copper.name if copper else "",
         "packing_by_line_json": json.dumps(packing_by_line),
         "from_blank": bill is None and kind in ("invoice", "export"),
         "link_slip": (
@@ -2642,6 +2688,12 @@ def empty_return_list(request):
 
 @office
 def empty_return_form(request, pk=None):
+    if pk is None:
+        if request.method == "POST":
+            blocked = write_blocked(request)
+            if blocked:
+                return blocked
+        return redirect(f"{reverse('bill-new')}?kind=credit&source=blank")
     if request.method == "POST":
         blocked = write_blocked(request)
         if blocked:

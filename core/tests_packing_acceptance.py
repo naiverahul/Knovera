@@ -239,6 +239,104 @@ class PackingAcceptanceTests(TestCase):
         self.assertEqual(_bal(self.white), (D("90.000"), D("216.600")))
         self.assertEqual(_bal(self.white, self.party), (D("10.000"), D("23.400")))
 
+    def test_10f_credit_note_keeps_reels_typed_on_the_return(self):
+        page = self.client.get(reverse("bill-new") + "?kind=credit&source=blank")
+        self.assertContains(page, "strip-qty")
+        self.assertContains(page, 'const PACK_EDIT = BILL_FIRST || KIND === "credit"')
+        self._open(self.white, "100", "240.0")
+        slip = self._slip([(self.white, "10", "23.4")])
+        slip.gate_scan(user=self.user)
+        bill = Bill.from_dispatch(slip, user=self.user)
+        bill.bill_date = date(2026, 10, 2)
+        bill.save(update_fields=["bill_date"])
+        self.prod.refresh_from_db()
+        self.assertEqual(self.prod.on_hand, D("-500.000"))
+        r = self.client.post(reverse("bill-new") + "?kind=credit&source=blank", {
+            "party": self.party.pk, "bill_date": "2026-10-05",
+            "doc_type": Bill.DocType.CREDIT_NOTE, "kind": "credit",
+            "sales_account": Bill.default_sales_account("credit"),
+            "against_bill": bill.pk, "tax_amount": "0",
+            "lines-TOTAL_FORMS": "1", "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0", "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-product": self.prod.pk, "lines-0-description": "Copper 223",
+            "lines-0-units": "100", "lines-0-rate": "100", "lines-0-gst_percent": "0",
+            "lines-0-discount_percent": "0", "lines-0-sort_order": "0",
+            "lines-0-packing_payload": '{"white": {"qty": "4", "weight": "9.360"}}',
+            "charges-TOTAL_FORMS": "0", "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0", "charges-MAX_NUM_FORMS": "1000",
+        })
+        self.assertEqual(r.status_code, 302, r.content[:500])
+        note = Bill.objects.get(doc_type=Bill.DocType.CREDIT_NOTE)
+        self.assertEqual(note.lines.get().units, D("100.000"))
+        self.prod.refresh_from_db()
+        self.assertEqual(self.prod.on_hand, D("-400.000"))
+        row = note.lines.get().packing_items.get()
+        self.assertEqual((row.packaging_type_id, row.qty), (self.white.pk, D("4.000")))
+        self.assertEqual(_bal(self.white), (D("94.000"), D("225.960")))
+        self.assertEqual(_bal(self.white, self.party), (D("6.000"), D("14.040")))
+        reels = returnable.product_reel_lines([self.prod.pk]).get(self.prod.pk)
+        self.assertEqual(reels, [{"type": "W", "qty": D("-6.000")}])
+
+    def test_10g_empty_credit_note_returns_reel_and_residual_copper(self):
+        copper = Product.objects.create(
+            name="Copper 16 No.", unit=self.kg,
+            goods_type=Product.GoodsType.RAW_MATERIAL,
+        )
+        slip = self._slip([(self.white, "8", "0")])
+        slip.gate_scan(user=self.user)
+        page = self.client.get(reverse("bill-new") + "?kind=credit&source=blank")
+        self.assertContains(page, 'id="reelReturnSwitch"')
+        self.assertContains(page, 'id="emptyReelBox"')
+        r = self.client.post(reverse("bill-new") + "?kind=credit&source=blank", {
+            "party": self.party.pk, "bill_date": "2026-10-06",
+            "doc_type": Bill.DocType.CREDIT_NOTE, "kind": "credit",
+            "reel_return": "empty",
+            "sales_account": Bill.default_sales_account("credit"),
+            "tax_amount": "0",
+            "lines-TOTAL_FORMS": "1", "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0", "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-product": self.prod.pk, "lines-0-description": "residual",
+            "lines-0-units": "0.250", "lines-0-rate": "400",
+            "lines-0-gst_percent": "0", "lines-0-discount_percent": "0",
+            "lines-0-sort_order": "0",
+            "lines-0-packing_payload": '{"white": {"qty": "1", "weight": "0"}}',
+            "charges-TOTAL_FORMS": "0", "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0", "charges-MAX_NUM_FORMS": "1000",
+        })
+        self.assertEqual(r.status_code, 302, r.content[:800])
+        note = Bill.objects.get(doc_type=Bill.DocType.CREDIT_NOTE)
+        self.assertEqual(note.reel_return, "empty")
+        line = note.lines.get()
+        self.assertEqual(line.product_id, copper.pk)
+        self.assertEqual(line.units, D("0.250"))
+        copper.refresh_from_db()
+        self.assertEqual(copper.on_hand, D("0.250"))
+        self.prod.refresh_from_db()
+        self.assertEqual(self.prod.on_hand, D("-500.000"))
+        self.assertEqual(returnable.customer_qty(self.party, self.white), D("7"))
+        self.assertEqual(returnable.plant_qty(self.white), D("-7"))
+        self.assertNotIn(copper.pk, returnable.product_reel_lines([copper.pk, self.prod.pk]))
+
+        too_many = self.client.post(reverse("bill-new") + "?kind=credit&source=blank", {
+            "party": self.party.pk, "bill_date": "2026-10-06",
+            "doc_type": Bill.DocType.CREDIT_NOTE, "kind": "credit",
+            "reel_return": "empty",
+            "sales_account": Bill.default_sales_account("credit"),
+            "tax_amount": "0",
+            "lines-TOTAL_FORMS": "1", "lines-INITIAL_FORMS": "0",
+            "lines-MIN_NUM_FORMS": "0", "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-product": copper.pk, "lines-0-description": "residual",
+            "lines-0-units": "0.100", "lines-0-rate": "400",
+            "lines-0-gst_percent": "0", "lines-0-discount_percent": "0",
+            "lines-0-sort_order": "0",
+            "lines-0-packing_payload": '{"white": {"qty": "9", "weight": "0"}}',
+            "charges-TOTAL_FORMS": "0", "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0", "charges-MAX_NUM_FORMS": "1000",
+        })
+        self.assertEqual(too_many.status_code, 200)
+        self.assertContains(too_many, "Cannot return 9")
+        self.assertEqual(Bill.objects.filter(doc_type=Bill.DocType.CREDIT_NOTE).count(), 1)
+
     def test_11_multi_line_dispatch_snapshot(self):
         other = Product.objects.create(name="Copper 224", unit=self.kg, category=self.cat)
         slip = Dispatch.objects.create(

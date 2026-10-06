@@ -595,7 +595,7 @@ class BillForm(forms.ModelForm):
         model = Bill
         fields = [
             "party", "bill_no", "bill_date", "bill_format", "tax_amount",
-            "doc_type", "supply_type", "sales_account", "is_cash",
+            "doc_type", "supply_type", "sales_account", "is_cash", "reel_return",
             "declared_amount", "apply_round_off",
             "against_bill", "against_bill_no", "against_bill_date",
             "consignee_name", "consignee_address", "consignee_gstin",
@@ -620,6 +620,7 @@ class BillForm(forms.ModelForm):
             "tax_amount": forms.NumberInput(attrs={"step": "0.01", "id": "id_tax_amount"}),
             "bill_no": forms.TextInput(attrs={"placeholder": "26-27/000001"}),
             "doc_type": forms.HiddenInput(),
+            "reel_return": forms.HiddenInput(),
         }
 
     def __init__(self, *args, **kwargs):
@@ -656,6 +657,17 @@ class BillForm(forms.ModelForm):
             default = BillFormat.objects.filter(is_default=True).first()
             if default:
                 self.fields["bill_format"].initial = default.pk
+        if not self.instance.pk and not self.initial.get("reel_return"):
+            self.fields["reel_return"].initial = "full"
+
+    def clean_reel_return(self):
+        value = (self.cleaned_data.get("reel_return") or "").strip()
+        doc = self.cleaned_data.get("doc_type") or getattr(self.instance, "doc_type", "")
+        if doc != Bill.DocType.CREDIT_NOTE:
+            return ""
+        if value not in ("empty", "full"):
+            return ""
+        return value
 
     def clean_bill_no(self):
         no = (self.cleaned_data.get("bill_no") or "").strip()

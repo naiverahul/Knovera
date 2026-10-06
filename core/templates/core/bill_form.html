@@ -21,7 +21,9 @@ button.ibar{font-family:inherit}
 .no-hint{font-size:11px;color:var(--muted);margin:-2px 0 6px 84px}
 .entry-strip{display:grid;grid-template-columns:1.8fr 80px 60px 90px 68px 110px auto;gap:6px;align-items:end;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px;margin-bottom:6px}
 .entry-strip.mill-mode{grid-template-columns:1fr auto}
+.entry-strip.mill-mode.qty-on-line{grid-template-columns:1fr 90px auto}
 .entry-strip.mill-mode .strip-basic{display:none}
+.entry-strip.mill-mode.qty-on-line .strip-qty{display:block}
 .entry-strip label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}
 .entry-strip input,.entry-strip select{width:100%;padding:4px 6px}
 .entry-meta{display:grid;grid-template-columns:1fr 110px 90px;gap:8px;margin:0 0 8px;padding:0 2px}
@@ -137,6 +139,12 @@ button.ibar{font-family:inherit}
       {% endif %}
       <a class="ibar exit" href="{% url 'bill-list' %}{% if kind %}?kind={{ kind }}{% endif %}" title="Esc Exit"><span class="ii">EX</span>Exit</a>
       <span style="flex:1"></span>
+      {% if kind == "credit" %}
+      <div class="ibar" id="reelReturnSwitch" style="gap:10px;font-size:12px">
+        <label style="gap:4px"><input type="radio" name="reel_return" value="empty" {% if form.reel_return.value == "empty" %}checked{% endif %}> Empty</label>
+        <label style="gap:4px"><input type="radio" name="reel_return" value="full" {% if form.reel_return.value != "empty" %}checked{% endif %}> Full</label>
+      </div>
+      {% endif %}
       <a class="ibar" id="btnProfile" href="{{ party_edit_url|default:'#' }}" {% if not party_edit_url %}tabindex="-1"{% endif %} title="Customer Profile"><span class="ii">CU</span>Customer Profile</a>
       <label class="ibar" id="billCash" style="gap:6px;font-size:12px">{{ form.is_cash }} Cash Sales</label>
     </div>
@@ -157,7 +165,27 @@ button.ibar{font-family:inherit}
       <ul class="errlist">{% for field, errs in form.errors.items %}{% for e in errs %}<li>{{ field }}: {{ e }}</li>{% endfor %}{% endfor %}</ul>
       {% endif %}
 
-      <div class="sal-head">
+      {% if kind == "credit" %}
+      <div id="emptyReelBox" style="display:none;margin:0 0 10px;padding:8px 10px;background:var(--cr-bg);border:1px solid var(--border);border-radius:var(--radius-sm);font-size:12.5px">
+        <b>Empty reel.</b> Residual copper kilograms go to {{ copper_name|default:"Copper 16 No." }}.
+        The reel count comes back into empty-reel stock and off the customer.
+        <div style="display:flex;gap:12px;margin-top:8px;align-items:end">
+          <div>
+            <label style="display:block;font-size:11px;color:var(--muted)">Reel type</label>
+            <select id="emptyReelType">
+              <option value="">— packing type —</option>
+              {% for t in packing_types %}
+              <option value="{{ t.id }}">{{ t.label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div>
+            <label style="display:block;font-size:11px;color:var(--muted)">Reel count</label>
+            <input type="number" id="emptyReelNos" min="1" step="1" style="width:90px">
+          </div>
+        </div>
+      </div>
+      {% endif %}
         <div>
           <div class="sal-row"><label>Customer</label>{{ form.party }}</div>
           <div class="party-hint" id="partyHint">{% if bill %}{{ bill.party.code }}{% if bill.party.city %} · {{ bill.party.city }}{% endif %}{% endif %}</div>
@@ -205,7 +233,7 @@ button.ibar{font-family:inherit}
           <label>{% if kind == "service" %}Service / Charge{% else %}Product{% endif %}</label>
           <select id="eProduct"><option value="">— select product —</option></select>
         </div>
-        <div class="strip-basic"><label>Qty</label><input type="number" id="eQty" step="0.001" min="0"></div>
+        <div class="strip-basic strip-qty"><label>Qty</label><input type="number" id="eQty" step="0.001" min="0"></div>
         <div class="strip-basic"><label>Unit</label><input type="text" id="eUnit" placeholder="COIL"></div>
         <div class="strip-basic"><label>Rate</label><input type="number" id="eRate" step="0.01" min="0"></div>
         <div class="strip-basic"><label>Dis%</label><input type="number" id="eDisc" step="0.01" min="0" value="0"></div>
@@ -412,12 +440,15 @@ const PACK_TYPES = {{ packing_types_json|default:'[]'|safe }};
 // Typed-direct invoice: packing is entered here and moves packing stock
 // through the slip this bill creates. Slip-first invoices only show it.
 const BILL_FIRST = {{ bill_first|yesno:'true,false' }};
+const KIND = "{{ kind }}";
+/* A credit note has no dispatch slip. The returned kg and reels are typed here. */
+const PACK_EDIT = BILL_FIRST || KIND === "credit";
 const PACKING_BY_LINE = {{ packing_by_line_json|default:'{}'|safe }};
 const COMPANY_STATE = "{{ company.state_code }}";
 const READONLY = {{ readonly|yesno:"true,false" }};
 const BILL_ID = "{{ bill.pk|default_if_none:'' }}";
 const AMOUNT_ONLY = {{ amount_only|yesno:"true,false" }};
-const KIND = "{{ kind }}";
+const COPPER_ID = "{{ copper_product_id|default:'' }}";
 const NEW_HREF = "{{ new_href|escapejs }}";
 const PARTY_EDIT_TPL = "{% url 'party-edit' 0 %}";
 const PARTY_RATES_URL = "{% url 'bill-party-rates' 0 %}";
@@ -488,7 +519,7 @@ function productVisible(p){
 function syncProductGate(){
   const sel = document.getElementById("eProduct");
   if(!sel) return;
-  sel.disabled = !currentPartyId();
+  sel.disabled = !currentPartyId() || reelReturnMode() === "empty";
   if(window.Lookup) Lookup.sync(sel);
 }
 
@@ -1437,7 +1468,7 @@ function hideRatePanel(){
   if(panel) panel.style.display = "none";
   const box = document.getElementById("compBox");
   if(box) box.style.display = "";
-  document.getElementById("entryStrip")?.classList.remove("mill-mode");
+  document.getElementById("entryStrip")?.classList.remove("mill-mode", "qty-on-line");
 }
 
 function rpPayloadKey(productId, overrides){
@@ -1695,8 +1726,10 @@ function renderPackNote(){
   const type = millTypeById(draftPacking.typeId) || activePackType();
   const nos = Number(draftPacking.nos) || 0;
   if(!type || nos <= 0){
-    el.textContent = BILL_FIRST
-      ? "No packing on this line — packing stock is not reduced."
+    el.textContent = PACK_EDIT
+      ? (BILL_FIRST
+        ? "No packing on this line — packing stock is not reduced."
+        : "Type the returned kg in Qty. Nos and P.WT are the reels coming back.")
       : "Packing comes from the dispatch slip.";
     return;
   }
@@ -1707,7 +1740,7 @@ function renderPackNote(){
   const net = Number.isFinite(gw) ? Math.round(Math.max(0, gw - packTotalKg()) * 1000) / 1000 : null;
   el.innerHTML = `Packing reduced: <b>${esc(name)}</b> — ${nos} NOS × ${unit} kg = <b>${packTotalKg()} kg</b>`
     + (net !== null ? ` · Net Weight = ${gw} − ${packTotalKg()} = <b>${net} kg</b>` : "")
-    + (BILL_FIRST ? "" : " (from the slip, not editable here)");
+    + (PACK_EDIT ? "" : " (from the slip, not editable here)");
 }
 
 function processingCodes(){
@@ -1811,7 +1844,7 @@ function bindMillInputs(root){
 }
 
 function bindPackEntry(root){
-  if(!root || !BILL_FIRST) return;
+  if(!root || !PACK_EDIT) return;
   const nos = root.querySelector(".rp-pack-nos");
   const unit = root.querySelector(".rp-pack-unitwt");
   const feed = () => {
@@ -1866,7 +1899,12 @@ function renderRatePanel(){
   if(!panel || !body || !head || !rp) return;
   panel.style.display = "";
   const millLine = !!(millRowByCodes(MILL_GW) || millRowByCodes(MILL_NW));
-  document.getElementById("entryStrip")?.classList.toggle("mill-mode", millLine);
+  const strip = document.getElementById("entryStrip");
+  strip?.classList.toggle("mill-mode", millLine);
+  strip?.classList.toggle(
+    "qty-on-line",
+    millLine && (rp.qty === null || rp.qty === undefined),
+  );
   const box = document.getElementById("compBox");
   if(box) box.style.display = "none";
   rpEnsureShow();
@@ -1909,7 +1947,7 @@ function renderRatePanel(){
       const sel = pack && String(pack.id) === String(t.id) ? " selected" : "";  // draft pick wins
       return `<option value="${esc(t.id)}" title="${esc(full)}"${sel}>${esc(label)}</option>`;
     }).join("");
-    const ro = BILL_FIRST ? "" : " disabled";
+    const ro = PACK_EDIT ? "" : " disabled";
     packCells =
       `<td class="rp-pack"><select class="rp-pack-sel" title="Packing material"${ro}>${opts}</select></td>` +
       `<td class="num"><input type="number" step="any" min="0" class="rp-val rp-pack-nos"` +
@@ -2122,9 +2160,34 @@ function writeHidden(){
   hf.innerHTML = html;
 }
 
+function reelReturnMode(){
+  return document.querySelector("input[name=reel_return]:checked")?.value || "full";
+}
+
+function applyReelReturnMode(){
+  const empty = reelReturnMode() === "empty";
+  const box = document.getElementById("emptyReelBox");
+  if(box) box.style.display = empty ? "block" : "none";
+  const prod = document.getElementById("eProduct");
+  const qtyLabel = document.querySelector(".strip-qty label");
+  if(qtyLabel) qtyLabel.textContent = empty ? "Residual copper kg" : "Qty";
+  if(!prod) return;
+  if(empty && COPPER_ID){
+    prod.value = COPPER_ID;
+    prod.disabled = true;
+    prod.dispatchEvent(new Event("change"));
+  } else {
+    prod.disabled = false;
+  }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   fillProductSelect();
   fillChargeSelect();
+  applyReelReturnMode();
+  document.querySelectorAll("input[name=reel_return]").forEach(el => {
+    el.addEventListener("change", applyReelReturnMode);
+  });
   attachLookups();
   syncProductGate();      // products locked until a customer is picked
   loadPartyRates();       // pre-load last-billed rates when editing an old bill
@@ -2209,9 +2272,22 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.getElementById("btnAddLine")?.addEventListener("click", () => {
-    const product = document.getElementById("eProduct").value;
+    let product = document.getElementById("eProduct").value;
     const units = document.getElementById("eQty").value;
-    const description = document.getElementById("eDesc").value;
+    let description = document.getElementById("eDesc").value;
+    if(reelReturnMode() === "empty"){
+      const typeId = document.getElementById("emptyReelType")?.value || "";
+      const nos = document.getElementById("emptyReelNos")?.value || "";
+      if(!COPPER_ID){ alert("Copper 16 No. is not set up."); return; }
+      if(!typeId || !(Number(nos) > 0)){ alert("Enter the empty reel type and how many came back."); return; }
+      if(!(Number(units) > 0)){ alert("Enter the residual copper kilograms."); return; }
+      product = COPPER_ID;
+      draftPacking.typeId = typeId;
+      draftPacking.nos = String(nos);
+      draftPacking.unitWt = "0";
+      const copper = PRODUCTS.find(x => String(x.id) === String(COPPER_ID));
+      if(copper && !description) description = copper.name;
+    }
     if(!units || (!product && !description)){ alert("Pick a product (or type particulars) and enter qty."); return; }
     const usingEngine = rp && String(rp.productId) === String(product);
     const keepBooking = editIdx !== null && String(lines[editIdx].product) === String(product)
@@ -2246,7 +2322,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const qtyShares = fgSplit.draws.map(d => d.qty).concat(fgSplit.leftover > 0 ? [fgSplit.leftover] : []);
       const packShares = splitPackingByQty(qtyShares);
       fgSplit.draws.forEach((d, i) => {
-        const pack = BILL_FIRST ? packShares[i] : [];
+        const pack = PACK_EDIT ? packShares[i] : [];
         lines.push(Object.assign({}, baseFields, {
           id: "", product, units: Number(d.qty).toFixed(3), rate: money(d.rate),
           components: [],
@@ -2255,7 +2331,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }));
       });
       if(fgSplit.leftover > 0){
-        const pack = BILL_FIRST ? packShares[packShares.length - 1] : [];
+        const pack = PACK_EDIT ? packShares[packShares.length - 1] : [];
         lines.push(Object.assign({}, baseFields, {
           id: "", product, units: Number(fgSplit.leftover).toFixed(3), rate: typedRate,
           components: usingEngine ? [] : draftComps.slice(),
@@ -2269,7 +2345,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const qtyShares = copperSplit.draws.map(d => d.qty).concat(copperSplit.leftover > 0 ? [copperSplit.leftover] : []);
       const packShares = splitPackingByQty(qtyShares);
       copperSplit.draws.forEach((d, i) => {
-        const pack = BILL_FIRST ? packShares[i] : [];
+        const pack = PACK_EDIT ? packShares[i] : [];
         lines.push(Object.assign({}, baseFields, {
           id: "", product, units: Number(d.qty).toFixed(3), rate: money(d.rate + drawVal + bunchVal),
           components: [], rate_calc: sliceMillCalc(d.qty, pack, d.rate),
@@ -2277,7 +2353,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }));
       });
       if(copperSplit.leftover > 0){
-        const pack = BILL_FIRST ? packShares[packShares.length - 1] : [];
+        const pack = PACK_EDIT ? packShares[packShares.length - 1] : [];
         lines.push(Object.assign({}, baseFields, {
           id: "", product, units: Number(copperSplit.leftover).toFixed(3), rate: typedRate,
           components: [], rate_calc: sliceMillCalc(copperSplit.leftover, pack, millBaseRate()),
@@ -2294,7 +2370,7 @@ document.addEventListener("DOMContentLoaded", () => {
           results: rp.rows.slice(),
         } : null,
         booking_line: keepBooking,
-        packing: BILL_FIRST
+        packing: PACK_EDIT
           ? draftPackingRows()
           : (editIdx !== null ? (lines[editIdx].packing || []) : []),
       });

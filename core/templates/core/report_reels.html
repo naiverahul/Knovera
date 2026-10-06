@@ -20,7 +20,7 @@
     </select>
   </div>
   <button class="btn" type="submit">Filter</button>
-  {% if "dispatch" in access_keys %}<a class="btn secondary" href="{% url 'empty-return-new' %}">Empty return</a>{% endif %}
+  {% if "dispatch" in access_keys %}<a class="btn secondary" href="{% url 'bill-new' %}?kind=credit&source=blank">Credit note</a>{% endif %}
   <a class="btn secondary" href="{% url 'report-reel-ledger' %}">Full ledger</a>
 </form>
 
