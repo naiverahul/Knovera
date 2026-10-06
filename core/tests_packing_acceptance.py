@@ -254,6 +254,7 @@ class PackingAcceptanceTests(TestCase):
         r = self.client.post(reverse("bill-new") + "?kind=credit&source=blank", {
             "party": self.party.pk, "bill_date": "2026-10-05",
             "doc_type": Bill.DocType.CREDIT_NOTE, "kind": "credit",
+            "reel_return": "full",
             "sales_account": Bill.default_sales_account("credit"),
             "against_bill": bill.pk, "tax_amount": "0",
             "lines-TOTAL_FORMS": "1", "lines-INITIAL_FORMS": "0",
@@ -272,16 +273,13 @@ class PackingAcceptanceTests(TestCase):
         self.assertEqual(self.prod.on_hand, D("-400.000"))
         row = note.lines.get().packing_items.get()
         self.assertEqual((row.packaging_type_id, row.qty), (self.white.pk, D("4.000")))
-        self.assertEqual(_bal(self.white), (D("94.000"), D("225.960")))
-        self.assertEqual(_bal(self.white, self.party), (D("6.000"), D("14.040")))
+        self.assertFalse(PackingTransaction.objects.filter(bill=note).exists())
+        self.assertEqual(_bal(self.white), (D("90.000"), D("216.600")))
+        self.assertEqual(_bal(self.white, self.party), (D("10.000"), D("23.400")))
         reels = returnable.product_reel_lines([self.prod.pk]).get(self.prod.pk)
         self.assertEqual(reels, [{"type": "W", "qty": D("-6.000")}])
 
-    def test_10g_empty_credit_note_returns_reel_and_residual_copper(self):
-        copper = Product.objects.create(
-            name="Copper 16 No.", unit=self.kg,
-            goods_type=Product.GoodsType.RAW_MATERIAL,
-        )
+    def test_10g_empty_credit_note_returns_reel_not_stock(self):
         slip = self._slip([(self.white, "8", "0")])
         slip.gate_scan(user=self.user)
         page = self.client.get(reverse("bill-new") + "?kind=credit&source=blank")
@@ -291,8 +289,8 @@ class PackingAcceptanceTests(TestCase):
         self.assertContains(page, 'id="ratePanel"')
         self.assertContains(page, 'id="rpTable"')
         self.assertIn("rp-pack-sel", html)
-        self.assertIn("showCreditPackingPanel", html)
-        self.assertIn(f'const COPPER_ID = "{copper.pk}"', html)
+        self.assertNotIn("showCreditPackingPanel", html)
+        self.assertNotIn("product = COPPER_ID", html)
         gate = html.split("function syncProductGate")[1].split("function loadPartyRates")[0]
         self.assertIn("sel.disabled = !currentPartyId();", gate)
         self.assertNotIn("reelReturnMode()", gate)
@@ -316,15 +314,15 @@ class PackingAcceptanceTests(TestCase):
         note = Bill.objects.get(doc_type=Bill.DocType.CREDIT_NOTE)
         self.assertEqual(note.reel_return, "empty")
         line = note.lines.get()
-        self.assertEqual(line.product_id, copper.pk)
+        self.assertEqual(line.product_id, self.prod.pk)
         self.assertEqual(line.units, D("0.250"))
-        copper.refresh_from_db()
-        self.assertEqual(copper.on_hand, D("0.250"))
+        self.assertIsNone(line.booking_line_id)
         self.prod.refresh_from_db()
         self.assertEqual(self.prod.on_hand, D("-500.000"))
+        self.assertFalse(StockLedger.objects.filter(bill=note).exists())
         self.assertEqual(returnable.customer_qty(self.party, self.white), D("7"))
         self.assertEqual(returnable.plant_qty(self.white), D("-7"))
-        self.assertNotIn(copper.pk, returnable.product_reel_lines([copper.pk, self.prod.pk]))
+        self.assertNotIn(self.prod.pk, returnable.product_reel_lines([self.prod.pk]) or {})
 
         too_many = self.client.post(reverse("bill-new") + "?kind=credit&source=blank", {
             "party": self.party.pk, "bill_date": "2026-10-06",
@@ -334,7 +332,7 @@ class PackingAcceptanceTests(TestCase):
             "tax_amount": "0",
             "lines-TOTAL_FORMS": "1", "lines-INITIAL_FORMS": "0",
             "lines-MIN_NUM_FORMS": "0", "lines-MAX_NUM_FORMS": "1000",
-            "lines-0-product": copper.pk, "lines-0-description": "residual",
+            "lines-0-product": self.prod.pk, "lines-0-description": "residual",
             "lines-0-units": "0.100", "lines-0-rate": "400",
             "lines-0-gst_percent": "0", "lines-0-discount_percent": "0",
             "lines-0-sort_order": "0",

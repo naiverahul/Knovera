@@ -141,8 +141,8 @@ button.ibar{font-family:inherit}
       <span style="flex:1"></span>
       {% if kind == "credit" %}
       <div class="ibar" id="reelReturnSwitch" style="gap:10px;font-size:12px">
-        <label style="gap:4px"><input type="radio" name="reel_return" value="empty" {% if form.reel_return.value == "empty" %}checked{% endif %}> Empty</label>
-        <label style="gap:4px"><input type="radio" name="reel_return" value="full" {% if form.reel_return.value != "empty" %}checked{% endif %}> Full</label>
+        <label style="gap:4px" title="Posts the reel count to the empty-reel ledger. Stock and the booking stay put."><input type="radio" name="reel_return" value="empty" {% if form.reel_return.value == "empty" %}checked{% endif %}> Empty</label>
+        <label style="gap:4px" title="Posts the product qty to stock and puts the bill's booking back at its booked rate."><input type="radio" name="reel_return" value="full" {% if form.reel_return.value != "empty" %}checked{% endif %}> Full</label>
       </div>
       {% endif %}
       <a class="ibar" id="btnProfile" href="{{ party_edit_url|default:'#' }}" {% if not party_edit_url %}tabindex="-1"{% endif %} title="Customer Profile"><span class="ii">CU</span>Customer Profile</a>
@@ -427,7 +427,6 @@ const COMPANY_STATE = "{{ company.state_code }}";
 const READONLY = {{ readonly|yesno:"true,false" }};
 const BILL_ID = "{{ bill.pk|default_if_none:'' }}";
 const AMOUNT_ONLY = {{ amount_only|yesno:"true,false" }};
-const COPPER_ID = "{{ copper_product_id|default:'' }}";
 const NEW_HREF = "{{ new_href|escapejs }}";
 const PARTY_EDIT_TPL = "{% url 'party-edit' 0 %}";
 const PARTY_RATES_URL = "{% url 'bill-party-rates' 0 %}";
@@ -494,8 +493,7 @@ function productVisible(p){
   return !p.party_id || String(p.party_id) === String(currentPartyId());
 }
 
-/* Product picking is locked until a customer is chosen.
-   Empty credit notes default to copper; the picker stays usable like sales. */
+/* Product picking is locked until a customer is chosen, same as a sales bill. */
 function syncProductGate(){
   const sel = document.getElementById("eProduct");
   if(!sel) return;
@@ -1174,6 +1172,12 @@ function fillAgainstInvoice(){
     no.value = "";
     dt.value = "";
   }
+  const prod = document.getElementById("eProduct");
+  const back = prod && prod.value ? creditBookingRate(prod.value) : null;
+  if(back != null){
+    document.getElementById("eRate").value = money(back);
+    syncEntryAmount();
+  }
 }
 
 function syncEntryAmount(){
@@ -1705,22 +1709,15 @@ function renderPackNote(){
   if(!el) return;
   const type = millTypeById(draftPacking.typeId) || activePackType();
   const nos = Number(draftPacking.nos) || 0;
-  const emptyReturn = KIND === "credit" && reelReturnMode() === "empty";
   if(!type || nos <= 0){
     el.textContent = PACK_EDIT
-      ? (emptyReturn
-        ? "Type residual copper kg in Qty. Pack and Nos post empty reels to empty-reel stock."
-        : (BILL_FIRST
-          ? "No packing on this line — packing stock is not reduced."
-          : "Type the returned kg in Qty. Nos and P.WT are the reels coming back."))
+      ? (BILL_FIRST
+        ? "No packing on this line — packing stock is not reduced."
+        : "Type the returned kg in Qty. Nos and P.WT are the reels coming back.")
       : "Packing comes from the dispatch slip.";
     return;
   }
   const name = PACK_FULL[type.code] || type.name;
-  if(emptyReturn){
-    el.innerHTML = `Empty reels: <b>${esc(name)}</b> — ${nos} NOS back into empty-reel stock, off the customer.`;
-    return;
-  }
   const unit = Number(draftPacking.unitWt) || 0;
   const gwRow = millRowByCodes(MILL_GW);
   const gw = gwRow ? Number(rp.values[gwRow.code]) : NaN;
@@ -1990,23 +1987,6 @@ function millWeightRows(values){
   ];
 }
 
-function showCreditPackingPanel(productId){
-  const pid = productId || COPPER_ID;
-  const p = PRODUCTS.find(x => String(x.id) === String(pid));
-  if(p) return loadRatePanel(p.id);
-  rp = {
-    productId: pid || "",
-    category: null,
-    values: {gross_weight: "", drawing: 0, bunching: 0},
-    show: {}, showSeeded: true,
-    rows: millWeightRows({}),
-    rate: null, qty: null, errors: {}, seq: 0,
-    packTypeId: draftPacking.typeId || null, millTimer: null,
-    lastEvalKey: null, lastEvalData: null, abortCtrl: null,
-  };
-  renderRatePanel();
-}
-
 async function loadRatePanel(productId, seedInputs){
   const p = PRODUCTS.find(x => String(x.id) === String(productId));
   if(!p){ hideRatePanel(); return; }
@@ -2169,32 +2149,17 @@ function reelReturnMode(){
 }
 
 function applyReelReturnMode(){
-  const empty = KIND === "credit" && reelReturnMode() === "empty";
-  const prod = document.getElementById("eProduct");
-  const qtyLabel = document.querySelector(".strip-qty label");
-  if(qtyLabel) qtyLabel.textContent = empty ? "Residual copper kg" : "Qty";
-  if(prod && empty && COPPER_ID){
-    prod.value = COPPER_ID;
-    const opt = prod.selectedOptions[0];
-    if(opt && opt.value){
-      document.getElementById("eHsn").value = opt.dataset.hsn || "";
-      document.getElementById("eGst").value = opt.dataset.gst || "0";
-      document.getElementById("eUnit").value = opt.dataset.unit || "";
-      if(!document.getElementById("eDesc").value){
-        const copper = PRODUCTS.find(x => String(x.id) === String(COPPER_ID));
-        document.getElementById("eDesc").value = (copper && copper.name) || opt.textContent.replace(/\s*\([^)]*\)\s*$/, "");
-      }
-    }
-  }
-  syncProductGate();
-  if(empty){
-    showCreditPackingPanel(COPPER_ID);
-  } else if(KIND === "credit" && prod && prod.value){
-    loadRatePanel(prod.value);
-  } else if(KIND === "credit"){
-    hideRatePanel();
-  }
   renderPackNote();
+}
+
+/* Full return prices the line at the booking rate stored on the original bill. */
+function creditBookingRate(productId){
+  if(KIND !== "credit" || reelReturnMode() !== "full" || !productId) return null;
+  const against = document.getElementById("id_against_bill")?.value;
+  if(!against) return null;
+  const inv = INVOICES.find(b => String(b.id) === String(against));
+  const hit = ((inv && inv.bookings) || []).find(x => String(x.product_id) === String(productId));
+  return hit ? hit.rate : null;
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -2257,19 +2222,23 @@ document.addEventListener("DOMContentLoaded", () => {
       document.getElementById("eDesc").value = (picked && picked.name) || opt.textContent.replace(/\s*\([^)]*\)\s*$/, "");
     }
     await PARTY_RATES_READY;
-    // Default rate: FIFO leftover booking > last billed > product master.
+    // Default rate: booking on the original bill > FIFO leftover > last billed > product master.
     const last = PARTY_RATES[opt.value];
+    const back = creditBookingRate(opt.value);
     const booked = LINKS_BOOKINGS ? fifoBookedRate(MATERIAL_BALANCES[opt.value]) : null;
     if(!draftComps.length){
-      if(booked != null) document.getElementById("eRate").value = money(booked);
+      if(back != null) document.getElementById("eRate").value = money(back);
+      else if(booked != null) document.getElementById("eRate").value = money(booked);
       else if(last) document.getElementById("eRate").value = money(last.rate);
       else if(opt.dataset.rate) document.getElementById("eRate").value = opt.dataset.rate;
     }
-    if(hintEl) hintEl.textContent = booked != null
-      ? `FIFO booked leftover: ₹${money(booked)}`
-      : (last
-        ? `Last billed to this customer: ₹${money(last.rate)} on ${last.bill_no} (${last.date})`
-        : "");
+    if(hintEl) hintEl.textContent = back != null
+      ? `Booking on the original bill: ₹${money(back)}`
+      : (booked != null
+        ? `FIFO booked leftover: ₹${money(booked)}`
+        : (last
+          ? `Last billed to this customer: ₹${money(last.rate)} on ${last.bill_no} (${last.date})`
+          : ""));
     syncEntryAmount();
     loadRatePanel(opt.value);
     renderMaterialBalances();
@@ -2288,20 +2257,9 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   document.getElementById("btnAddLine")?.addEventListener("click", () => {
-    let product = document.getElementById("eProduct").value;
+    const product = document.getElementById("eProduct").value;
     const units = document.getElementById("eQty").value;
-    let description = document.getElementById("eDesc").value;
-    if(reelReturnMode() === "empty"){
-      const type = millTypeById(draftPacking.typeId) || activePackType();
-      const nos = Number(draftPacking.nos) || 0;
-      if(!COPPER_ID){ alert("Copper 16 No. is not set up."); return; }
-      if(!type || nos <= 0){ alert("Enter packing Nos for the empty reels coming back."); return; }
-      if(!(Number(units) > 0)){ alert("Enter the residual copper kilograms."); return; }
-      product = COPPER_ID;
-      draftPacking.typeId = String(type.id);
-      const copper = PRODUCTS.find(x => String(x.id) === String(COPPER_ID));
-      if(copper && !description) description = copper.name;
-    }
+    const description = document.getElementById("eDesc").value;
     if(!units || (!product && !description)){ alert("Pick a product (or type particulars) and enter qty."); return; }
     const usingEngine = rp && String(rp.productId) === String(product);
     const keepBooking = editIdx !== null && String(lines[editIdx].product) === String(product)
@@ -2457,7 +2415,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // A customised product of the previous customer must not linger in the strip.
     const selP = document.getElementById("eProduct");
     const curProd = PRODUCTS.find(x => String(x.id) === String(selP?.value));
-    if(curProd && !productVisible(curProd) && reelReturnMode() !== "empty"){
+    if(curProd && !productVisible(curProd)){
       selP.value = "";
       if(window.Lookup) Lookup.sync(selP);
       hideRatePanel();

@@ -1896,38 +1896,99 @@ def dispatch_link_bill(request, pk):
     return redirect(f"{reverse('bill-new')}?source=blank&slip={pk}")
 
 
-def _residual_copper():
-    """Raw copper that receives residual kilograms from an empty-reel return."""
-    hit = Product.objects.filter(is_active=True, name__iexact="Copper 16 No.").select_related("unit").first()
-    if hit:
-        return hit
-    return (
-        Product.objects.filter(
-            is_active=True,
-            goods_type=Product.GoodsType.RAW_MATERIAL,
-            name__istartswith="Copper",
-        )
-        .select_related("unit")
-        .order_by("name")
-        .first()
-    )
-
-
 def _apply_empty_reel_return(bill):
-    """Point an empty-reel credit note at raw copper and require a reel count."""
-    copper = _residual_copper()
-    if copper is None:
-        raise ValidationError("Add raw material Copper 16 No. before an empty-reel return.")
-    lines = list(bill.lines.all())
-    if not lines or not any((ln.units or 0) > 0 for ln in lines):
-        raise ValidationError("Enter the residual copper kilograms.")
+    """Empty toggle posts reels only. The product on the line stays the one picked."""
     if not bill.lines.filter(packing_items__qty__gt=0).exists():
         raise ValidationError("Enter the empty reel type and count.")
+
+
+def _link_full_return_bookings(bill):
+    """Put a full return back on the booking lots the original bill drew.
+
+    The credit line rate becomes that lot's booked rate. Qty cannot exceed
+    what this bill still has open on those lots.
+    """
+    lines = list(bill.lines.select_related("product").order_by("sort_order", "id"))
+    if not bill.against_bill_id:
+        for line in lines:
+            if line.booking_line_id:
+                line.booking_line = None
+                line.save(update_fields=["booking_line"])
+        return
+    originals = list(
+        BillLine.objects.filter(
+            bill_id=bill.against_bill_id, booking_line_id__isnull=False,
+        ).select_related("booking_line").order_by("sort_order", "id")
+    )
+    prior = {
+        row["booking_line_id"]: row["q"] or Decimal("0")
+        for row in BillLine.objects.filter(
+            bill__against_bill_id=bill.against_bill_id,
+            bill__doc_type=Bill.DocType.CREDIT_NOTE,
+            bill__reel_return="full",
+            booking_line_id__isnull=False,
+        ).exclude(bill_id=bill.pk).values("booking_line_id").annotate(q=Sum("units"))
+    }
+    avail = {}
+    meta = {}
+    by_product = defaultdict(list)
+    for ol in originals:
+        bid = ol.booking_line_id
+        if bid not in avail:
+            avail[bid] = Decimal("0")
+            meta[bid] = ol.booking_line
+            by_product[ol.product_id].append(bid)
+        avail[bid] += ol.units or Decimal("0")
+    for bid in avail:
+        avail[bid] = max(Decimal("0"), avail[bid] - prior.get(bid, Decimal("0")))
+    q3 = Decimal("0.001")
     for line in lines:
-        line.product = copper
-        line.description = line.description or copper.name
-        line.unit_label = copper.unit.code if copper.unit_id else "KG"
-        line.save(update_fields=["product", "description", "unit_label"])
+        lots = by_product.get(line.product_id) or []
+        need = line.units or Decimal("0")
+        if not lots or need <= 0:
+            if line.booking_line_id:
+                line.booking_line = None
+                line.save(update_fields=["booking_line"])
+            continue
+        total = sum((avail[bid] for bid in lots), Decimal("0"))
+        if need > total:
+            name = line.product.name if line.product_id else "This line"
+            raise ValidationError(
+                f"{name}: return qty {need.quantize(q3)} exceeds "
+                f"{total.quantize(q3)} left on the booking linked to this bill."
+            )
+        chosen = next((bid for bid in lots if avail[bid] >= need), None)
+        if chosen is not None:
+            avail[chosen] -= need
+            bl = meta[chosen]
+            line.booking_line = bl
+            line.rate = bl.booked_rate
+            line.save(update_fields=["booking_line", "rate"])
+            continue
+        first = True
+        for bid in lots:
+            if need <= 0:
+                break
+            take = avail[bid] if avail[bid] < need else need
+            if take <= 0:
+                continue
+            avail[bid] -= take
+            need -= take
+            bl = meta[bid]
+            if first:
+                line.units = take
+                line.booking_line = bl
+                line.rate = bl.booked_rate
+                line.save(update_fields=["units", "booking_line", "rate"])
+                first = False
+            else:
+                BillLine.objects.create(
+                    bill=bill, product_id=line.product_id, description=line.description,
+                    units=take, unit_label=line.unit_label, rate=bl.booked_rate,
+                    discount_percent=line.discount_percent, hsn_code=line.hsn_code,
+                    gst_percent=line.gst_percent, sort_order=line.sort_order,
+                    booking_line=bl,
+                )
 
 
 # ---------------------------------------------------------------- billing
@@ -2096,6 +2157,8 @@ def bill_form(request, pk=None):
                             )
                         if obj.reel_return == "empty":
                             _apply_empty_reel_return(obj)
+                        elif obj.reel_return == "full":
+                            _link_full_return_bookings(obj)
                         tax_manual = request.POST.get("tax_manual") == "1"
                         tax_posted = form.cleaned_data.get("tax_amount")
                         obj.recompute_totals(tax_override=tax_posted if tax_manual else None)
@@ -2217,10 +2280,27 @@ def bill_form(request, pk=None):
         for t in PackingMaterial.choosable()
     ]
     packing_types_json = packing_types
-    copper = _residual_copper()
     show_against = kind in ("credit", "credit_no_inv", "debit") or (bill and bill.is_note)
     invoices_payload = []
     if show_against:
+        invoice_rows = list(
+            Bill.objects.filter(
+                doc_type__in=(Bill.DocType.INVOICE, Bill.DocType.SERVICE),
+            ).order_by("-bill_date", "-id").values(
+                "id", "bill_no", "bill_date", "party_id", "party__name", "grand_total",
+            )
+        )
+        bookings_by_bill = defaultdict(list)
+        if invoice_rows:
+            for ln in BillLine.objects.filter(
+                bill_id__in=[row["id"] for row in invoice_rows],
+                booking_line_id__isnull=False,
+            ).values("bill_id", "product_id", "units", "booking_line__booked_rate"):
+                bookings_by_bill[ln["bill_id"]].append({
+                    "product_id": ln["product_id"],
+                    "units": str(ln["units"]),
+                    "rate": str(ln["booking_line__booked_rate"]),
+                })
         invoices_payload = [
             {
                 "id": row["id"],
@@ -2229,12 +2309,9 @@ def bill_form(request, pk=None):
                 "party_id": row["party_id"],
                 "party": row["party__name"],
                 "amount": str(row["grand_total"]),
+                "bookings": bookings_by_bill.get(row["id"], []),
             }
-            for row in Bill.objects.filter(
-                doc_type__in=(Bill.DocType.INVOICE, Bill.DocType.SERVICE),
-            ).order_by("-bill_date", "-id").values(
-                "id", "bill_no", "bill_date", "party_id", "party__name", "grand_total",
-            )
+            for row in invoice_rows
         ]
     return render(request, "core/bill_form.html", {
         "form": form,
@@ -2253,8 +2330,6 @@ def bill_form(request, pk=None):
         "banks_json": json.dumps(banks, default=str),
         "packing_types_json": json.dumps(packing_types_json),
         "packing_types": packing_types,
-        "copper_product_id": copper.pk if copper else "",
-        "copper_name": copper.name if copper else "",
         "packing_by_line_json": json.dumps(packing_by_line),
         "from_blank": bill is None and kind in ("invoice", "export"),
         "link_slip": (
