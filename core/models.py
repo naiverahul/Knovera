@@ -5349,6 +5349,7 @@ class Bill(models.Model):
             cls.objects.exclude(dispatch_id=None)
             .exclude(dispatch__status=Dispatch.Status.CANCELLED)
             .select_related("dispatch")
+            .defer("reel_return")
         )
         for bill in bills:
             if not bill.needs_dispatch:

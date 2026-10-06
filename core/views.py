@@ -1836,7 +1836,11 @@ def remove_auto_slips_beside_linked_challans():
     from .returnable import reverse_dispatch_issue
 
     removed = 0
-    bills = Bill.objects.exclude(dispatch_id=None).select_related("dispatch")
+    bills = (
+        Bill.objects.exclude(dispatch_id=None)
+        .select_related("dispatch")
+        .defer("reel_return")
+    )
     for bill in bills:
         auto = bill.dispatch
         if auto is None:
