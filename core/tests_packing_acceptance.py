@@ -285,8 +285,14 @@ class PackingAcceptanceTests(TestCase):
         slip = self._slip([(self.white, "8", "0")])
         slip.gate_scan(user=self.user)
         page = self.client.get(reverse("bill-new") + "?kind=credit&source=blank")
+        html = page.content.decode()
         self.assertContains(page, 'id="reelReturnSwitch"')
         self.assertNotContains(page, 'id="emptyReelBox"')
+        self.assertContains(page, 'id="ratePanel"')
+        self.assertContains(page, 'id="rpTable"')
+        self.assertIn("rp-pack-sel", html)
+        self.assertIn("showCreditPackingPanel", html)
+        self.assertIn(f'const COPPER_ID = "{copper.pk}"', html)
         r = self.client.post(reverse("bill-new") + "?kind=credit&source=blank", {
             "party": self.party.pk, "bill_date": "2026-10-06",
             "doc_type": Bill.DocType.CREDIT_NOTE, "kind": "credit",

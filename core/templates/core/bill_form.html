@@ -1989,6 +1989,23 @@ function millWeightRows(values){
   ];
 }
 
+function showCreditPackingPanel(productId){
+  const pid = productId || COPPER_ID;
+  const p = PRODUCTS.find(x => String(x.id) === String(pid));
+  if(p) return loadRatePanel(p.id);
+  rp = {
+    productId: pid || "",
+    category: null,
+    values: {gross_weight: "", drawing: 0, bunching: 0},
+    show: {}, showSeeded: true,
+    rows: millWeightRows({}),
+    rate: null, qty: null, errors: {}, seq: 0,
+    packTypeId: draftPacking.typeId || null, millTimer: null,
+    lastEvalKey: null, lastEvalData: null, abortCtrl: null,
+  };
+  renderRatePanel();
+}
+
 async function loadRatePanel(productId, seedInputs){
   const p = PRODUCTS.find(x => String(x.id) === String(productId));
   if(!p){ hideRatePanel(); return; }
@@ -2151,29 +2168,42 @@ function reelReturnMode(){
 }
 
 function applyReelReturnMode(){
-  const empty = reelReturnMode() === "empty";
+  const empty = KIND === "credit" && reelReturnMode() === "empty";
   const prod = document.getElementById("eProduct");
   const qtyLabel = document.querySelector(".strip-qty label");
   if(qtyLabel) qtyLabel.textContent = empty ? "Residual copper kg" : "Qty";
-  renderPackNote();
-  if(!prod) return;
-  if(empty && COPPER_ID){
+  if(prod && empty && COPPER_ID){
     prod.value = COPPER_ID;
-    prod.disabled = true;
-    prod.dispatchEvent(new Event("change"));
-  } else {
-    prod.disabled = false;
+    const opt = prod.selectedOptions[0];
+    if(opt && opt.value){
+      document.getElementById("eHsn").value = opt.dataset.hsn || "";
+      document.getElementById("eGst").value = opt.dataset.gst || "0";
+      document.getElementById("eUnit").value = opt.dataset.unit || "";
+      if(!document.getElementById("eDesc").value){
+        const copper = PRODUCTS.find(x => String(x.id) === String(COPPER_ID));
+        document.getElementById("eDesc").value = (copper && copper.name) || opt.textContent.replace(/\s*\([^)]*\)\s*$/, "");
+      }
+    }
   }
+  syncProductGate();
+  if(empty){
+    showCreditPackingPanel(COPPER_ID);
+  } else if(KIND === "credit" && prod && prod.value){
+    loadRatePanel(prod.value);
+  } else if(KIND === "credit"){
+    hideRatePanel();
+  }
+  renderPackNote();
 }
 
 document.addEventListener("DOMContentLoaded", () => {
   fillProductSelect();
   fillChargeSelect();
+  attachLookups();
   applyReelReturnMode();
   document.querySelectorAll("input[name=reel_return]").forEach(el => {
     el.addEventListener("change", applyReelReturnMode);
   });
-  attachLookups();
   syncProductGate();      // products locked until a customer is picked
   loadPartyRates();       // pre-load last-billed rates when editing an old bill
   loadFromHidden();
@@ -2426,13 +2456,14 @@ document.addEventListener("DOMContentLoaded", () => {
     // A customised product of the previous customer must not linger in the strip.
     const selP = document.getElementById("eProduct");
     const curProd = PRODUCTS.find(x => String(x.id) === String(selP?.value));
-    if(curProd && !productVisible(curProd)){
+    if(curProd && !productVisible(curProd) && reelReturnMode() !== "empty"){
       selP.value = "";
       if(window.Lookup) Lookup.sync(selP);
       hideRatePanel();
       const lr = document.getElementById("lastRateHint");
       if(lr) lr.textContent = "";
     }
+    applyReelReturnMode();
     if(!p){ hint.textContent = ""; return; }
     hint.textContent = [p.code, p.city, p.gstin].filter(Boolean).join(" · ");
     const tr = document.getElementById("id_transporter");
