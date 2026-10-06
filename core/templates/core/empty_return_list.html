@@ -5,7 +5,7 @@
 {% block content %}
 <h1>Empty packing returns</h1>
 <div class="actions">
-  <a class="btn" id="emptyReturnNew" href="{% url 'empty-return-new' %}">+ New (F2)</a>
+  <a class="btn" id="emptyReturnNew" href="{% url 'bill-new' %}?kind=credit&source=blank">New on credit note</a>
   {% if "report.stock" in access_keys %}<a class="btn secondary" href="{% url 'report-reels' %}">Packing with customers</a>{% endif %}
 </div>
 <table class="grid" id="emptyReturnGrid">

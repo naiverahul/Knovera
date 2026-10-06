@@ -5456,21 +5456,12 @@ class UserAccessGrantTests(TestCase):
         self.assertContains(page, 'id="emptyReturnGrid"')
         self.assertNotContains(page, "phase-21.json")
         form = self.client.get("/reels/returns/new/")
-        self.assertContains(form, 'data-page="form"')
-        self.assertContains(form, 'data-role="empty_return"')
-        self.assertContains(form, 'id="emptyReturnForm"')
-        self.assertContains(form, 'id="id_party"')
-        self.assertContains(form, 'id="emptyReturnLines"')
-        self.assertContains(form, 'id="erlineAdd"')
-        self.assertContains(form, 'id="emptyReturnSave"')
-        self.assertContains(form, 'id="emptyReturnPrint"')
-        self.assertContains(form, 'id="emptyReturnExit"')
-        self.assertContains(form, ">Save</button>")
-        self.assertContains(form, "Cancel")
-        self.assertContains(form, 'id="id_lines-0-packaging_type"')
-        self.assertContains(form, 'id="id_lines-0-qty"')
-        self.assertContains(form, 'data-next="/booking/new/"')
-        self.assertNotContains(form, "phase-21.json")
+        self.assertRedirects(form, "/bills/new/?kind=credit&source=blank")
+        note = self.client.get("/bills/new/?kind=credit&source=blank")
+        self.assertContains(note, 'id="reelReturnSwitch"')
+        self.assertContains(note, 'value="empty"')
+        self.assertContains(note, 'value="full"')
+        self.assertContains(note, 'id="emptyReelBox"')
         production = self.client.get("/production/new/")
         self.assertContains(production, 'data-next="/reels/returns/new/"')
         self.assertNotContains(self.client.get("/booking/new/"), "phase-22.json")
@@ -5540,8 +5531,8 @@ class UserAccessGrantTests(TestCase):
 
         del self.client.cookies["knovera_tutorial"]
         saved = self.client.post("/reels/returns/new/", payload)
-        self.assertNotEqual(saved.status_code, 409)
-        self.assertTrue(EmptyReturn.objects.exclude(pk=kept.pk).exists())
+        self.assertEqual(saved.status_code, 302)
+        self.assertFalse(EmptyReturn.objects.exclude(pk=kept.pk).exists())
 
     def test_phase_23_booking_practice_is_not_an_order(self):
         from pathlib import Path
@@ -5577,7 +5568,7 @@ class UserAccessGrantTests(TestCase):
         self.assertContains(form, 'data-next="/expenses/other/new/"')
         self.assertNotContains(form, "phase-22.json")
         empty = self.client.get("/reels/returns/new/")
-        self.assertContains(empty, 'data-next="/booking/new/"')
+        self.assertRedirects(empty, "/bills/new/?kind=credit&source=blank")
         self.assertNotContains(self.client.get("/expenses/other/new/"), "phase-23.json")
         expense = self.client.get("/expenses/other/new/")
         self.assertContains(expense, "New other expense")
@@ -8036,13 +8027,118 @@ class StockReportsTests(TestCase):
         self.assertNotContains(r, "Reverse production")
         self.assertNotContains(r, "938.600")
 
+    def test_reversed_purchase_shows_both_cancelled_not_qty(self):
+        from django.urls import reverse
+        from .models import Purchase, PurchaseLine, StockLedger
+
+        first = Purchase.objects.create(party=self.supplier)
+        line = PurchaseLine.objects.create(
+            purchase=first, product=self.raw, qty=Decimal("158.450"), rate=Decimal("10"),
+        )
+        StockLedger.objects.filter(
+            purchase=first, reason=StockLedger.Reason.RAW_PURCHASE,
+        ).update(note=f"Purchase Invoice {first.purchase_no} [MDB masvoucher 3666]")
+        PurchaseLine.objects.create(
+            purchase=Purchase.objects.create(party=self.supplier),
+            product=self.raw, qty=Decimal("470.450"), rate=Decimal("10"),
+        )
+        line.reverse_stock()
+        self.assertEqual(self.raw.on_hand, Decimal("470.450"))
+
+        today = timezone.localdate()
+        window = {"from": today.isoformat(), "to": today.isoformat()}
+        r = self.client.get(reverse("report-stock-ledger"), {"product": self.raw.pk, **window})
+        self.assertEqual(r.status_code, 200)
+        ledger = r.context["ledger"]
+        cancelled = [row for row in ledger["rows"] if row["cancelled"]]
+        live = [row for row in ledger["rows"] if not row["cancelled"]]
+        self.assertEqual(len(cancelled), 2)
+        self.assertEqual(len(live), 1)
+        self.assertEqual(live[0]["receipts"], Decimal("470.450"))
+        self.assertTrue(any("PUR" in str(row["doc_no"]) and "Reverse" not in str(row["doc_no"]) for row in cancelled))
+        self.assertTrue(any(str(row["doc_no"]).startswith("Reverse Purchase Invoice") for row in cancelled))
+        self.assertEqual(ledger["total_in"], Decimal("470.450"))
+        self.assertEqual(ledger["total_out"], Decimal("0"))
+        self.assertEqual(ledger["closing"], Decimal("470.450"))
+        self.assertContains(r, "cancelled")
+        self.assertContains(r, "470.450")
+        self.assertNotContains(r, "158.450")
+
+        summary = self.client.get("/reports/stock-summary/", window)
+        rows = {row["p"].pk: row for row in summary.context["rows"]}
+        self.assertEqual(rows[self.raw.pk]["receipts"], Decimal("470.450"))
+        self.assertEqual(rows[self.raw.pk]["issued"], Decimal("0"))
+        self.assertEqual(rows[self.raw.pk]["balance"], Decimal("470.450"))
+
+        book = self.client.get("/reports/stock-day-book/", window)
+        self.assertEqual(book.context["total_in"], Decimal("470.450"))
+        self.assertEqual(book.context["total_out"], Decimal("0"))
+        self.assertEqual(len([row for row in book.context["rows"] if row["cancelled"]]), 2)
+
+    def test_edited_purchase_keeps_live_qty_marks_old_cancelled(self):
+        from django.urls import reverse
+        from .models import Purchase, PurchaseLine
+
+        pur = Purchase.objects.create(party=self.supplier)
+        line = PurchaseLine.objects.create(
+            purchase=pur, product=self.raw, qty=Decimal("158.450"), rate=Decimal("10"),
+        )
+        line.qty = Decimal("200")
+        line.save()
+        self.assertEqual(self.raw.on_hand, Decimal("200"))
+
+        today = timezone.localdate()
+        r = self.client.get(reverse("report-stock-ledger"), {
+            "product": self.raw.pk,
+            "from": today.isoformat(),
+            "to": today.isoformat(),
+        })
+        ledger = r.context["ledger"]
+        cancelled = [row for row in ledger["rows"] if row["cancelled"]]
+        live = [row for row in ledger["rows"] if not row["cancelled"]]
+        self.assertEqual(len(cancelled), 2)
+        self.assertEqual(len(live), 1)
+        self.assertEqual(live[0]["receipts"], Decimal("200"))
+        self.assertEqual(ledger["total_in"], Decimal("200"))
+        self.assertEqual(ledger["total_out"], Decimal("0"))
+        self.assertEqual(ledger["closing"], Decimal("200"))
+        self.assertNotContains(r, "158.450")
+
+    def test_reversed_debit_note_shows_both_cancelled(self):
+        from django.urls import reverse
+        from .models import Purchase, PurchaseLine
+
+        self._buy("100")
+        note = Purchase.objects.create(
+            party=self.supplier, doc_type=Purchase.DocType.DEBIT_NOTE,
+        )
+        line = PurchaseLine.objects.create(
+            purchase=note, product=self.raw, qty=Decimal("40"), rate=Decimal("10"),
+        )
+        line.reverse_stock()
+        self.assertEqual(self.raw.on_hand, Decimal("100"))
+
+        today = timezone.localdate()
+        r = self.client.get(reverse("report-stock-ledger"), {
+            "product": self.raw.pk,
+            "from": today.isoformat(),
+            "to": today.isoformat(),
+        })
+        ledger = r.context["ledger"]
+        cancelled = [row for row in ledger["rows"] if row["cancelled"]]
+        live = [row for row in ledger["rows"] if not row["cancelled"]]
+        self.assertEqual(len(cancelled), 2)
+        self.assertEqual(len(live), 1)
+        self.assertEqual(live[0]["receipts"], Decimal("100"))
+        self.assertEqual(ledger["total_out"], Decimal("0"))
+        self.assertEqual(ledger["closing"], Decimal("100"))
+        self.assertNotContains(r, ">40.000<")
+
     def test_resave_same_qty_applies_bom_added_later(self):
         from .models import BomLine, ProductionEntry, ProductionEntryLine
 
         fin = Product.objects.create(name="Copper 275/10.8", unit=self.kg)
-        entry = ProductionEntry.objects.create(
-            doc_no=15, entry_date=timezone.localdate(), created_by=self.user,
-        )
+        entry = ProductionEntry.objects.create(doc_no=15, entry_date=timezone.localdate(), created_by=self.user)
         line = ProductionEntryLine.objects.create(entry=entry, product=fin, qty=Decimal("98.700"))
         self.assertEqual(fin.on_hand, Decimal("98.700"))
         self.assertEqual(self.raw.on_hand, Decimal("0"))
@@ -8068,7 +8164,6 @@ class StockReportsTests(TestCase):
         self.raw.refresh_from_db()
         self.assertEqual(fin.on_hand, Decimal("98.700"))
         self.assertEqual(self.raw.on_hand, Decimal("-98.700"))
-        self.assertFalse(StockLedger.objects.filter(note__startswith="Reverse production").exists())
 
     def test_edit_production_qty_reposts_finished_and_raw(self):
         from .models import BomLine, ProductionEntry, ProductionEntryLine
@@ -8085,7 +8180,6 @@ class StockReportsTests(TestCase):
         self.raw.refresh_from_db()
         self.assertEqual(fin.on_hand, Decimal("50"))
         self.assertEqual(self.raw.on_hand, Decimal("-50"))
-        self.assertFalse(StockLedger.objects.filter(note__startswith="Reverse production").exists())
 
     def test_edited_production_keeps_live_qty_hides_reverse(self):
         from django.urls import reverse

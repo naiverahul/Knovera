@@ -184,10 +184,14 @@ def _is_cancelled_dispatch_row(row) -> bool:
 
 _PRODUCTION_NOTE = re.compile(r"^Production #(\d+)$")
 _REVERSE_PRODUCTION_NOTE = re.compile(r"^Reverse production #(\d+)$")
+# Purchase Invoice / legacy "Purchase NO", and Debit note. Optional MDB suffix ignored.
+_PURCHASE_PAIR_NOTE = re.compile(
+    r"^(Reverse )?(Purchase Invoice|Debit [Nn]ote|Purchase) (\S+)"
+)
 
 
 def _production_cancel_index(product_ids):
-    """PKs of reversed production and the matching original (FG In + BOM consume)."""
+    """PKs of reversed production and reversed purchases, plus matching originals."""
     phantom = set()
     if not product_ids:
         return phantom
@@ -237,6 +241,54 @@ def _production_cancel_index(product_ids):
                     del dead_bom[idx]
                     phantom.add(orig.pk)
                     phantom.add(row.pk)
+    phantom |= _purchase_cancel_index(product_ids)
+    return phantom
+
+
+def _purchase_cancel_index(product_ids):
+    """PKs of a purchase (or debit note) and the reverse that undoes the same qty.
+
+    An edited line posts a new live row after the reverse. Only the old qty and
+    its reverse are cancelled, so the replacement stays on the ledger.
+    """
+    phantom = set()
+    if not product_ids:
+        return phantom
+    rows = list(
+        StockLedger.objects.filter(product_id__in=product_ids)
+        .filter(
+            Q(note__startswith="Purchase ")
+            | Q(note__startswith="Reverse Purchase ")
+            | Q(note__startswith="Debit note ")
+            | Q(note__startswith="Debit Note ")
+            | Q(note__startswith="Reverse Debit ")
+        )
+        .select_related("product", "product__unit")
+        .order_by("created_at", "id")
+    )
+    by_pid = defaultdict(list)
+    for row in rows:
+        by_pid[row.product_id].append(row)
+    for prow in by_pid.values():
+        open_lots = defaultdict(deque)
+        for row in prow:
+            match = _PURCHASE_PAIR_NOTE.match(row.note or "")
+            if not match:
+                continue
+            kind = "debit" if match.group(2).lower().startswith("debit") else "purchase"
+            key = (kind, match.group(3))
+            if match.group(1):
+                q = _qty(row)
+                bucket = open_lots[key]
+                idx = next((i for i, orig in enumerate(bucket) if _qty(orig) == -q), None)
+                if idx is None:
+                    continue
+                orig = bucket[idx]
+                del bucket[idx]
+                phantom.add(orig.pk)
+                phantom.add(row.pk)
+            else:
+                open_lots[key].append(row)
     return phantom
 
 

@@ -1043,7 +1043,6 @@ input[type="checkbox"],input[type="radio"]{width:auto;accent-color:var(--accent)
         {% if "purchases" in access_keys %}<a href="{% url 'purchase-new' %}">New Purchase</a>{% endif %}
         {% if "bills" in access_keys %}<a href="{% url 'bill-new' %}">New Bill</a>{% endif %}
         {% if "dispatch" in access_keys %}<a href="{% url 'dispatch-new' %}">New Dispatch Slip</a>{% endif %}
-        {% if "dispatch" in access_keys %}<a href="{% url 'empty-return-new' %}">Empty packing return</a>{% endif %}
         {% if "dispatch" in access_keys %}<a href="{% url 'empty-return-list' %}">Empty returns</a>{% endif %}
         {% if "production" in access_keys %}<a href="{% url 'production-new' %}">New Production Entry</a>{% endif %}
         {% if "bookings" in access_keys %}<a href="{% url 'booking-new' %}">Book Order</a>{% endif %}

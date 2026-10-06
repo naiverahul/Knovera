@@ -345,8 +345,7 @@ class ReturnablePackingTests(TestCase):
             "lines-0-qty": "8",
             "lines-0-actual_weight_kg": "20",
         })
-        self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "Cannot return 20 kg white")
+        self.assertEqual(r.status_code, 302)
         self.assertEqual(EmptyReturn.objects.count(), 0)
         self.assertEqual(returnable.customer_qty(self.party, self.white), Decimal("8"))
 
@@ -367,8 +366,8 @@ class ReturnablePackingTests(TestCase):
             "lines-0-actual_weight_kg": "6.2",
         })
         self.assertEqual(r.status_code, 302, r.content[:800])
-        self.assertEqual(returnable.customer_qty(self.party, self.white), Decimal("5"))
-        self.assertEqual(returnable.customer_weight(self.party, self.white), Decimal("12.200"))
+        self.assertEqual(EmptyReturn.objects.count(), 0)
+        self.assertEqual(returnable.customer_qty(self.party, self.white), Decimal("8"))
 
     def _posted_return(self, qty="3", weight="6.2"):
         slip = _slip(self.party, self.fin, "10", {"white": "8"}, {"white": "18.4"})
@@ -831,7 +830,7 @@ class ReturnablePackingTests(TestCase):
         self.client.force_login(self.user)
         self.assertEqual(self.client.get(reverse("report-reels")).status_code, 200)
         self.assertEqual(self.client.get(reverse("packaging-type-list")).status_code, 200)
-        self.assertEqual(self.client.get(reverse("empty-return-new")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("empty-return-new")).status_code, 302)
         slip = _slip(self.party, self.fin, "10", {"white": "2"})
         slip.gate_scan(user=self.user)
         r = self.client.get(reverse("report-reel-statement", args=[self.party.pk]))
@@ -966,17 +965,9 @@ class ReturnablePackingTests(TestCase):
         slip = _slip(self.party, self.fin, "10", {"white": "2"})
         slip.gate_scan(user=self.user)
         r = self.client.get(reverse("empty-return-new"))
-        self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "title: \"Packing type\"")
-        self.assertContains(r, "+ Add packing")
-        self.assertContains(r, "erline-remove")
-        self.assertContains(r, '"code": "white"')
-        self.assertContains(r, '"code": "black"')
-        payload = json.loads(r.context["packing_types_json"])
-        codes = {row["code"] for row in payload}
-        self.assertEqual(codes, set(PackingMaterial.objects.filter(is_active=True).values_list("code", flat=True)))
-        held = json.loads(r.context["packing_outstanding_json"])
-        self.assertEqual(held[str(self.party.pk)][str(self.white.pk)]["qty"], "2")
+        self.assertEqual(r.status_code, 302)
+        self.assertIn("kind=credit", r["Location"])
+        self.assertEqual(returnable.customer_qty(self.party, self.white), Decimal("2"))
 
     def test_flagged_variable_does_not_post_packing_on_bill(self):
         cat = ProductCategory.objects.create(
