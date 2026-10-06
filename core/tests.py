@@ -5389,7 +5389,10 @@ class UserAccessGrantTests(TestCase):
         self.assertNotContains(form, "phase-20.json")
         payment = self.client.get("/vouchers/payment/new/")
         self.assertContains(payment, 'data-next="/production/new/"')
-        self.assertNotContains(self.client.get("/reels/returns/new/"), "phase-21.json")
+        self.assertRedirects(
+            self.client.get("/reels/returns/new/"),
+            "/bills/new/?kind=credit&source=blank",
+        )
         picker = self.client.get("/tutorial/")
         self.assertContains(picker, "/production/new/")
         body = Path("core/static/core/tutorial/phase-21.json").read_text()
