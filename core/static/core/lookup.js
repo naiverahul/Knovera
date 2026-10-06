@@ -148,7 +148,7 @@
   };
 
   Instance.prototype.open = function (seed) {
-    if (this.select.disabled) return;
+    if (this.field.disabled) return;
     if (!overlay) buildOverlay();
     current = this;
 

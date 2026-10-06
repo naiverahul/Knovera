@@ -293,6 +293,9 @@ class PackingAcceptanceTests(TestCase):
         self.assertIn("rp-pack-sel", html)
         self.assertIn("showCreditPackingPanel", html)
         self.assertIn(f'const COPPER_ID = "{copper.pk}"', html)
+        gate = html.split("function syncProductGate")[1].split("function loadPartyRates")[0]
+        self.assertIn("sel.disabled = !currentPartyId();", gate)
+        self.assertNotIn("reelReturnMode()", gate)
         r = self.client.post(reverse("bill-new") + "?kind=credit&source=blank", {
             "party": self.party.pk, "bill_date": "2026-10-06",
             "doc_type": Bill.DocType.CREDIT_NOTE, "kind": "credit",

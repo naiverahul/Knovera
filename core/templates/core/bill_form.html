@@ -494,11 +494,12 @@ function productVisible(p){
   return !p.party_id || String(p.party_id) === String(currentPartyId());
 }
 
-/* Product picking is locked until a customer is chosen. */
+/* Product picking is locked until a customer is chosen.
+   Empty credit notes default to copper; the picker stays usable like sales. */
 function syncProductGate(){
   const sel = document.getElementById("eProduct");
   if(!sel) return;
-  sel.disabled = !currentPartyId() || reelReturnMode() === "empty";
+  sel.disabled = !currentPartyId();
   if(window.Lookup) Lookup.sync(sel);
 }
 
