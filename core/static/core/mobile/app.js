@@ -1206,6 +1206,20 @@
     const nextBtn = document.getElementById("nextBtn");
     if (nextBtn) nextBtn.onclick = resetScan;
   }
+  let chartLoad = null;
+  function loadChart() {
+    if (window.Chart) return Promise.resolve();
+    if (!chartLoad) {
+      chartLoad = new Promise(function (resolve, reject) {
+        const s = document.createElement("script");
+        s.src = cfg.chart;
+        s.onload = resolve;
+        s.onerror = function (e) { chartLoad = null; reject(e); };
+        document.head.appendChild(s);
+      });
+    }
+    return chartLoad;
+  }
   let scannerLoad = null;
   function loadScanner() {
     if (window.KnoveraScanner) return Promise.resolve(window.KnoveraScanner);
@@ -2938,6 +2952,7 @@
       }
       root.innerHTML = top("Analytics", { fallback: "/more" }) + `<main class="page">${body}</main>`;
       root.querySelectorAll("[data-sec]").forEach((b) => { b.onclick = () => go("/analytics/" + b.getAttribute("data-sec")); });
+      if (d.trend && cfg.chart) await loadChart().catch(() => {});
       if (d.trend && window.Chart) {
         const canvas = document.getElementById("c");
         if (state.chart) { try { state.chart.destroy(); } catch (e) {} }

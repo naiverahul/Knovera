@@ -30,13 +30,13 @@ window.KNOVERA = {
   csrf: "{{ csrf_token }}",
   asset: "{{ mobile_asset }}",
   icon: "{% static 'core/icons/icon-192.png' %}",
+  chart: "{% static 'core/chart.umd.js' %}",
   login: "{% url 'login' %}?next={{ script_prefix }}/app/",
   logout: "{% url 'logout' %}",
   choose: "{% url 'experience-choose' %}",
   setup2fa: "{% url 'two-factor-setup' %}?next={{ script_prefix }}/app/"
 };
 </script>
-<script src="{% static 'core/chart.umd.js' %}"></script>
 <script src="{% static 'core/inr.js' %}"></script>
 <script src="{% static 'core/mobile/gate_offline.js' %}?v={{ mobile_asset }}"></script>
 <script src="{% url 'mobile-js' %}?v={{ mobile_asset }}"></script>

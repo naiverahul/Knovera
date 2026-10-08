@@ -2291,16 +2291,25 @@ def bill_form(request, pk=None):
             )
         )
         bookings_by_bill = defaultdict(list)
+        lines_by_bill = defaultdict(list)
         if invoice_rows:
             for ln in BillLine.objects.filter(
                 bill_id__in=[row["id"] for row in invoice_rows],
-                booking_line_id__isnull=False,
-            ).values("bill_id", "product_id", "units", "booking_line__booked_rate"):
-                bookings_by_bill[ln["bill_id"]].append({
+            ).values(
+                "bill_id", "product_id", "units", "rate",
+                "booking_line_id", "booking_line__booked_rate",
+            ):
+                lines_by_bill[ln["bill_id"]].append({
                     "product_id": ln["product_id"],
                     "units": str(ln["units"]),
-                    "rate": str(ln["booking_line__booked_rate"]),
+                    "rate": str(ln["rate"]),
                 })
+                if ln["booking_line_id"]:
+                    bookings_by_bill[ln["bill_id"]].append({
+                        "product_id": ln["product_id"],
+                        "units": str(ln["units"]),
+                        "rate": str(ln["booking_line__booked_rate"]),
+                    })
         invoices_payload = [
             {
                 "id": row["id"],
@@ -2309,6 +2318,7 @@ def bill_form(request, pk=None):
                 "party_id": row["party_id"],
                 "party": row["party__name"],
                 "amount": str(row["grand_total"]),
+                "lines": lines_by_bill.get(row["id"], []),
                 "bookings": bookings_by_bill.get(row["id"], []),
             }
             for row in invoice_rows
