@@ -9518,7 +9518,7 @@ class ChromeAppIconTests(SimpleTestCase):
             "icons/icon-512-maskable.png",
             "icons/apple-touch-icon.png",
             "icons/favicon-32.png",
-            "icons/knovera.svg",
+            "icons/ytna.svg",
         ):
             self.assertTrue((static / rel).is_file(), rel)
 
