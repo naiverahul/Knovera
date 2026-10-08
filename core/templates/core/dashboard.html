@@ -233,9 +233,9 @@
 <div class="morph-layer" id="morphLayer" aria-hidden="true"></div>
 {% endblock %}
 {% block scripts %}
-<script src="{% static 'core/chart.umd.js' %}"></script>
+<script src="{% static 'core/chart.umd.js' %}" defer></script>
 <script>
-(function () {
+document.addEventListener("DOMContentLoaded", function () {
   const cs = getComputedStyle(document.documentElement);
   const accent = cs.getPropertyValue("--accent").trim();
   const rest = cs.getPropertyValue("--border").trim();
@@ -255,7 +255,7 @@
   }
   barChart("salesChart", '{{ sales_chart|escapejs }}', "Sales ₹");
   barChart("purchaseChart", '{{ purchase_chart|escapejs }}', "Purchases ₹");
-})();
+});
 </script>
 <script src="{% static 'core/chat.js' %}"></script>
 <script src="{% static 'core/dashboard-rails.js' %}"></script>

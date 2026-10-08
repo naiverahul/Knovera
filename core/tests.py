@@ -6,6 +6,7 @@ These use a throwaway test database — they never touch the working data.
 from datetime import timedelta
 from decimal import Decimal
 import json
+from pathlib import Path
 
 from django.template.loader import render_to_string
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -1024,7 +1025,9 @@ class RateEngineViewTests(TestCase):
         self.assertContains(r, 'id="eLineKind"')
         self.assertContains(r, ">Packing material</option>")
         self.assertNotContains(r, "— all products —")
-        self.assertIn("fifoOrderedRate(MATERIAL_BALANCES", r.content.decode())
+        self.assertContains(r, "core/purchase_form.js")
+        js = (Path(__file__).resolve().parent / "static" / "core" / "purchase_form.js").read_text()
+        self.assertIn("fifoOrderedRate(MATERIAL_BALANCES", js)
 
     def test_purchase_form_posts_rate_calc_snapshot(self):
         from .models import PurchaseLine
@@ -3305,8 +3308,10 @@ class CustomBookingWorkflowTests(TestCase):
         self.assertEqual(edit.status_code, 200)
         self.assertContains(edit, 'class="ibar save"')
         self.assertContains(edit, 'id="booking_date"')
-        self.assertContains(edit, "bookingNamedUrl(BOOKING_EDIT_TPL")
-        self.assertNotContains(edit, "location.href = `/booking/${d.id}/edit/`")
+        self.assertContains(edit, "core/booking_form.js")
+        js = (Path(__file__).resolve().parent / "static" / "core" / "booking_form.js").read_text()
+        self.assertIn("bookingNamedUrl(BOOKING_EDIT_TPL", js)
+        self.assertNotIn("location.href = `/booking/${d.id}/edit/`", js)
 
         listing = self.client.get(reverse("booking-list"))
         self.assertContains(listing, b.booking_no)
