@@ -5736,6 +5736,75 @@ class BillLine(models.Model):
                     return
             self.booking_line = None
 
+    def _credit_parent(self):
+        if not self.bill_id:
+            return None
+        parent = self._state.fields_cache.get("bill")
+        if parent is None or parent.pk != self.bill_id:
+            parent = Bill.objects.filter(pk=self.bill_id).only(
+                "doc_type", "reel_return", "against_bill_id",
+            ).first()
+        if parent is None or parent.doc_type != Bill.DocType.CREDIT_NOTE:
+            return None
+        return parent
+
+    def _locked_credit_rate(self, posted_rate):
+        """Rate a credit note must keep. The mill snapshot must not replace it.
+
+        A full return that is tied to a booking uses that lot's booked rate.
+        Otherwise the rate already on the original bill for this product.
+        A positive rate typed on the voucher is kept when that bill has none.
+        """
+        parent = self._credit_parent()
+        if parent is None:
+            return None
+        if (parent.reel_return or "") == "full" and self.booking_line_id:
+            booked = self.booking_line.booked_rate
+            if booked and booked > 0:
+                return booked
+        if parent.against_bill_id and self.product_id:
+            original = (
+                BillLine.objects.filter(
+                    bill_id=parent.against_bill_id,
+                    product_id=self.product_id,
+                    rate__gt=0,
+                )
+                .order_by("sort_order", "id")
+                .values_list("rate", flat=True)
+                .first()
+            )
+            if original:
+                return original
+        if posted_rate and posted_rate > 0:
+            return posted_rate
+        return None
+
+    def _stamp_credit_rate(self, rate):
+        self.rate = rate
+        calc = self.rate_calc
+        if not isinstance(calc, dict) or calc.get("inputs") is None:
+            return
+        calc = dict(calc)
+        inputs = dict(calc.get("inputs") or {})
+        inputs["rod_rate"] = float(rate)
+        inputs["drawing"] = 0
+        inputs["bunching"] = 0
+        calc["inputs"] = inputs
+        results = []
+        for row in calc.get("results") or []:
+            if not isinstance(row, dict):
+                results.append(row)
+                continue
+            row = dict(row)
+            if row.get("is_rate") or row.get("code") == "rod_rate":
+                row["value"] = float(rate)
+            elif row.get("code") in ("drawing", "bunching"):
+                row["value"] = 0
+            results.append(row)
+        if results:
+            calc["results"] = results
+        self.rate_calc = calc
+
     def save(self, *args, **kwargs):
         self._clear_booking_link_if_note()
         if self.product_id:
@@ -5743,6 +5812,7 @@ class BillLine(models.Model):
                 self.hsn_code = self.product.hsn_code or ""
             if not self.unit_label and self.product.unit_id:
                 self.unit_label = self.product.unit.code
+        posted_rate = self.rate
         if (self.rate_calc or {}).get("inputs") is not None:
             from .rate_engine import snapshot_bill_line  # lazy: avoids import cycle
 
@@ -5751,6 +5821,13 @@ class BillLine(models.Model):
             rows = self.component_rows
             if rows:
                 self.rate = sum((r["amount"] for r in rows), Decimal("0")).quantize(Decimal("0.01"))
+                posted_rate = self.rate
+        locked = self._locked_credit_rate(posted_rate)
+        if locked is not None:
+            self._stamp_credit_rate(locked)
+            update_fields = kwargs.get("update_fields")
+            if update_fields is not None:
+                kwargs["update_fields"] = list(dict.fromkeys([*update_fields, "rate", "rate_calc"]))
         super().save(*args, **kwargs)
 
     def __str__(self):

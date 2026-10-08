@@ -1182,11 +1182,7 @@ function fillAgainstInvoice(){
     dt.value = "";
   }
   const prod = document.getElementById("eProduct");
-  const back = prod && prod.value ? creditBookingRate(prod.value) : null;
-  if(back != null){
-    document.getElementById("eRate").value = money(back);
-    syncEntryAmount();
-  }
+  if(KIND === "credit" && prod && prod.value) loadRatePanel(prod.value);
 }
 
 function syncEntryAmount(){
@@ -2004,6 +2000,15 @@ async function loadRatePanel(productId, seedInputs){
   await PARTY_RATES_READY;
   const last = PARTY_RATES[String(p.id)] || {};
   const seedValues = Object.assign({}, last.inputs || {}, seedInputs || {});
+  if(KIND === "credit"){
+    const locked = creditLockedRate(p.id);
+    const keep = locked ? locked.rate : (Number(last.rate) || 0);
+    if(keep > 0){
+      seedValues.rod_rate = keep;
+      seedValues.drawing = 0;
+      seedValues.bunching = 0;
+    }
+  }
   const booked = bookedRodRate(p);
   if((seedValues.rod_rate === undefined || seedValues.rod_rate === "" || seedValues.rod_rate == null) && booked != null){
     seedValues.rod_rate = booked;
@@ -2173,6 +2178,23 @@ function creditBookingRate(productId){
   return hit ? hit.rate : null;
 }
 
+function creditBillRate(productId){
+  if(KIND !== "credit" || !productId) return null;
+  const against = document.getElementById("id_against_bill")?.value;
+  if(!against) return null;
+  const inv = INVOICES.find(b => String(b.id) === String(against));
+  const hit = ((inv && inv.lines) || []).find(x => String(x.product_id) === String(productId) && Number(x.rate) > 0);
+  return hit ? hit.rate : null;
+}
+
+function creditLockedRate(productId){
+  const booked = creditBookingRate(productId);
+  if(booked != null && Number(booked) > 0) return {rate: Number(booked), source: "booking"};
+  const billed = creditBillRate(productId);
+  if(billed != null && Number(billed) > 0) return {rate: Number(billed), source: "bill"};
+  return null;
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   fillProductSelect();
   fillChargeSelect();
@@ -2233,18 +2255,20 @@ document.addEventListener("DOMContentLoaded", () => {
       document.getElementById("eDesc").value = (picked && picked.name) || opt.textContent.replace(/\s*\([^)]*\)\s*$/, "");
     }
     await PARTY_RATES_READY;
-    // Default rate: booking on the original bill > FIFO leftover > last billed > product master.
+    // Credit note: booking rate on a full return, else the rate printed on the original bill.
     const last = PARTY_RATES[opt.value];
-    const back = creditBookingRate(opt.value);
+    const locked = creditLockedRate(opt.value);
     const booked = LINKS_BOOKINGS ? fifoBookedRate(MATERIAL_BALANCES[opt.value]) : null;
     if(!draftComps.length){
-      if(back != null) document.getElementById("eRate").value = money(back);
+      if(locked) document.getElementById("eRate").value = money(locked.rate);
       else if(booked != null) document.getElementById("eRate").value = money(booked);
       else if(last) document.getElementById("eRate").value = money(last.rate);
       else if(opt.dataset.rate) document.getElementById("eRate").value = opt.dataset.rate;
     }
-    if(hintEl) hintEl.textContent = back != null
-      ? `Booking on the original bill: ₹${money(back)}`
+    if(hintEl) hintEl.textContent = locked
+      ? (locked.source === "booking"
+        ? `Booking rate on this bill: ₹${money(locked.rate)}`
+        : `Rate on this bill: ₹${money(locked.rate)}`)
       : (booked != null
         ? `FIFO booked leftover: ₹${money(booked)}`
         : (last
