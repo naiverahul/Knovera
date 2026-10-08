@@ -2161,6 +2161,51 @@ class BookingReserveTests(TestCase):
         self.assertEqual(bl.remaining_qty(), Decimal("4"))
         self.assertEqual(self.sheet.on_hand, before)
 
+    def test_credit_note_save_uses_bill_rate_when_panel_rate_is_zero(self):
+        """A zero mill snapshot must not roll the credit note back.
+
+        The rate panel posts rod/drawing/bunching at 0. That used to replace
+        the bill rate, the voucher total became zero, and Save discarded the note.
+        """
+        import json
+
+        from .models import Bill, BillLine
+
+        inv = Bill.objects.create(party=self.customer, doc_type=Bill.DocType.INVOICE)
+        BillLine.objects.create(
+            bill=inv, product=self.sheet, description=self.sheet.name,
+            units=Decimal("3"), rate=Decimal("1401"),
+        )
+        self.client.force_login(self.user)
+        page = self.client.get("/bills/new/?kind=credit&source=blank")
+        self.assertContains(page, "1401")
+        r = self._note_post(
+            "/bills/new/?kind=credit&source=blank", self.customer, self.sheet, "2", "0", "",
+            kind="credit", side="sale",
+            extra={
+                "against_bill": str(inv.pk),
+                "reel_return": "full",
+                "lines-0-rate_calc": json.dumps({
+                    "inputs": {
+                        "rod_rate": 0, "drawing": 0, "bunching": 0,
+                        "gross_weight": 2, "net_weight": 2,
+                    },
+                    "results": [
+                        {"code": "rod_rate", "kind": "input", "value": 0},
+                        {"code": "drawing", "kind": "input", "value": 0},
+                        {"code": "bunching", "kind": "input", "value": 0},
+                        {"code": "rate", "kind": "result", "is_rate": True, "value": 0},
+                    ],
+                }),
+            },
+        )
+        self.assertEqual(r.status_code, 302, r.content[:800])
+        note = Bill.objects.get(doc_type=Bill.DocType.CREDIT_NOTE)
+        line = note.lines.get()
+        self.assertEqual(line.rate, Decimal("1401"))
+        self.assertEqual(note.grand_total, Decimal("2802"))
+        self.assertEqual(line.rate_calc["inputs"]["rod_rate"], 1401.0)
+
     def test_sales_debit_note_does_not_touch_booking_ledger(self):
         from .models import Bill, Booking
 
@@ -7270,9 +7315,12 @@ class ProductionAndLookupTests(TestCase):
         self.assertContains(r, "ai-panel")
         self.assertContains(r, "aiSplitter")
         self.assertContains(r, "Ask AI")
-        self.assertContains(r, "ai-typing")
-        self.assertContains(r, "ai-typing-dot")
-        self.assertContains(r, "ai-typing-shimmer")
+        self.assertContains(r, "core/base.css")
+        from pathlib import Path
+
+        css = (Path(__file__).resolve().parent / "static" / "core" / "base.css").read_text()
+        for cls in ("ai-typing", "ai-typing-dot", "ai-typing-shimmer"):
+            self.assertIn(cls, css)
         self.assertNotContains(r, "ai-chip")
         self.assertNotContains(r, "Which products are below the low-stock threshold")
         self.assertContains(r, "Hide recent stock activity")
