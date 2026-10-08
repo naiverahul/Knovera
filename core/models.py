@@ -27,6 +27,19 @@ vehicle_number_validator = RegexValidator(
 )
 
 
+def sync_defaults(model, key: str, rows: dict) -> None:
+    """Seed rows keyed by ``key``; one SELECT, and writes only missing or drifted rows."""
+    existing = {getattr(o, key): o for o in model.objects.filter(**{f"{key}__in": list(rows)})}
+    for value, fields in rows.items():
+        obj = existing.get(value)
+        if obj is None:
+            model.objects.create(**{key: value}, **fields)
+        elif any(getattr(obj, f) != v for f, v in fields.items()):
+            for f, v in fields.items():
+                setattr(obj, f, v)
+            obj.save()
+
+
 def normalize_vehicle_number(raw: str) -> str:
     return (raw or "").upper().replace(" ", "").replace("-", "")
 
@@ -168,14 +181,13 @@ class Unit(models.Model):
 
     @classmethod
     def ensure_standards(cls):
-        for code, name, is_weight, uqc in cls.STANDARD:
-            cls.objects.update_or_create(
-                code=code,
-                defaults={
-                    "name": name, "is_weight": is_weight, "uqc": uqc,
-                    "is_standard": True, "is_active": True,
-                },
-            )
+        sync_defaults(cls, "code", {
+            code: {
+                "name": name, "is_weight": is_weight, "uqc": uqc,
+                "is_standard": True, "is_active": True,
+            }
+            for code, name, is_weight, uqc in cls.STANDARD
+        })
 
     @classmethod
     def get_nos(cls) -> "Unit":
@@ -3699,17 +3711,16 @@ class PurchaseAccount(models.Model):
             ("CENTRAL SALES", "na", Decimal("0"), 90),
             ("PURCHASE (NO GST)", "na", Decimal("0"), 100),
         ]
-        for name, region, pct, order in defaults:
-            cls.objects.update_or_create(
-                name=name,
-                defaults={
-                    "tax_type": cls.TaxType.GST,
-                    "region": region,
-                    "gst_percent": pct,
-                    "is_active": True,
-                    "sort_order": order,
-                },
-            )
+        sync_defaults(cls, "name", {
+            name: {
+                "tax_type": cls.TaxType.GST,
+                "region": region,
+                "gst_percent": pct,
+                "is_active": True,
+                "sort_order": order,
+            }
+            for name, region, pct, order in defaults
+        })
 
 
 class PurchaseChargeAccount(models.Model):
@@ -3782,19 +3793,18 @@ class PurchaseChargeAccount(models.Model):
             ("5% INTERSTATE PURCHASE (IGST)", Decimal("5"), "before", "add", True, 80, "skip"),
             ("Round Off Adj.", Decimal("0"), "after", "add", False, 90, "other_purchase"),
         ]
-        for name, pct, ba, al, is_tax, order, ekind in defaults:
-            cls.objects.update_or_create(
-                name=name,
-                defaults={
-                    "percent": pct,
-                    "before_after": ba,
-                    "add_less": al,
-                    "is_tax": is_tax,
-                    "is_active": True,
-                    "sort_order": order,
-                    "expense_kind": ekind,
-                },
-            )
+        sync_defaults(cls, "name", {
+            name: {
+                "percent": pct,
+                "before_after": ba,
+                "add_less": al,
+                "is_tax": is_tax,
+                "is_active": True,
+                "sort_order": order,
+                "expense_kind": ekind,
+            }
+            for name, pct, ba, al, is_tax, order, ekind in defaults
+        })
 
 
 class Purchase(models.Model):
