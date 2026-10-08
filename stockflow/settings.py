@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
 import os
+import sys
 from pathlib import Path
 
 from django.utils.csp import CSP
@@ -195,14 +196,19 @@ DECIMAL_SEPARATOR = '.'
 
 STATIC_URL = f"{SCRIPT_PREFIX}/static/" if SCRIPT_PREFIX else "static/"
 STATIC_ROOT = Path(os.environ.get("STOCKFLOW_STATIC_ROOT", BASE_DIR / "staticfiles"))
-# CompressedStaticFilesStorage: gzip/brotli siblings after collectstatic; {% static %}
-# paths stay stable (no manifest) so CI tests with DEBUG=0 keep working.
+# Manifest (hashed names) lets WhiteNoise send 1-year immutable cache headers.
+# Tests run without collectstatic, so they keep stable unhashed names.
+_TESTING = len(sys.argv) > 1 and sys.argv[1] == "test"
 STORAGES = {
     "default": {
         "BACKEND": "django.core.files.storage.FileSystemStorage",
     },
     "staticfiles": {
-        "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
+        "BACKEND": (
+            "whitenoise.storage.CompressedStaticFilesStorage"
+            if DEBUG or _TESTING
+            else "whitenoise.storage.CompressedManifestStaticFilesStorage"
+        ),
     },
 }
 # Local runserver: serve app static without collectstatic.
