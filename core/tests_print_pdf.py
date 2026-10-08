@@ -44,7 +44,7 @@ class PrintCreditCoverageTests(SimpleTestCase):
         html = render_to_string("core/_print_credit.html", {"company_name": "Test Co"})
         self.assertIn(CREDIT_PREFIX, html)
         self.assertIn("Made Using YTNA AI for Test Co", html)
-        self.assertIn("knovera-ai-mark.svg", html)
+        self.assertIn("ytna-ai-mark.svg", html)
         self.assertIn("@media print", html)
         self.assertIn("@page{margin:10mm}", html)
         self.assertIn("9pt", html)

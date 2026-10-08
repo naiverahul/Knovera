@@ -15,7 +15,7 @@ from typing import Iterable
 
 from django.utils import timezone
 
-from .costing import average_raw_cost, unit_cost
+from .costing import average_raw_cost_map, unit_costs_for
 from .inr import indian_group, inr_compact
 from .models import (
     Bill,
@@ -266,17 +266,11 @@ def _row_day(row) -> date:
     return stock_row_day(row)
 
 
-def _avg_cost(product, as_of: date) -> Decimal:
-    return average_raw_cost(product, as_of=as_of) or ZERO
-
-
-def _unit_rate(product, as_of: date, latest: dict, bucket: str) -> Decimal:
-    avg = _avg_cost(product, as_of)
+def _unit_rate(product, avg: Decimal, cost: Decimal, latest: dict, bucket: str) -> Decimal:
     last = latest.get(product.pk) or ZERO
     sale = product.sale_rate or ZERO
     if bucket == "rm":
         return avg or last or sale
-    cost = unit_cost(product, as_of=as_of) or ZERO
     return sale or cost or avg or last
 
 
@@ -590,7 +584,12 @@ def build(
 
     opening, period, wastage, closing, truncated = _collect(products, date_from, date_to)
     latest = _latest_rates([p.pk for p in products], date_to)
-    rates = {p.pk: _unit_rate(p, date_to, latest, buckets[p.pk]) for p in products}
+    avg_map = average_raw_cost_map([p.pk for p in products], as_of=date_to)
+    cost_map = unit_costs_for(products, as_of=date_to)
+    rates = {
+        p.pk: _unit_rate(p, avg_map.get(p.pk) or ZERO, cost_map.get(p.pk) or ZERO, latest, buckets[p.pk])
+        for p in products
+    }
     period_days = max((date_to - date_from).days + 1, 1)
     threshold = CompanyProfile.get().low_stock_threshold or ZERO
 

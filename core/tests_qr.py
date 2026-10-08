@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import qrcode
 from django.contrib.auth.models import User
-from django.db import close_old_connections
+from django.db import close_old_connections, connections
 from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
@@ -156,7 +156,7 @@ class ConcurrentGateScanTests(TransactionTestCase):
                 row = Dispatch.objects.get(pk=pk)
                 out[idx] = row.gate_scan(user=user)
             finally:
-                close_old_connections()
+                connections.close_all()
 
         threads = [threading.Thread(target=worker, args=(i,)) for i in (0, 1)]
         for t in threads:
@@ -197,7 +197,7 @@ class ConcurrentGateScanTests(TransactionTestCase):
                 )
                 codes[idx] = (r.status_code, r.json().get("stock_reduced"), r.json().get("already_gated"))
             finally:
-                close_old_connections()
+                connections.close_all()
 
         threads = [threading.Thread(target=worker, args=(i,)) for i in (0, 1)]
         for t in threads:

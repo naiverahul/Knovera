@@ -9518,7 +9518,7 @@ class ChromeAppIconTests(SimpleTestCase):
             "icons/icon-512-maskable.png",
             "icons/apple-touch-icon.png",
             "icons/favicon-32.png",
-            "icons/knovera.svg",
+            "icons/ytna.svg",
         ):
             self.assertTrue((static / rel).is_file(), rel)
 
@@ -9771,3 +9771,23 @@ class SalesPurchaseBookQtyTests(TestCase):
 
 
 
+
+
+class SyncDefaultsTests(TestCase):
+    def test_second_call_only_reads(self):
+        from .models import PurchaseAccount, PurchaseChargeAccount, Unit
+
+        for seed in (Unit.ensure_standards, PurchaseAccount.ensure_defaults, PurchaseChargeAccount.ensure_defaults):
+            seed()
+            with self.assertNumQueries(1):
+                seed()
+
+    def test_drifted_default_is_restored(self):
+        from .models import PurchaseChargeAccount
+
+        PurchaseChargeAccount.ensure_defaults()
+        PurchaseChargeAccount.objects.filter(name="Freight Inward").update(is_active=False, sort_order=99)
+        PurchaseChargeAccount.ensure_defaults()
+        row = PurchaseChargeAccount.objects.get(name="Freight Inward")
+        self.assertTrue(row.is_active)
+        self.assertEqual(row.sort_order, 10)

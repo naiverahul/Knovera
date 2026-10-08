@@ -151,6 +151,8 @@ DATABASES = {
         'PASSWORD': os.environ.get("STOCKFLOW_DB_PASSWORD", "stockflow"),
         'HOST': os.environ.get("STOCKFLOW_DB_HOST", "127.0.0.1"),
         'PORT': os.environ.get("STOCKFLOW_DB_PORT", "5432"),
+        'CONN_MAX_AGE': int(os.environ.get("STOCKFLOW_DB_CONN_MAX_AGE", "60")),
+        'CONN_HEALTH_CHECKS': True,
     }
 }
 
