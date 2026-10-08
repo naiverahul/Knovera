@@ -8424,6 +8424,39 @@ class SalesVoucherKindsTests(TestCase):
         url = f"/bills/{pk}/?mode=edit" if pk else f"/bills/new/?kind={kind}&source=blank"
         return self.client.post(url, data)
 
+    def test_voucher_lines_stay_inside_the_save_form(self):
+        # A stray </div> closed the box around the form, so the lines and charges
+        # rebuilt on Save were posted without the form and every save was refused.
+        import re
+
+        self._post("invoice")
+        bill = Bill.objects.get()
+        for url in (
+            f"/bills/{bill.pk}/?mode=edit",
+            "/bills/new/?source=blank",
+            "/bills/new/?kind=credit&source=blank",
+        ):
+            html = self.client.get(url).content.decode()
+            start = html.index('id="salesForm"')
+            body = html[start:html.index("</form>", start)]
+            self.assertIn('id="hiddenForms"', body, url)
+            depth = 0
+            for tag in re.findall(r"<(/?)div[\s>]", body):
+                depth += -1 if tag else 1
+                self.assertGreaterEqual(depth, 0, url)
+
+    def test_refused_charge_row_shows_its_reason(self):
+        r = self._post("invoice", extra={
+            "charges-TOTAL_FORMS": "1",
+            "charges-0-charge_account": "999999",
+            "charges-0-percent": "0",
+            "charges-0-before_after": "after",
+            "charges-0-add_less": "add",
+            "charges-0-amount": "100",
+        })
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "Charge charge_account:")
+
     def test_menu_lists_sales_voucher_submenu(self):
         r = self.client.get("/")
         self.assertContains(r, "Sales Voucher")

@@ -164,7 +164,14 @@ button.ibar{font-family:inherit}
       {% if form.errors %}
       <ul class="errlist">{% for field, errs in form.errors.items %}{% for e in errs %}<li>{{ field }}: {{ e }}</li>{% endfor %}{% endfor %}</ul>
       {% endif %}
+      {% if formset.total_error_count %}
+      <ul class="errlist">{% for row in formset.errors %}{% for field, errs in row.items %}{% for e in errs %}<li>Line {{ field }}: {{ e }}</li>{% endfor %}{% endfor %}{% endfor %}{% for e in formset.non_form_errors %}<li>{{ e }}</li>{% endfor %}</ul>
+      {% endif %}
+      {% if charge_formset.total_error_count %}
+      <ul class="errlist">{% for row in charge_formset.errors %}{% for field, errs in row.items %}{% for e in errs %}<li>Charge {{ field }}: {{ e }}</li>{% endfor %}{% endfor %}{% endfor %}{% for e in charge_formset.non_form_errors %}<li>{{ e }}</li>{% endfor %}</ul>
+      {% endif %}
 
+      <div class="sal-head">
         <div>
           <div class="sal-row"><label>Customer</label>{{ form.party }}</div>
           <div class="party-hint" id="partyHint">{% if bill %}{{ bill.party.code }}{% if bill.party.city %} · {{ bill.party.city }}{% endif %}{% endif %}</div>
