@@ -5466,9 +5466,8 @@ class Bill(models.Model):
 
         ``empty`` — empty-reel ledger only. The product you picked stays, and
         stock does not move.
-        ``full`` — stock ledger only. Reels typed on the row stay on the
-        voucher and do not move the empty-reel ledger.
-        Blank — older notes that return stock and the original bill's reels.
+        ``full`` and blank — stock comes back, and so do the reels: the ones
+        typed on the row, else the original bill's pro-rated by returned qty.
         """
         if not self.affects_stock_in:
             return
@@ -5493,9 +5492,6 @@ class Bill(models.Model):
             delta = desired.get(pid, Decimal("0")) - current.get(pid, Decimal("0"))
             if delta and pid in products:
                 self._post_return_delta(products[pid], delta, user=user)
-        if mode == "full":
-            sync_return_packing(self, user=user, desired={})
-            return
         copy_return_packing_from_original(self)
         sync_return_packing(self, user=user)
 

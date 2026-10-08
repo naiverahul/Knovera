@@ -228,6 +228,18 @@ class PackingAcceptanceTests(TestCase):
         self.assertEqual(_bal(self.white, self.party), (D("5.000"), D("11.700")))
         self.assertEqual(_bal(self.white), (D("95.000"), D("228.300")))
 
+    def test_10d2_full_credit_note_returns_original_reels(self):
+        self._open(self.white, "100", "240.0")
+        slip = self._slip([(self.white, "10", "23.4")], units="500")
+        slip.gate_scan(user=self.user)
+        bill = Bill.from_dispatch(slip, user=self.user)
+        note = self._credit_note(bill, "250")  # half returned, no reels typed
+        note.reel_return = "full"
+        note.save(update_fields=["reel_return"])
+        note.sync_return_stock(user=self.user)
+        self.assertEqual(_bal(self.white, self.party), (D("5.000"), D("11.700")))
+        self.assertEqual(_bal(self.white), (D("95.000"), D("228.300")))
+
     def test_10e_credit_note_delete_undoes_its_own_reversal(self):
         self._open(self.white, "100", "240.0")
         slip = self._slip([(self.white, "10", "23.4")])
@@ -273,9 +285,9 @@ class PackingAcceptanceTests(TestCase):
         self.assertEqual(self.prod.on_hand, D("-400.000"))
         row = note.lines.get().packing_items.get()
         self.assertEqual((row.packaging_type_id, row.qty), (self.white.pk, D("4.000")))
-        self.assertFalse(PackingTransaction.objects.filter(bill=note).exists())
-        self.assertEqual(_bal(self.white), (D("90.000"), D("216.600")))
-        self.assertEqual(_bal(self.white, self.party), (D("10.000"), D("23.400")))
+        # Full return brings the typed reels back off the customer.
+        self.assertEqual(_bal(self.white), (D("94.000"), D("225.960")))
+        self.assertEqual(_bal(self.white, self.party), (D("6.000"), D("14.040")))
         reels = returnable.product_reel_lines([self.prod.pk]).get(self.prod.pk)
         self.assertEqual(reels, [{"type": "W", "qty": D("-6.000")}])
 
