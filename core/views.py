@@ -3536,6 +3536,9 @@ def report_unified_ledger(request):
     report = None
     if party is not None:
         report = unified_ledger.build(party, date_from, date_to, item_id=item_id)
+        if request.GET.get("export") == "xlsx":
+            from . import unified_ledger_excel
+            return unified_ledger_excel.response(party, date_from, date_to, report)
     return render(request, "core/report_unified_ledger.html", {
         "party": party, "customers": customers,
         "date_from": date_from, "date_to": date_to,

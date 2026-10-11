@@ -134,6 +134,9 @@ table.kvt td:last-child{text-align:right;font-variant-numeric:tabular-nums}
   <button type="button" data-pdf-landscape="1" onclick="print()" aria-label="Print" title="Print">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="7" rx="1"/></svg>
   </button>
+  {% if party and report %}
+  <a class="ul-nav__ledger" href="?{{ request.GET.urlencode }}&amp;export=xlsx" title="Download Excel" download>Excel</a>
+  {% endif %}
   {% if party %}
   <a class="ul-nav__ledger" href="{% url 'report-customer-ledger' %}?from={{ date_from|date:'Y-m-d' }}&amp;to={{ date_to|date:'Y-m-d' }}&amp;party={{ party.pk }}">Customer Ledger</a>
   {% endif %}

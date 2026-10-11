@@ -9310,6 +9310,25 @@ class CustomerARReportsTests(TestCase):
         sheet = json.loads(unescape(match.group(1)))
         self.assertEqual(sheet["title"], "Sales invoice")
         self.assertTrue(sheet["pairs"])
+        self.assertContains(r, "export=xlsx")
+
+    def test_unified_ledger_excel_two_sheets(self):
+        from io import BytesIO
+
+        from openpyxl import load_workbook
+
+        r = self.client.get(f"/reports/unified-ledger/?party={self.a.pk}&export=xlsx")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("spreadsheetml", r["Content-Type"])
+        wb = load_workbook(BytesIO(r.content))
+        self.assertEqual(wb.sheetnames, ["Ledgers", "Unified Ledger"])
+        tables = [c.value for c in wb["Ledgers"]["A"] if c.value]
+        self.assertTrue(any(str(v).startswith("Account ledger (") for v in tables))
+        grid = [[c.value for c in row] for row in wb["Unified Ledger"].iter_rows()]
+        flat = [v for row in grid for v in row if v is not None]
+        self.assertIn(self.fresh.bill_no, flat)
+        self.assertIn("1400.00 Dr", flat)
+        self.assertIn("Total", flat)
 
 
 @override_settings(REQUIRE_OWNER_2FA=False)
