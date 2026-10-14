@@ -2476,6 +2476,31 @@ class Booking(models.Model):
         super().save(*args, **kwargs)
 
     @classmethod
+    def purchase_drawn_map(cls, product_ids) -> dict:
+        """Net qty drawn per product from committed purchase bookings.
+
+        Invoices draw. A debit note against a purchase gives qty back.
+        """
+        returned = models.Q(
+            purchase__doc_type=Purchase.DocType.DEBIT_NOTE,
+            purchase__against_purchase_id__isnull=False,
+        )
+        rows = (
+            PurchaseLine.objects.filter(
+                booking_line__product_id__in=product_ids,
+                booking_line__booking__status__in=cls.COMMITTED_STATUSES,
+                booking_line__booking__kind=cls.Kind.PURCHASE,
+            )
+            .filter(~models.Q(purchase__doc_type__in=Purchase.BOOKING_FREE_TYPES) | returned)
+            .values("booking_line__product_id")
+            .annotate(q=models.Sum(models.Case(
+                models.When(returned, then=-models.F("qty")),
+                default=models.F("qty"),
+            )))
+        )
+        return {r["booking_line__product_id"]: r["q"] or Decimal("0") for r in rows}
+
+    @classmethod
     def reserved_qty_map(cls, product_ids) -> dict:
         """Remaining committed *sale* qty per product. Two queries so billed
         draws don't multiply booked qty on the join. May exceed on-hand."""
@@ -2832,14 +2857,17 @@ class Booking(models.Model):
         """Drop booking links on debit/credit notes and restatus those bookings.
 
         Notes must not consume a booking. Historical links are cleared once;
-        remaining qty already ignores note doc types.
+        remaining qty already ignores note doc types. A debit note against a
+        purchase keeps its link: that is a return onto the booking.
         """
-        pur_ids = set(
-            PurchaseLine.objects.filter(
-                booking_line_id__isnull=False,
-                purchase__doc_type__in=Purchase.BOOKING_FREE_TYPES,
-            ).values_list("booking_line__booking_id", flat=True)
+        pur_notes = PurchaseLine.objects.filter(
+            booking_line_id__isnull=False,
+            purchase__doc_type__in=Purchase.BOOKING_FREE_TYPES,
+        ).exclude(
+            purchase__doc_type=Purchase.DocType.DEBIT_NOTE,
+            purchase__against_purchase_id__isnull=False,
         )
+        pur_ids = set(pur_notes.values_list("booking_line__booking_id", flat=True))
         bill_ids = set(
             BillLine.objects.filter(
                 booking_line_id__isnull=False,
@@ -2847,10 +2875,9 @@ class Booking(models.Model):
             ).values_list("booking_line__booking_id", flat=True)
         )
         if pur_ids:
-            PurchaseLine.objects.filter(
-                booking_line_id__isnull=False,
-                purchase__doc_type__in=Purchase.BOOKING_FREE_TYPES,
-            ).update(booking_line=None)
+            PurchaseLine.objects.filter(pk__in=list(pur_notes.values_list("pk", flat=True))).update(
+                booking_line=None,
+            )
         if bill_ids:
             BillLine.objects.filter(
                 booking_line_id__isnull=False,
@@ -3276,8 +3303,9 @@ class BookingLine(models.Model):
     def drawn_qty(self, *, exclude_bill_id=None, exclude_purchase_id=None) -> Decimal:
         """Qty already drawn from this booking line (sale bills + purchases).
 
-        Debit notes and empty credit notes are not draws. A full credit note
-        gives its qty back, so remaining rises. Sums the prefetched
+        Empty credit notes and loose debit notes are not draws. A full credit
+        note, or a debit note against a purchase, gives its qty back, so
+        remaining rises. Sums the prefetched
         ``bill_draws``/``purchase_draws`` collections in
         Python. When a queryset prefetches these relations the sum is a cache hit
         (0 queries); otherwise ``.all()`` issues one query per relation — same cost
@@ -3312,9 +3340,10 @@ class BookingLine(models.Model):
                 bill_types[pk] = doc
                 bill_reels[pk] = reel
         if missing_purs:
-            pur_types = dict(
-                Purchase.objects.filter(pk__in=missing_purs).values_list("pk", "doc_type")
-            )
+            for pk, doc, against in Purchase.objects.filter(pk__in=missing_purs).values_list(
+                "pk", "doc_type", "against_purchase_id",
+            ):
+                pur_types[pk] = (doc, against)
 
         def bill_doc(draw):
             parent = draw._state.fields_cache.get("bill")
@@ -3325,8 +3354,8 @@ class BookingLine(models.Model):
         def pur_doc(draw):
             parent = draw._state.fields_cache.get("purchase")
             if parent is not None:
-                return parent.doc_type
-            return pur_types.get(draw.purchase_id)
+                return parent.doc_type, parent.against_purchase_id
+            return pur_types.get(draw.purchase_id, (None, None))
 
         sold = Decimal("0")
         for draw in bill_draws:
@@ -3336,10 +3365,14 @@ class BookingLine(models.Model):
                 sold -= units
             elif doc not in Bill.NOTE_TYPES:
                 sold += units
-        bought = sum(
-            (d.qty for d in pur_draws if pur_doc(d) not in Purchase.BOOKING_FREE_TYPES),
-            Decimal("0"),
-        )
+        bought = Decimal("0")
+        for draw in pur_draws:
+            doc, against = pur_doc(draw)
+            qty = draw.qty or Decimal("0")
+            if doc == Purchase.DocType.DEBIT_NOTE and against:
+                bought -= qty
+            elif doc not in Purchase.BOOKING_FREE_TYPES:
+                bought += qty
         return sold + bought
 
     def remaining_qty(self, **kwargs) -> Decimal:
@@ -4163,7 +4196,7 @@ class Purchase(models.Model):
     @transaction.atomic
     def delete(self, *args, **kwargs):
         booking_ids = []
-        if not self.ignores_booking_ledger:
+        if not self.ignores_booking_ledger or self.doc_type == self.DocType.DEBIT_NOTE:
             booking_ids = list(
                 self.lines.filter(booking_line_id__isnull=False)
                 .values_list("booking_line__booking_id", flat=True)
@@ -4205,6 +4238,58 @@ class Purchase(models.Model):
         for bl in booking_lines:
             by_product.setdefault(bl.product_id, []).append(bl)
 
+        return self._spread_onto_lots(pending, by_product, remaining)
+
+    def link_return_bookings(self):
+        """Put a debit note's qty back on the booking lots its original purchase drew.
+
+        Mirrors a full sales credit note. Each lot takes back at most what the
+        original purchase drew from it, less earlier debit notes against that
+        purchase. Qty past that stays unlinked: plain stock-out, booking
+        untouched. Returns booking ids touched before and after.
+        """
+        linked = self.lines.filter(booking_line_id__isnull=False)
+        touched = list(linked.values_list("booking_line__booking_id", flat=True))
+        linked.update(booking_line=None)
+        if self.doc_type != self.DocType.DEBIT_NOTE or not self.against_purchase_id:
+            return touched
+        pending = list(self.lines.filter(product__isnull=False).order_by("id"))
+        originals = (
+            PurchaseLine.objects.filter(
+                purchase_id=self.against_purchase_id, booking_line_id__isnull=False,
+            )
+            .select_related("booking_line")
+            .order_by("id")
+        )
+        remaining = {}
+        by_product = {}
+        for ol in originals:
+            bl = ol.booking_line
+            if bl.pk not in remaining:
+                remaining[bl.pk] = Decimal("0")
+                by_product.setdefault(bl.product_id, []).append(bl)
+            remaining[bl.pk] += ol.qty or Decimal("0")
+        prior = (
+            PurchaseLine.objects.filter(
+                purchase__against_purchase_id=self.against_purchase_id,
+                purchase__doc_type=self.DocType.DEBIT_NOTE,
+                booking_line_id__isnull=False,
+            )
+            .exclude(purchase_id=self.pk)
+            .values("booking_line_id")
+            .annotate(q=models.Sum("qty"))
+        )
+        for row in prior:
+            if row["booking_line_id"] in remaining:
+                remaining[row["booking_line_id"]] -= row["q"] or Decimal("0")
+        return touched + self._spread_onto_lots(pending, by_product, remaining)
+
+    def _spread_onto_lots(self, pending, by_product, remaining):
+        """Link each line to lots in order, splitting it across them.
+
+        ``remaining`` maps booking line pk -> qty that lot can still take and is
+        decremented. Qty past every lot is split off as an unlinked line.
+        """
         touched = []
         q3 = Decimal("0.001")
         for line in pending:
@@ -4439,6 +4524,18 @@ class PurchaseLine(models.Model):
                 "doc_type", flat=True,
             ).first()
         if doc in Purchase.BOOKING_FREE_TYPES:
+            # A debit note against a purchase returns qty onto the lot that
+            # purchase drew. Every other note stays unlinked.
+            if doc == Purchase.DocType.DEBIT_NOTE:
+                parent = self._state.fields_cache.get("purchase")
+                if parent is not None and parent.pk == self.purchase_id:
+                    against = parent.against_purchase_id
+                else:
+                    against = Purchase.objects.filter(pk=self.purchase_id).values_list(
+                        "against_purchase_id", flat=True,
+                    ).first()
+                if against:
+                    return
             self.booking_line = None
 
     @transaction.atomic

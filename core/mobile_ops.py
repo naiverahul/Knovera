@@ -138,16 +138,7 @@ def _incoming_map(product_ids: list[int]) -> dict:
             booking__kind=Booking.Kind.PURCHASE,
         ).values("product_id").annotate(q=Sum("qty"))
     }
-    drawn = {
-        r["booking_line__product_id"]: r["q"] or ZERO
-        for r in PurchaseLine.objects.filter(
-            booking_line__product_id__in=pids,
-            booking_line__booking__status__in=Booking.COMMITTED_STATUSES,
-            booking_line__booking__kind=Booking.Kind.PURCHASE,
-        ).exclude(
-            purchase__doc_type__in=Purchase.BOOKING_FREE_TYPES,
-        ).values("booking_line__product_id").annotate(q=Sum("qty"))
-    }
+    drawn = Booking.purchase_drawn_map(pids)
     out = {}
     for pid, qty in booked.items():
         rem = qty - drawn.get(pid, ZERO)

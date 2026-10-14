@@ -4,7 +4,7 @@
 <h1>Booking Report — {% if side == "supplier" %}Supplier{% else %}Customer{% endif %} Party Wise {{ date_from|date:"d/m/Y" }} To {{ date_to|date:"d/m/Y" }}</h1>
 <p style="color:var(--muted);margin:-6px 0 14px">
   Each lot is <b>qty @ rate</b>.
-  {% if side == "supplier" %}Purchase invoices under that order draw it. Left is what remains on that purchase order.
+  {% if side == "supplier" %}Purchase invoices under that order draw it. Debit notes against a purchase give qty back (minus). Left is what remains on that purchase order.
   {% else %}Bills under that lot draw it. Left is what remains on that lot.{% endif %}
 </p>
 {% include "core/_booking_report_nav.html" %}
@@ -66,7 +66,7 @@
 <tr>
   <td style="padding-left:28px">
     {% if d.purchase_id %}
-      <a href="{% url 'purchase-edit' d.purchase_id %}">Purchase {{ d.doc }}</a>
+      <a href="{% url 'purchase-edit' d.purchase_id %}">{% if d.kind == "debit" %}Debit Note{% else %}Purchase{% endif %} {{ d.doc }}</a>
     {% elif d.bill_id %}
       <a href="{% url 'bill-edit' d.bill_id %}">Bill {{ d.doc }}</a>
     {% else %}{{ d.doc }}{% endif %}

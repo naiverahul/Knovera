@@ -2116,6 +2116,71 @@ class BookingReserveTests(TestCase):
             before,
         )
 
+    def test_debit_note_against_purchase_returns_qty_to_booking(self):
+        """Debit note against a purchase puts qty back on the lot that purchase drew."""
+        from django.urls import reverse
+        from .models import Booking, Purchase, PurchaseLine
+
+        supplier = Party.objects.create(
+            name="PNDY 16 NO.", party_type="supplier", state_code="07",
+        )
+        b = Booking.create_reserved(
+            party=supplier, kind=Booking.Kind.PURCHASE,
+            lines=[{"product_id": self.sheet.pk, "qty": "100", "rate": "1495"}],
+        )
+        bl = b.lines.get()
+        invoice = Purchase.objects.create(party=supplier, supplier_bill_no="INV1")
+        PurchaseLine.objects.create(
+            purchase=invoice, product=self.sheet, qty=Decimal("100"),
+            rate=Decimal("1495"), booking_line=bl,
+        )
+        Booking.refresh_status_ids([b.pk])
+        b.refresh_from_db()
+        self.assertEqual(b.status, Booking.Status.FULFILLED)
+
+        self.client.force_login(self.user)
+        r = self._note_post(
+            "/purchases/new/?kind=debit", supplier, self.sheet, "30", "1500", "",
+            kind="debit", side="purchase",
+            extra={"against_purchase": str(invoice.pk), "supplier_bill_no": "DN1"},
+        )
+        self.assertEqual(r.status_code, 302, r.content[:800])
+        note = Purchase.objects.get(doc_type=Purchase.DocType.DEBIT_NOTE)
+        line = note.lines.get()
+        self.assertEqual(line.booking_line_id, bl.pk)
+        self.assertEqual(line.rate, Decimal("1500"))  # typed rate kept
+        self.assertEqual(bl.remaining_qty(), Decimal("30"))
+        self.assertEqual(Booking.purchase_drawn_map([self.sheet.pk])[self.sheet.pk], Decimal("70"))
+        b.refresh_from_db()
+        self.assertEqual(b.status, Booking.Status.PARTIAL)
+
+        page = self.client.get(reverse("report-booking-ledger"), {
+            "side": "supplier", "party": supplier.pk, "all": "1",
+        })
+        self.assertContains(page, "Debit Note DN1")
+        self.assertContains(page, "-30.000")
+
+        # Second note past what the invoice drew: only 70 goes back, 10 stays loose.
+        r = self._note_post(
+            "/purchases/new/?kind=debit", supplier, self.sheet, "80", "1500", "",
+            kind="debit", side="purchase",
+            extra={"against_purchase": str(invoice.pk), "supplier_bill_no": "DN2"},
+        )
+        self.assertEqual(r.status_code, 302, r.content[:800])
+        second = Purchase.objects.get(supplier_bill_no="DN2")
+        self.assertEqual(
+            sorted((ln.qty, ln.booking_line_id) for ln in second.lines.all()),
+            [(Decimal("10"), None), (Decimal("70"), bl.pk)],
+        )
+        self.assertEqual(bl.remaining_qty(), Decimal("100"))
+        b.refresh_from_db()
+        self.assertEqual(b.status, Booking.Status.CONFIRMED)
+
+        note.delete()
+        self.assertEqual(bl.remaining_qty(), Decimal("70"))
+        b.refresh_from_db()
+        self.assertEqual(b.status, Booking.Status.PARTIAL)
+
     def test_credit_note_does_not_touch_booking_ledger(self):
         """Credit note returns stock and credits the customer. Booking qty stays."""
         from .models import Bill, Booking, StockLedger
