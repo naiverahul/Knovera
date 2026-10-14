@@ -991,7 +991,8 @@ document.addEventListener("DOMContentLoaded", () => {
       if(split.leftover > 0.0005){
         lines.push({
           id: "", product, packing_material: "",
-          qty: Number(split.leftover).toFixed(3), rate,
+          qty: Number(split.leftover).toFixed(3),
+          rate: rate || money(split.draws[split.draws.length - 1].rate),
           actual_weight_kg: shareWeight(split.leftover),
           discount_percent: disc, description, hsn_code: hsn, gst_percent: "0",
           rate_calc: calc, booking_line: "", DELETE: false,

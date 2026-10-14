@@ -1826,8 +1826,8 @@ class BookingReserveTests(TestCase):
         )["s"]
         self.assertEqual(net, Decimal("910.000"))
 
-    def test_purchase_invoice_refuses_qty_past_open_booking(self):
-        from .models import Booking, Purchase
+    def test_purchase_invoice_spot_past_booking_refuses_when_none_open(self):
+        from .models import Booking, Purchase, PurchaseLine
 
         supplier = Party.objects.create(
             name="Mill Cap", party_type="supplier", state_code="07",
@@ -1859,11 +1859,12 @@ class BookingReserveTests(TestCase):
                 "charges-MAX_NUM_FORMS": "1000",
             })
 
-        r = post("100.001")
-        self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "exceeds open booking")
-        self.assertFalse(Purchase.objects.exists())
-        self.assertEqual(post("100").status_code, 302)
+        # Short booking: 100 draws the PO, the extra 50 saves as a spot line.
+        self.assertEqual(post("150").status_code, 302)
+        lines = list(PurchaseLine.objects.order_by("id"))
+        self.assertEqual([ln.qty for ln in lines], [Decimal("100.000"), Decimal("50.000")])
+        self.assertIsNotNone(lines[0].booking_line_id)
+        self.assertIsNone(lines[1].booking_line_id)
         r = post("1")
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "no open purchase booking left")

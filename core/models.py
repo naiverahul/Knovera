@@ -2687,8 +2687,9 @@ class Booking(models.Model):
     @classmethod
     def validate_supplier_booking_cap(cls, party, items, *, exclude_purchase_id=None):
         """``items`` = [(product, qty), …]. A purchase invoice may not buy a
-        material this supplier has purchase bookings for past the open
-        remaining. Products never booked with this supplier stay free."""
+        material this supplier has purchase bookings for once nothing is left
+        open. Qty past the open remaining saves as a spot line, same as a
+        sales invoice. Products never booked with this supplier stay free."""
         need = {}
         for product, qty in items:
             if product and qty and qty > 0:
@@ -2710,8 +2711,7 @@ class Booking(models.Model):
             if bl.booking.status in cls.COMMITTED_STATUSES:
                 rem = max(Decimal("0"), bl.remaining_qty(exclude_purchase_id=exclude_purchase_id))
             open_qty[bl.product_id] = open_qty.get(bl.product_id, Decimal("0")) + rem
-        q3 = Decimal("0.001")
-        for product, qty in need.items():
+        for product in need:
             if product.pk not in open_qty:
                 continue
             rem = open_qty[product.pk]
@@ -2719,11 +2719,6 @@ class Booking(models.Model):
                 raise ValidationError(
                     f"{product.code}: no open purchase booking left with this "
                     "supplier. Book a new purchase order first."
-                )
-            if qty > rem:
-                raise ValidationError(
-                    f"{product.code}: {qty.quantize(q3)} exceeds open booking "
-                    f"{rem.quantize(q3)} with this supplier."
                 )
 
     @classmethod
