@@ -134,27 +134,52 @@ function selectedProduct(){
   return PRODUCTS.find(p => String(p.id) === String(pid)) || null;
 }
 
-/* Oldest open purchase-booking lot for the picked product (or its BOM raw).
-   Same FIFO order save draws in. */
+/* Picked product (and its BOM raw) vs this supplier's open purchase bookings:
+   total qty left plus the oldest (FIFO) lot's rate and qty. */
 function paintOrderedCopperHints(){
   const product = selectedProduct();
+  const hint = document.getElementById("bookedCopperHint");
+  const rpHint = document.getElementById("rpBookedCopper");
   let html = materialBalanceError;
+  let text = materialBalanceError;
   if(!html && currentPartyId() && product){
     const ids = [String(product.id), ...(product.bom || []).map(r => String(r.product_id))];
-    const lot = openLots().find(l => ids.includes(String(l.product_id)));
-    if(lot){
-      html = `FIFO booking <b>${lot.booking_no}</b> ${lot.code} — remaining <b>${Number(lot.remaining).toFixed(3)}</b> @ ₹${money(lot.booked_rate)}`;
-    } else if(ids.some(id => MATERIAL_BALANCES[id])){
-      html = "No open purchase booking left for this product. Book a new purchase order first.";
+    const rows = [...new Set(ids)].filter(pid =>
+      MATERIAL_BALANCES[pid] || openLots().some(l => String(l.product_id) === pid)
+    ).map(pid => {
+      const bal = MATERIAL_BALANCES[pid] || {};
+      const p = PRODUCTS.find(x => String(x.id) === pid) || {};
+      return {pid, name: bal.name || p.name || pid, code: bal.code || p.code || "",
+              unit: bal.unit || p.unit__code || "", ...liveBalance(pid)};
+    });
+    if(rows.length){
+      html = `<h2>This supplier's ordered copper</h2>
+        <table class="grid"><thead><tr>
+          <th>Material</th><th class="num">Qty left</th>
+          <th class="num">Next FIFO ₹</th><th class="num">Next FIFO qty</th><th></th>
+        </tr></thead><tbody>${rows.map(r => `<tr>
+          <td>${esc(r.name)} <span style="color:var(--muted)">${esc(r.code)}</span></td>
+          <td class="num">${r.remaining.toFixed(3)} ${esc(r.unit)}</td>
+          <td class="num">${r.fifo_rate.toFixed(2)}</td>
+          <td class="num">${r.fifo_qty.toFixed(3)} ${esc(r.unit)}</td>
+          <td>${(!READONLY && r.fifo_qty > 0) ? `<button type="button" class="btn-mini apply-fifo" data-qty="${r.fifo_qty}" data-rate="${r.fifo_rate}">Apply rate</button>` : ""}</td>
+        </tr>`).join("")}</tbody></table>`;
+      text = rows.map(r => `${r.name}: qty left ${r.remaining.toFixed(3)} ${r.unit} · next FIFO ₹${money(r.fifo_rate)} × ${r.fifo_qty.toFixed(3)}`).join("<br>");
+      if(rows.every(r => r.remaining <= 0)){
+        html += `<p style="margin:6px 0 0">No open purchase booking left for this product. Book a new purchase order first.</p>`;
+      }
     }
   }
-  const hint = document.getElementById("bookedCopperHint");
   if(hint){
     hint.style.display = html ? "block" : "none";
     hint.innerHTML = html;
+    hint.querySelectorAll(".apply-fifo").forEach(btn => btn.addEventListener("click", () => {
+      document.getElementById("eQty").value = Number(btn.dataset.qty).toFixed(3);
+      document.getElementById("eRate").value = money(btn.dataset.rate);
+      syncEntryAmount();
+    }));
   }
-  const rpHint = document.getElementById("rpBookedCopper");
-  if(rpHint) rpHint.innerHTML = html;
+  if(rpHint) rpHint.innerHTML = text;
 }
 
 async function loadMaterialBalances(){
