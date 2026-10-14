@@ -353,6 +353,31 @@ function attachLookups(){
     })),
   });
 
+  const against = document.getElementById("id_against_purchase");
+  if(SHOW_AGAINST && against) Lookup.attach(against, {
+    title: "Original purchase",
+    placeholder: "— original purchase —",
+    searchHint: "purchase no / supplier bill / date",
+    columns: [
+      {key:"no", label:"Purchase #", width:"150px"},
+      {key:"date", label:"Date", width:"100px"},
+      {key:"bill", label:"Supplier Bill #"},
+      {key:"amount", label:"Amount", width:"110px", cls:"num muted"},
+    ],
+    rows: () => {
+      const pid = currentPartyId();
+      return ORIGINALS
+        .filter(p => !pid || String(p.party_id) === String(pid))
+        .map(p => {
+          const date = (p.purchase_date || "").split("-").reverse().join("/");
+          return {
+            value: String(p.id), no: p.purchase_no || "", date,
+            bill: p.supplier_bill_no || "", amount: num(p.grand_total),
+          };
+        });
+    },
+  });
+
   const purAc = document.getElementById("id_purchase_account");
   if(purAc) Lookup.attach(purAc, {
     title: "Purchase account",
