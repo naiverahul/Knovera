@@ -149,8 +149,14 @@ function paintOrderedCopperHints(){
     ).map(pid => {
       const bal = MATERIAL_BALANCES[pid] || {};
       const p = PRODUCTS.find(x => String(x.id) === pid) || {};
+      const live = liveBalance(pid);
+      // Next FIFO = the single oldest open PO, not every same-rate lot merged.
+      const head = openLots().find(l => String(l.product_id) === pid);
       return {pid, name: bal.name || p.name || pid, code: bal.code || p.code || "",
-              unit: bal.unit || p.unit__code || "", ...liveBalance(pid)};
+              unit: bal.unit || p.unit__code || "", remaining: live.remaining,
+              booking_no: head ? head.booking_no : "",
+              fifo_rate: head ? Number(head.booked_rate) || 0 : live.fifo_rate,
+              fifo_qty: head ? head.remaining : live.fifo_qty};
     });
     if(rows.length){
       html = `<h2>This supplier's ordered copper</h2>
@@ -160,11 +166,11 @@ function paintOrderedCopperHints(){
         </tr></thead><tbody>${rows.map(r => `<tr>
           <td>${esc(r.name)} <span style="color:var(--muted)">${esc(r.code)}</span></td>
           <td class="num">${r.remaining.toFixed(3)} ${esc(r.unit)}</td>
-          <td class="num">${r.fifo_rate.toFixed(2)}</td>
+          <td class="num">${r.booking_no ? `<span style="color:var(--muted)">${esc(r.booking_no)}</span> ` : ""}${r.fifo_rate.toFixed(2)}</td>
           <td class="num">${r.fifo_qty.toFixed(3)} ${esc(r.unit)}</td>
           <td>${(!READONLY && r.fifo_qty > 0) ? `<button type="button" class="btn-mini apply-fifo" data-qty="${r.fifo_qty}" data-rate="${r.fifo_rate}">Apply rate</button>` : ""}</td>
         </tr>`).join("")}</tbody></table>`;
-      text = rows.map(r => `${r.name}: qty left ${r.remaining.toFixed(3)} ${r.unit} · next FIFO ₹${money(r.fifo_rate)} × ${r.fifo_qty.toFixed(3)}`).join("<br>");
+      text = rows.map(r => `${r.name}: qty left ${r.remaining.toFixed(3)} ${r.unit} · next FIFO ${r.booking_no} ₹${money(r.fifo_rate)} × ${r.fifo_qty.toFixed(3)}`).join("<br>");
       if(rows.every(r => r.remaining <= 0)){
         html += `<p style="margin:6px 0 0">No open purchase booking left for this product. Book a new purchase order first.</p>`;
       }
