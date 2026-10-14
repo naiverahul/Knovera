@@ -1020,7 +1020,8 @@ class RateEngineViewTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertNotContains(r, "Category (optional)")
         self.assertNotContains(r, ">Formula</th>")
-        self.assertContains(r, "This supplier's ordered copper")
+        self.assertNotContains(r, "This supplier's ordered copper")
+        self.assertNotContains(r, "Standing bookings")
         self.assertContains(r, 'id="bookedCopperHint"')
         self.assertContains(r, 'id="eLineKind"')
         self.assertContains(r, ">Packing material</option>")
@@ -1797,7 +1798,7 @@ class BookingReserveTests(TestCase):
             "lines-MIN_NUM_FORMS": "0",
             "lines-MAX_NUM_FORMS": "1000",
             "lines-0-product": str(self.sheet.pk),
-            "lines-0-qty": "1000",
+            "lines-0-qty": "900",
             "lines-0-rate": "10",
             "lines-0-discount_percent": "0",
             "lines-0-gst_percent": "0",
@@ -1809,11 +1810,10 @@ class BookingReserveTests(TestCase):
         self.assertEqual(r.status_code, 302, r.content[:800])
         lines = list(PurchaseLine.objects.order_by("id"))
         self.assertEqual([ln.qty for ln in lines], [
-            Decimal("400.000"), Decimal("500.000"), Decimal("100.000"),
+            Decimal("400.000"), Decimal("500.000"),
         ])
         self.assertEqual(lines[0].booking_line_id, first.lines.get().pk)
         self.assertEqual(lines[1].booking_line_id, second.lines.get().pk)
-        self.assertIsNone(lines[2].booking_line_id)
         self.assertEqual(first.lines.get().remaining_qty(), Decimal("0"))
         self.assertEqual(second.lines.get().remaining_qty(), Decimal("0"))
         first.refresh_from_db()
@@ -1824,7 +1824,50 @@ class BookingReserveTests(TestCase):
         net = StockLedger.objects.filter(product=self.sheet).aggregate(
             s=Sum("delta_units"),
         )["s"]
-        self.assertEqual(net, Decimal("1010.000"))
+        self.assertEqual(net, Decimal("910.000"))
+
+    def test_purchase_invoice_refuses_qty_past_open_booking(self):
+        from .models import Booking, Purchase
+
+        supplier = Party.objects.create(
+            name="Mill Cap", party_type="supplier", state_code="07",
+        )
+        Booking.create_reserved(
+            party=supplier, kind=Booking.Kind.PURCHASE,
+            lines=[{"product_id": self.sheet.pk, "qty": "100", "rate": "10"}],
+        )
+        self.client.force_login(self.user)
+
+        def post(qty):
+            return self.client.post("/purchases/new/", {
+                "party": supplier.pk,
+                "purchase_date": "2026-09-20",
+                "gst_percent": "0",
+                "tax_amount": "0",
+                "lines-TOTAL_FORMS": "1",
+                "lines-INITIAL_FORMS": "0",
+                "lines-MIN_NUM_FORMS": "0",
+                "lines-MAX_NUM_FORMS": "1000",
+                "lines-0-product": str(self.sheet.pk),
+                "lines-0-qty": qty,
+                "lines-0-rate": "10",
+                "lines-0-discount_percent": "0",
+                "lines-0-gst_percent": "0",
+                "charges-TOTAL_FORMS": "0",
+                "charges-INITIAL_FORMS": "0",
+                "charges-MIN_NUM_FORMS": "0",
+                "charges-MAX_NUM_FORMS": "1000",
+            })
+
+        r = post("100.001")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "exceeds open booking")
+        self.assertFalse(Purchase.objects.exists())
+        self.assertEqual(post("100").status_code, 302)
+        r = post("1")
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "no open purchase booking left")
+        self.assertEqual(Purchase.objects.count(), 1)
 
     def test_supplier_balances_keep_last_rate_after_cancel(self):
         from .models import Booking
@@ -3208,8 +3251,7 @@ class CustomBookingWorkflowTests(TestCase):
         self.client.force_login(clerk)
         form = self.client.get("/purchases/new/")
         self.assertEqual(form.status_code, 200)
-        self.assertContains(form, "This supplier's ordered copper")
-        self.assertContains(form, "Last ordered ₹")
+        self.assertNotContains(form, "This supplier's ordered copper")
         bal = self.client.get(reverse("booking-material-balances"), {
             "party_id": supplier.pk, "kind": "purchase",
         })
@@ -7458,6 +7500,37 @@ class ProductionAndLookupTests(TestCase):
         self.assertNotContains(view, "entryDeleteForm")
         self.assertNotContains(view, "F4 Delete")
         self.assertNotContains(view, "ibar del")
+
+    def test_modify_remove_line_deletes_it_and_its_stock(self):
+        from .models import ProductionEntry, ProductionEntryLine
+
+        other = Product.objects.create(name="Copper 209", unit=self.nos)
+        entry = ProductionEntry.objects.create(doc_no=262)
+        keep = ProductionEntryLine.objects.create(entry=entry, product=self.product, qty=Decimal("2"))
+        gone = ProductionEntryLine.objects.create(entry=entry, product=other, qty=Decimal("5"), sort_order=1)
+        self.assertEqual(other.on_hand, Decimal("5"))
+        r = self.client.post(f"/production/{entry.pk}/?mode=edit", {
+            "doc_no": "262",
+            "entry_date": timezone.localdate().isoformat(),
+            "remarks": "",
+            "lines-TOTAL_FORMS": "2",
+            "lines-INITIAL_FORMS": "2",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-id": str(keep.pk),
+            "lines-0-product": str(self.product.pk),
+            "lines-0-qty": "2",
+            "lines-0-sort_order": "0",
+            "lines-1-id": str(gone.pk),
+            "lines-1-product": str(other.pk),
+            "lines-1-qty": "5",
+            "lines-1-sort_order": "1",
+            "lines-1-DELETE": "on",
+        })
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(list(entry.lines.values_list("pk", flat=True)), [keep.pk])
+        self.assertEqual(other.on_hand, Decimal("0"))
+        self.assertEqual(self.product.on_hand, Decimal("2"))
 
     def test_save_multiple_products_with_line_and_entry_remarks(self):
         from .models import ProductionEntry, ProductionEntryLine

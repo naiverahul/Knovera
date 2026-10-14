@@ -102,45 +102,14 @@ function liveBalance(pid){
   };
 }
 
-function renderStanding(){
-  const box = document.getElementById("standingBox");
-  const list = document.getElementById("standingList");
-  if(!box || !list) return;
-  const rows = openLots();
-  if(!rows.length){ box.style.display = "none"; list.innerHTML = ""; return; }
-  box.style.display = "block";
-  list.innerHTML = rows.map(r =>
-    `<div class="crow">
-      <b>${r.booking_no}</b> ${r.code} — remaining <b>${Number(r.remaining).toFixed(3)}</b> @ ₹${money(r.booked_rate)}
-      ${READONLY ? "" : `<button type="button" class="btn-mini apply-bk" data-id="${r.id}" data-product="${r.product_id}" data-qty="${r.remaining}" data-rate="${r.booked_rate}">Apply</button>`}
-    </div>`
-  ).join("");
-  list.querySelectorAll(".apply-bk").forEach(btn => {
-    btn.addEventListener("click", () => {
-      const d = btn.dataset;
-      const p = PRODUCTS.find(x => String(x.id) === String(d.product)) || {};
-      lines.push({
-        id: "", product: d.product, qty: d.qty, rate: d.rate,
-        discount_percent: "0", description: "", hsn_code: p.hsn_code || "",
-        gst_percent: "0", booking_line: d.id, DELETE: false,
-      });
-      renderLines(); recompute(); renderStanding();
-    });
-  });
-}
-
 async function loadStanding(){
   if(!LINKS_BOOKINGS){
     STANDING = [];
-    const box = document.getElementById("standingBox");
-    if(box) box.style.display = "none";
-    const mat = document.getElementById("materialBalanceBox");
-    if(mat) mat.style.display = "none";
     return;
   }
   STANDING = [];
   const pid = currentPartyId();
-  if(!pid){ renderStanding(); return; }
+  if(!pid){ paintOrderedCopperHints(); return; }
   try {
     const qs = new URLSearchParams({party_id: pid, kind: "purchase"});
     if(PURCHASE_ID) qs.set("exclude_purchase", PURCHASE_ID);
@@ -150,7 +119,7 @@ async function loadStanding(){
       STANDING = d.bookings || [];
     }
   } catch(e) { STANDING = []; }
-  renderStanding();
+  paintOrderedCopperHints();
 }
 
 function fifoOrderedRate(balance){
@@ -160,106 +129,32 @@ function fifoOrderedRate(balance){
   return null;
 }
 
-function orderedCopperRows(product){
-  const usedIds = [];
-  const bom = product?.bom || [];
-  bom.forEach(raw => usedIds.push(String(raw.product_id)));
-  if(product?.id) usedIds.push(String(product.id));
-  const ids = new Set([...Object.keys(MATERIAL_BALANCES), ...usedIds]);
-  return [...ids].map(pid => {
-    const balance = MATERIAL_BALANCES[pid] || {};
-    const raw = bom.find(r => String(r.product_id) === pid)
-      || PRODUCTS.find(p => String(p.id) === pid)
-      || {};
-    const live = liveBalance(pid);
-    return {
-      product_id: pid,
-      name: balance.name || raw.name || pid,
-      unit: balance.unit || raw.unit__code || raw.unit || "",
-      remaining: live.remaining,
-      fifo_rate: live.fifo_rate,
-      fifo_qty: live.fifo_qty,
-      last_rate: Number(balance.last_rate || 0),
-      average_rate: Number(balance.average_rate || 0),
-    };
-  }).filter(row => row.remaining > 0 || Number(MATERIAL_BALANCES[row.product_id]?.last_rate) > 0);
-}
-
-function orderedCopperLine(row){
-  return `${row.name}: qty left ${row.remaining.toFixed(3)} ${row.unit} · last ordered ₹${money(row.fifo_rate)} × ${row.fifo_qty.toFixed(3)} · average ₹${money(row.average_rate)}`;
-}
-
 function selectedProduct(){
   const pid = document.getElementById("eProduct")?.value;
   return PRODUCTS.find(p => String(p.id) === String(pid)) || null;
 }
 
+/* Oldest open purchase-booking lot for the picked product (or its BOM raw).
+   Same FIFO order save draws in. */
 function paintOrderedCopperHints(){
   const product = selectedProduct();
-  const rows = orderedCopperRows(product);
-  const html = materialBalanceError
-    ? materialBalanceError
-    : (!currentPartyId()
-      ? "Pick a supplier to load qty left, FIFO ordered rate and average."
-      : (rows.length
-        ? rows.map(orderedCopperLine).join("<br>")
-        : "No ordered copper for this supplier."));
+  let html = materialBalanceError;
+  if(!html && currentPartyId() && product){
+    const ids = [String(product.id), ...(product.bom || []).map(r => String(r.product_id))];
+    const lot = openLots().find(l => ids.includes(String(l.product_id)));
+    if(lot){
+      html = `FIFO booking <b>${lot.booking_no}</b> ${lot.code} — remaining <b>${Number(lot.remaining).toFixed(3)}</b> @ ₹${money(lot.booked_rate)}`;
+    } else if(ids.some(id => MATERIAL_BALANCES[id])){
+      html = "No open purchase booking left for this product. Book a new purchase order first.";
+    }
+  }
   const hint = document.getElementById("bookedCopperHint");
   if(hint){
-    hint.style.display = currentPartyId() || materialBalanceError ? "block" : "none";
+    hint.style.display = html ? "block" : "none";
     hint.innerHTML = html;
   }
   const rpHint = document.getElementById("rpBookedCopper");
-  if(rpHint){
-    rpHint.innerHTML = (!currentPartyId() && !materialBalanceError) ? "" : html;
-  }
-}
-
-function renderMaterialBalances(){
-  const box = document.getElementById("materialBalanceBox");
-  const empty = document.getElementById("materialBalanceEmpty");
-  const table = document.getElementById("materialBalanceTable");
-  const bodyEl = document.getElementById("materialBalanceBody");
-  if(!box || !empty || !table || !bodyEl) return;
-  if(!currentPartyId() && !materialBalanceError){
-    empty.style.display = "";
-    table.style.display = "none";
-    empty.textContent = "Pick a supplier. Quantity left, FIFO ordered rate and average load here.";
-    paintOrderedCopperHints();
-    return;
-  }
-  if(materialBalanceError){
-    empty.style.display = "";
-    table.style.display = "none";
-    empty.textContent = materialBalanceError;
-    paintOrderedCopperHints();
-    return;
-  }
-  const rows = Object.values(MATERIAL_BALANCES).filter(d => d && d.product_id);
-  if(!rows.length){
-    empty.style.display = "";
-    table.style.display = "none";
-    empty.textContent = "No previous purchase order for this supplier.";
-    paintOrderedCopperHints();
-    return;
-  }
-  empty.style.display = "none";
-  table.style.display = "";
-  bodyEl.innerHTML = rows.map(d => {
-    const live = liveBalance(d.product_id);
-    const rem = live.remaining;
-    const fifo = live.fifo_rate;
-    const fifoQty = live.fifo_qty;
-    const avg = Number(d.average_rate || 0);
-    return `<tr>
-      <td>${esc(d.name || "")} <span style="color:var(--muted)">${esc(d.code || "")}</span></td>
-      <td class="num">${avg.toFixed(2)}</td>
-      <td class="num">${rem.toFixed(3)} ${esc(d.unit || "")}</td>
-      <td class="num">${fifo.toFixed(2)}</td>
-      <td class="num">${fifoQty.toFixed(3)} ${esc(d.unit || "")}</td>
-    </tr>`;
-  }).join("");
-  paintOrderedCopperHints();
+  if(rpHint) rpHint.innerHTML = html;
 }
 
 async function loadMaterialBalances(){
@@ -271,7 +166,7 @@ async function loadMaterialBalances(){
   MATERIAL_BALANCES = {};
   materialBalanceError = "";
   const pid = currentPartyId();
-  if(!pid){ renderMaterialBalances(); return; }
+  if(!pid){ paintOrderedCopperHints(); return; }
   const qs = new URLSearchParams({party_id: pid, kind: "purchase"});
   if(PURCHASE_ID) qs.set("exclude_purchase", PURCHASE_ID);
   try {
@@ -288,7 +183,7 @@ async function loadMaterialBalances(){
     MATERIAL_BALANCES = {};
     materialBalanceError = "Could not load ordered copper.";
   }
-  renderMaterialBalances();
+  paintOrderedCopperHints();
   if(rp && rp.productId && !Number(rp.values?.rod_rate)){
     loadRatePanel(rp.productId);
   } else {
@@ -570,7 +465,7 @@ function renderLines(){
       else if(editIdx !== null && !lines[i].id && i < editIdx){ editIdx -= 1; }
       if(lines[i].id){ lines[i].DELETE = true; }
       else { lines.splice(i, 1); }
-      renderLines(); recompute(); renderStanding();
+      renderLines(); recompute(); paintOrderedCopperHints();
     });
   });
 }
@@ -975,12 +870,12 @@ document.addEventListener("DOMContentLoaded", () => {
   ["eQty","eRate","eDisc"].forEach(id => {
     document.getElementById(id)?.addEventListener("input", () => {
       syncEntryAmount();
-      if(id === "eQty") renderMaterialBalances();
+      if(id === "eQty") paintOrderedCopperHints();
     });
   });
   document.getElementById("eLineKind")?.addEventListener("change", () => {
     setLineKind(lineKind(), true);
-    renderMaterialBalances();
+    paintOrderedCopperHints();
   });
   document.getElementById("eProduct")?.addEventListener("change", e => {
     const opt = e.target.selectedOptions[0];
@@ -988,7 +883,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if(!opt || !opt.value){
       hideRatePanel();
       if(hintEl) hintEl.textContent = "";
-      renderMaterialBalances();
+      paintOrderedCopperHints();
       return;
     }
     document.getElementById("eHsn").value = opt.dataset.hsn || "";
@@ -1006,13 +901,13 @@ document.addEventListener("DOMContentLoaded", () => {
       : "";
     syncEntryAmount();
     loadRatePanel(opt.value);
-    renderMaterialBalances();
+    paintOrderedCopperHints();
   });
   document.getElementById("ePacking")?.addEventListener("change", () => {
     hideRatePanel();
     const hintEl = document.getElementById("lastRateHint");
     if(hintEl) hintEl.textContent = "";
-    renderMaterialBalances();
+    paintOrderedCopperHints();
   });
   document.getElementById("cAcct")?.addEventListener("change", e => {
     const opt = e.target.selectedOptions[0];
@@ -1101,7 +996,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const hintEl = document.getElementById("lastRateHint");
     if(hintEl) hintEl.textContent = "";
     hideRatePanel();
-    renderLines(); recompute(); renderStanding(); renderMaterialBalances();
+    renderLines(); recompute(); paintOrderedCopperHints();
     Lookup.focus(document.getElementById(kind === "packing" ? "ePacking" : "eProduct"));
   });
 

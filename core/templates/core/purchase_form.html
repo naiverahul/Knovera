@@ -79,12 +79,6 @@ button.ibar{font-family:inherit}
 .supplier-hint{font-size:11.5px;color:var(--muted);margin-top:-2px;margin-bottom:6px}
 .comp-box{background:var(--bg);border:1px dashed var(--border);border-radius:var(--radius-sm);padding:7px 8px;margin-bottom:8px}
 .comp-box h4{margin:0 0 5px;font-size:11.5px;color:var(--fg);font-weight:600}
-#materialBalanceBox{margin:0 0 10px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-warm)}
-#materialBalanceBox h2{margin:0 0 6px;font-size:14px}
-#materialBalanceBox .grid{width:100%;border-collapse:collapse;margin:0;font-size:12.5px}
-#materialBalanceBox .grid th,#materialBalanceBox .grid td{border:1px solid var(--border);padding:4px 8px}
-#materialBalanceBox .grid th{background:var(--table-head-bg);color:var(--table-head-text);font-weight:400;text-align:left;white-space:nowrap}
-#materialBalanceBox .grid td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .comp-list{margin-top:5px;font-size:11.5px;color:var(--fg-2)}
 .comp-list .crow{display:flex;gap:8px;align-items:center;padding:1px 0;flex-wrap:wrap}
 .comp-list .crow b{font-variant-numeric:tabular-nums}
@@ -134,26 +128,6 @@ button.ibar{font-family:inherit}
         <div>
           <div class="pur-row"><label>Supplier</label>{{ form.party }}</div>
           <div class="supplier-hint" id="supplierHint">{% if purchase %}{{ purchase.party.code }}{% if purchase.party.city %} · {{ purchase.party.city }}{% endif %}{% endif %}</div>
-          <div class="comp-box" id="standingBox" style="display:none;margin:6px 0 8px">
-            <h4>Standing bookings — remaining = booked − purchased. Apply fills the line.</h4>
-            <div class="comp-list" id="standingList"></div>
-          </div>
-          <div id="materialBalanceBox">
-            <h2>This supplier's ordered copper</h2>
-            <p id="materialBalanceEmpty" style="margin:0;color:var(--muted);font-size:13px">Pick a supplier. Quantity left, FIFO ordered rate and average load here.</p>
-            <table class="grid" id="materialBalanceTable" style="display:none;margin:0">
-              <thead>
-                <tr>
-                  <th>Material</th>
-                  <th class="num">Average ₹</th>
-                  <th class="num">Qty left</th>
-                  <th class="num">Last ordered ₹</th>
-                  <th class="num">Last ordered qty</th>
-                </tr>
-              </thead>
-              <tbody id="materialBalanceBody"></tbody>
-            </table>
-          </div>
           <div class="pur-row"><label>PUR A/c</label>{{ form.purchase_account }}
             <a href="{% url 'purchase-accounts' %}" id="purAcAdd" title="Manage PUR A/c" style="font-size:11px;white-space:nowrap">+ add</a>
           </div>

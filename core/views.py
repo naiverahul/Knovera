@@ -1156,6 +1156,15 @@ def purchase_form(request, pk=None):
                             items=_booking_draw_items(formset, "qty"),
                             exclude_purchase_id=purchase.pk if purchase else None,
                         )
+                        if doc_type == Purchase.DocType.INVOICE:
+                            Booking.validate_supplier_booking_cap(
+                                form.cleaned_data["party"],
+                                [
+                                    (f.cleaned_data.get("product"), f.cleaned_data.get("qty"))
+                                    for f in stock_lines
+                                ],
+                                exclude_purchase_id=purchase.pk if purchase else None,
+                            )
                 except ValidationError as exc:
                     form.add_error(
                         None,

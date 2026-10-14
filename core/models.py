@@ -2685,6 +2685,48 @@ class Booking(models.Model):
                 )
 
     @classmethod
+    def validate_supplier_booking_cap(cls, party, items, *, exclude_purchase_id=None):
+        """``items`` = [(product, qty), …]. A purchase invoice may not buy a
+        material this supplier has purchase bookings for past the open
+        remaining. Products never booked with this supplier stay free."""
+        need = {}
+        for product, qty in items:
+            if product and qty and qty > 0:
+                need[product] = need.get(product, Decimal("0")) + qty
+        if not need:
+            return
+        lines = (
+            BookingLine.objects.filter(
+                booking__party_id=party.pk, booking__kind=cls.Kind.PURCHASE,
+                product__in=need,
+            )
+            .exclude(booking__status__in=(cls.Status.DRAFT, cls.Status.CANCELLED))
+            .select_related("booking")
+            .prefetch_related(*prefetch_booking_draws("purchase_draws", "bill_draws"))
+        )
+        open_qty = {}
+        for bl in lines:
+            rem = Decimal("0")
+            if bl.booking.status in cls.COMMITTED_STATUSES:
+                rem = max(Decimal("0"), bl.remaining_qty(exclude_purchase_id=exclude_purchase_id))
+            open_qty[bl.product_id] = open_qty.get(bl.product_id, Decimal("0")) + rem
+        q3 = Decimal("0.001")
+        for product, qty in need.items():
+            if product.pk not in open_qty:
+                continue
+            rem = open_qty[product.pk]
+            if rem <= 0:
+                raise ValidationError(
+                    f"{product.code}: no open purchase booking left with this "
+                    "supplier. Book a new purchase order first."
+                )
+            if qty > rem:
+                raise ValidationError(
+                    f"{product.code}: {qty.quantize(q3)} exceeds open booking "
+                    f"{rem.quantize(q3)} with this supplier."
+                )
+
+    @classmethod
     def validate_draws(cls, *, party, kind, items, exclude_bill_id=None, exclude_purchase_id=None):
         """``items`` = [(booking_line, product, qty), …]. Returns touched booking ids."""
         needed = {}
