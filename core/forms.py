@@ -338,6 +338,9 @@ class PurchaseForm(forms.ModelForm):
             originals = originals.exclude(pk=self.instance.pk)
         self.fields["against_purchase"].queryset = originals
         self.fields["against_purchase"].empty_label = "— original purchase —"
+        self.fields["against_purchase"].label_from_instance = (
+            lambda p: f"{p.purchase_no} · {p.purchase_date:%d/%m/%Y}"
+        )
         for name in self.fields:
             if name not in ("is_cash", "has_orders", "has_challans", "round_off", "print_with_rate", "party"):
                 self.fields[name].required = False

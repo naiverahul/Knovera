@@ -1248,6 +1248,15 @@ def purchase_form(request, pk=None):
             party_type__in=[Party.Type.SUPPLIER, Party.Type.BOTH], is_active=True,
         ).values("id", "name", "code", "city", "address_line1", "gstin", "state_code")
     )
+    show_against = kind in ("debit", "debit_no_inv")
+    originals = []
+    if show_against:
+        originals = list(
+            form.fields["against_purchase"].queryset.values(
+                "id", "purchase_no", "purchase_date", "supplier_bill_no", "party_id",
+                "grand_total",
+            )
+        )
     title = purchase.voucher_title if purchase else PURCHASE_TITLES[kind]
     new_href = reverse("purchase-new") + f"?kind={kind}"
     return render(request, "core/purchase_form.html", {
@@ -1263,6 +1272,7 @@ def purchase_form(request, pk=None):
         "charges_json": json.dumps(charge_accounts, default=str),
         "pur_accounts_json": json.dumps(pur_accounts, default=str),
         "suppliers_json": json.dumps(suppliers, default=str),
+        "originals_json": json.dumps(originals, default=str),
         "standing_url": reverse("booking-standing"),
         "material_balances_url": reverse("booking-material-balances"),
         "kind": kind,
@@ -1273,7 +1283,7 @@ def purchase_form(request, pk=None):
         "links_bookings": kind not in ("debit", "debit_no_inv", "journal_credit"),
         "show_charges": not is_challan,
         "show_summary": not is_challan,
-        "show_against": kind in ("debit", "debit_no_inv"),
+        "show_against": show_against,
         "show_cash": not is_challan,
         "show_order_flags": kind == "invoice",
         "date_label": "Invoice Date" if kind in ("invoice", "service") else "Date",
