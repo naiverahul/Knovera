@@ -1129,7 +1129,8 @@ def purchase_form(request, pk=None):
         if form.is_valid() and formset.is_valid() and charge_formset.is_valid():
             ignores_booking = doc_type in Purchase.BOOKING_FREE_TYPES
             prev_ids = []
-            if purchase is not None and not ignores_booking:
+            returns_booking = doc_type == Purchase.DocType.DEBIT_NOTE
+            if purchase is not None and (not ignores_booking or returns_booking):
                 prev_ids = list(
                     purchase.lines.filter(booking_line_id__isnull=False)
                     .values_list("booking_line__booking_id", flat=True)
@@ -1184,6 +1185,8 @@ def purchase_form(request, pk=None):
                             charge_formset.instance = obj
                             formset.save()
                             allocated = obj.allocate_open_bookings()
+                            if returns_booking:
+                                allocated += obj.link_return_bookings()
                             if not is_challan:
                                 charge_formset.save()
                             tax_posted = form.cleaned_data.get("tax_amount")
@@ -3337,7 +3340,7 @@ def _booking_csv_rows(groups, *, include_party=True):
             writer.writerow(row)
             for d in s["draws"]:
                 row = [
-                    d["doc"],
+                    f"Debit Note {d['doc']}" if d.get("kind") == "debit" else d["doc"],
                     "",
                     d["qty"],
                     d["remaining"],

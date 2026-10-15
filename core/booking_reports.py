@@ -119,7 +119,7 @@ def supplier_booked_products():
     )
 
 
-def _merge_purchase_draw(draws, *, purchase_id, doc, date, qty, remaining):
+def _merge_purchase_draw(draws, *, purchase_id, doc, date, qty, remaining, kind="purchase"):
     qty = _q(qty, QTY)
     remaining = _q(remaining, QTY)
     for draw in draws:
@@ -128,7 +128,7 @@ def _merge_purchase_draw(draws, *, purchase_id, doc, date, qty, remaining):
             draw["remaining"] = remaining
             return
     draws.append({
-        "kind": "purchase",
+        "kind": kind,
         "purchase_id": purchase_id,
         "bill_id": None,
         "doc": doc,
@@ -159,8 +159,8 @@ def supplier_party_groups(date_from, date_to, *, party_id=None, product_id=None)
     """Supplier PO ledger. Same shape as the customer party-wise booking report.
 
     Each purchase-order line is a lot (qty @ booked rate). Purchase invoices
-    linked to that line draw it. Debit notes do not. Left matches the open
-    qty on the purchase voucher.
+    linked to that line draw it. A debit note against a purchase gives qty
+    back (negative draw). Left matches the open qty on the purchase voucher.
     """
     qs = (
         BookingLine.objects.filter(booking__kind=Booking.Kind.PURCHASE)
@@ -194,7 +194,11 @@ def supplier_party_groups(date_from, date_to, *, party_id=None, product_id=None)
         counted = []
         for draw in line.purchase_draws.all():
             purchase = draw.purchase
-            if purchase.doc_type in Purchase.BOOKING_FREE_TYPES:
+            returned = (
+                purchase.doc_type == Purchase.DocType.DEBIT_NOTE
+                and purchase.against_purchase_id
+            )
+            if purchase.doc_type in Purchase.BOOKING_FREE_TYPES and not returned:
                 continue
             pday = purchase.purchase_date
             if date_to is not None and pday > date_to:
@@ -206,7 +210,9 @@ def supplier_party_groups(date_from, date_to, *, party_id=None, product_id=None)
         visible = not before
         running = line.qty
         for pday, _pid, draw in counted:
-            qty = draw.qty or ZERO
+            purchase = draw.purchase
+            debit = purchase.doc_type == Purchase.DocType.DEBIT_NOTE
+            qty = -(draw.qty or ZERO) if debit else (draw.qty or ZERO)
             taken += qty
             running -= qty
             if running < 0:
@@ -214,7 +220,6 @@ def supplier_party_groups(date_from, date_to, *, party_id=None, product_id=None)
             if date_from is not None and pday < date_from:
                 continue
             visible = True
-            purchase = draw.purchase
             doc = (purchase.supplier_bill_no or "").strip() or purchase.purchase_no
             _merge_purchase_draw(
                 draws,
@@ -223,6 +228,7 @@ def supplier_party_groups(date_from, date_to, *, party_id=None, product_id=None)
                 date=pday,
                 qty=qty,
                 remaining=running,
+                kind="debit" if debit else "purchase",
             )
         left = line.qty - taken
         if left < 0:

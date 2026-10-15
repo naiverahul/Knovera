@@ -25,7 +25,6 @@ from core.models import (
     ProductCategory,
     ProductionEntry,
     Purchase,
-    PurchaseLine,
     SalaryEntry,
     StockLedger,
 )
@@ -435,16 +434,7 @@ def mobile_stock(user, filters: dict, *, mode: str = "rows") -> dict:
             booking__kind=Booking.Kind.PURCHASE,
         ).values("product_id").annotate(q=Sum("qty"))
     }
-    drawn_in = {
-        r["booking_line__product_id"]: r["q"] or ZERO
-        for r in PurchaseLine.objects.filter(
-            booking_line__product_id__in=ids,
-            booking_line__booking__status__in=Booking.COMMITTED_STATUSES,
-            booking_line__booking__kind=Booking.Kind.PURCHASE,
-        ).exclude(
-            purchase__doc_type__in=Purchase.BOOKING_FREE_TYPES,
-        ).values("booking_line__product_id").annotate(q=Sum("qty"))
-    }
+    drawn_in = Booking.purchase_drawn_map(ids)
     q = str(filters.get("q") or "").strip().lower()
     want_low = str(filters.get("filter") or "") == "low"
     raw_ids = set(_product_ids(ProductCategory.GoodsType.RAW_MATERIAL))
