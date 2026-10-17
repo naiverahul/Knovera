@@ -1,5 +1,5 @@
 {% extends "core/base.html" %}
-{% load static %}
+{% load static l10n %}
 {% block topbar_title %}{{ title }}{% endblock %}
 {% block content %}
 <h1>{{ title }}</h1>
@@ -10,21 +10,31 @@
 </div>
 <table class="grid" id="bGrid">
 <thead><tr><th>No.</th><th>Type</th><th>Ref id</th><th>Date</th><th>Party</th><th>From slip</th>
-<th class="num">Taxable</th><th class="num">GST</th>
+<th class="num">Qty</th><th class="num">Taxable</th><th class="num">GST</th>
 <th class="num">Total ₹</th><th></th></tr></thead>
 <tbody>
+{% if bills %}
+<tr class="total" id="bTotal"><td colspan="6">Total (<span data-t="count"></span> vouchers, credit notes deducted)</td>
+    <td class="num" data-t="qty"></td>
+    <td class="num" data-t="taxable"></td>
+    <td class="num" data-t="tax"></td>
+    <td class="num"><b data-t="total"></b></td>
+    <td></td></tr>
+{% endif %}
 {% for b in bills %}
-<tr><td><a href="{% url 'bill-edit' b.pk %}">{{ b.bill_no }}</a></td>
+<tr data-sign="{{ b.sign }}" data-taxable="{{ b.taxable|unlocalize }}" data-tax="{{ b.tax_amount|unlocalize }}" data-total="{{ b.grand_total|unlocalize }}">
+    <td><a href="{% url 'bill-edit' b.pk %}">{{ b.bill_no }}</a></td>
     <td>{{ b.voucher_title }}</td>
     <td style="color:var(--muted);font-size:12px">{{ b.bill_uid }}</td>
     <td>{{ b.bill_date|date:"d/m/Y" }}</td>
     <td><a href="{% url 'party-ledger' b.party.pk %}">{{ b.party.name }}</a></td>
     <td>{% if b.dispatch %}{{ b.dispatch.slip_no }}{% endif %}</td>
+    <td class="num">{% for unit, qty in b.qty_parts %}<div data-unit="{{ unit }}" data-qty="{{ qty|unlocalize }}">{{ qty|floatformat:"-3" }} {{ unit }}</div>{% endfor %}</td>
     <td class="num">{{ b.taxable|floatformat:2 }}</td>
     <td class="num">{{ b.tax_amount|floatformat:2 }}</td>
     <td class="num"><b>{{ b.grand_total|floatformat:2 }}</b></td>
     <td><a href="{% url 'bill-print' b.pk %}">print</a></td></tr>
-{% empty %}<tr><td colspan="10">No vouchers yet.</td></tr>{% endfor %}
+{% empty %}<tr><td colspan="11">No vouchers yet.</td></tr>{% endfor %}
 </tbody>
 </table>
 {% if not kind or kind == 'invoice' %}
@@ -69,6 +79,40 @@
 document.addEventListener("keydown", e => {
   if (e.key === "F2") location.href = "{% url 'bill-new' %}{% if kind %}?kind={{ kind }}{% if kind != 'invoice' and kind != 'export' %}&source=blank{% endif %}{% endif %}";
 });
+(() => {
+  const totalRow = document.getElementById("bTotal");
+  if (!totalRow) return;
+  const fmt = (n, d) => n.toLocaleString("en-IN", {minimumFractionDigits: d, maximumFractionDigits: d});
+  const cell = k => totalRow.querySelector(`[data-t="${k}"]`);
+  function recalc() {
+    let count = 0, taxable = 0, tax = 0, total = 0;
+    const qty = new Map();
+    document.querySelectorAll("#bGrid tbody tr[data-sign]").forEach(tr => {
+      if (tr.style.display === "none") return;
+      const s = Number(tr.dataset.sign);
+      count++;
+      taxable += s * Number(tr.dataset.taxable);
+      tax += s * Number(tr.dataset.tax);
+      total += s * Number(tr.dataset.total);
+      tr.querySelectorAll("[data-unit]").forEach(el => {
+        const u = el.dataset.unit;
+        qty.set(u, (qty.get(u) || 0) + s * Number(el.dataset.qty));
+      });
+    });
+    cell("count").textContent = count;
+    cell("taxable").textContent = fmt(taxable, 2);
+    cell("tax").textContent = fmt(tax, 2);
+    cell("total").textContent = fmt(total, 2);
+    const q = cell("qty");
+    q.replaceChildren(...[...qty].sort(([a], [b]) => a.localeCompare(b)).map(([u, n]) => {
+      const div = document.createElement("div");
+      div.textContent = `${n.toLocaleString("en-IN", {maximumFractionDigits: 3})} ${u}`.trim();
+      return div;
+    }));
+  }
+  recalc();
+  document.querySelector('[data-filter="#bGrid"]').addEventListener("input", recalc);
+})();
 </script>
 {% if not kind or kind == 'invoice' or kind == 'service' or kind == 'credit' or kind == 'credit_no_inv' or kind == 'export' or kind == 'debit' %}
 <script src="{% static 'core/tutorial.js' %}"></script>

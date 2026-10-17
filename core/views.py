@@ -2036,7 +2036,17 @@ def bill_list(request):
             bills = bills.filter(supply_type__in=Bill.EXPORT_SUPPLY)
         elif kind == "invoice":
             bills = bills.exclude(supply_type__in=Bill.EXPORT_SUPPLY)
-    bills = bills[:300]
+    bills = list(bills[:300])
+    qty_by_bill = {}
+    for row in (BillLine.objects.filter(bill__in=bills)
+                .values("bill_id", "unit_label").annotate(qty=Sum("units"))
+                .order_by("bill_id", "unit_label")):
+        qty_by_bill.setdefault(row["bill_id"], []).append(
+            (row["unit_label"] or "", row["qty"] or Decimal("0")))
+    credit = {Bill.DocType.CREDIT_NOTE, Bill.DocType.CREDIT_NO_INV}
+    for b in bills:
+        b.qty_parts = qty_by_bill.get(b.pk, [])
+        b.sign = -1 if b.doc_type in credit else 1
     return render(request, "core/bill_list.html", {
         "bills": bills,
         "kind": kind,
