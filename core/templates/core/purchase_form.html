@@ -381,6 +381,7 @@ const SHOW_AGAINST = {{ show_against|yesno:"true,false" }};
 const READONLY = {{ readonly|yesno:"true,false" }};
 const PURCHASE_ID = "{{ purchase.pk|default_if_none:'' }}";
 const STANDING_URL = "{{ standing_url }}";
+const AGREED_EXTEND_POSTED = {{ agreed_extend|safe }};
 const MATERIAL_BALANCES_URL = "{{ material_balances_url }}";
 const AMOUNT_ONLY = {{ amount_only|yesno:"true,false" }};
 const IS_CHALLAN = {{ is_challan|yesno:"true,false" }};

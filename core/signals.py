@@ -335,6 +335,8 @@ for _model in (Booking, BookingMaterial, CustomerMaterialUsage):
 # Bills also change customer material usage / standing draws.
 post_save.connect(_bump_booking, sender=Bill, weak=False)
 post_delete.connect(_bump_booking, sender=Bill, weak=False)
+post_save.connect(_bump_booking, sender=Purchase, weak=False)
+post_delete.connect(_bump_booking, sender=Purchase, weak=False)
 
 
 @receiver(post_save, sender=ProductRateValue)

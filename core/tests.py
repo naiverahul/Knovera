@@ -1870,6 +1870,138 @@ class BookingReserveTests(TestCase):
         self.assertContains(r, "no open purchase booking left")
         self.assertEqual(Purchase.objects.count(), 1)
 
+    def test_purchase_invoice_modify_after_booking_fulfilled(self):
+        from .models import Booking, Purchase, PurchaseLine
+
+        supplier = Party.objects.create(
+            name="Mill Edit", party_type="supplier", state_code="07",
+        )
+        booking = Booking.create_reserved(
+            party=supplier, kind=Booking.Kind.PURCHASE,
+            lines=[{"product_id": self.sheet.pk, "qty": "100", "rate": "10"}],
+        )
+        self.client.force_login(self.user)
+        base = {
+            "party": supplier.pk,
+            "purchase_date": "2026-09-20",
+            "gst_percent": "0",
+            "tax_amount": "0",
+            "lines-TOTAL_FORMS": "1",
+            "lines-MIN_NUM_FORMS": "0",
+            "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-product": str(self.sheet.pk),
+            "lines-0-qty": "100",
+            "lines-0-rate": "10",
+            "lines-0-discount_percent": "0",
+            "lines-0-gst_percent": "0",
+            "charges-TOTAL_FORMS": "0",
+            "charges-INITIAL_FORMS": "0",
+            "charges-MIN_NUM_FORMS": "0",
+            "charges-MAX_NUM_FORMS": "1000",
+        }
+        r = self.client.post("/purchases/new/", {**base, "lines-INITIAL_FORMS": "0"})
+        self.assertEqual(r.status_code, 302)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.FULFILLED)
+        purchase = Purchase.objects.get()
+        line = PurchaseLine.objects.get()
+        r = self.client.post(f"/purchases/{purchase.pk}/?mode=edit", {
+            **base,
+            "lines-INITIAL_FORMS": "1",
+            "lines-0-id": str(line.pk),
+            "lines-0-booking_line": str(line.booking_line_id),
+            "lines-0-rate": "11",
+        })
+        self.assertEqual(r.status_code, 302, r.content[:800])
+        line.refresh_from_db()
+        self.assertEqual(line.rate, Decimal("11.00"))
+        self.assertEqual(booking.lines.get().remaining_qty(), Decimal("0"))
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.FULFILLED)
+
+    def test_voucher_past_booking_grows_booking_only_when_agreed(self):
+        import json
+        from .models import Bill, Booking, Purchase
+
+        cases = [
+            ("purchase", Booking.Kind.PURCHASE, Party.Type.SUPPLIER, "/purchases/", Purchase),
+            ("sale", Booking.Kind.SALE, Party.Type.CUSTOMER, "/bills/", Bill),
+        ]
+        self.client.force_login(self.user)
+        for side, kind, ptype, root, model in cases:
+            with self.subTest(side=side):
+                party = Party.objects.create(
+                    name=f"Grow {side}", party_type=ptype, state_code="07",
+                )
+                booking = Booking.create_reserved(
+                    party=party, kind=kind,
+                    lines=[{"product_id": self.sheet.pk, "qty": "100", "rate": "10"}],
+                )
+                bl = booking.lines.get()
+                r = self._note_post(
+                    f"{root}new/?kind=invoice", party, self.sheet, "100", "10", bl.pk,
+                    kind="invoice", side=side,
+                )
+                self.assertEqual(r.status_code, 302, r.content[:800])
+                voucher = model.objects.filter(party=party).get()
+                line = voucher.lines.get()
+                url = f"{root}{voucher.pk}/?mode=edit"
+
+                r = self._note_post(
+                    url, party, self.sheet, "105", "10", bl.pk,
+                    kind="invoice", side=side, line_id=str(line.pk),
+                )
+                self.assertEqual(r.status_code, 200)
+                self.assertContains(r, "exceeds remaining")
+                bl.refresh_from_db()
+                self.assertEqual(bl.qty, Decimal("100.000"))
+
+                r = self._note_post(
+                    url, party, self.sheet, "105", "10", bl.pk,
+                    kind="invoice", side=side, line_id=str(line.pk),
+                    extra={"booking_extend": json.dumps({str(bl.pk): "50"})},
+                )
+                self.assertEqual(r.status_code, 302, r.content[:800])
+                bl.refresh_from_db()
+                self.assertEqual(bl.qty, Decimal("105.000"))
+                self.assertEqual(bl.remaining_qty(), Decimal("0"))
+
+                r = self._note_post(
+                    url, party, self.sheet, "105", "10", bl.pk,
+                    kind="invoice", side=side, line_id=str(line.pk),
+                    extra={"booking_extend": json.dumps({str(bl.pk): "5"})},
+                )
+                self.assertEqual(r.status_code, 302, r.content[:800])
+                bl.refresh_from_db()
+                self.assertEqual(bl.qty, Decimal("105.000"))
+
+    def test_standing_lists_fulfilled_booking_as_extend_target(self):
+        from django.urls import reverse
+        from .models import Booking
+
+        supplier = Party.objects.create(
+            name="Mill Target", party_type="supplier", state_code="07",
+        )
+        booking = Booking.create_reserved(
+            party=supplier, kind=Booking.Kind.PURCHASE,
+            lines=[{"product_id": self.sheet.pk, "qty": "100", "rate": "10"}],
+        )
+        bl = booking.lines.get()
+        self.client.force_login(self.user)
+        r = self._note_post(
+            "/purchases/new/?kind=invoice", supplier, self.sheet, "100", "10", bl.pk,
+            kind="invoice", side="purchase",
+        )
+        self.assertEqual(r.status_code, 302, r.content[:800])
+        data = self.client.get(reverse("booking-standing"), {
+            "party_id": supplier.pk, "kind": "purchase",
+        }).json()
+        self.assertEqual(data["bookings"], [])
+        target = data["targets"][0]
+        self.assertEqual(target["id"], bl.pk)
+        self.assertTrue(target["newest"])
+        self.assertEqual(Decimal(str(target["remaining"])), Decimal("0"))
+
     def test_supplier_balances_keep_last_rate_after_cancel(self):
         from .models import Booking
 

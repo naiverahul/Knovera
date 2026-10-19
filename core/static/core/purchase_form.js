@@ -78,6 +78,54 @@ function fifoStandingDraws(productId, qty){
   return {draws, leftover: left};
 }
 
+/* Booking lines the user agreed to grow; posted as booking_extend on save. */
+let TARGETS = [];
+const AGREED_EXTEND = new Set(Object.keys(AGREED_EXTEND_POSTED || {}));
+
+function bookingRef(blId){
+  for(const b of STANDING){
+    for(const ln of (b.lines || [])){
+      if(String(ln.id) === String(blId)){
+        return {id: ln.id, booking_no: b.booking_no, remaining: Number(ln.remaining) || 0, booked_rate: ln.booked_rate};
+      }
+    }
+  }
+  const t = TARGETS.find(x => String(x.id) === String(blId));
+  return t ? {id: t.id, booking_no: t.booking_no, remaining: Number(t.remaining) || 0, booked_rate: t.booked_rate} : null;
+}
+
+function extendRef(productId, draws){
+  if(draws.length) return bookingRef(draws[draws.length - 1].id);
+  const t = TARGETS.find(x => x.newest && String(x.product_id) === String(productId));
+  return t ? bookingRef(t.id) : null;
+}
+
+function confirmExtend(ref, short, unit){
+  const q = `${Number(short).toFixed(3)} ${unit}`.trim();
+  return confirm(
+    `Booking ${ref.booking_no} is short by ${q}.\n\n`
+    + `OK = add ${q} to booking ${ref.booking_no} at ₹${money(ref.booked_rate)} (booking grows when you save).\n`
+    + `Cancel = keep the extra ${q} as a spot line (no booking).`
+  );
+}
+
+function bookingExtensions(){
+  const drawn = {};
+  lines.filter(l => !l.DELETE && l.booking_line).forEach(l => {
+    const k = String(l.booking_line);
+    drawn[k] = (drawn[k] || 0) + (Number(l.qty) || 0);
+  });
+  const out = {};
+  Object.entries(drawn).forEach(([id, q]) => {
+    if(!AGREED_EXTEND.has(id)) return;
+    const ref = bookingRef(id);
+    if(!ref) return;
+    const over = q - ref.remaining;
+    if(over > 0.0005) out[id] = over.toFixed(3);
+  });
+  return out;
+}
+
 function liveBalance(pid){
   const server = MATERIAL_BALANCES[String(pid)] || {};
   const known = STANDING.some(b => (b.lines || []).some(ln => String(ln.product_id) === String(pid)));
@@ -105,9 +153,11 @@ function liveBalance(pid){
 async function loadStanding(){
   if(!LINKS_BOOKINGS){
     STANDING = [];
+    TARGETS = [];
     return;
   }
   STANDING = [];
+  TARGETS = [];
   const pid = currentPartyId();
   if(!pid){ paintOrderedCopperHints(); return; }
   try {
@@ -117,8 +167,9 @@ async function loadStanding(){
     if(resp.ok){
       const d = await resp.json();
       STANDING = d.bookings || [];
+      TARGETS = d.targets || [];
     }
-  } catch(e) { STANDING = []; }
+  } catch(e) { STANDING = []; TARGETS = []; }
   paintOrderedCopperHints();
 }
 
@@ -901,6 +952,7 @@ function writeHidden(){
     html += `<input type="hidden" name="charges-${i}-amount" value="${c.amount||0}">`;
     if(c.DELETE) html += `<input type="hidden" name="charges-${i}-DELETE" value="on">`;
   });
+  html += `<input type="hidden" name="booking_extend" value="${esc(JSON.stringify(bookingExtensions()))}">`;
   hf.innerHTML = html;
 }
 
@@ -1004,12 +1056,59 @@ document.addEventListener("DOMContentLoaded", () => {
       inputs: Object.assign({}, rp.values),
       results: rp.rows.slice(),
     } : null;
+    const unit = (PRODUCTS.find(p => String(p.id) === String(product)) || {}).unit__code || "";
     const split = (LINKS_BOOKINGS && editIdx === null && product)
       ? fifoStandingDraws(product, qty) : {draws: [], leftover: 0};
+    if(LINKS_BOOKINGS && editIdx === null && product && split.leftover > 0.0005){
+      const ref = extendRef(product, split.draws);
+      if(ref && confirmExtend(ref, split.leftover, unit)){
+        const last = split.draws[split.draws.length - 1];
+        if(last && String(last.id) === String(ref.id)) last.qty += split.leftover;
+        else split.draws.push({id: ref.id, qty: split.leftover, rate: ref.booked_rate});
+        split.leftover = 0;
+        AGREED_EXTEND.add(String(ref.id));
+      }
+    }
+    const keepBooking = (editIdx !== null && String(lines[editIdx].product) === String(product))
+      ? (lines[editIdx].booking_line || "") : "";
+    let editSplit = null;
+    if(LINKS_BOOKINGS && keepBooking && product){
+      const ref = bookingRef(keepBooking);
+      if(ref){
+        const others = localDrawn(keepBooking) - (Number(lines[editIdx].qty) || 0);
+        const avail = Math.max(0, ref.remaining - others);
+        const short = (Number(qty) || 0) - avail;
+        if(short > 0.0005){
+          if(confirmExtend(ref, short, unit)) AGREED_EXTEND.add(String(keepBooking));
+          else editSplit = {avail, short};
+        }
+      }
+    }
     const weightTotal = Number(actual_weight_kg) || 0;
     const qtyTotal = Number(qty) || 0;
     const shareWeight = part => (!weightTotal || !qtyTotal) ? "0" : (weightTotal * part / qtyTotal).toFixed(3);
-    if(split.draws.length){
+    if(editSplit){
+      const base = {
+        product, packing_material: "",
+        discount_percent: disc, description, hsn_code: hsn, gst_percent: "0",
+        rate_calc: calc, DELETE: false,
+      };
+      const spot = Object.assign({}, base, {
+        id: "", qty: editSplit.short.toFixed(3), rate,
+        actual_weight_kg: shareWeight(editSplit.short), booking_line: "",
+      });
+      if(editSplit.avail > 0.0005){
+        lines[editIdx] = Object.assign({}, base, {
+          id: lines[editIdx].id || "", qty: editSplit.avail.toFixed(3), rate,
+          actual_weight_kg: shareWeight(editSplit.avail), booking_line: keepBooking,
+        });
+        lines.push(spot);
+      } else {
+        lines[editIdx] = Object.assign(spot, {id: lines[editIdx].id || "", qty, actual_weight_kg});
+      }
+      editIdx = null;
+      updateAddBtn();
+    } else if(split.draws.length){
       split.draws.forEach(d => {
         lines.push({
           id: "", product, packing_material: "",
@@ -1037,8 +1136,7 @@ document.addEventListener("DOMContentLoaded", () => {
         qty, rate, actual_weight_kg,
         discount_percent: disc, description, hsn_code: hsn, gst_percent: "0",
         rate_calc: calc,
-        booking_line: (editIdx !== null && String(lines[editIdx].product) === String(product))
-          ? (lines[editIdx].booking_line || "") : "",
+        booking_line: keepBooking,
         DELETE: false,
       };
       if(editIdx !== null){ lines[editIdx] = ln; editIdx = null; updateAddBtn(); }

@@ -440,6 +440,7 @@ const NEW_HREF = "{{ new_href|escapejs }}";
 const PARTY_EDIT_TPL = "{% url 'party-edit' 0 %}";
 const PARTY_RATES_URL = "{% url 'bill-party-rates' 0 %}";
 const STANDING_URL = "{{ standing_url }}";
+const AGREED_EXTEND_POSTED = {{ agreed_extend|safe }};
 const MATERIAL_BALANCES_URL = "{{ material_balances_url }}";
 const LINKS_BOOKINGS = {{ links_bookings|yesno:"true,false" }};
 let PARTY_RATES = {};   // product_id -> {rate, bill_no, date} for the selected customer
@@ -552,6 +553,55 @@ function fifoStandingDraws(productId, qty){
     });
   });
   return {draws, leftover: left};
+}
+
+/* Booking lines the user agreed to grow; posted as booking_extend on save. */
+let TARGETS = [];
+const AGREED_EXTEND = new Set(Object.keys(AGREED_EXTEND_POSTED || {}));
+
+function bookingRef(blId){
+  for(const b of STANDING){
+    for(const ln of (b.lines || [])){
+      if((ln.source || "line") === "material") continue;
+      if(String(ln.id) === String(blId)){
+        return {id: ln.id, booking_no: b.booking_no, remaining: Number(ln.remaining) || 0, booked_rate: ln.booked_rate};
+      }
+    }
+  }
+  const t = TARGETS.find(x => String(x.id) === String(blId));
+  return t ? {id: t.id, booking_no: t.booking_no, remaining: Number(t.remaining) || 0, booked_rate: t.booked_rate} : null;
+}
+
+function extendRef(productId, draws){
+  if(draws.length) return bookingRef(draws[draws.length - 1].id);
+  const t = TARGETS.find(x => x.newest && String(x.product_id) === String(productId));
+  return t ? bookingRef(t.id) : null;
+}
+
+function confirmExtend(ref, short, unit){
+  const q = `${Number(short).toFixed(3)} ${unit}`.trim();
+  return confirm(
+    `Booking ${ref.booking_no} is short by ${q}.\n\n`
+    + `OK = add ${q} to booking ${ref.booking_no} at ₹${money(ref.booked_rate)} (booking grows when you save).\n`
+    + `Cancel = keep the extra ${q} as a spot line (no booking).`
+  );
+}
+
+function bookingExtensions(){
+  const drawn = {};
+  lines.filter(l => !l.DELETE && l.booking_line).forEach(l => {
+    const k = String(l.booking_line);
+    drawn[k] = (drawn[k] || 0) + (Number(l.units) || 0);
+  });
+  const out = {};
+  Object.entries(drawn).forEach(([id, q]) => {
+    if(!AGREED_EXTEND.has(id)) return;
+    const ref = bookingRef(id);
+    if(!ref) return;
+    const over = q - ref.remaining;
+    if(over > 0.0005) out[id] = over.toFixed(3);
+  });
+  return out;
 }
 
 function materialLotsSnapshot(){
@@ -678,6 +728,7 @@ async function loadStanding(){
     return;
   }
   STANDING = [];
+  TARGETS = [];
   const pid = currentPartyId();
   if(!pid){ renderStanding(); return; }
   try {
@@ -687,8 +738,9 @@ async function loadStanding(){
     if(resp.ok){
       const d = await resp.json();
       STANDING = d.bookings || [];
+      TARGETS = d.targets || [];
     }
-  } catch(e) { STANDING = []; }
+  } catch(e) { STANDING = []; TARGETS = []; }
   renderStanding();
   renderMaterialBalances();
 }
@@ -2157,6 +2209,7 @@ function writeHidden(){
     html += `<input type="hidden" name="charges-${i}-amount" value="${esc(c.amount||0)}">`;
     if(c.DELETE) html += `<input type="hidden" name="charges-${i}-DELETE" value="on">`;
   });
+  html += `<input type="hidden" name="booking_extend" value="${esc(JSON.stringify(bookingExtensions()))}">`;
   hf.innerHTML = html;
 }
 
@@ -2297,8 +2350,23 @@ document.addEventListener("DOMContentLoaded", () => {
     const description = document.getElementById("eDesc").value;
     if(!units || (!product && !description)){ alert("Pick a product (or type particulars) and enter qty."); return; }
     const usingEngine = rp && String(rp.productId) === String(product);
-    const keepBooking = editIdx !== null && String(lines[editIdx].product) === String(product)
+    const unit = document.getElementById("eUnit").value || "";
+    let keepBooking = editIdx !== null && String(lines[editIdx].product) === String(product)
       ? (lines[editIdx].booking_line || "") : "";
+    let editSplit = null;
+    if(LINKS_BOOKINGS && keepBooking && product){
+      const ref = bookingRef(keepBooking);
+      if(ref){
+        const others = localDrawn(keepBooking) - (Number(lines[editIdx].units) || 0);
+        const avail = Math.max(0, ref.remaining - others);
+        const short = (Number(units) || 0) - avail;
+        if(short > 0.0005){
+          if(confirmExtend(ref, short, unit)) AGREED_EXTEND.add(String(keepBooking));
+          else if(avail > 0.0005) editSplit = {avail, short};
+          else keepBooking = "";
+        }
+      }
+    }
     const baseFields = {
       description: description || (PRODUCTS.find(x => String(x.id) === String(product)) || {}).name || document.getElementById("eProduct").selectedOptions[0]?.textContent || "",
       unit_label: document.getElementById("eUnit").value || "",
@@ -2315,6 +2383,17 @@ document.addEventListener("DOMContentLoaded", () => {
     // to raw-material (copper) lots behind this product.
     const fgSplit = (LINKS_BOOKINGS && editIdx === null && product)
       ? fifoStandingDraws(product, units) : {draws: [], leftover: 0};
+    const copperFallback = !fgSplit.draws.length && usingEngine && hasBookedCopper();
+    if(LINKS_BOOKINGS && editIdx === null && product && fgSplit.leftover > 0.0005 && !copperFallback){
+      const ref = extendRef(product, fgSplit.draws);
+      if(ref && confirmExtend(ref, fgSplit.leftover, unit)){
+        const last = fgSplit.draws[fgSplit.draws.length - 1];
+        if(last && String(last.id) === String(ref.id)) last.qty += fgSplit.leftover;
+        else fgSplit.draws.push({id: ref.id, qty: fgSplit.leftover, rate: ref.booked_rate});
+        fgSplit.leftover = 0;
+        AGREED_EXTEND.add(String(ref.id));
+      }
+    }
     const copperSplit = (LINKS_BOOKINGS && !fgSplit.draws.length && editIdx === null && product && usingEngine && hasBookedCopper())
       ? fifoCopperDraws(product, units) : {draws: [], leftover: 0};
     const copperSplitNeeded = copperSplit.draws.length > 1
@@ -2367,6 +2446,19 @@ document.addEventListener("DOMContentLoaded", () => {
           booking_line: "", packing: pack, DELETE: false,
         }));
       }
+    } else if(editSplit){
+      const shares = [editSplit.avail, editSplit.short];
+      const packShares = PACK_EDIT ? splitPackingByQty(shares) : [lines[editIdx].packing || [], []];
+      const slice = (qty, pack, bookingLine, id) => Object.assign({}, baseFields, {
+        id, product, units: Number(qty).toFixed(3), rate: typedRate,
+        components: usingEngine ? [] : draftComps.slice(),
+        rate_calc: usingEngine ? sliceMillCalc(qty, pack, Number(typedRate) - drawVal - bunchVal) : null,
+        booking_line: bookingLine, packing: pack, DELETE: false,
+      });
+      lines[editIdx] = slice(editSplit.avail, packShares[0], keepBooking, lines[editIdx].id || "");
+      lines.push(slice(editSplit.short, packShares[1], "", ""));
+      editIdx = null;
+      updateAddBtn();
     } else {
       const ln = Object.assign({}, baseFields, {
         id: editIdx !== null ? (lines[editIdx].id || "") : "",

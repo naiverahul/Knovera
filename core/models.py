@@ -2685,6 +2685,105 @@ class Booking(models.Model):
         return rows
 
     @classmethod
+    def extend_targets(cls, party_id, kind, *, exclude_bill_id=None, exclude_purchase_id=None):
+        """Booking lines a voucher may grow once its qty runs past the booking:
+        the newest line per product, plus every line this voucher already
+        draws (even when that booking now reads fulfilled)."""
+        base = BookingLine.objects.filter(
+            booking__party_id=party_id, booking__kind=kind,
+        ).exclude(booking__status__in=(cls.Status.DRAFT, cls.Status.CANCELLED))
+        ids = set()
+        seen = set()
+        newest = base.order_by(
+            "-booking__booking_date", "-booking__created_at", "-pk",
+        ).values_list("pk", "product_id")
+        for pk, pid in newest:
+            if pid not in seen:
+                seen.add(pid)
+                ids.add(pk)
+        newest_ids = set(ids)
+        if exclude_purchase_id:
+            ids.update(base.filter(
+                purchase_draws__purchase_id=exclude_purchase_id,
+            ).values_list("pk", flat=True))
+        if exclude_bill_id:
+            ids.update(base.filter(
+                bill_draws__bill_id=exclude_bill_id,
+            ).values_list("pk", flat=True))
+        if not ids:
+            return []
+        lines = (
+            BookingLine.objects.filter(pk__in=ids)
+            .select_related("booking", "product")
+            .prefetch_related(*prefetch_booking_draws("bill_draws", "purchase_draws"))
+        )
+        return [
+            {
+                "id": ln.pk,
+                "booking_no": ln.booking.booking_no,
+                "product_id": ln.product_id,
+                "code": ln.product.code,
+                "qty": ln.qty,
+                "remaining": ln.remaining_qty(
+                    exclude_bill_id=exclude_bill_id,
+                    exclude_purchase_id=exclude_purchase_id,
+                ),
+                "booked_rate": ln.booked_rate,
+                "newest": ln.pk in newest_ids,
+            }
+            for ln in lines
+        ]
+
+    @classmethod
+    def resolve_extensions(
+        cls, *, party, kind, items, agreed, exclude_bill_id=None, exclude_purchase_id=None,
+    ):
+        """``agreed`` = {booking line id: qty the user agreed to add}. Returns
+        {booking line id: qty to add}: never more than agreed, never more than
+        this voucher draws past what the line has left."""
+        if not agreed:
+            return {}
+        need = {}
+        lines = {}
+        for bl, _product, qty in items:
+            if not bl or bl.pk not in agreed:
+                continue
+            try:
+                q = Decimal(str(qty or "0"))
+            except (InvalidOperation, ValueError, TypeError):
+                continue
+            if q <= 0:
+                continue
+            need[bl.pk] = need.get(bl.pk, Decimal("0")) + q
+            lines[bl.pk] = bl
+        out = {}
+        for pk, q in need.items():
+            bl = lines[pk]
+            if (
+                bl.booking.party_id != party.pk or bl.booking.kind != kind
+                or bl.booking.status in (cls.Status.DRAFT, cls.Status.CANCELLED)
+            ):
+                continue
+            over = q - bl.remaining_qty(
+                exclude_bill_id=exclude_bill_id,
+                exclude_purchase_id=exclude_purchase_id,
+            )
+            add = min(over, agreed[pk]).quantize(Decimal("0.001"))
+            if add > 0:
+                out[pk] = add
+        return out
+
+    @classmethod
+    def apply_extensions(cls, extend):
+        """Grow booking lines by the agreed qty. Call inside the voucher's transaction."""
+        if not extend:
+            return
+        for pk, add in extend.items():
+            BookingLine.objects.filter(pk=pk).update(qty=models.F("qty") + add)
+        from . import hot_cache
+        hot_cache.bump_booking()
+
+    @classmethod
     def material_need_for_lines(cls, items, party=None, *, exclude_bill_id=None):
         """``items`` = [(product, qty), …] → {raw_product_id: required qty}.
 
@@ -2767,7 +2866,7 @@ class Booking(models.Model):
                 )
 
     @classmethod
-    def validate_supplier_booking_cap(cls, party, items, *, exclude_purchase_id=None):
+    def validate_supplier_booking_cap(cls, party, items, *, exclude_purchase_id=None, extend=None):
         """``items`` = [(product, qty), …]. A purchase invoice may not buy a
         material this supplier has purchase bookings for once nothing is left
         open. Qty past the open remaining saves as a spot line, same as a
@@ -2789,9 +2888,8 @@ class Booking(models.Model):
         )
         open_qty = {}
         for bl in lines:
-            rem = Decimal("0")
-            if bl.booking.status in cls.COMMITTED_STATUSES:
-                rem = max(Decimal("0"), bl.remaining_qty(exclude_purchase_id=exclude_purchase_id))
+            rem = max(Decimal("0"), bl.remaining_qty(exclude_purchase_id=exclude_purchase_id))
+            rem += (extend or {}).get(bl.pk, Decimal("0"))
             open_qty[bl.product_id] = open_qty.get(bl.product_id, Decimal("0")) + rem
         for product in need:
             if product.pk not in open_qty:
@@ -2804,8 +2902,12 @@ class Booking(models.Model):
                 )
 
     @classmethod
-    def validate_draws(cls, *, party, kind, items, exclude_bill_id=None, exclude_purchase_id=None):
-        """``items`` = [(booking_line, product, qty), …]. Returns touched booking ids."""
+    def validate_draws(
+        cls, *, party, kind, items, exclude_bill_id=None, exclude_purchase_id=None, extend=None,
+    ):
+        """``items`` = [(booking_line, product, qty), …]. ``extend`` = qty each
+        booking line grows by on this save. Returns touched booking ids."""
+        extend = extend or {}
         needed = {}
         for bl, product, qty in items:
             if not bl:
@@ -2840,7 +2942,7 @@ class Booking(models.Model):
             rem = bl.remaining_qty(
                 exclude_bill_id=exclude_bill_id,
                 exclude_purchase_id=exclude_purchase_id,
-            )
+            ) + extend.get(bl.pk, Decimal("0"))
             if rec["qty"] > rem:
                 q3 = Decimal("0.001")
                 raise ValidationError(

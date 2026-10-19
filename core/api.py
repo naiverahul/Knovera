@@ -729,7 +729,24 @@ def booking_standing(request):
                     for ln in row["lines"]
                 ],
             })
-        return {"ok": True, "bookings": bookings}
+        targets = [
+            {
+                "id": t["id"],
+                "booking_no": t["booking_no"],
+                "product_id": t["product_id"],
+                "code": t["code"],
+                "qty": _dec(t["qty"]),
+                "remaining": _dec(t["remaining"]),
+                "booked_rate": _dec(t["booked_rate"]),
+                "newest": t["newest"],
+            }
+            for t in Booking.extend_targets(
+                party_id, kind,
+                exclude_bill_id=exclude_bill_id,
+                exclude_purchase_id=exclude_purchase_id,
+            )
+        ]
+        return {"ok": True, "bookings": bookings, "targets": targets}
 
     return Response(hot_cache.get_standing(
         party_id, kind, exclude_bill_id, exclude_purchase_id, _build,

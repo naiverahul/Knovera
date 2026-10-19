@@ -157,6 +157,26 @@ def _drop_booking_links(formset):
             f.instance.booking_line_id = None
 
 
+def _agreed_extensions(request):
+    """``booking_extend`` = JSON {booking line id: qty} the user confirmed adding."""
+    try:
+        raw = json.loads(request.POST.get("booking_extend") or "{}")
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for key, val in raw.items():
+        try:
+            pk = int(key)
+            qty = Decimal(str(val))
+        except (TypeError, ValueError, InvalidOperation):
+            continue
+        if pk > 0 and qty > 0:
+            out[pk] = qty
+    return out
+
+
 def _booking_draw_items(formset, qty_field):
     items = []
     for f in formset.forms:
@@ -1167,15 +1187,23 @@ def purchase_form(request, pk=None):
             elif not stock_lines:
                 form.add_error(None, "Add at least one product or packing line.")
             if not form.errors:
+                extend = {}
                 try:
                     if ignores_booking:
                         touched = []
                         _drop_booking_links(formset)
                     else:
+                        draw_items = _booking_draw_items(formset, "qty")
+                        extend = Booking.resolve_extensions(
+                            party=form.cleaned_data["party"], kind=Booking.Kind.PURCHASE,
+                            items=draw_items, agreed=_agreed_extensions(request),
+                            exclude_purchase_id=purchase.pk if purchase else None,
+                        )
                         touched = Booking.validate_draws(
                             party=form.cleaned_data["party"], kind=Booking.Kind.PURCHASE,
-                            items=_booking_draw_items(formset, "qty"),
+                            items=draw_items,
                             exclude_purchase_id=purchase.pk if purchase else None,
+                            extend=extend,
                         )
                         if doc_type == Purchase.DocType.INVOICE:
                             Booking.validate_supplier_booking_cap(
@@ -1185,6 +1213,7 @@ def purchase_form(request, pk=None):
                                     for f in stock_lines
                                 ],
                                 exclude_purchase_id=purchase.pk if purchase else None,
+                                extend=extend,
                             )
                 except ValidationError as exc:
                     form.add_error(
@@ -1201,6 +1230,7 @@ def purchase_form(request, pk=None):
                             if obj.purchase_account_id and not request.POST.get("gst_percent"):
                                 obj.gst_percent = obj.purchase_account.gst_percent
                             obj.save()
+                            Booking.apply_extensions(extend)
                             formset.instance = obj
                             charge_formset.instance = obj
                             formset.save()
@@ -1294,6 +1324,7 @@ def purchase_form(request, pk=None):
         "suppliers_json": json.dumps(suppliers, default=str),
         "originals_json": json.dumps(originals, default=str),
         "standing_url": reverse("booking-standing"),
+        "agreed_extend": json.dumps({str(k): str(v) for k, v in _agreed_extensions(request).items()}),
         "material_balances_url": reverse("booking-material-balances"),
         "kind": kind,
         "voucher_title": title,
@@ -2139,15 +2170,23 @@ def bill_form(request, pk=None):
                     bill.lines.filter(booking_line_id__isnull=False)
                     .values_list("booking_line__booking_id", flat=True)
                 )
+            extend = {}
             try:
                 if ignores_booking:
                     touched = []
                     _drop_booking_links(formset)
                 else:
+                    draw_items = _booking_draw_items(formset, "units")
+                    extend = Booking.resolve_extensions(
+                        party=form.cleaned_data["party"], kind=Booking.Kind.SALE,
+                        items=draw_items, agreed=_agreed_extensions(request),
+                        exclude_bill_id=bill.pk if bill else None,
+                    )
                     touched = Booking.validate_draws(
                         party=form.cleaned_data["party"], kind=Booking.Kind.SALE,
-                        items=_booking_draw_items(formset, "units"),
+                        items=draw_items,
                         exclude_bill_id=bill.pk if bill else None,
+                        extend=extend,
                     )
                 if kind in ("invoice", "export"):
                     Booking.validate_customer_material_cap(
@@ -2178,6 +2217,7 @@ def bill_form(request, pk=None):
                                 obj.sales_account = Bill.default_sales_account(kind)
                             claimed = _claim_existing_slip(obj, request.POST.get("link_slip"))
                         obj.save()
+                        Booking.apply_extensions(extend)
                         formset.instance = obj
                         charge_formset.instance = obj
                         formset.save()
@@ -2401,6 +2441,7 @@ def bill_form(request, pk=None):
         ),
         "bill_first": bill.is_bill_first if bill else kind in ("invoice", "export"),
         "standing_url": reverse("booking-standing"),
+        "agreed_extend": json.dumps({str(k): str(v) for k, v in _agreed_extensions(request).items()}),
         "links_bookings": kind not in ("credit", "credit_no_inv", "debit"),
         "blockers": bill.delete_blockers() if bill else [],
         "kind": kind,
