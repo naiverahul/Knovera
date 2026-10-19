@@ -283,7 +283,10 @@ PartyVoucherLineFormSet = inlineformset_factory(
 class PartyVoucherBillAdjustForm(forms.ModelForm):
     class Meta:
         model = PartyVoucherBillAdjust
-        fields = ["bill", "purchase", "bill_no", "bill_date", "bill_amt", "due_amt", "adjust_amt", "through"]
+        fields = [
+            "bill", "purchase", "bill_no", "bill_date", "bill_amt", "due_amt", "adjust_amt", "through",
+            "is_auto",
+        ]
         widgets = {"bill_date": forms.DateInput(attrs={"type": "date"})}
 
 
@@ -852,11 +855,13 @@ class CompanyProfileForm(forms.ModelForm):
             "salary_p2_start_day", "salary_p2_end_day", "salary_p2_due_day",
             "salary_p1_share_percent",
             "electricity_reminder_days", "salary_reminder_days",
+            "cash_opening_balance", "cash_opening_date",
         ]
         widgets = {
             "address": forms.Textarea(attrs={"rows": 2}),
             "bank_details": forms.Textarea(attrs={"rows": 2}),
             "pin": forms.TextInput(attrs={"inputmode": "numeric", "maxlength": 6}),
+            "cash_opening_date": forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
         }
 
     def clean_pin(self):

@@ -155,7 +155,8 @@ button.ibar{font-family:inherit}
 
       <div class="bill-head">
         <b>Against bills</b>
-        <span class="bill-opt">Optional — leave Adjust at 0 = on account (still posts to ledger). Fill Adjust to settle specific bills; Due shrinks as you type.</span>
+        <span class="bill-opt">Auto-adjusted oldest bill first (opening balance first). Type an Adjust to override a row.
+          {% if not readonly %}<button type="button" class="btn-mini" id="btnAutoAdj">Reset to auto</button>{% endif %}</span>
       </div>
       <table class="bill-grid" id="billGrid">
         <thead>
@@ -174,7 +175,7 @@ button.ibar{font-family:inherit}
   {% if voucher %}
   <form method="post" action="{% url 'voucher-delete' vtype voucher.pk %}" id="voucherDeleteForm">{% csrf_token %}</form>
   {% endif %}
-  <div class="hint-bar no-print">F2 New · F3 Modify · F4 Delete · F5 Save · F6 Print Voucher · F7 Print {{ vtype|title }} · Esc Exit · Cheque no optional · Bill Adjust optional (on account OK)</div>
+  <div class="hint-bar no-print">F2 New · F3 Modify · F4 Delete · F5 Save · F6 Print Voucher · F7 Print {{ vtype|title }} · Esc Exit · Cheque no optional · Bills auto-adjust oldest first; money beyond all dues stays on account</div>
 </div>
 {% endblock %}
 
@@ -189,6 +190,7 @@ button.ibar{font-family:inherit}
   const BILLS_URL = "{{ bills_url_template }}";
   const BANK_NEW_URL = "{{ bank_new_url }}";
   const VOUCHER_ID = {{ voucher.pk|default:"null" }};
+  const SIDE = "{{ vtype }}" === "payment" ? "purchase" : "bill";
   const CSRF = document.querySelector("[name=csrfmiddlewaretoken]").value;
 
   const lines = [];
@@ -275,14 +277,16 @@ button.ibar{font-family:inherit}
     billBody.querySelectorAll(".bill-chk").forEach(chk => {
       chk.addEventListener("change", () => {
         const i = Number(chk.dataset.i);
+        bills[i].manual = true;
         if (chk.checked) {
+          bills[i].adjust_amt = "0.00";
           const remain = remainingToAllocate();
           const due = Number(bills[i].base_due) || 0;
           bills[i].adjust_amt = money(Math.min(due, remain > 0 ? remain : due));
         } else {
           bills[i].adjust_amt = "0.00";
         }
-        renderBills();
+        autoFill();
       });
     });
     billBody.querySelectorAll(".adj-inp").forEach(inp => {
@@ -291,6 +295,7 @@ button.ibar{font-family:inherit}
         let v = Number(inp.value) || 0;
         const max = Number(bills[i].base_due) || 0;
         if (v > max) v = max;
+        bills[i].manual = true;
         bills[i].adjust_amt = money(v);
         // live due without full re-render of focus
         const tr = inp.closest("tr");
@@ -303,18 +308,56 @@ button.ibar{font-family:inherit}
         rebuildAdjForms();
       });
       inp.addEventListener("change", () => {
-        bills[Number(inp.dataset.i)].adjust_amt = money(inp.value);
-        renderBills();
+        const b = bills[Number(inp.dataset.i)];
+        b.adjust_amt = money(Math.min(Number(inp.value) || 0, Number(b.base_due) || 0));
+        autoFill();
       });
     });
     billBody.querySelectorAll(".thru-inp").forEach(inp => {
       inp.addEventListener("change", () => {
-        bills[Number(inp.dataset.i)].through = inp.value;
+        const b = bills[Number(inp.dataset.i)];
+        b.through = inp.value;
+        if (inp.value) b.manual = true;
         rebuildAdjForms();
       });
     });
     rebuildAdjForms();
   }
+
+  function currentPartyKey() {
+    const partyLine = [...lines].reverse().find(l => l.key.startsWith("party:"));
+    if (partyLine) return partyLine.key;
+    const key = accountPick.value || accountKey.value;
+    return key && key.startsWith("party:") ? key : "";
+  }
+
+  function partyAmount() {
+    const key = currentPartyKey();
+    if (!key) return 0;
+    let total = lines.reduce((s, l) => s + (l.key === key ? Number(l.amount) || 0 : 0), 0);
+    if ((accountPick.value || accountKey.value) === key) total += Number(entryAmount.value) || 0;
+    return total;
+  }
+
+  /* Oldest-first fill of every row the user hasn't touched. */
+  function autoFill() {
+    if (READONLY) { renderBills(); return; }
+    let left = partyAmount();
+    bills.forEach(b => { if (b.manual) left -= Number(b.adjust_amt) || 0; });
+    bills.forEach(b => {
+      if (b.manual) return;
+      const take = (b.side || SIDE) === SIDE ? Math.max(0, Math.min(Number(b.base_due) || 0, left)) : 0;
+      b.adjust_amt = money(take);
+      left -= take;
+    });
+    renderBills();
+  }
+
+  document.getElementById("btnAutoAdj")?.addEventListener("click", () => {
+    bills.forEach(b => { b.manual = false; });
+    autoFill();
+  });
+  entryAmount.addEventListener("input", autoFill);
 
   function fmtDate(iso) {
     if (!iso) return "";
@@ -324,9 +367,8 @@ button.ibar{font-family:inherit}
   }
 
   function remainingToAllocate() {
-    const total = Number(totalEl.value) || Number(entryAmount.value) || 0;
-    const used = bills.reduce((s, b) => s + (Number(b.adjust_amt) || 0), 0);
-    return Math.max(0, total - used);
+    const used = bills.reduce((s, b) => s + (b.manual ? Number(b.adjust_amt) || 0 : 0), 0);
+    return Math.max(0, partyAmount() - used);
   }
 
   function rebuildLineForms() {
@@ -362,6 +404,7 @@ button.ibar{font-family:inherit}
         <input type="hidden" name="adjusts-${n}-due_amt" value="${escapeAttr(b.base_due)}">
         <input type="hidden" name="adjusts-${n}-adjust_amt" value="${escapeAttr(b.adjust_amt)}">
         <input type="hidden" name="adjusts-${n}-through" value="${escapeAttr(b.through || "")}">
+        <input type="hidden" name="adjusts-${n}-is_auto" value="${b.manual ? "false" : "true"}">
         <input type="hidden" name="adjusts-${n}-DELETE" value="">
       `);
       n += 1;
@@ -412,8 +455,10 @@ button.ibar{font-family:inherit}
       bills.length = 0;
       (data.bills || []).forEach(row => {
         const old = prev[row.bill_no] || EXISTING_ADJUSTS.find(a => a.bill_no === row.bill_no);
+        const manual = old ? ("manual" in old ? old.manual : !old.is_auto) : false;
         bills.push({
           kind: row.kind || "bill",
+          side: row.side || SIDE,
           bill_id: row.bill_id || "",
           purchase_id: row.purchase_id || "",
           bill_no: row.bill_no,
@@ -423,9 +468,10 @@ button.ibar{font-family:inherit}
           due_amt: row.due_amt,
           adjust_amt: old ? old.adjust_amt : "0.00",
           through: old ? (old.through || "") : "",
+          manual,
         });
       });
-      renderBills();
+      autoFill();
     } catch (e) {
       console.warn(e);
     }
@@ -537,6 +583,7 @@ button.ibar{font-family:inherit}
     bill_id: a.bill_id || "",
     purchase_id: a.purchase_id || "",
     base_due: a.due_amt,
+    manual: !a.is_auto,
   }));
   renderLines();
   if (EXISTING_ADJUSTS.length) renderBills();

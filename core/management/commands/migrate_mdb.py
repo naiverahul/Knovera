@@ -22,7 +22,8 @@ Decisions locked for this run (A2):
   ensure_dispatch_slip (one DISPATCH row; implied BOM allowed for the 0.10 kg
   215/8.5 shortfall).
 * PAYMENTS/RECEIPT → PartyVoucher + line + accrp bill/purchase adjusts.
-  CHQ NO. → bank/cheque (ICICI). Else cash. Adjusts whose Vno2 is not a
+  CHQ NO. → bank/cheque (ICICI). NEFT/RTGS/UPI/transfer wording → bank. Else
+  cash. Leftover money is then FIFO-allocated by core.auto_adjust. Adjusts whose Vno2 is not a
   migrated Bill/Purchase stay on-account (still hit the party ledger).
 * Website catch-up Production #1 (167.05 kg of 215/8.5, no MDB marker) is
   reversed and deleted before import. Append-only reverse leaves the original
@@ -49,6 +50,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 
+from core import auto_adjust
 from core.models import (
     BankAccount,
     Bill,
@@ -79,6 +81,24 @@ AGAINST_RE = re.compile(r"Against Bill Nos:\s*,?\s*(.*)$", re.I)
 CHQ_RE = re.compile(r"^CHQ\s*NO\.?\s*(\S+)", re.I)
 
 
+BANK_WORDS_RE = re.compile(
+    r"\b(NEFT|RTGS|IMPS|UPI|UTR|TRF|TRANSFER|ONLINE|BANK|CHQ|CHEQUE|DD|GPAY|PHONEPE|PAYTM)(?:\b|\d)", re.I,
+)
+
+
+def bank_mode(text: str) -> str:
+    """'' when the narration reads like cash; else the PartyVoucher.Mode value."""
+    m = BANK_WORDS_RE.search(text or "")
+    if not m:
+        return ""
+    word = m.group(1).upper()
+    if word in ("UPI", "GPAY", "PHONEPE", "PAYTM"):
+        return "upi"
+    if word in ("CHQ", "CHEQUE", "DD"):
+        return "cheque"
+    return "neft"
+
+
 def marker(vno) -> str:
     return f"[MDB masvoucher {int(vno)}]"
 
@@ -102,6 +122,15 @@ def parse_money_particulars(part: str) -> dict:
             "deposit": "bank",
             "mode": "cheque",
             "reference": ref,
+            "against": against,
+            "narration": narration,
+        }
+    mode = bank_mode(narration)
+    if mode:
+        return {
+            "deposit": "bank",
+            "mode": mode,
+            "reference": "",
             "against": against,
             "narration": narration,
         }
@@ -566,6 +595,7 @@ class Command(BaseCommand):
                     self.migrate_money(v, money_map[v.accid])
                 self.reconcile(purch, sales, prods, party_map, prod_map, notes_, money_keep)
                 self.audit_bills(sales, cutoff)
+                auto_adjust.rebuild_parties(*(p.pk for p in money_map.values()))
                 if not apply:
                     raise Rollback
         except Rollback:
@@ -894,7 +924,7 @@ class Command(BaseCommand):
             return self._result(v, "ALREADY_MIGRATED", obj=existing)
         vtype = PartyVoucher.Type.PAYMENT if v.vtype == "PAYMENTS" else PartyVoucher.Type.RECEIPT
         deposit = PartyVoucher.Deposit.BANK if v.deposit == "bank" else PartyVoucher.Deposit.CASH
-        mode = PartyVoucher.Mode.CHEQUE if v.mode == "cheque" else PartyVoucher.Mode.CASH
+        mode = PartyVoucher.Mode(v.mode) if v.mode in PartyVoucher.Mode.values else PartyVoucher.Mode.CASH
         bank = self._cheque_bank() if deposit == PartyVoucher.Deposit.BANK else None
         prefix = "PMT" if vtype == PartyVoucher.Type.PAYMENT else "RCT"
         pv = PartyVoucher(

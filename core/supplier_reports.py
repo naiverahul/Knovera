@@ -9,7 +9,7 @@ from datetime import timedelta
 
 from django.db.models import Max, Sum
 
-from .ar_reports import ZERO, money
+from .ar_reports import ZERO, money, opening_settled
 from .models import Party, PartyVoucher, PartyVoucherBillAdjust, PartyVoucherLine, Purchase
 
 SUPPLIER_TYPES = (Party.Type.SUPPLIER, Party.Type.BOTH)
@@ -120,7 +120,7 @@ def payments_by_party():
 
 
 def allocated_by_party():
-    return {
+    out = {
         row["purchase__party_id"]: money(row["s"])
         for row in (
             PartyVoucherBillAdjust.objects.filter(purchase_id__isnull=False)
@@ -129,6 +129,9 @@ def allocated_by_party():
         )
         if row["purchase__party_id"]
     }
+    for pid, s in opening_settled(PartyVoucher.Type.PAYMENT).items():
+        out[pid] = money(out.get(pid, ZERO) + s)
+    return out
 
 
 def unadjusted_map():

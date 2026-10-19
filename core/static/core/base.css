@@ -272,6 +272,8 @@ body.ai-animating .ai-launch{
 }
 
 .content{padding:12px var(--space-5) 80px;max-width:1200px}
+body.report-page .content,
+body.report-page .content *{font-weight:700!important}
 
 /* Dashboard workspace: activity rail + AI rail */
 body.dashboard-page{display:flex;flex-direction:column;height:100vh;overflow:hidden;background:var(--bg)}
