@@ -58,6 +58,7 @@ from .forms import (
     VoucherForm,
 )
 from .models import (
+    OPENING_ADJUST_NO,
     AppNotification,
     BackupRun,
     BankAccount,
@@ -94,7 +95,7 @@ from .models import (
     Unit,
 )
 from . import (
-    ar_reports, booking_position, booking_reports, costing, detail_reports, factory_stock,
+    ar_reports, auto_adjust, booking_position, booking_reports, costing, detail_reports, factory_stock,
     hot_cache, ledger_desk, purchase_reports, rate_engine, rate_eval_cache, returnable, sales_reports,
     stock_reports, supplier_reports, unified_ledger,
 )
@@ -784,17 +785,13 @@ def voucher_form(request, vtype, pk=None):
                 v.party = first_party
                 if voucher is None:
                     v.created_by = request.user
-                adj_nos = []
-                for af in adjust_formset.forms:
-                    cd = af.cleaned_data
-                    if not cd or cd.get("DELETE"):
-                        continue
-                    if (cd.get("adjust_amt") or 0) > 0:
-                        adj_nos.append(cd.get("bill_no") or "")
-                if adj_nos:
-                    v.against = ", ".join(n for n in adj_nos if n)[:120]
-                elif not request.POST.get("against"):
-                    v.against = v.against or ""
+                manual_adjusts = [
+                    af.cleaned_data for af in adjust_formset.forms
+                    if af.cleaned_data and not af.cleaned_data.get("DELETE")
+                    and (af.cleaned_data.get("adjust_amt") or 0) > 0
+                    and not af.cleaned_data.get("is_auto")
+                ]
+                prev_parties = auto_adjust.voucher_party_ids(voucher) if voucher else []
                 v.save()
                 v.lines.all().delete()
                 v.bill_adjusts.all().delete()
@@ -807,12 +804,7 @@ def voucher_form(request, vtype, pk=None):
                         narration=f.cleaned_data.get("narration") or "",
                         sort_order=i,
                     )
-                for af in adjust_formset.forms:
-                    cd = af.cleaned_data
-                    if not cd or cd.get("DELETE"):
-                        continue
-                    if not (cd.get("adjust_amt") or 0):
-                        continue
+                for cd in manual_adjusts:
                     PartyVoucherBillAdjust.objects.create(
                         voucher=v,
                         bill=cd.get("bill"),
@@ -824,6 +816,8 @@ def voucher_form(request, vtype, pk=None):
                         adjust_amt=cd.get("adjust_amt") or Decimal("0"),
                         through=cd.get("through") or "",
                     )
+                auto_adjust.rebuild_parties(*prev_parties, *auto_adjust.voucher_party_ids(v))
+                v.refresh_from_db(fields=["against"])
                 label = v.get_voucher_type_display()
                 messages.success(
                     request,
@@ -879,6 +873,7 @@ def voucher_form(request, vtype, pk=None):
                 "due_amt": str(adj.due_amt),
                 "adjust_amt": str(adj.adjust_amt),
                 "through": adj.through or "",
+                "is_auto": adj.is_auto,
             })
 
     window_title = "Payment Entry" if vtype == PartyVoucher.Type.PAYMENT else "Receipt Entry"
@@ -910,7 +905,8 @@ def voucher_delete(request, vtype, pk):
         return blocked
     voucher = get_object_or_404(PartyVoucher, pk=pk, voucher_type=vtype)
     no = voucher.voucher_no
-    return _safe_delete(
+    party_ids = auto_adjust.voucher_party_ids(voucher)
+    response = _safe_delete(
         request, voucher,
         blockers=[],
         fail_url=reverse("voucher-edit", args=[vtype, pk]),
@@ -918,6 +914,8 @@ def voucher_delete(request, vtype, pk):
         ok_message=f"{vtype.title()} {no} deleted.",
         label=f"{vtype} {no}",
     )
+    auto_adjust.rebuild_parties(*party_ids)
+    return response
 
 
 @office
@@ -1001,51 +999,43 @@ def receipt_party_bills(request, party_id):
     party = get_object_or_404(Party, pk=party_id)
     exclude_voucher = request.GET.get("voucher")
     outstanding = party.outstanding_bills()
-    own_bill = {}
-    own_pur = {}
+
+    def key_of(kind, bill_id, purchase_id, bill_no):
+        if bill_id:
+            return ("bill", bill_id)
+        if purchase_id:
+            return ("purchase", purchase_id)
+        if kind == "opening" or bill_no == OPENING_ADJUST_NO:
+            return ("opening",)
+        return ("no", bill_no)
+
+    # Editing: this voucher's own adjusts go back into Due, and docs it fully
+    # settled (no longer outstanding) still need a row so they survive re-save.
+    own = {}
+    own_rows = {}
     if exclude_voucher:
-        bill_ids = [
-            row["bill"].pk for row in outstanding
-            if row["kind"] == "bill" and row["bill"] is not None
-        ]
-        pur_ids = [
-            row["purchase"].pk for row in outstanding
-            if row["kind"] == "purchase" and row["purchase"] is not None
-        ]
-        if bill_ids:
-            own_bill = {
-                bid: (amt or Decimal("0"))
-                for bid, amt in (
-                    PartyVoucherBillAdjust.objects.filter(
-                        voucher_id=exclude_voucher, bill_id__in=bill_ids,
-                    )
-                    .values("bill_id")
-                    .annotate(s=Sum("adjust_amt"))
-                    .values_list("bill_id", "s")
-                )
-            }
-        if pur_ids:
-            own_pur = {
-                pid: (amt or Decimal("0"))
-                for pid, amt in (
-                    PartyVoucherBillAdjust.objects.filter(
-                        voucher_id=exclude_voucher, purchase_id__in=pur_ids,
-                    )
-                    .values("purchase_id")
-                    .annotate(s=Sum("adjust_amt"))
-                    .values_list("purchase_id", "s")
-                )
-            }
+        voucher = PartyVoucher.objects.filter(pk=exclude_voucher).first()
+        for adj in PartyVoucherBillAdjust.objects.filter(
+            voucher_id=exclude_voucher,
+        ).select_related("bill", "purchase"):
+            if adj.bill_id and adj.bill.party_id != party.pk:
+                continue
+            if adj.purchase_id and adj.purchase.party_id != party.pk:
+                continue
+            key = key_of("", adj.bill_id, adj.purchase_id, adj.bill_no)
+            own[key] = own.get(key, Decimal("0")) + adj.adjust_amt
+            own_rows.setdefault(key, adj)
+
     rows = []
     for row in outstanding:
-        due = row["due_amt"]
-        if exclude_voucher:
-            if row["kind"] == "bill" and row["bill"] is not None:
-                due = (due + own_bill.get(row["bill"].pk, Decimal("0"))).quantize(Decimal("0.01"))
-            elif row["kind"] == "purchase" and row["purchase"] is not None:
-                due = (due + own_pur.get(row["purchase"].pk, Decimal("0"))).quantize(Decimal("0.01"))
+        key = key_of(
+            row["kind"], row["bill"] and row["bill"].pk, row["purchase"] and row["purchase"].pk,
+            row["bill_no"],
+        )
+        due = (row["due_amt"] + own.pop(key, Decimal("0"))).quantize(Decimal("0.01"))
         rows.append({
             "kind": row["kind"],
+            "side": row["side"],
             "bill_id": row["bill"].pk if row["bill"] is not None else "",
             "purchase_id": row["purchase"].pk if row["purchase"] is not None else "",
             "bill_no": row["bill_no"],
@@ -1053,6 +1043,25 @@ def receipt_party_bills(request, party_id):
             "bill_amt": str(row["bill_amt"]),
             "due_amt": str(due),
         })
+    for key, amt in own.items():
+        adj = own_rows[key]
+        if key[0] in ("bill", "purchase"):
+            side = key[0]
+        elif key[0] == "opening":
+            side = "bill" if (party.opening_balance or 0) > 0 else "purchase"
+        else:
+            side = "bill" if voucher and voucher.voucher_type == PartyVoucher.Type.RECEIPT else "purchase"
+        rows.append({
+            "kind": "opening" if key[0] == "opening" else (key[0] if key[0] != "no" else side),
+            "side": side,
+            "bill_id": adj.bill_id or "",
+            "purchase_id": adj.purchase_id or "",
+            "bill_no": adj.bill_no,
+            "bill_date": adj.bill_date.isoformat() if adj.bill_date else "",
+            "bill_amt": str(adj.bill_amt),
+            "due_amt": str(amt.quantize(Decimal("0.01"))),
+        })
+    rows.sort(key=lambda r: (r["kind"] != "opening", r["bill_date"] or "9999", r["bill_no"]))
     return JsonResponse({"bills": rows, "optional": True})
 
 
@@ -1088,7 +1097,18 @@ def purchase_list(request):
         purchases = purchases.prefetch_related(
             "lines__product", "lines__product__unit", "lines__packing_material",
         )
-    purchases = purchases[:REPORT_ROW_CAP]
+    purchases = list(purchases[:REPORT_ROW_CAP])
+    qty_by_purchase = {}
+    for row in (PurchaseLine.objects.filter(purchase__in=purchases)
+                .values("purchase_id", "product__unit__code")
+                .annotate(qty=Sum("qty"))
+                .order_by("purchase_id", "product__unit__code")):
+        qty_by_purchase.setdefault(row["purchase_id"], []).append(
+            (row["product__unit__code"] or "", row["qty"] or Decimal("0")))
+    debit = set(Purchase.DEBIT_TYPES)
+    for p in purchases:
+        p.qty_parts = qty_by_purchase.get(p.pk, [])
+        p.sign = -1 if p.doc_type in debit else 1
     return render(request, "core/purchase_list.html", {
         "purchases": purchases,
         "kind": kind,

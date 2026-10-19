@@ -16,7 +16,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from . import costing, expense
+from . import auto_adjust, costing, expense
 from .access import granted_keys, has_access, has_any
 from .api import _booking_payload
 from .inr import inr_compact as _inr
@@ -1257,6 +1257,7 @@ def mobile_vouchers(request):
             obj.save()
         except ValidationError as exc:
             return _fail(_ve(exc), 422)
+        auto_adjust.rebuild_party(party.pk)
         return Response({"ok": True, "id": obj.pk, "no": obj.voucher_no, "amount": _inr(obj.amount)}, status=201)
 
     if not has_access(request.user, feat):

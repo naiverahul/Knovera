@@ -24,7 +24,7 @@ window.__CHAT_API_URL__ = "{% url 'chat-api' %}";
 <link rel="stylesheet" href="{% static 'core/filter-pane.css' %}">
 {% block head %}{% endblock %}
 </head>
-<body class="{% block body_class %}{% endblock %}">
+<body class="{% block body_class %}{% endblock %}{% if request.resolver_match.url_name|slice:':7' == 'report-' %} report-page{% endif %}">
 <header class="app-chrome no-print">
   <div class="titlebar">
     <div class="brand-wrap">

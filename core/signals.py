@@ -9,6 +9,7 @@ from .models import (
     Dispatch, PartyVoucher, PartyVoucherLine, Product, ProductRateValue, Purchase,
     StockLedger, UserSession, WeighLine,
 )
+from . import auto_adjust
 from .notify import on_dispatch_billed, on_dispatch_cancelled, on_dispatch_gated, on_dispatch_published, push
 from .party_balance import (
     BILL_LEDGER_FIELDS, PURCHASE_LEDGER_FIELDS, VOUCHER_LEDGER_FIELDS,
@@ -93,11 +94,13 @@ def bill_refresh_party_balance(sender, instance: Bill, **kwargs):
         dates.append(prev.get("bill_date"))
     dates = [d for d in dates if d]
     touch_parties(*pids, invalidate_from=min(dates) if dates else None)
+    auto_adjust.schedule(*pids)
 
 
 @receiver(post_delete, sender=Bill)
 def bill_delete_refresh_party_balance(sender, instance: Bill, **kwargs):
     touch_parties(instance.party_id, invalidate_from=instance.bill_date)
+    auto_adjust.schedule(instance.party_id)
 
 
 @receiver(pre_save, sender=Purchase)
@@ -121,11 +124,13 @@ def purchase_refresh_party_balance(sender, instance: Purchase, **kwargs):
         dates.append(prev.get("purchase_date"))
     dates = [d for d in dates if d]
     touch_parties(*pids, invalidate_from=min(dates) if dates else None)
+    auto_adjust.schedule(*pids)
 
 
 @receiver(post_delete, sender=Purchase)
 def purchase_delete_refresh_party_balance(sender, instance: Purchase, **kwargs):
     touch_parties(instance.party_id, invalidate_from=instance.purchase_date)
+    auto_adjust.schedule(instance.party_id)
 
 
 @receiver(pre_save, sender=PartyVoucher)

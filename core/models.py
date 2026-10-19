@@ -15,7 +15,12 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models, transaction
+from django.db.models import Q
 from django.utils import timezone
+
+# Bill-adjust rows with no Bill/Purchase FK and this bill_no settle the party's
+# master opening balance.
+OPENING_ADJUST_NO = "Opening Bal."
 
 # Indian vehicle registrations: standard (MH12AB1234, DL1CAA1111) and
 # Bharat series (22BH1234AB). Spaces/hyphens are stripped before validation.
@@ -600,6 +605,16 @@ class CompanyProfile(models.Model):
         default=2, validators=[MaxValueValidator(14)],
         verbose_name="Salary reminder days before due",
     )
+    cash_opening_balance = models.DecimalField(
+        max_digits=14, decimal_places=2, default=Decimal("0"),
+        verbose_name="Cash in hand (opening)",
+        help_text="Physical cash at the start of the date below. Cash Balance = this + cash receipts − cash payments from that date.",
+    )
+    cash_opening_date = models.DateField(
+        null=True, blank=True,
+        verbose_name="Cash in hand as on",
+        help_text="Blank = count every cash voucher ever entered.",
+    )
 
     class Meta:
         verbose_name_plural = "company profile"
@@ -746,8 +761,10 @@ class Party(models.Model):
             opening_changed = prev is not None and prev != self.opening_balance
         super().save(*args, **kwargs)
         if opening_changed:
+            from . import auto_adjust
             from .party_balance import refresh_cached_balance
             refresh_cached_balance(self.pk, reset_snapshots=True)
+            auto_adjust.schedule(self.pk)
 
     @property
     def is_customer(self) -> bool:
@@ -974,15 +991,41 @@ class Party(models.Model):
             return self.opening_balance or Decimal("0")
         return val
 
+    def voucher_ids(self):
+        """Receipts/payments touching this party: via a line, or header-only."""
+        return PartyVoucher.objects.filter(
+            Q(party_id=self.pk) | Q(lines__party_id=self.pk)
+        ).values("id")
+
     def outstanding_bills(self):
         """Open sales bills + purchases still due after prior voucher adjusts.
 
-        Receipt may allocate against these (optional). Zero adjusts = on account;
-        still posts to party ledger either way.
+        The master opening balance is the oldest due: kind ``opening``, side
+        ``bill`` when the party owes us (Dr) and ``purchase`` when we owe (Cr).
         """
         from django.db.models import Sum
 
         rows = []
+        opening = self.opening_balance or Decimal("0")
+        if opening:
+            settled = (
+                PartyVoucherBillAdjust.objects.filter(
+                    bill__isnull=True, purchase__isnull=True,
+                    bill_no=OPENING_ADJUST_NO, voucher_id__in=self.voucher_ids(),
+                ).aggregate(s=Sum("adjust_amt"))["s"] or Decimal("0")
+            )
+            due = (abs(opening) - settled).quantize(Decimal("0.01"))
+            if due > 0:
+                rows.append({
+                    "kind": "opening",
+                    "side": "bill" if opening > 0 else "purchase",
+                    "bill": None,
+                    "purchase": None,
+                    "bill_no": OPENING_ADJUST_NO,
+                    "bill_date": None,
+                    "bill_amt": abs(opening).quantize(Decimal("0.01")),
+                    "due_amt": due,
+                })
         notes_against = {}
         for note in self.bills.filter(
             doc_type__in=Bill.CREDIT_TYPES, against_bill_id__isnull=False,
@@ -1011,6 +1054,7 @@ class Party(models.Model):
             if due > 0:
                 rows.append({
                     "kind": "bill",
+                    "side": "bill",
                     "bill": bill,
                     "purchase": None,
                     "bill_no": bill.bill_no,
@@ -1067,6 +1111,7 @@ class Party(models.Model):
             if due > 0:
                 rows.append({
                     "kind": "purchase",
+                    "side": "purchase",
                     "bill": None,
                     "purchase": pur,
                     "bill_no": pur.purchase_no,
@@ -1074,7 +1119,9 @@ class Party(models.Model):
                     "bill_amt": pur.grand_total,
                     "due_amt": due,
                 })
-        rows.sort(key=lambda r: (r["bill_date"] or timezone.localdate(), r["bill_no"]))
+        rows.sort(key=lambda r: (
+            r["kind"] != "opening", r["bill_date"] or timezone.localdate(), r["bill_no"],
+        ))
         return rows
 
 
@@ -3645,16 +3692,16 @@ class PartyVoucher(models.Model):
 
     @classmethod
     def cash_balance(cls) -> Decimal:
-        """Running cash book: cash receipts − cash payments."""
+        """Cash book: opening cash in hand + cash receipts − cash payments from its date."""
         from django.db.models import Sum
 
-        r = cls.objects.filter(
-            voucher_type=cls.Type.RECEIPT, deposit=cls.Deposit.CASH,
-        ).aggregate(s=Sum("amount"))["s"] or Decimal("0")
-        p = cls.objects.filter(
-            voucher_type=cls.Type.PAYMENT, deposit=cls.Deposit.CASH,
-        ).aggregate(s=Sum("amount"))["s"] or Decimal("0")
-        return (r - p).quantize(Decimal("0.01"))
+        company = CompanyProfile.get()
+        cash = cls.objects.filter(deposit=cls.Deposit.CASH)
+        if company.cash_opening_date:
+            cash = cash.filter(voucher_date__gte=company.cash_opening_date)
+        r = cash.filter(voucher_type=cls.Type.RECEIPT).aggregate(s=Sum("amount"))["s"] or Decimal("0")
+        p = cash.filter(voucher_type=cls.Type.PAYMENT).aggregate(s=Sum("amount"))["s"] or Decimal("0")
+        return (company.cash_opening_balance + r - p).quantize(Decimal("0.01"))
 
 
 class PartyVoucherLine(models.Model):
@@ -3695,8 +3742,9 @@ class PartyVoucherLine(models.Model):
 class PartyVoucherBillAdjust(models.Model):
     """Bill-wise adjustment on a receipt (INTAC: Bill No / Due / Adjust / Through).
 
-    Optional: leave Adjust blank / 0 = on-account receipt (still hits party ledger).
-    Can point at a sales Bill or a Purchase voucher.
+    Manual rows are what the user typed (or INTAC accrp). Whatever money is left
+    is spread oldest-first by ``core.auto_adjust`` as ``is_auto`` rows.
+    Can point at a sales Bill, a Purchase, or the party opening balance.
     """
 
     voucher = models.ForeignKey(PartyVoucher, on_delete=models.CASCADE, related_name="bill_adjusts")
@@ -3712,6 +3760,10 @@ class PartyVoucherBillAdjust(models.Model):
     due_amt = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
     adjust_amt = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0"))
     through = models.CharField(max_length=40, blank=True)
+    is_auto = models.BooleanField(
+        default=False,
+        help_text="FIFO auto-allocation; rebuilt whenever the party's bills or money change.",
+    )
 
     class Meta:
         ordering = ["id"]

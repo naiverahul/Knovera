@@ -6,7 +6,7 @@ from decimal import Decimal
 
 from django.db.models import Max, Sum
 
-from .models import Bill, Party, PartyVoucher, PartyVoucherBillAdjust, PartyVoucherLine
+from .models import OPENING_ADJUST_NO, Bill, Party, PartyVoucher, PartyVoucherBillAdjust, PartyVoucherLine
 
 ZERO = Decimal("0.00")
 CUSTOMER_TYPES = (Party.Type.CUSTOMER, Party.Type.BOTH)
@@ -140,7 +140,7 @@ def receipts_by_party():
 
 
 def allocated_by_party():
-    return {
+    out = {
         row["bill__party_id"]: money(row["s"])
         for row in (
             PartyVoucherBillAdjust.objects.filter(bill_id__isnull=False)
@@ -148,6 +148,25 @@ def allocated_by_party():
             .annotate(s=Sum("adjust_amt"))
         )
         if row["bill__party_id"]
+    }
+    for pid, s in opening_settled(PartyVoucher.Type.RECEIPT).items():
+        out[pid] = money(out.get(pid, ZERO) + s)
+    return out
+
+
+def opening_settled(voucher_type):
+    """Money already set against each party's master opening balance."""
+    return {
+        row["voucher__party_id"]: money(row["s"])
+        for row in (
+            PartyVoucherBillAdjust.objects.filter(
+                bill__isnull=True, purchase__isnull=True, bill_no=OPENING_ADJUST_NO,
+                voucher__voucher_type=voucher_type,
+            )
+            .values("voucher__party_id")
+            .annotate(s=Sum("adjust_amt"))
+        )
+        if row["voucher__party_id"]
     }
 
 

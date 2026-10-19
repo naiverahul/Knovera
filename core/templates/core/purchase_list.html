@@ -1,5 +1,5 @@
 {% extends "core/base.html" %}
-{% load static %}
+{% load static l10n %}
 {% block topbar_title %}{{ title|default:"Purchases" }}{% endblock %}
 {% block head %}
 {% if kind == 'debit' %}
@@ -33,10 +33,18 @@
 <table class="grid" id="pGrid">
 <thead><tr><th>Type</th><th>No.</th><th>Date</th><th>Supplier</th><th>Invoice #</th>
 {% if kind == 'debit' %}<th>Returned Item</th>{% endif %}
-<th class="num">Amt</th><th class="num">Tax</th><th class="num">Bill Amt ₹</th><th></th></tr></thead>
+<th class="num">Qty</th><th class="num">Amt</th><th class="num">Tax</th><th class="num">Bill Amt ₹</th><th></th></tr></thead>
 <tbody>
+{% if purchases %}
+<tr class="total" id="pTotal"><td colspan="{% if kind == 'debit' %}6{% else %}5{% endif %}">Total (<span data-t="count"></span> vouchers, debit notes deducted)</td>
+    <td class="num" data-t="qty"></td>
+    <td class="num" data-t="amt"></td>
+    <td class="num" data-t="tax"></td>
+    <td class="num"><b data-t="total"></b></td>
+    <td></td></tr>
+{% endif %}
 {% for p in purchases %}
-<tr>
+<tr data-sign="{{ p.sign }}" data-amt="{{ p.sub_total|unlocalize }}" data-tax="{{ p.tax_amount|unlocalize }}" data-total="{{ p.grand_total|unlocalize }}">
   <td>{{ p.voucher_title }}</td>
   <td><a href="{% url 'purchase-edit' p.pk %}">{{ p.purchase_no }}</a></td>
   <td>{{ p.purchase_date|date:"d/m/Y" }}</td>
@@ -65,12 +73,13 @@
     </details>
   {% endif %}{% endwith %}</td>
   {% endif %}
+  <td class="num">{% for unit, qty in p.qty_parts %}<div data-unit="{{ unit }}" data-qty="{{ qty|unlocalize }}">{{ qty|floatformat:"-3" }} {{ unit }}</div>{% endfor %}</td>
   <td class="num">{{ p.sub_total|floatformat:2 }}</td>
   <td class="num">{{ p.tax_amount|floatformat:2 }}</td>
   <td class="num">{{ p.grand_total|floatformat:2 }}</td>
   <td><a href="{% url 'purchase-print' p.pk %}">print</a></td>
 </tr>
-{% empty %}<tr><td colspan="{% if kind == 'debit' %}10{% else %}9{% endif %}">No vouchers yet.</td></tr>{% endfor %}
+{% empty %}<tr><td colspan="{% if kind == 'debit' %}11{% else %}10{% endif %}">No vouchers yet.</td></tr>{% endfor %}
 </tbody>
 </table>
 {% if not kind or kind == 'invoice' %}
@@ -116,6 +125,40 @@ document.addEventListener("keydown", e => {
   if (e.key === "F2") location.href = "{{ new_href|default:'/purchases/new/' }}";
   if (e.key === "F9") location.href = "{% url 'purchase-charges' %}";
 });
+(() => {
+  const totalRow = document.getElementById("pTotal");
+  if (!totalRow) return;
+  const fmt = (n, d) => n.toLocaleString("en-IN", {minimumFractionDigits: d, maximumFractionDigits: d});
+  const cell = k => totalRow.querySelector(`[data-t="${k}"]`);
+  function recalc() {
+    let count = 0, amt = 0, tax = 0, total = 0;
+    const qty = new Map();
+    document.querySelectorAll("#pGrid tbody tr[data-sign]").forEach(tr => {
+      if (tr.style.display === "none") return;
+      const s = Number(tr.dataset.sign);
+      count++;
+      amt += s * Number(tr.dataset.amt);
+      tax += s * Number(tr.dataset.tax);
+      total += s * Number(tr.dataset.total);
+      tr.querySelectorAll("[data-unit]").forEach(el => {
+        const u = el.dataset.unit;
+        qty.set(u, (qty.get(u) || 0) + s * Number(el.dataset.qty));
+      });
+    });
+    cell("count").textContent = count;
+    cell("amt").textContent = fmt(amt, 2);
+    cell("tax").textContent = fmt(tax, 2);
+    cell("total").textContent = fmt(total, 2);
+    const q = cell("qty");
+    q.replaceChildren(...[...qty].sort(([a], [b]) => a.localeCompare(b)).map(([u, n]) => {
+      const div = document.createElement("div");
+      div.textContent = `${n.toLocaleString("en-IN", {maximumFractionDigits: 3})} ${u}`.trim();
+      return div;
+    }));
+  }
+  recalc();
+  document.querySelector('[data-filter="#pGrid"]').addEventListener("input", recalc);
+})();
 </script>
 {% if not kind or kind == 'invoice' or kind == 'service' or kind == 'debit' or kind == 'debit_no_inv' or kind == 'challan' or kind == 'journal_credit' %}
 <script src="{% static 'core/tutorial.js' %}"></script>
