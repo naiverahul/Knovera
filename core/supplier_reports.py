@@ -136,6 +136,11 @@ def allocated_by_party():
 
 def unadjusted_map():
     paid = payments_by_party()
+    for row in (
+        Purchase.objects.filter(doc_type__in=Purchase.DEBIT_TYPES, against_purchase__isnull=True)
+        .values("party_id").annotate(s=Sum("grand_total"))
+    ):
+        paid[row["party_id"]] = money(paid.get(row["party_id"], ZERO) + money(row["s"]))
     alloc = allocated_by_party()
     pids = set(paid) | set(alloc)
     out = {}

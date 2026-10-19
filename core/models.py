@@ -1002,6 +1002,7 @@ class Party(models.Model):
 
         The master opening balance is the oldest due: kind ``opening``, side
         ``bill`` when the party owes us (Dr) and ``purchase`` when we owe (Cr).
+        Credit/debit notes without an Against doc knock off the oldest dues.
         """
         from django.db.models import Sum
 
@@ -1027,9 +1028,11 @@ class Party(models.Model):
                     "due_amt": due,
                 })
         notes_against = {}
-        for note in self.bills.filter(
-            doc_type__in=Bill.CREDIT_TYPES, against_bill_id__isnull=False,
-        ):
+        unlinked = {"bill": Decimal("0"), "purchase": Decimal("0")}
+        for note in self.bills.filter(doc_type__in=Bill.CREDIT_TYPES):
+            if note.against_bill_id is None:
+                unlinked["bill"] += note.grand_total
+                continue
             notes_against[note.against_bill_id] = (
                 notes_against.get(note.against_bill_id, Decimal("0")) + note.grand_total
             )
@@ -1063,9 +1066,10 @@ class Party(models.Model):
                     "due_amt": due,
                 })
         notes_against_pur = {}
-        for note in self.purchases.filter(
-            doc_type__in=Purchase.DEBIT_TYPES, against_purchase_id__isnull=False,
-        ):
+        for note in self.purchases.filter(doc_type__in=Purchase.DEBIT_TYPES):
+            if note.against_purchase_id is None:
+                unlinked["purchase"] += note.grand_total
+                continue
             notes_against_pur[note.against_purchase_id] = (
                 notes_against_pur.get(note.against_purchase_id, Decimal("0")) + note.grand_total
             )
@@ -1122,7 +1126,13 @@ class Party(models.Model):
         rows.sort(key=lambda r: (
             r["kind"] != "opening", r["bill_date"] or timezone.localdate(), r["bill_no"],
         ))
-        return rows
+        # Credit/debit notes with no Against doc settle the oldest dues on their side.
+        for row in rows:
+            take = min(row["due_amt"], unlinked[row["side"]])
+            if take > 0:
+                row["due_amt"] = (row["due_amt"] - take).quantize(Decimal("0.01"))
+                unlinked[row["side"]] -= take
+        return [r for r in rows if r["due_amt"] > 0]
 
 
 class PartyBalanceSnapshot(models.Model):

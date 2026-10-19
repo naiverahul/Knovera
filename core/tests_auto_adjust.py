@@ -104,6 +104,41 @@ class AutoAdjustTests(TestCase):
         self.assertEqual(due[pur.purchase_no], Decimal("400.00"))
         self.assertEqual(due[bill.bill_no], Decimal("100.00"))
 
+    def test_unlinked_debit_note_settles_oldest_purchase(self):
+        sup = Party.objects.create(name="MHT 16 NO.", party_type="supplier", state_code="27")
+        p1 = Purchase.objects.create(party=sup, purchase_date=self.today - timedelta(days=9), grand_total=Decimal("500"))
+        p2 = Purchase.objects.create(party=sup, purchase_date=self.today - timedelta(days=2), grand_total=Decimal("800"))
+        Purchase.objects.create(
+            party=sup, purchase_date=self.today, doc_type=Purchase.DocType.DEBIT_NO_INV, grand_total=Decimal("600"),
+        )
+        receipt(sup, "500", vtype=PartyVoucher.Type.PAYMENT)
+        auto_adjust.rebuild_party(sup.pk)
+        auto_adjust.rebuild_party(sup.pk)
+        due = due_map(sup)
+        self.assertNotIn(p1.purchase_no, due)
+        self.assertEqual(due[p2.purchase_no], Decimal("200.00"))
+
+    def test_unlinked_credit_note_settles_opening_then_bills(self):
+        Bill.objects.create(
+            party=self.cust, bill_date=self.today, doc_type=Bill.DocType.CREDIT_NO_INV, grand_total=Decimal("700"),
+        )
+        due = due_map(self.cust)
+        self.assertNotIn(OPENING_ADJUST_NO, due)
+        self.assertEqual(due[self.old.bill_no], Decimal("800.00"))
+
+    def test_over_adjusted_bill_is_trimmed_and_money_flows_on(self):
+        v = receipt(self.cust, "1500")
+        PartyVoucherBillAdjust.objects.create(
+            voucher=v, bill=self.old, bill_no=self.old.bill_no, adjust_amt=Decimal("1500"),
+        )
+        stats = auto_adjust.rebuild_party(self.cust.pk)
+        self.assertEqual(stats["trimmed"], Decimal("500"))
+        self.assertEqual(v.bill_adjusts.get(is_auto=False).adjust_amt, Decimal("1000"))
+        due = due_map(self.cust)
+        self.assertNotIn(OPENING_ADJUST_NO, due)
+        self.assertNotIn(self.old.bill_no, due)
+        self.assertEqual(due[self.fresh.bill_no], Decimal("400.00"))
+
     def test_header_only_mobile_voucher_is_allocated(self):
         PartyVoucher.objects.create(party=self.cust, voucher_type="receipt", amount=Decimal("600"))
         auto_adjust.rebuild_party(self.cust.pk)

@@ -34,21 +34,25 @@ class Command(BaseCommand):
         total_rows = 0
         total_amt = auto_adjust.ZERO
         total_left = auto_adjust.ZERO
+        total_trim = auto_adjust.ZERO
         try:
             with transaction.atomic():
                 for party in parties:
                     s = auto_adjust.rebuild_party(party.pk)
-                    if s["rows"] or s["on_account"]:
+                    if s["rows"] or s["on_account"] or s.get("trimmed"):
                         self.stdout.write(
                             f"{party.name[:40]:40}  adjusted {s['amount']:>14,.2f} in {s['rows']:>4} rows"
                             f"   left on account {s['on_account']:>14,.2f}"
+                            f"   over-adjust trimmed {s.get('trimmed', 0):>12,.2f}"
                         )
                     total_rows += s["rows"]
                     total_amt += s["amount"]
                     total_left += s["on_account"]
+                    total_trim += s.get("trimmed", 0)
                 self.stdout.write(
                     f"\nAuto rows before {before} → after {total_rows}. "
-                    f"Adjusted ₹{total_amt:,.2f}; ₹{total_left:,.2f} stays on account (no open dues)."
+                    f"Adjusted ₹{total_amt:,.2f}; ₹{total_left:,.2f} stays on account (no open dues); "
+                    f"₹{total_trim:,.2f} trimmed from over-adjusted bills."
                 )
                 if not opts["apply"]:
                     raise Rollback

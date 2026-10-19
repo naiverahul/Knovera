@@ -172,6 +172,11 @@ def opening_settled(voucher_type):
 
 def unadjusted_map():
     rec = receipts_by_party()
+    for row in (
+        Bill.objects.filter(doc_type__in=Bill.CREDIT_TYPES, against_bill__isnull=True)
+        .values("party_id").annotate(s=Sum("grand_total"))
+    ):
+        rec[row["party_id"]] = money(rec.get(row["party_id"], ZERO) + money(row["s"]))
     alloc = allocated_by_party()
     pids = set(rec) | set(alloc)
     out = {}

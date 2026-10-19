@@ -6,6 +6,7 @@ spreading its unallocated amount over the oldest open dues — the master openin
 balance first, then bills/purchases by date. Receipts settle sales bills (and a
 Dr opening); payments settle purchases (and a Cr opening). Money beyond every
 due stays on account and is picked up by the next rebuild when a bill arrives.
+Manual adjusts above a doc's total are trimmed so that money flows on too.
 """
 
 from decimal import Decimal
@@ -14,7 +15,7 @@ from functools import partial
 from django.db import transaction
 from django.db.models import Q, Sum
 
-from .models import Party, PartyVoucher, PartyVoucherBillAdjust, PartyVoucherLine
+from .models import Bill, Party, PartyVoucher, PartyVoucherBillAdjust, PartyVoucherLine, Purchase
 
 ZERO = Decimal("0")
 CENT = Decimal("0.01")
@@ -40,6 +41,7 @@ def rebuild_party(party_id) -> dict:
             return stats
         vids = party.voucher_ids()
         party_adjusts(party.pk, vids).filter(is_auto=True).delete()
+        stats["trimmed"] = _trim_over_adjusts(party)
 
         queues = {"bill": [], "purchase": []}
         for row in party.outstanding_bills():
@@ -87,6 +89,49 @@ def rebuild_party(party_id) -> dict:
         stats["rows"] = len(new_rows)
         _refresh_against(vids)
     return stats
+
+
+def _trim_over_adjusts(party) -> Decimal:
+    """Cut manual adjusts that exceed a doc's total (doc edited down later).
+
+    The newest voucher's row gives back first; the freed money then flows FIFO.
+    """
+    trimmed = ZERO
+    docs = [
+        ("bill", party.bills.exclude(doc_type__in=Bill.CREDIT_TYPES), "against_bill", Bill.CREDIT_TYPES,
+         party.bills),
+        ("purchase", party.purchases.exclude(doc_type__in=Purchase.NON_PAYABLE_TYPES), "against_purchase",
+         Purchase.DEBIT_TYPES, party.purchases),
+    ]
+    for fk, qs, against, note_types, notes in docs:
+        credited = dict(
+            notes.filter(doc_type__in=note_types, **{f"{against}__isnull": False})
+            .values(against).annotate(s=Sum("grand_total")).values_list(against, "s")
+        )
+        adjusted = dict(
+            PartyVoucherBillAdjust.objects.filter(**{f"{fk}__in": qs})
+            .values(fk).annotate(s=Sum("adjust_amt")).values_list(fk, "s")
+        )
+        totals = dict(qs.filter(pk__in=adjusted).values_list("pk", "grand_total"))
+        for doc_id, adj in adjusted.items():
+            room = max(ZERO, totals[doc_id] - (credited.get(doc_id) or ZERO))
+            excess = (adj or ZERO) - room
+            if excess <= 0:
+                continue
+            for row in PartyVoucherBillAdjust.objects.filter(**{fk: doc_id}).order_by(
+                "-voucher__voucher_date", "-id",
+            ):
+                if excess <= 0:
+                    break
+                cut = min(row.adjust_amt, excess)
+                excess -= cut
+                trimmed += cut
+                if cut == row.adjust_amt:
+                    row.delete()
+                else:
+                    row.adjust_amt -= cut
+                    row.save(update_fields=["adjust_amt"])
+    return trimmed
 
 
 def _refresh_against(voucher_ids):
