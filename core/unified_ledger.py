@@ -50,6 +50,8 @@ _SPECS = (
     ("pack_kg", "Pack out (kg)", "Quantity and weight", True),
     ("pack_in_nos", "Pack in NOS", "Quantity and weight", True),
     ("pack_in_kg", "Pack in (kg)", "Quantity and weight", True),
+    ("held_nos", "Held NOS", "Quantity and weight", True),
+    ("held_kg", "Held (kg)", "Quantity and weight", True),
     ("booked", "Booked (kg)", "Quantity and weight", True),
     ("drawn", "Drawn (kg)", "Quantity and weight", True),
     ("left", "Lot left (kg)", "Quantity and weight", True),
@@ -420,6 +422,111 @@ def _load_packing(party, date_from, date_to):
     return list(qs.exclude(cancel))
 
 
+def _detail_opening(party, date_from, item_id):
+    """NOS, NW, and line amount on bills dated before the report."""
+    qs = (
+        BillLine.objects.filter(bill__party=party, bill__bill_date__lt=date_from)
+        .select_related("bill", "bill__party", "product")
+        .prefetch_related(
+            "packing_items__packaging_type",
+            "bill__charges__charge_account",
+            "bill__lines",
+        )
+        .order_by("bill__bill_date", "id")
+    )
+    if item_id is not None:
+        qs = qs.filter(product_id=item_id)
+    nos = nw = amt = ZERO
+    hit = False
+    for line in qs:
+        detail = detail_reports._line_row(
+            doc_no=line.bill.bill_no,
+            date=line.bill.bill_date,
+            party=line.bill.party,
+            line=line,
+            voucher=line.bill,
+            voucher_kind="bill",
+            url_name="bill-edit",
+        )
+        sign = _sign(line.bill)
+        hit = True
+        if detail["pcs"] is not None:
+            nos += (_qty(detail["pcs"]) or ZERO) * sign
+        if detail["nw"] is not None:
+            nw += (_qty(detail["nw"]) or ZERO) * sign
+        amt += _money(detail["value"]) * sign
+    if not hit or (nos == 0 and nw == 0 and amt == 0):
+        return None
+    return {"nos": nos, "nw": nw, "line_amt": amt}
+
+
+def _packing_held(party, date_from):
+    """Reels still with the customer on the day before the report, per material."""
+    buckets = defaultdict(lambda: {"nos": ZERO, "kg": ZERO, "name": ""})
+    prior = (
+        PackingTransaction.objects.filter(party=party)
+        .exclude(transaction_type__in=(
+            PackingTransaction.TransactionType.OPENING,
+            PackingTransaction.TransactionType.PURCHASE,
+        ))
+        .select_related("packing_material")
+        .annotate(doc_date=Coalesce(
+            F("empty_return__return_date"),
+            TruncDate("dispatch__created_at"),
+            F("bill__bill_date"),
+            TruncDate("created_at"),
+            output_field=DateField(),
+        ))
+        .filter(doc_date__lt=date_from)
+        .exclude(returnable.cancelled_packing_q())
+    )
+    for tx in prior:
+        slot = buckets[tx.packing_material_id]
+        slot["name"] = tx.packing_material.name
+        slot["nos"] += tx.quantity or ZERO
+        slot["kg"] += tx.actual_weight_kg or ZERO
+
+    prior_bills = Bill.objects.filter(party=party, bill_date__lt=date_from)
+    covered = set(
+        PackingTransaction.objects.filter(bill__in=prior_bills).values_list("bill_id", flat=True)
+    )
+    lines = (
+        BillLine.objects.filter(bill__in=prior_bills)
+        .exclude(bill_id__in=covered)
+        .prefetch_related("packing_items__packaging_type")
+    )
+    for line in lines:
+        for pi in line.packing_items.all():
+            if not pi.qty and not pi.actual_weight_kg:
+                continue
+            slot = buckets[pi.packaging_type_id]
+            slot["name"] = pi.packaging_type.name
+            slot["nos"] += -(pi.qty or ZERO)
+            slot["kg"] += -(pi.actual_weight_kg or ZERO)
+
+    held = []
+    for slot in buckets.values():
+        nos = -(slot["nos"])
+        kg = -(slot["kg"])
+        if nos == 0 and kg == 0:
+            continue
+        held.append((slot["name"], nos, kg))
+    held.sort()
+    return held
+
+
+def _open_display(date_from, source, **fields):
+    display = {
+        "date": _fmt_d(date_from),
+        "type": "Opening balance",
+        "doc": "Opening balance",
+        "source": source,
+        "basis": "source",
+    }
+    display.update(fields)
+    return display
+
+
 def _dispatch_bills(txs):
     ids = [t.dispatch_id for t in txs if t.dispatch_id and not t.bill_id]
     if not ids:
@@ -487,8 +594,12 @@ def build(party, date_from, date_to, *, item_id=None):
     )
     draws_by_bill = defaultdict(list)
     lot_entries = []
+    booking_open = []
     for group in groups:
         product = group["product"]
+        opening_lot = group.get("opening") or None
+        if opening_lot and opening_lot.get("remaining"):
+            booking_open.append((product, opening_lot))
         for stmt in group["statements"]:
             if date_from <= stmt["date"] <= date_to:
                 lot_entries.append((stmt, product))
@@ -736,19 +847,46 @@ def build(party, date_from, date_to, *, item_id=None):
 
     entries.sort(key=lambda e: (e[0], e[1], e[2]))
     rows = []
+
+    def open_row(display):
+        rows.append({
+            "css": "k-open",
+            "cells": _cells(display, specs),
+            "sheet": _sheet(display),
+        })
+
     if show_opening:
-        opening_display = {
+        open_row({
             "date": _fmt_d(date_from),
             "type": "Opening balance",
             "source": "Account ledger",
             "basis": "source",
             "balance": _fmt_bal(opening),
-        }
-        rows.append({
-            "css": "k-open",
-            "cells": _cells(opening_display, specs),
-            "sheet": _sheet(opening_display),
         })
+    detail_open = _detail_opening(party, date_from, item_id)
+    if detail_open:
+        open_row(_open_display(
+            date_from, "Detail ledger",
+            nos=_fmt_q(detail_open["nos"]),
+            nw=_fmt_q(detail_open["nw"]),
+            line_amt=_fmt_m(detail_open["line_amt"], blank_zero=False),
+        ))
+    for product, lot in sorted(booking_open, key=lambda pair: pair[0].name.lower()):
+        open_row(_open_display(
+            date_from, "Booking ledger",
+            doc=f"Opening · {product.name}",
+            item=product.name,
+            left=_fmt_q(lot["remaining"], blank_zero=False),
+            book_rate=_fmt_m(lot.get("average_rate")),
+        ))
+    if not item_view:
+        for name, nos, kg in _packing_held(party, date_from):
+            open_row(_open_display(
+                date_from, "Packing ledger",
+                pack=name,
+                held_nos=_fmt_q(nos),
+                held_kg=_fmt_q(kg),
+            ))
     for _date, _rank, _tie, css, cells, sheet in entries:
         rows.append({"css": css, "cells": cells, "sheet": sheet})
 

@@ -18,7 +18,10 @@ _LEDGER_HIDE = {
     "Booking ledger": {"type", "item"},
     "Packing ledger": {"type"},
 }
-_QTY = {"nos", "gw", "nw", "pack_nos", "pack_kg", "pack_in_nos", "pack_in_kg", "booked", "drawn", "left"}
+_QTY = {
+    "nos", "gw", "nw", "pack_nos", "pack_kg", "pack_in_nos", "pack_in_kg",
+    "held_nos", "held_kg", "booked", "drawn", "left",
+}
 _SUM = _QTY - {"left"} | {
     "line_amt", "draw_amt", "bunch_amt", "freight", "debit", "credit", "alloc",
 }
@@ -148,17 +151,20 @@ def _ledger_tables(ws, party, date_from, date_to, report):
             ws.cell(row=row, column=j, value=columns[i]["label"])
         _style_header(ws, row, len(used))
         sums = {}
+        type_i = keys.index("type")
         for r in rows:
             row += 1
             hexfill = _FILLS.get(r["css"])
             fill = PatternFill("solid", fgColor=hexfill) if hexfill else None
+            opening = r["cells"][type_i]["v"] == "Opening balance"
             for j, i in enumerate(used, 1):
                 cell = r["cells"][i]
                 _put(ws, row, j, keys[i], cell["v"], num=cell["n"], fill=fill)
-                if keys[i] in _SUM:
-                    v = _num(cell["v"]) if cell["v"] else None
-                    if v is not None:
-                        sums[keys[i]] = sums.get(keys[i], Decimal("0")) + v
+                if opening or keys[i] not in _SUM:
+                    continue
+                v = _num(cell["v"]) if cell["v"] else None
+                if v is not None:
+                    sums[keys[i]] = sums.get(keys[i], Decimal("0")) + v
         row += 1
         for j, i in enumerate(used, 1):
             key = keys[i]

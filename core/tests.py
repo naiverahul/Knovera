@@ -9544,6 +9544,97 @@ class CustomerARReportsTests(TestCase):
 
 
 @override_settings(REQUIRE_OWNER_2FA=False)
+class UnifiedLedgerOpeningTests(TestCase):
+    """Each source ledger starts with the position from the day before From."""
+
+    def test_openings_stay_out_of_the_period_total(self):
+        from .models import Booking, PackingMaterial, PackingTransaction
+        from .unified_ledger import build
+        from .unified_ledger_excel import workbook
+
+        Unit.ensure_standards()
+        CompanyProfile.objects.create(name="ORFLAX", gstin="27AAAAA0000A1Z5", state_code="27")
+        party = Party.objects.create(
+            name="VKG", party_type="customer", state_code="27",
+            opening_amount=Decimal("25"), opening_side="Dr",
+        )
+        copper = Product.objects.create(name="Copper 16 No.", unit=Unit.objects.get(code="KG"))
+        today = timezone.localdate()
+        past = today - timedelta(days=20)
+        Booking.create_reserved(
+            party=party, lines=[], mode=Booking.Mode.CUST_FULL,
+            materials=[{"product_id": copper.pk, "qty": "80", "rate": "1520"}],
+            booking_date=past,
+        )
+        BillLine.objects.create(
+            bill=Bill.objects.create(party=party, bill_date=past, grand_total=Decimal("400")),
+            product=copper, description="Copper", units=Decimal("4"), rate=Decimal("100"),
+        )
+        BillLine.objects.create(
+            bill=Bill.objects.create(party=party, bill_date=today, grand_total=Decimal("50")),
+            product=copper, description="Copper", units=Decimal("1"), rate=Decimal("50"),
+        )
+        white = PackingMaterial.objects.create(code="reel-w", name="White", short_label="W")
+        old = PackingTransaction.objects.create(
+            packing_material=white, party=party,
+            quantity=Decimal("-10"), actual_weight_kg=Decimal("-2.5"),
+            transaction_type=PackingTransaction.TransactionType.DISPATCH_ISSUE,
+        )
+        PackingTransaction.objects.filter(pk=old.pk).update(
+            created_at=timezone.now() - timedelta(days=30),
+        )
+        PackingTransaction.objects.create(
+            packing_material=white, party=party,
+            quantity=Decimal("-1"), actual_weight_kg=Decimal("-0.2"),
+            transaction_type=PackingTransaction.TransactionType.DISPATCH_ISSUE,
+        )
+
+        report = build(party, today, today)
+        cols = [c["key"] for c in report["columns"]]
+
+        def mapped(cells):
+            return {key: cell["v"] for key, cell in zip(cols, cells)}
+
+        by_source = {}
+        for row in report["rows"]:
+            got = mapped(row["cells"])
+            if got["type"] == "Opening balance":
+                by_source.setdefault(got["source"], []).append(got)
+        self.assertEqual(by_source["Account ledger"][0]["balance"], "425.00 Dr")
+        self.assertEqual(by_source["Detail ledger"][0]["nw"], "4.000")
+        self.assertEqual(by_source["Detail ledger"][0]["line_amt"], "400.00")
+        self.assertEqual(by_source["Booking ledger"][0]["left"], "80.000")
+        self.assertEqual(by_source["Booking ledger"][0]["book_rate"], "1520.00")
+        self.assertEqual(by_source["Booking ledger"][0]["doc"], "Opening · Copper 16 No.")
+        self.assertEqual(by_source["Packing ledger"][0]["held_nos"], "10.000")
+        self.assertEqual(by_source["Packing ledger"][0]["held_kg"], "2.500")
+        total = mapped(report["total_cells"])
+        self.assertEqual(total["nw"], "1.000")
+        self.assertEqual(total["line_amt"], "50.00")
+        self.assertEqual(total["pack_nos"], "1.000")
+        self.assertEqual(total["booked"], "")
+
+        wb = workbook(party, today, today, report)
+        ws = wb["Ledgers"]
+        title = None
+        totals = {}
+        for row in ws.iter_rows(values_only=True):
+            if row[0] and str(row[0]).endswith(")") and "ledger" in str(row[0]):
+                title = str(row[0]).split(" (")[0]
+            elif title and row[0] == "Total":
+                totals[title] = row
+                title = None
+        self.assertIn("Opening balance", [c.value for c in ws["B"] if c.value])
+        detail_headers = None
+        for row in ws.iter_rows(values_only=True):
+            if row[0] == "Date" and "NW (kg)" in row:
+                detail_headers = list(row)
+                break
+        nw_at = detail_headers.index("NW (kg)")
+        self.assertEqual(totals["Detail ledger"][nw_at], 1)
+
+
+@override_settings(REQUIRE_OWNER_2FA=False)
 class SupplierAPReportsTests(TestCase):
     """INTAC A/P screens under Reports → Supplier Report."""
 
