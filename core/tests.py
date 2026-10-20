@@ -9468,6 +9468,79 @@ class CustomerARReportsTests(TestCase):
         self.assertIn(self.fresh.bill_no, flat)
         self.assertIn("1400.00 Dr", flat)
         self.assertIn("Total", flat)
+        for gone in ("Basis", "Bunching amt", "Booking / lot"):
+            self.assertNotIn(gone, flat)
+        page = self.client.get(f"/reports/unified-ledger/?party={self.a.pk}")
+        for gone in ("Basis", "Bunching amt", "Booking / lot"):
+            self.assertNotContains(page, f">{gone}<")
+        self.assertContains(page, ">Transaction<")
+        self.assertContains(page, ">Item<")
+
+    def test_ledger_tables_hide_redundant_columns(self):
+        from datetime import date
+
+        from openpyxl import load_workbook
+
+        from .unified_ledger_excel import workbook
+
+        def cells(*vals):
+            return [{"v": v, "n": False} for v in vals]
+
+        columns = [
+            {"key": "date", "label": "Date", "num": False},
+            {"key": "type", "label": "Transaction", "num": False},
+            {"key": "doc", "label": "Bill / Voucher", "num": False},
+            {"key": "item", "label": "Item", "num": False},
+            {"key": "source", "label": "Source ledger", "num": False},
+        ]
+        report = {
+            "summary": {
+                "debit": "0", "credit": "0", "closing": "0 Dr",
+                "nw": "0", "line_amt": "0",
+            },
+            "bands": [{"label": "Transaction", "span": len(columns)}],
+            "columns": columns,
+            "total_cells": cells("", "", "", "", ""),
+            "rows": [
+                {"css": "k-bill", "cells": cells(
+                    "01/10/2026", "Sales invoice", "B1", "—", "Account ledger",
+                )},
+                {"css": "k-line", "cells": cells(
+                    "01/10/2026", "Bill line", "B1", "Copper 220", "Detail ledger",
+                )},
+                {"css": "k-booking", "cells": cells(
+                    "01/10/2026", "Booking draw", "B1", "Copper 16 No.", "Booking ledger",
+                )},
+                {"css": "k-packing", "cells": cells(
+                    "01/10/2026", "Packing issue", "B1", "—", "Packing ledger",
+                )},
+            ],
+        }
+        wb = workbook(self.a, date(2026, 10, 1), date(2026, 10, 15), report)
+        headers = {}
+        title = None
+        for row in wb["Ledgers"].iter_rows(values_only=True):
+            if row[0] and str(row[0]).endswith(")") and "ledger" in str(row[0]):
+                title = str(row[0]).split(" (")[0]
+            elif title and row[0] == "Date":
+                headers[title] = [c for c in row if c]
+                title = None
+        self.assertEqual(
+            headers["Account ledger"],
+            ["Date", "Transaction", "Bill / Voucher"],
+        )
+        self.assertEqual(
+            headers["Detail ledger"],
+            ["Date", "Bill / Voucher", "Item"],
+        )
+        self.assertEqual(
+            headers["Booking ledger"],
+            ["Date", "Bill / Voucher"],
+        )
+        self.assertEqual(
+            headers["Packing ledger"],
+            ["Date", "Bill / Voucher"],
+        )
 
 
 @override_settings(REQUIRE_OWNER_2FA=False)

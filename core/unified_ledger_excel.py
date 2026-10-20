@@ -12,6 +12,12 @@ from .expense_excel import (
 )
 
 LEDGERS = ("Account ledger", "Detail ledger", "Booking ledger", "Packing ledger")
+# Still on the unified grid. Noise inside one source table.
+_LEDGER_HIDE = {
+    "Detail ledger": {"type"},
+    "Booking ledger": {"type", "item"},
+    "Packing ledger": {"type"},
+}
 _QTY = {"nos", "gw", "nw", "pack_nos", "pack_kg", "pack_in_nos", "pack_in_kg", "booked", "drawn", "left"}
 _SUM = _QTY - {"left"} | {
     "line_amt", "draw_amt", "bunch_amt", "freight", "debit", "credit", "alloc",
@@ -126,9 +132,11 @@ def _ledger_tables(ws, party, date_from, date_to, report):
     for name, rows in groups.items():
         if not rows:
             continue
+        hide = _LEDGER_HIDE.get(name, ())
         used = [
             i for i, c in enumerate(columns)
             if c["key"] != "source"
+            and c["key"] not in hide
             and (c["key"] in _ALWAYS or any(r["cells"][i]["v"] not in ("", "—") for r in rows))
         ]
         if len(used) > len(widest):
