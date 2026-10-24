@@ -2775,6 +2775,7 @@ def report_reel_ledger(request):
     for row in rows:
         row.shown_at = returnable.ledger_when(row)
         row.cancelled = row.pk in cancel_ids
+        row.reason = returnable.ledger_reason(row, row.cancelled)
         bal = running[row.packing_material_id]
         if not row.cancelled:
             bal[0] += row.quantity

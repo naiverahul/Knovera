@@ -359,6 +359,41 @@ class PackingAcceptanceTests(TestCase):
         self.assertContains(too_many, "Cannot return 9")
         self.assertEqual(Bill.objects.filter(doc_type=Bill.DocType.CREDIT_NOTE).count(), 1)
 
+    def test_10b_empty_return_follows_customer_change(self):
+        other = Party.objects.create(
+            name="Other", party_type=Party.Type.CUSTOMER, state_code="27",
+        )
+        self._slip([(self.white, "8", "0")]).gate_scan(user=self.user)
+        slip = self._slip([(self.white, "5", "0")])
+        slip.party = other
+        slip.save(update_fields=["party"])
+        slip.gate_scan(user=self.user)
+        note = Bill.objects.create(
+            party=self.party, bill_date=date(2026, 10, 23),
+            doc_type=Bill.DocType.CREDIT_NOTE, reel_return="empty",
+            sales_account=Bill.default_sales_account("credit"),
+        )
+        line = BillLine.objects.create(bill=note, product=self.prod, units=D("0.1"), rate=D("1"))
+        BillPackingLine.objects.create(
+            bill=note, bill_line=line, packaging_type=self.white, qty=D("4"), actual_weight_kg=D("0"),
+        )
+        note.sync_return_stock(user=self.user)
+        self.assertEqual(returnable.customer_qty(self.party, self.white), D("4"))
+
+        note.party = other
+        note.save(update_fields=["party"])
+        note.sync_return_stock(user=self.user)
+        self.assertEqual(returnable.customer_qty(self.party, self.white), D("8"))
+        self.assertEqual(returnable.customer_qty(other, self.white), D("1"))
+        self.assertEqual(
+            set(PackingTransaction.objects.filter(bill=note).values_list("party_id", flat=True)),
+            {other.pk},
+        )
+        reasons = [m["reason"] for m in returnable.party_statement(other)]
+        self.assertIn(f"Credit Note {note.bill_no}", reasons)
+        page = self.client.get(reverse("report-reel-ledger"))
+        self.assertContains(page, f"Credit Note {note.bill_no}")
+
     def test_11_multi_line_dispatch_snapshot(self):
         other = Product.objects.create(name="Copper 224", unit=self.kg, category=self.cat)
         slip = Dispatch.objects.create(
