@@ -409,9 +409,9 @@ def _load_packing(party, date_from, date_to):
         ))
         .select_related("packing_material", "dispatch", "empty_return", "bill")
         .annotate(doc_date=Coalesce(
+            F("bill__bill_date"),
             F("empty_return__return_date"),
             TruncDate("dispatch__created_at"),
-            F("bill__bill_date"),
             TruncDate("created_at"),
             output_field=DateField(),
         ))
@@ -471,9 +471,9 @@ def _packing_held(party, date_from):
         ))
         .select_related("packing_material")
         .annotate(doc_date=Coalesce(
+            F("bill__bill_date"),
             F("empty_return__return_date"),
             TruncDate("dispatch__created_at"),
-            F("bill__bill_date"),
             TruncDate("created_at"),
             output_field=DateField(),
         ))
@@ -820,7 +820,9 @@ def build(party, date_from, date_to, *, item_id=None):
         nos = abs(tx.quantity or ZERO)
         kg = abs(tx.actual_weight_kg or ZERO)
         doc = ""
-        if tx.empty_return_id and tx.empty_return:
+        if tx.bill_id and tx.bill:
+            doc = tx.bill.bill_no
+        elif tx.empty_return_id and tx.empty_return:
             doc = tx.empty_return.slip_no
         elif tx.dispatch_id and tx.dispatch:
             doc = tx.dispatch.slip_no

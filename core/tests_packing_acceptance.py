@@ -393,6 +393,17 @@ class PackingAcceptanceTests(TestCase):
         self.assertIn(f"Credit Note {note.bill_no}", reasons)
         page = self.client.get(reverse("report-reel-ledger"))
         self.assertContains(page, f"Credit Note {note.bill_no}")
+        self.assertContains(page, reverse("bill-edit", args=[note.pk]))
+
+        note.bill_date = date(2026, 10, 25)
+        note.save(update_fields=["bill_date"])
+        BillPackingLine.objects.filter(bill=note).update(qty=D("3"), actual_weight_kg=D("0.39"))
+        note.sync_return_stock(user=self.user)
+        row = PackingTransaction.objects.get(bill=note)
+        self.assertEqual((row.quantity, row.actual_weight_kg), (D("3.000"), D("0.390")))
+        self.assertIsNone(row.dispatch_id)
+        self.assertEqual(returnable.ledger_when(row).date(), date(2026, 10, 25))
+        self.assertEqual(returnable.customer_qty(other, self.white), D("2"))
 
     def test_11_multi_line_dispatch_snapshot(self):
         other = Product.objects.create(name="Copper 224", unit=self.kg, category=self.cat)

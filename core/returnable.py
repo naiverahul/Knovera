@@ -985,6 +985,7 @@ def party_statement(party, *, hide_cancelled=False) -> list[dict]:
             "type": row.packing_material,
             "dispatch": row.dispatch,
             "empty_return": row.empty_return,
+            "bill": row.bill,
             "reason": ledger_reason(row, cancelled),
             "issued_qty": -row.quantity if issued else None,
             "issued_wt": -row.actual_weight_kg if row.actual_weight_kg < 0 else None,
@@ -1024,6 +1025,10 @@ def empty_return_ledger_when(empty_return):
 
 def ledger_when(row):
     """Date shown on packing ledger: related document date, else row stamp."""
+    if row.bill_id and getattr(row, "bill", None):
+        when = local_noon(getattr(row.bill, "bill_date", None))
+        if when is not None:
+            return when
     if row.dispatch_id and getattr(row, "dispatch", None):
         when = dispatch_ledger_when(row.dispatch)
         if when is not None:
@@ -1270,11 +1275,8 @@ def fold_duplicate_dispatch_issues() -> int:
     return n
 
 
-def _credit_packing_notes(bill):
-    return (
-        f"Credit note {bill.bill_no}",
-        f"Reverse credit {bill.bill_no}",
-    )
+def _credit_packing_note(bill):
+    return f"Credit note {bill.bill_no}"
 
 
 def _totals_from_bill_packing(bill) -> dict:
@@ -1292,15 +1294,6 @@ def _totals_from_bill_packing(bill) -> dict:
 
 def _credit_packing_posted(bill):
     return _posted_by_material(PackingTransaction.objects.filter(bill=bill))
-
-
-def _credit_packing_dispatch(bill):
-    if bill.dispatch_id:
-        return bill.dispatch
-    against = getattr(bill, "against_bill", None)
-    if against is not None and against.dispatch_id:
-        return against.dispatch
-    return None
 
 
 @transaction.atomic
@@ -1344,55 +1337,64 @@ def copy_return_packing_from_original(bill) -> None:
 def sync_return_packing(bill, user=None, *, desired=None) -> bool:
     """Align the factory ledger with a credit note's packing snapshot. Idempotent.
 
-    Returned packing comes back into the factory: one positive row per material,
-    referencing the party so their outstanding drops by the same amount.
+    One positive row per material, owned by the note: party, date and note
+    number always follow the note, and a modify rewrites that row in place.
+    The row carries no slip, so the ledger links and dates it by the note.
     """
     if not bill.affects_stock_in:
         return False
     Tx = PackingTransaction.TransactionType
     if desired is None:
         desired = _totals_from_bill_packing(bill)
-    dispatch = _credit_packing_dispatch(bill)
-    # Customer or original bill changed after the first save: the old rows
-    # sit on the wrong party. Drop them so the full qty reposts (and is
-    # cap-checked) against the party the note names now.
-    PackingTransaction.objects.filter(bill=bill).exclude(
-        party_id=bill.party_id, dispatch_id=getattr(dispatch, "pk", None),
-    ).delete()
-    credit_note, reverse_note = _credit_packing_notes(bill)
-    mine = PackingTransaction.objects.filter(bill=bill)
-    mine.filter(note__startswith="Credit note ").exclude(note=credit_note).update(note=credit_note)
-    mine.filter(note__startswith="Reverse credit ").exclude(note=reverse_note).update(note=reverse_note)
-    posted = _credit_packing_posted(bill)
-    types = {t.pk: t for t in PackingMaterial.objects.all()}
-    desired_by_id = {t.pk: (q, w) for t, (q, w) in desired.items()}
-    created = []
-    for pid in set(desired_by_id) | set(posted):
-        ptype = types.get(pid)
-        if ptype is None:
+    desired_by_id = {t.pk: (t, q, w) for t, (q, w) in desired.items()}
+    by_mid = defaultdict(list)
+    for row in PackingTransaction.objects.filter(bill=bill).order_by("id"):
+        by_mid[row.packing_material_id].append(row)
+    note = _credit_packing_note(bill)
+    when = local_noon(getattr(bill, "bill_date", None))
+    changed = False
+    for pid in set(desired_by_id) | set(by_mid):
+        rows = by_mid.get(pid, [])
+        if pid not in desired_by_id:
+            PackingTransaction.objects.filter(pk__in=[r.pk for r in rows]).delete()
+            changed = True
             continue
-        want_qty, want_wt = desired_by_id.get(pid, (ZERO, ZERO))
-        have_qty, have_wt = posted.get(pid, [ZERO, ZERO])
-        dq = want_qty - have_qty
-        dw = want_wt - have_wt
-        if dq == 0 and dw == 0:
-            continue
-        if getattr(bill, "reel_return", "") == "empty" and want_qty > have_qty:
-            msgs = empty_return_cap_messages(
-                bill.party, {ptype: (want_qty, ZERO)},
-                credit={ptype.pk: (have_qty, ZERO)},
+        ptype, want_qty, want_wt = desired_by_id[pid]
+        if getattr(bill, "reel_return", "") == "empty":
+            have_qty = sum(
+                (r.quantity for r in rows if r.party_id == bill.party_id), ZERO,
             )
-            if msgs:
-                raise ValidationError(msgs)
-        note = credit_note if dq > 0 else reverse_note
-        created.extend(_create_movement(
-            dispatch, ptype, dq, dw, Tx.ADJUSTMENT, note, user,
-            party=bill.party, bill=bill,
-        ))
-    if not created:
-        return False
-    _stamp_created(created, local_noon(getattr(bill, "bill_date", None)))
-    return True
+            if want_qty > have_qty:
+                msgs = empty_return_cap_messages(
+                    bill.party, {ptype: (want_qty, ZERO)},
+                    credit={ptype.pk: (have_qty, ZERO)},
+                )
+                if msgs:
+                    raise ValidationError(msgs)
+        if not rows:
+            pks = _create_movement(
+                None, ptype, want_qty, want_wt, Tx.ADJUSTMENT, note, user,
+                party=bill.party, bill=bill,
+            )
+            _stamp_created(pks, when)
+            changed = True
+            continue
+        row, extras = rows[0], rows[1:]
+        if extras:
+            PackingTransaction.objects.filter(pk__in=[r.pk for r in extras]).delete()
+            changed = True
+        fields = {
+            "quantity": want_qty, "actual_weight_kg": want_wt,
+            "party_id": bill.party_id, "dispatch_id": None,
+            "note": note, "transaction_type": Tx.ADJUSTMENT,
+        }
+        if when is not None:
+            fields["created_at"] = when
+        dirty = [k for k, v in fields.items() if getattr(row, k) != v]
+        if dirty:
+            PackingTransaction.objects.filter(pk=row.pk).update(**{k: fields[k] for k in dirty})
+            changed = True
+    return changed
 
 
 @transaction.atomic

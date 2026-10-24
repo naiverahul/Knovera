@@ -89,20 +89,20 @@
   {% for row in rows %}
   <tr{% if row.cancelled %} class="is-cancelled"{% endif %}>
     <td>
-      {% if row.dispatch %}<a href="{% url 'dispatch-detail' row.dispatch.pk %}">{{ row.shown_at|date:"d/m/Y H:i" }}</a>
+      {% if row.bill %}<a href="{% url 'bill-edit' row.bill.pk %}">{{ row.shown_at|date:"d/m/Y H:i" }}</a>
+      {% elif row.dispatch %}<a href="{% url 'dispatch-detail' row.dispatch.pk %}">{{ row.shown_at|date:"d/m/Y H:i" }}</a>
       {% elif row.empty_return %}<a href="{% url 'empty-return-edit' row.empty_return.pk %}">{{ row.shown_at|date:"d/m/Y H:i" }}</a>
       {% elif row.purchase %}<a href="{% url 'purchase-edit' row.purchase.pk %}">{{ row.shown_at|date:"d/m/Y H:i" }}</a>
-      {% elif row.bill %}<a href="{% url 'bill-edit' row.bill.pk %}">{{ row.shown_at|date:"d/m/Y H:i" }}</a>
       {% else %}{{ row.shown_at|date:"d/m/Y H:i" }}{% endif %}
     </td>
     <td>{{ row.packing_material.name }}</td>
     <td>{% if row.party %}{{ row.party.name }}{% else %}—{% endif %}</td>
-    <td>{{ row.reason }}</td>
+    <td>{% if row.bill and not row.cancelled %}<a href="{% url 'bill-edit' row.bill.pk %}">{{ row.reason }}</a>{% else %}{{ row.reason }}{% endif %}</td>
     <td>
-      {% if row.dispatch %}<a href="{% url 'dispatch-detail' row.dispatch.pk %}">{{ row.dispatch.slip_no }}</a>
+      {% if row.bill %}<a href="{% url 'bill-edit' row.bill.pk %}">{{ row.bill.bill_no }}</a>
+      {% elif row.dispatch %}<a href="{% url 'dispatch-detail' row.dispatch.pk %}">{{ row.dispatch.slip_no }}</a>
       {% elif row.empty_return %}<a href="{% url 'empty-return-edit' row.empty_return.pk %}">{{ row.empty_return.slip_no }}</a>
       {% elif row.purchase %}<a href="{% url 'purchase-edit' row.purchase.pk %}">{{ row.purchase.purchase_no }}</a>
-      {% elif row.bill %}<a href="{% url 'bill-edit' row.bill.pk %}">{{ row.bill.bill_no }}</a>
       {% else %}—{% endif %}
     </td>
     <td class="num">{% if row.cancelled and row.in_qty %}cancelled{% else %}{{ row.in_qty|floatformat:"-3" }}{% endif %}</td>

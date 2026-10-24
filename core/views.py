@@ -2192,7 +2192,7 @@ def bill_form(request, pk=None):
                                 if not line.pk or line_form.cleaned_data.get("DELETE"):
                                     continue
                                 payload = line_form.cleaned_data.get("_packing_payload")
-                                if obj.is_bill_first or payload:
+                                if obj.is_bill_first or obj.affects_stock_in or payload:
                                     returnable.save_bill_line_packing(line, payload)
                         obj.sync_customer_material_usage()
                         charge_formset.save()
@@ -2697,10 +2697,10 @@ def report_reel_ledger(request):
 
     qs = qs.annotate(
         doc_date=Coalesce(
+            F("bill__bill_date"),
             F("empty_return__return_date"),
             TruncDate("dispatch__created_at"),
             F("purchase__purchase_date"),
-            F("bill__bill_date"),
             TruncDate("created_at"),
             output_field=DateField(),
         )
