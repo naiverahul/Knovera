@@ -405,6 +405,10 @@ class PackingAcceptanceTests(TestCase):
         self.assertEqual(returnable.ledger_when(row).date(), date(2026, 10, 25))
         self.assertEqual(returnable.customer_qty(other, self.white), D("2"))
 
+        note.delete()
+        self.assertFalse(PackingTransaction.objects.filter(note__contains=note.bill_no).exists())
+        self.assertEqual(returnable.customer_qty(other, self.white), D("5"))
+
     def test_11_multi_line_dispatch_snapshot(self):
         other = Product.objects.create(name="Copper 224", unit=self.kg, category=self.cat)
         slip = Dispatch.objects.create(
