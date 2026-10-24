@@ -59,11 +59,12 @@
       <td>{{ m.when|date:"d/m/Y" }}</td>
       <td>{{ m.type.name }}</td>
       <td>
-        {% if m.dispatch %}{{ m.dispatch.slip_no }}
-        {% elif m.empty_return %}{{ m.empty_return.slip_no }}
+        {% if m.bill %}<a href="{% url 'bill-edit' m.bill.pk %}">{{ m.bill.bill_no }}</a>
+        {% elif m.dispatch %}<a href="{% url 'dispatch-detail' m.dispatch.pk %}">{{ m.dispatch.slip_no }}</a>
+        {% elif m.empty_return %}<a href="{% url 'empty-return-edit' m.empty_return.pk %}">{{ m.empty_return.slip_no }}</a>
         {% else %}—{% endif %}
       </td>
-      <td>{{ m.reason }}</td>
+      <td>{% if m.bill and not m.cancelled %}<a href="{% url 'bill-edit' m.bill.pk %}">{{ m.reason }}</a>{% else %}{{ m.reason }}{% endif %}</td>
       <td class="num">{% if m.cancelled and m.issued_qty %}cancelled{% else %}{{ m.issued_qty|floatformat:"-3" }}{% endif %}</td>
       <td class="num">{% if m.cancelled and m.issued_wt %}cancelled{% else %}{{ m.issued_wt|floatformat:"-3" }}{% endif %}</td>
       <td class="num">{% if m.cancelled and m.returned_qty %}cancelled{% else %}{{ m.returned_qty|floatformat:"-3" }}{% endif %}</td>
