@@ -97,7 +97,7 @@
     </td>
     <td>{{ row.packing_material.name }}</td>
     <td>{% if row.party %}{{ row.party.name }}{% else %}—{% endif %}</td>
-    <td>{% if row.cancelled %}Cancelled{% else %}{{ row.get_transaction_type_display }}{% endif %}</td>
+    <td>{{ row.reason }}</td>
     <td>
       {% if row.dispatch %}<a href="{% url 'dispatch-detail' row.dispatch.pk %}">{{ row.dispatch.slip_no }}</a>
       {% elif row.empty_return %}<a href="{% url 'empty-return-edit' row.empty_return.pk %}">{{ row.empty_return.slip_no }}</a>

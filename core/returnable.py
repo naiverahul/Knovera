@@ -946,6 +946,15 @@ def cancelled_packing_q(ids=None):
     return Q(pk__in=list(ids))
 
 
+def ledger_reason(row, cancelled=False) -> str:
+    if cancelled:
+        return "Cancelled"
+    bill = getattr(row, "bill", None) if row.bill_id else None
+    if bill is not None and bill.doc_type == Bill.DocType.CREDIT_NOTE:
+        return f"Credit Note {bill.bill_no}"
+    return row.get_transaction_type_display()
+
+
 def party_statement(party, *, hide_cancelled=False) -> list[dict]:
     """One customer's packing movements, oldest first, balance per material.
 
@@ -957,7 +966,7 @@ def party_statement(party, *, hide_cancelled=False) -> list[dict]:
     cancelled_ids = cancelled_packing_ids()
     rows = (
         PackingTransaction.objects.filter(party=party)
-        .select_related("packing_material", "dispatch", "empty_return")
+        .select_related("packing_material", "dispatch", "empty_return", "bill")
         .order_by("created_at", "id")
     )
     running = defaultdict(lambda: [ZERO, ZERO])
@@ -976,7 +985,7 @@ def party_statement(party, *, hide_cancelled=False) -> list[dict]:
             "type": row.packing_material,
             "dispatch": row.dispatch,
             "empty_return": row.empty_return,
-            "reason": "Cancelled" if cancelled else row.get_transaction_type_display(),
+            "reason": ledger_reason(row, cancelled),
             "issued_qty": -row.quantity if issued else None,
             "issued_wt": -row.actual_weight_kg if row.actual_weight_kg < 0 else None,
             "returned_qty": row.quantity if not issued else None,
@@ -1343,12 +1352,21 @@ def sync_return_packing(bill, user=None, *, desired=None) -> bool:
     Tx = PackingTransaction.TransactionType
     if desired is None:
         desired = _totals_from_bill_packing(bill)
+    dispatch = _credit_packing_dispatch(bill)
+    # Customer or original bill changed after the first save: the old rows
+    # sit on the wrong party. Drop them so the full qty reposts (and is
+    # cap-checked) against the party the note names now.
+    PackingTransaction.objects.filter(bill=bill).exclude(
+        party_id=bill.party_id, dispatch_id=getattr(dispatch, "pk", None),
+    ).delete()
+    credit_note, reverse_note = _credit_packing_notes(bill)
+    mine = PackingTransaction.objects.filter(bill=bill)
+    mine.filter(note__startswith="Credit note ").exclude(note=credit_note).update(note=credit_note)
+    mine.filter(note__startswith="Reverse credit ").exclude(note=reverse_note).update(note=reverse_note)
     posted = _credit_packing_posted(bill)
     types = {t.pk: t for t in PackingMaterial.objects.all()}
     desired_by_id = {t.pk: (q, w) for t, (q, w) in desired.items()}
-    dispatch = _credit_packing_dispatch(bill)
     created = []
-    credit_note, reverse_note = _credit_packing_notes(bill)
     for pid in set(desired_by_id) | set(posted):
         ptype = types.get(pid)
         if ptype is None:
