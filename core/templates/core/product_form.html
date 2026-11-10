@@ -28,6 +28,7 @@ button.ibar{font-family:inherit}
 .bom-remove{border:1px solid var(--danger);background:var(--danger-bg);color:var(--danger);border-radius:var(--radius-sm);width:32px;height:28px;font-weight:600;cursor:pointer}
 .bom-remove:hover{background:var(--danger-bg)}
 .bom-row.bom-gone{display:none}
+.errorlist{list-style:none;margin:4px 0 0;padding:0;color:var(--danger);font-size:12px}
 .unit-modal{display:none;position:fixed;inset:0;background:rgba(15,23,42,.35);z-index:50;align-items:center;justify-content:center}
 .unit-modal.open{display:flex}
 .unit-modal .box{background:var(--bg);padding:16px;border-radius:var(--radius-sm);width:min(360px,92vw);box-shadow:var(--elev-card)}
@@ -61,12 +62,12 @@ button.ibar{font-family:inherit}
 
   <div class="intac-body">
     <div class="ptabs no-print">
-      <button type="button" class="ptab active" data-tab="desc">Description</button>
-      <button type="button" class="ptab" data-tab="comp">Composition</button>
+      <button type="button" class="ptab{% if not formset.total_error_count %} active{% endif %}" data-tab="desc">Description</button>
+      <button type="button" class="ptab{% if formset.total_error_count %} active{% endif %}" data-tab="comp">Composition</button>
       <button type="button" class="ptab" data-tab="hsn">Hsn / Gst %</button>
     </div>
 
-    <div class="ptab-panel active" id="tab-desc">
+    <div class="ptab-panel{% if not formset.total_error_count %} active{% endif %}" id="tab-desc">
       <div class="intac-row"><label>Type</label>
         {% if product %}
           <input type="text" value="{{ product.get_product_type_display }}" readonly class="code-locked">
@@ -107,7 +108,7 @@ button.ibar{font-family:inherit}
       <div class="intac-row"><label>Active</label>{{ form.is_active }}</div>
     </div>
 
-    <div class="ptab-panel" id="tab-comp">
+    <div class="ptab-panel{% if formset.total_error_count %} active{% endif %}" id="tab-comp">
       <p class="hint">
         Add raw materials used per <b>one unit</b> of this product (this product's
         unit — BOX, NOS, KG, … — not a system-wide kg). Qty / unit is in the

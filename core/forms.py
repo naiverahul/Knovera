@@ -169,8 +169,35 @@ class UnitForm(forms.ModelForm):
         return code
 
 
+class BomLineForm(forms.ModelForm):
+    """Composition row. Blank extra rows stay valid; a picked raw needs a qty.
+
+    Qty is optional on the widget so an untouched extra row does not block
+    save. Django then skips model null checks for that empty value, and a
+    row with a raw material and no qty would INSERT NULL and 500.
+    """
+
+    class Meta:
+        model = BomLine
+        fields = ["raw_material", "qty_per_unit"]
+
+    def clean(self):
+        cleaned = super().clean()
+        if self.errors:
+            return cleaned
+        raw = cleaned.get("raw_material")
+        qty = cleaned.get("qty_per_unit")
+        if raw is None and qty is None:
+            return cleaned
+        if raw is None:
+            self.add_error("raw_material", "Pick a raw material.")
+        if qty is None:
+            self.add_error("qty_per_unit", "Add qty.")
+        return cleaned
+
+
 BomFormSet = inlineformset_factory(
-    Product, BomLine, fk_name="finished_product",
+    Product, BomLine, form=BomLineForm, fk_name="finished_product",
     fields=["raw_material", "qty_per_unit"], extra=1, can_delete=True,
 )
 
