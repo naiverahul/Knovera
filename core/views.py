@@ -16,7 +16,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
-from django.db import models, transaction
+from django.db import IntegrityError, models, transaction
 from django.db.models.deletion import ProtectedError
 from django.db.models import Case, Count, DateField, DecimalField, F, Q, Sum, Value, When
 from django.db.models.functions import Coalesce, TruncDate, TruncMonth
@@ -536,17 +536,33 @@ def product_form(request, pk=None):
         if blocked:
             return blocked
     if request.method == "POST" and not readonly and form.is_valid():
-        obj = form.save()
-        formset = BomFormSet(request.POST, instance=obj)
+        # Validate composition before insert. A raw material with no qty used
+        # to pass the form (qty is not required on the widget) and INSERT NULL.
+        draft = form.save(commit=False)
+        bom_qs = Product.objects.filter(is_active=True)
+        if draft.pk:
+            bom_qs = bom_qs.exclude(pk=draft.pk)
+        formset = BomFormSet(request.POST, instance=draft)
         for f in formset.forms:
-            f.fields["raw_material"].queryset = Product.objects.exclude(pk=obj.pk).filter(is_active=True)
+            f.fields["raw_material"].queryset = bom_qs
             f.fields["raw_material"].required = False
             f.fields["qty_per_unit"].required = False
         if formset.is_valid():
-            formset.save()
-            _save_product_rate_values(obj, request.POST.get("rate_values"))
-            messages.success(request, f"Saved {obj.name} ({obj.code}).")
-            return redirect(f"{reverse('product-edit', args=[obj.pk])}?mode=view")
+            try:
+                with transaction.atomic():
+                    draft.save()
+                    formset.instance = draft
+                    formset.save()
+                    _save_product_rate_values(draft, request.POST.get("rate_values"))
+            except IntegrityError as exc:
+                if "qty_per_unit" not in str(exc):
+                    raise
+                messages.error(request, "Add qty.")
+            else:
+                messages.success(request, f"Saved {draft.name} ({draft.code}).")
+                return redirect(f"{reverse('product-edit', args=[draft.pk])}?mode=view")
+        elif any(f.errors.get("qty_per_unit") for f in formset.forms):
+            messages.error(request, "Add qty.")
 
     if product:
         display_code = product.code
