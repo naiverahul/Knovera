@@ -1,4 +1,4 @@
-/* YTNA mobile SPA. Prototype chrome. Real /api/mobile/* + /api/gate/*. */
+/* Orflax ERP mobile SPA. Prototype chrome. Real /api/mobile/* + /api/gate/*. */
 (function () {
   const cfg = window.KNOVERA || {};
   const root = document.getElementById("app");
@@ -844,10 +844,10 @@
   /* ───── HOME ───── */
   async function renderHome() {
     navOn("home");
-    root.innerHTML = top("YTNA", { back: false, sub: (state.boot && state.boot.company) || "", right: chromeIcons({ search: true }) }) + skel();
+    root.innerHTML = top("Orflax ERP", { back: false, sub: (state.boot && state.boot.company) || "", right: chromeIcons({ search: true }) }) + skel();
     let data;
     try { data = await api("/api/mobile/home/"); }
-    catch (e) { root.innerHTML = top("YTNA", { back: false }) + `<main class="page">${failBox(e)}</main>`; bindRetry(renderHome); return; }
+    catch (e) { root.innerHTML = top("Orflax ERP", { back: false }) + `<main class="page">${failBox(e)}</main>`; bindRetry(renderHome); return; }
     const b = state.boot || {};
     const order = ["production", "dispatch", "stock_value", "receivables", "payables"];
     const kpis = (data.kpis || []).slice().sort((a, c) => {
@@ -866,7 +866,7 @@
     const lows = (data.low_stock || []).map((p) => `<a class="card" href="#/stock/${p.id}" style="display:block">
       <div class="h3">${esc(p.name)}</div><div class="muted">${esc(p.qty)} ${esc(p.unit)}</div></a>`).join("");
     const recent = (data.recent || []).map((r) => `<a class="list-item" href="#${esc(r.route)}"><div class="grow"><div class="t">${esc(r.title)}</div><div class="s">${esc(r.sub)} · ${esc(r.at)}</div></div></a>`).join("");
-    root.innerHTML = `${top("YTNA", { back: false, sub: b.company || "", right: chromeIcons({ search: true }) })}
+    root.innerHTML = `${top("Orflax ERP", { back: false, sub: b.company || "", right: chromeIcons({ search: true }) })}
     <section class="home-head">
       <p class="hi">${esc(b.greeting || "Hello")}, ${esc((b.user && b.user.name) || "")}</p>
       <p class="co">${esc(b.date || "")} · ${esc(b.company || "")}</p>

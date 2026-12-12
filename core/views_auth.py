@@ -50,7 +50,7 @@ def _clear_pending(session):
 def _issuer() -> str:
     from django.conf import settings
 
-    return getattr(settings, "APP_DISPLAY_NAME", "YTNA")
+    return getattr(settings, "APP_DISPLAY_NAME", "Orflax ERP")
 
 
 # ---------------------------------------------------------------- login

@@ -1,7 +1,7 @@
 {
-  "name": "YTNA",
-  "short_name": "YTNA",
-  "description": "YTNA mobile — dispatch, stock, analytics",
+  "name": "Orflax ERP",
+  "short_name": "Orflax ERP",
+  "description": "Orflax ERP mobile — dispatch, stock, analytics",
   "start_url": "/app/",
   "scope": "/app/",
   "display": "standalone",

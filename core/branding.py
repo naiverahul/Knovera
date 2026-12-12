@@ -5,13 +5,13 @@ The print watermark and its credit line live in
 Excel) uses ``credit_line()`` so the wording never drifts between formats.
 """
 
-CREDIT_PREFIX = "Made Using YTNA AI"
+CREDIT_PREFIX = "Made Using Orflax ERP"
 # Kept for callers that only need the stem (substring checks, old imports).
 CREDIT_LINE = CREDIT_PREFIX
 
 
 def credit_line(company_name: str | None = None) -> str:
-    """``Made Using YTNA AI for <company>``. Falls back to the prefix alone."""
+    """``Made Using Orflax ERP for <company>``. Falls back to the prefix alone."""
     name = (company_name or "").strip()
     if not name:
         from .models import CompanyProfile

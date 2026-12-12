@@ -20,7 +20,7 @@ from django.utils.csp import CSP
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 # Shown in chrome, login, 2FA issuer label, etc. PDFs keep "YTNA AI" via branding.py.
-APP_DISPLAY_NAME = os.environ.get("STOCKFLOW_APP_NAME", "YTNA")
+APP_DISPLAY_NAME = os.environ.get("STOCKFLOW_APP_NAME", "Orflax ERP")
 
 # Optional URL mount (e.g. /ytna_dev for the YTNA_DEV box). Empty = site at /.
 _FORCE_SCRIPT_NAME = os.environ.get("STOCKFLOW_FORCE_SCRIPT_NAME", "").strip().rstrip("/")

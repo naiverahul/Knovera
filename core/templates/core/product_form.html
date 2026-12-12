@@ -116,6 +116,10 @@ button.ibar{font-family:inherit}
         contains 2.5 KG copper → pick copper, qty 2.5. Production, and bill /
         dispatch of units never produced, deduct qty × finished units from raw stock.
       </p>
+      {% if unit_cost %}
+      <p class="hint" data-testid="bom-cost"><b>Cost per unit: &#8377;{{ unit_cost|floatformat:2 }}</b>
+        &mdash; rolled up through every in-house stage (chemicals &rarr; compound &rarr; bare wire &rarr; wire) using purchase averages.</p>
+      {% endif %}
       {{ formset.management_form }}
       <table class="grid comp-grid" id="bomTable">
         <thead><tr><th>Raw material</th><th>Unit</th><th class="num">Qty / unit</th><th></th></tr></thead>

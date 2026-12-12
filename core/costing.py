@@ -28,14 +28,36 @@ def average_raw_cost(product, as_of=None, date_from=None) -> Decimal:
     return (agg["amount"] / qty).quantize(Q4)
 
 
-def bom_unit_cost(product, as_of=None) -> Decimal:
+MAX_BOM_DEPTH = 6  # chemicals -> compound -> bare wire -> insulated wire needs 3
+
+
+def _component_cost(product, as_of, depth, seen) -> Decimal:
+    """Purchase average if priced, else the component's own BOM roll-up.
+
+    A made-in-house component (PVC compound, bare copper wire) has no purchase
+    price. Its cost is what its own BOM costs. ``seen`` stops a cyclic BOM.
+    """
+    bought = average_raw_cost(product, as_of)
+    if bought:
+        return bought
+    if depth >= MAX_BOM_DEPTH or product.pk in seen:
+        return ZERO
+    return _bom_cost(product, as_of, depth + 1, seen | {product.pk})
+
+
+def _bom_cost(product, as_of, depth, seen) -> Decimal:
     lines = list(product.bom_lines.select_related("raw_material"))
     if not lines:
         return ZERO
     total = ZERO
     for line in lines:
-        total += average_raw_cost(line.raw_material, as_of) * line.qty_per_unit
+        total += _component_cost(line.raw_material, as_of, depth, seen) * line.qty_per_unit
     return total.quantize(Q4)
+
+
+def bom_unit_cost(product, as_of=None) -> Decimal:
+    """BOM roll-up. Multi-stage: a component made in-house rolls up its own BOM."""
+    return _bom_cost(product, as_of, 0, frozenset({product.pk}))
 
 
 def unit_cost(product, as_of=None) -> Decimal:
@@ -161,7 +183,10 @@ def average_raw_cost_map(product_ids, as_of=None, date_from=None) -> dict:
 
 
 def bom_unit_cost_map(product_ids, as_of=None) -> dict:
-    """finished product.pk → BOM roll-up cost. Equals bom_unit_cost, bulk."""
+    """finished product.pk → BOM roll-up cost. Equals bom_unit_cost, bulk.
+
+    Loads each BOM level in one query, so a chain costs one query per level.
+    """
     from collections import defaultdict
 
     from .models import BomLine
@@ -169,19 +194,47 @@ def bom_unit_cost_map(product_ids, as_of=None) -> dict:
     ids = list(product_ids)
     if not ids:
         return {}
-    lines = list(
-        BomLine.objects.filter(finished_product_id__in=ids).values(
+    lines_by_parent = defaultdict(list)
+    avg_raw = {}
+    frontier = set(ids)
+    loaded = set()
+    for _ in range(MAX_BOM_DEPTH + 1):
+        frontier -= loaded
+        if not frontier:
+            break
+        loaded |= frontier
+        rows = BomLine.objects.filter(finished_product_id__in=frontier).values(
             "finished_product_id", "raw_material_id", "qty_per_unit",
         )
-    )
-    raw_ids = {ln["raw_material_id"] for ln in lines}
-    avg_raw = average_raw_cost_map(raw_ids, as_of)
-    totals = defaultdict(lambda: ZERO)
-    for ln in lines:
-        totals[ln["finished_product_id"]] += (
-            avg_raw.get(ln["raw_material_id"], ZERO) * ln["qty_per_unit"]
-        )
-    return {pid: total.quantize(Q4) for pid, total in totals.items()}
+        child_ids = set()
+        for ln in rows:
+            lines_by_parent[ln["finished_product_id"]].append(ln)
+            child_ids.add(ln["raw_material_id"])
+        avg_raw.update(average_raw_cost_map(child_ids - set(avg_raw), as_of))
+        # Only unpriced children can be made in-house, so only they expand.
+        frontier = {c for c in child_ids if not avg_raw.get(c)}
+
+    memo = {}
+
+    def cost(pid, seen):
+        if pid in memo:
+            return memo[pid]
+        total = ZERO
+        for ln in lines_by_parent.get(pid, ()):
+            rid = ln["raw_material_id"]
+            unit = avg_raw.get(rid) or ZERO
+            if not unit and rid not in seen and len(seen) < MAX_BOM_DEPTH:
+                unit = cost(rid, seen | {rid})
+            total += unit * ln["qty_per_unit"]
+        memo[pid] = total.quantize(Q4)
+        return memo[pid]
+
+    out = {}
+    for pid in ids:
+        total = cost(pid, frozenset({pid}))
+        if lines_by_parent.get(pid):
+            out[pid] = total
+    return out
 
 
 def unit_costs_for(products, as_of=None) -> dict:

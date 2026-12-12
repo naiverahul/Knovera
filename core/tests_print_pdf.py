@@ -43,7 +43,7 @@ class PrintCreditCoverageTests(SimpleTestCase):
     def test_credit_partial_renders_watermark_and_line(self):
         html = render_to_string("core/_print_credit.html", {"company_name": "Test Co"})
         self.assertIn(CREDIT_PREFIX, html)
-        self.assertIn("Made Using YTNA AI for Test Co", html)
+        self.assertIn("Made Using Orflax ERP for Test Co", html)
         self.assertIn("ytna-ai-mark.svg", html)
         self.assertIn("@media print", html)
         self.assertIn("@page{margin:10mm}", html)
@@ -78,7 +78,7 @@ class PdfResponseTests(TestCase):
     def test_html_print_page_shows_credit(self):
         resp = self.client.get("/products/print/")
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "Made Using YTNA AI for Test Co")
+        self.assertContains(resp, "Made Using Orflax ERP for Test Co")
         self.assertTrue(resp["Content-Type"].startswith("text/html"))
 
     @patch("core.middleware.pdf.html_to_pdf", return_value=FAKE_PDF)
@@ -138,6 +138,6 @@ class CsvCreditTests(TestCase):
     def test_credit_line_uses_company_name(self):
         self.assertEqual(
             credit_line("ORFLAX (INDIA) PVT. LTD."),
-            "Made Using YTNA AI for ORFLAX (INDIA) PVT. LTD.",
+            "Made Using Orflax ERP for ORFLAX (INDIA) PVT. LTD.",
         )
-        self.assertEqual(credit_line(), "Made Using YTNA AI for Test Co")
+        self.assertEqual(credit_line(), "Made Using Orflax ERP for Test Co")
