@@ -305,7 +305,7 @@ window.__CHAT_API_URL__ = "{% url 'chat-api' %}";
     </div>
     {% endif %}
 
-    {% if access_keys|has_any:"production,report.loss,report.cost_margin" %}
+    {% if access_keys|has_any:"production,production_runs,production_masters,production_costing,report.loss,report.cost_margin" %}
     <div class="menu">
       <button type="button">Production ▾</button>
       <div class="menu-panel">
@@ -316,9 +316,26 @@ window.__CHAT_API_URL__ = "{% url 'chat-api' %}";
         {% if "report.loss" in access_keys %}<a href="{% url 'report-loss' %}">Production Loss</a>{% endif %}
         {% if "report.cost_margin" in access_keys %}<a href="{% url 'report-cost-margin' %}">Cost &amp; Margin</a>{% endif %}
         {% endif %}
+        {% if access_keys|has_any:"production_runs,production_masters,production_costing" %}
         <div class="sep"></div>
         <div class="hint">Stages</div>
-        <span class="menu-empty">Stage entry screens coming soon</span>
+        {% if "production_runs" in access_keys %}
+        <a href="{% url 'prod-run-new' %}">Stage Entry</a>
+        <a href="{% url 'prod-run-list' %}">Production Runs</a>
+        <a href="{% url 'prod-plan' %}">Production Plan</a>
+        <a href="{% url 'prod-wip' %}">Stage Stock (WIP)</a>
+        <a href="{% url 'prod-downtime-list' %}">Downtime</a>
+        {% endif %}
+        {% if "production_costing" in access_keys %}
+        <a href="{% url 'prod-cost-sheet' %}">Cost Sheet</a>
+        <a href="{% url 'prod-cost-settings' %}">Conversion Cost</a>
+        {% endif %}
+        {% if "production_masters" in access_keys %}
+        <a href="{% url 'prod-machine-list' %}">Machines</a>
+        <a href="{% url 'prod-worker-list' %}">Workers</a>
+        <a href="{% url 'prod-scrap-list' %}">Scrap Reasons</a>
+        {% endif %}
+        {% endif %}
       </div>
     </div>
     {% endif %}
