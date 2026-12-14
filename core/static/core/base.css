@@ -215,6 +215,7 @@ body.ai-animating .ai-launch{
   font:500 11px var(--font-mono);
   letter-spacing:.1em;text-transform:uppercase;color:var(--muted);
 }
+.menu-panel .menu-empty{display:block;padding:6px 16px 8px;color:var(--muted);font-size:var(--text-sm);font-style:italic}
 .menu-panel .has-sub{position:relative}
 .menu-panel .has-sub > button{
   appearance:none;background:transparent;border:0;width:100%;
