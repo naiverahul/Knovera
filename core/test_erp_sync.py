@@ -24,6 +24,10 @@ class FakeErp:
         self.factory = {}
         self.mirrored = {}
         self.posted = []
+        self.people_rows = {}
+
+    def people(self):
+        return self.people_rows
 
     @staticmethod
     def _product(pid, code, name, stage, category, unit, can_sell):
@@ -118,6 +122,34 @@ class ErpSyncTests(TestCase):
     def test_router_keeps_erp_db_unmigrated(self):
         self.assertFalse(erp_sync.ErpRouter().allow_migrate("erp", "core"))
         self.assertTrue(erp_sync.ErpRouter().allow_migrate("default", "core"))
+
+    def test_people_follow_erp_status_and_ticks(self):
+        from django.contrib.auth.models import User
+
+        from core.models import UserAccess
+
+        clerk = User.objects.create(username="pooja.accounts")
+        boss = User.objects.create(username="director")
+        local = User.objects.create(username="demo", is_superuser=True)
+        self.erp.people_rows = {
+            "pooja.accounts": {"active": True, "owner": False, "keys": {"bills", "dashboard"}},
+            "director": {"active": True, "owner": True, "keys": set()},
+        }
+        erp_sync.run(self.erp)
+        self.assertEqual(UserAccess.objects.get(user=clerk).keys, ["bills", "dashboard"])
+        boss.refresh_from_db()
+        self.assertTrue(boss.is_superuser)
+        local.refresh_from_db()
+        self.assertTrue(local.is_superuser)
+
+        self.erp.people_rows["pooja.accounts"] = {"active": False, "owner": False, "keys": {"bills"}}
+        self.erp.people_rows["director"] = {"active": True, "owner": False, "keys": set()}
+        erp_sync.run(self.erp)
+        clerk.refresh_from_db()
+        boss.refresh_from_db()
+        self.assertFalse(clerk.is_active)
+        self.assertFalse(boss.is_active)
+        self.assertFalse(boss.is_superuser)
 
     def test_coil_unit_is_created_once(self):
         erp_sync.run(self.erp)

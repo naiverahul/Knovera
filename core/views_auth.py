@@ -137,16 +137,22 @@ def sso_login(request):
     if not username:
         return redirect("login")
     user, created = User.objects.get_or_create(username=username)
-    if not user.is_active:
-        return redirect("login")
+    # The ERP only signs a token for someone it lets into Accounts right now.
+    user.is_active = True
     if created:
         user.set_unusable_password()
     user.first_name = data.get("fn") or user.first_name
     user.last_name = data.get("ln") or user.last_name
     user.email = data.get("em") or user.email
-    if data.get("su"):
-        user.is_superuser = user.is_staff = True
+    owner = bool(data.get("su"))
+    user.is_superuser = user.is_staff = owner
     user.save()
+    if not owner:
+        from .access import ALL_KEYS
+        from .models import UserAccess
+
+        keys = sorted(k for k in data.get("k") or [] if k in ALL_KEYS)
+        UserAccess.objects.update_or_create(user=user, defaults={"keys": keys})
 
     auth_login(request, user, backend="django.contrib.auth.backends.ModelBackend")
     security.record_session(request, user)

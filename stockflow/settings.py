@@ -31,6 +31,9 @@ SCRIPT_PREFIX = _FORCE_SCRIPT_NAME  # "" or "/erp"
 # through /sso/ with this shared key, and owns the Production menu.
 SSO_KEY = os.environ.get("STOCKFLOW_SSO_KEY", "")
 PRODUCTION_IN_ERP = os.environ.get("STOCKFLOW_PRODUCTION_IN_ERP", "0") == "1"
+# The ERP also owns sign-in, people, access ticks and masters (core/erp_control.py).
+ERP_CONTROL = os.environ.get("STOCKFLOW_ERP_CONTROL", "0") == "1"
+ERP_URL = os.environ.get("STOCKFLOW_ERP_URL", "/")
 
 
 # Quick-start development settings - unsuitable for production
@@ -112,6 +115,7 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'core.middleware.ActiveSessionMiddleware',
+    'core.erp_control.ErpControlMiddleware',
     'core.middleware.AccessControlMiddleware',
     'core.middleware.TutorialLockMiddleware',
     'core.middleware.TwoFactorSetupMiddleware',

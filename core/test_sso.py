@@ -19,19 +19,27 @@ class SsoLoginTests(TestCase):
         self.assertFalse(user.has_usable_password())
         self.assertEqual(int(self.client.session["_auth_user_id"]), user.pk)
 
-    def test_staff_gets_no_owner_rights(self):
-        self.client.get("/sso/", {"t": token(u="clerk", su=False)})
-        self.assertFalse(User.objects.get(username="clerk").is_superuser)
+    def test_staff_gets_erp_ticks_and_no_owner_rights(self):
+        from core.access import granted_keys
+
+        User.objects.create(username="clerk", is_superuser=True)
+        self.client.get("/sso/", {"t": token(u="clerk", su=False, k=["bills", "receipts", "no.such.key"])})
+        clerk = User.objects.get(username="clerk")
+        self.assertFalse(clerk.is_superuser)
+        self.assertEqual(granted_keys(clerk), frozenset({"bills", "receipts"}))
+        self.assertEqual(self.client.get("/bills/").status_code, 200)
+        self.assertEqual(self.client.get("/purchases/").status_code, 302)
 
     def test_bad_token_goes_to_login(self):
         r = self.client.get("/sso/", {"t": "forged"})
         self.assertRedirects(r, "/login/", fetch_redirect_response=False)
         self.assertNotIn("_auth_user_id", self.client.session)
 
-    def test_inactive_user_refused(self):
-        User.objects.create(username="gone", is_active=False)
-        self.client.get("/sso/", {"t": token(u="gone", su=True)})
-        self.assertNotIn("_auth_user_id", self.client.session)
+    def test_erp_token_reactivates_a_user_the_sync_blocked(self):
+        User.objects.create(username="back", is_active=False)
+        self.client.get("/sso/", {"t": token(u="back", su=True)})
+        self.assertTrue(User.objects.get(username="back").is_active)
+        self.assertIn("_auth_user_id", self.client.session)
 
     @override_settings(SSO_KEY="")
     def test_off_without_key(self):

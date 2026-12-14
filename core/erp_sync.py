@@ -8,6 +8,8 @@ Who owns what:
 - Accounts owns what its vouchers move: dispatches against sale bills, sales
   returns and purchase returns. Those totals are mirrored into the ERP as
   stock moves with source "acc:<reason>".
+- ERP owns people: Accounts users with an ERP username follow its active flag,
+  owner flag and Accounts ticks (acc/<key> on Team & Access).
 - Goods coming in from suppliers are counted on each side by its own document
   (ERP goods receipt, Accounts purchase voucher), so neither is mirrored.
 
@@ -96,6 +98,22 @@ class ErpSource:
             " FROM masters_product p JOIN masters_unit u ON u.id = p.unit_id ORDER BY p.id"
         )
 
+    def people(self):
+        """{username: {"active", "owner", "keys"}} with Accounts ticks (acc/<key>)."""
+        users = self._rows("SELECT id, username, is_active, is_owner, is_superuser FROM accounts_user")
+        ticks = {}
+        for r in self._rows("SELECT user_id, module FROM accounts_access WHERE module LIKE 'acc/%%'"):
+            ticks.setdefault(r["user_id"], set()).add(r["module"][4:])
+        out = {}
+        for u in users:
+            keys = ticks.get(u["id"], set())
+            out[u["username"]] = {
+                "active": bool(u["is_active"]),
+                "owner": bool(u["is_owner"] or u["is_superuser"]),
+                "keys": keys | {"dashboard"} if keys else set(),
+            }
+        return out
+
     def factory_totals(self):
         """{(erp_product_id, reason): qty} for the reasons the ERP owns."""
         rows = self._rows(
@@ -141,12 +159,14 @@ class Result:
     products_updated: int = 0
     stock_in: int = 0
     stock_out: int = 0
+    people_updated: int = 0
     notes: list = field(default_factory=list)
 
     def __str__(self):
         return (
             f"parties +{self.parties_added} ~{self.parties_updated}, "
             f"products +{self.products_added} ~{self.products_updated}, "
+            f"people ~{self.people_updated}, "
             f"stock rows from ERP {self.stock_in}, to ERP {self.stock_out}"
         )
 
@@ -309,12 +329,44 @@ def sync_stock(source, result):
     result.stock_out += len(moves)
 
 
+def sync_people(source, result):
+    """Accounts users who came over from the ERP follow their ERP status and ticks.
+
+    Only usernames that exist in the ERP are touched. Blocked or removed access
+    in the ERP signs the person out here within one sync.
+    """
+    from django.contrib.auth.models import User
+
+    from . import security
+    from .access import ALL_KEYS
+    from .models import UserAccess
+
+    people = source.people()
+    for user in User.objects.filter(username__in=list(people)):
+        p = people[user.username]
+        keys = sorted(k for k in p["keys"] if k in ALL_KEYS)
+        allowed = p["active"] and (p["owner"] or bool(keys))
+        changed = _changed(user, {"is_active": allowed, "is_superuser": p["owner"], "is_staff": p["owner"]})
+        if changed:
+            user.save(update_fields=["is_active", "is_superuser", "is_staff"])
+            result.people_updated += 1
+        if not p["owner"]:
+            row, _ = UserAccess.objects.get_or_create(user=user)
+            if sorted(row.keys or []) != keys:
+                row.keys = keys
+                row.save(update_fields=["keys"])
+                result.people_updated += 1
+        if not allowed:
+            security.end_all_sessions(user)
+
+
 def run(source=None, *, stock=True) -> Result:
     source = source or ErpSource()
     result = Result()
     with transaction.atomic():
         sync_parties(source, result)
         sync_products(source, result)
+        sync_people(source, result)
         if stock:
             sync_stock(source, result)
     return result
