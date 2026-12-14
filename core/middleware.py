@@ -147,7 +147,7 @@ class PdfRenderMiddleware:
 
     Keeping the conversion here means every current and future print screen —
     vouchers, slips, reports, lists — goes out through one code path that
-    carries the YTNA AI watermark and credit line. JSON, Excel and CSV
+    carries the Orflax watermark and credit line. JSON, Excel and CSV
     responses are untouched, so e-invoice payloads stay byte-exact.
     """
 

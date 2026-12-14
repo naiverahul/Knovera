@@ -1,4 +1,4 @@
-"""Single source for the YTNA AI credit text stamped on generated output.
+"""Single source for the Orflax ERP credit text stamped on generated output.
 
 The print watermark and its credit line live in
 `core/templates/core/_print_credit.html`; anything that is not HTML (CSV,

@@ -1,4 +1,4 @@
-/* Prefix absolute /paths when the app is mounted under FORCE_SCRIPT_NAME (e.g. /ytna_dev). */
+/* Prefix absolute /paths when the app is mounted under FORCE_SCRIPT_NAME (e.g. /erp). */
 (function () {
   var p = (window.__SCRIPT_PREFIX__ || "").replace(/\/$/, "");
   if (!p) return;

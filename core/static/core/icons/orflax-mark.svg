@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none" role="img" aria-label="Orflax ERP">
+  <!-- Print watermark / credit mark: geometric O + spark, currentColor -->
+  <circle cx="256" cy="256" r="150" stroke="currentColor" stroke-width="40"/>
+  <circle cx="384" cy="384" r="36" fill="currentColor"/>
+  <circle cx="384" cy="384" r="14" fill="none" stroke="currentColor" stroke-width="10"/>
+</svg>

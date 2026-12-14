@@ -56,7 +56,7 @@ def _text(cell, value):
 
 
 def _stamp_credit(wb: Workbook):
-    """YTNA AI credit as a print footer, so data cells stay clean for imports."""
+    """Orflax ERP credit as a print footer, so data cells stay clean for imports."""
     for ws in wb.worksheets:
         ws.oddFooter.center.text = credit_line(_company_name())
         ws.oddFooter.center.size = 9

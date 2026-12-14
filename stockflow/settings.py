@@ -19,13 +19,13 @@ from django.utils.csp import CSP
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# Shown in chrome, login, 2FA issuer label, etc. PDFs keep "YTNA AI" via branding.py.
+# Shown in chrome, login, 2FA issuer label, etc. PDFs carry the credit line from branding.py.
 APP_DISPLAY_NAME = os.environ.get("STOCKFLOW_APP_NAME", "Orflax ERP")
 
-# Optional URL mount (e.g. /ytna_dev for the YTNA_DEV box). Empty = site at /.
+# Optional URL mount (e.g. /erp on a shared box). Empty = site at /.
 _FORCE_SCRIPT_NAME = os.environ.get("STOCKFLOW_FORCE_SCRIPT_NAME", "").strip().rstrip("/")
 FORCE_SCRIPT_NAME = _FORCE_SCRIPT_NAME or None
-SCRIPT_PREFIX = _FORCE_SCRIPT_NAME  # "" or "/ytna_dev"
+SCRIPT_PREFIX = _FORCE_SCRIPT_NAME  # "" or "/erp"
 
 
 # Quick-start development settings - unsuitable for production

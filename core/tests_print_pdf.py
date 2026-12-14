@@ -44,11 +44,11 @@ class PrintCreditCoverageTests(SimpleTestCase):
         html = render_to_string("core/_print_credit.html", {"company_name": "Test Co"})
         self.assertIn(CREDIT_PREFIX, html)
         self.assertIn("Made Using Orflax ERP for Test Co", html)
-        self.assertIn("ytna-ai-mark.svg", html)
+        self.assertIn("orflax-mark.svg", html)
         self.assertIn("@media print", html)
         self.assertIn("@page{margin:10mm}", html)
         self.assertIn("9pt", html)
-        self.assertIn('window.ytnaPdfUrl(), "_blank", "noopener,noreferrer"', html)
+        self.assertIn('window.orflaxPdfUrl(), "_blank", "noopener,noreferrer"', html)
         self.assertIn('data-pdf-landscape', html)
 
     def test_bill_sheet_uses_named_page_so_credit_margin_does_not_win(self):

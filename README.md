@@ -1,4 +1,4 @@
-# YTNA (Orflax Stockflow)
+# Orflax ERP (Stockflow)
 
 Factory accounting + inventory. Django monolith, Postgres on the factory box, Aurora for DR only.
 
@@ -28,5 +28,5 @@ python3 -m venv .venv
 ```
 
 Printing: any page becomes a PDF with `?format=pdf` (add `&landscape=1` for wide
-reports). Print buttons open that PDF, and every sheet carries the YTNA AI
+reports). Print buttons open that PDF, and every sheet carries the Orflax ERP
 watermark and credit line. See [Readme_files/PRINTING.md](Readme_files/PRINTING.md).

@@ -1,4 +1,4 @@
-"""Reset YTNA_DEV demo data. Refuses any database that is not named ytna_dev.
+"""Reset Orflax dev demo data. Refuses any database that is not named ytna_dev.
 
 Keeps company, bill formats, units, PUR A/c, rate sheets, bank accounts.
 Wipes users and transactional rows, then loads demo masters + vouchers.
@@ -128,7 +128,7 @@ def _gstin(state: str, n: int) -> str:
 
 
 class Command(BaseCommand):
-    help = "Wipe YTNA_DEV users + transactions, then load demo data. Never touches stockflow."
+    help = "Wipe Orflax dev users + transactions, then load demo data. Never touches stockflow."
 
     def add_arguments(self, parser):
         parser.add_argument("--username", default="ytna_dev")
@@ -307,7 +307,7 @@ class Command(BaseCommand):
                     purchase_account=acct,
                     gst_percent=gst,
                     created_by=user,
-                    notes="YTNA_DEV demo purchase",
+                    notes="Orflax dev demo purchase",
                 )
                 PurchaseLine.objects.create(
                     purchase=pur,
@@ -331,7 +331,7 @@ class Command(BaseCommand):
                     created_by=user,
                     transporter="Self",
                     vehicle_number="MH12AB1234",
-                    notes="YTNA_DEV demo bill",
+                    notes="Orflax dev demo bill",
                 )
                 BillLine.objects.create(
                     bill=bill,
@@ -349,7 +349,7 @@ class Command(BaseCommand):
 
     def _report(self, username, password):
         self.stdout.write(self.style.SUCCESS(
-            "YTNA_DEV demo ready\n"
+            "Orflax dev demo ready\n"
             f"  users={User.objects.count()} super={User.objects.filter(is_superuser=True).count()}\n"
             f"  customers={Party.objects.filter(party_type=Party.Type.CUSTOMER).count()}\n"
             f"  suppliers={Party.objects.filter(party_type=Party.Type.SUPPLIER).count()}\n"

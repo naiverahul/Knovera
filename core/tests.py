@@ -9515,7 +9515,7 @@ class CustomerARReportsTests(TestCase):
                 self.assertContains(r, "core/lookup.js")
                 self.assertContains(r, 'id="id_party"')
                 self.assertContains(r, 'onclick="print()"')
-                self.assertContains(r, "ytnaPdfUrl")
+                self.assertContains(r, "orflaxPdfUrl")
         ledger = self.client.get(f"/reports/customer-ledger/?party={self.a.pk}")
         self.assertContains(ledger, "AMIT CABLE")
         self.assertContains(ledger, 'class="ledger-desk"')
@@ -9918,7 +9918,7 @@ class SupplierAPReportsTests(TestCase):
                 self.assertContains(r, "core/lookup.js")
                 self.assertContains(r, 'id="id_party"')
                 self.assertContains(r, 'onclick="print()"')
-                self.assertContains(r, "ytnaPdfUrl")
+                self.assertContains(r, "orflaxPdfUrl")
         ledger = self.client.get(f"/reports/supplier-ledger/?party={self.a.pk}")
         self.assertContains(ledger, "AMT 16 NO.")
         self.assertContains(ledger, "Supplier Ledger")
@@ -9972,7 +9972,7 @@ class ChromeAppIconTests(SimpleTestCase):
             "icons/icon-512-maskable.png",
             "icons/apple-touch-icon.png",
             "icons/favicon-32.png",
-            "icons/ytna.svg",
+            "icons/orflax.svg",
         ):
             self.assertTrue((static / rel).is_file(), rel)
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render YTNA AI Chrome-app / PWA icons.
+"""Render Orflax ERP Chrome-app / PWA icons.
 
 Matches live Stockflow chrome (base.html): black titlebar, Apple blue accent
 #0071e3, white/gray surfaces, continuous squircle radius.
@@ -56,24 +56,17 @@ def _capsule(draw: ImageDraw.ImageDraw, a, b, width, fill):
 
 
 def _draw_y_geo(draw: ImageDraw.ImageDraw, x, y, h, fill):
-    """Geometric Y when no TrueType font is available."""
-    cx = x + h * 0.5
+    """Geometric O when no TrueType font is available."""
     thick = max(3, int(h * 0.14))
-    top = y + h * 0.22
-    fork = y + h * 0.48
-    bot = y + h * 0.78
-    left = x + h * 0.22
-    right = x + h * 0.78
-    _capsule(draw, (left, top), (cx, fork), thick, fill)
-    _capsule(draw, (right, top), (cx, fork), thick, fill)
-    _capsule(draw, (cx, fork), (cx, bot), thick, fill)
+    box = (x + h * 0.14, y + h * 0.14, x + h * 0.86, y + h * 0.86)
+    draw.ellipse(box, outline=fill, width=thick)
 
 
 def _draw_y(im: Image.Image, x, y, h, fill):
     draw = ImageDraw.Draw(im)
     font = _font(int(h * 0.72))
     if isinstance(font, ImageFont.FreeTypeFont):
-        draw.text((x + h / 2, y + h / 2 - h * 0.03), "Y", font=font, fill=fill, anchor="mm")
+        draw.text((x + h / 2, y + h / 2 - h * 0.03), "O", font=font, fill=fill, anchor="mm")
         return
     _draw_y_geo(draw, x, y, h, fill)
 
@@ -100,7 +93,7 @@ def render_mark(size: int, *, maskable: bool = False, simple: bool = False) -> I
         _draw_y(canvas, HI * 0.16, HI * 0.14, HI * 0.68, WHITE)
         return canvas.resize((size, size), Image.Resampling.LANCZOS)
 
-    # Full app icon: black squircle (titlebar ink) + white Y + blue AI spark
+    # Full app icon: black squircle (titlebar ink) + white O + blue AI spark
     canvas = Image.new("RGBA", (HI, HI), (*SURFACE, 255) if not maskable else (*INK, 255))
     inset = 0.12 if maskable else 0.0
 
@@ -120,7 +113,7 @@ def render_mark(size: int, *, maskable: bool = False, simple: bool = False) -> I
     _squircle(plate, INK, inset=inset)
     canvas = Image.alpha_composite(canvas, plate)
 
-    # Letter Y
+    # Letter O
     glyph_box = HI * (0.62 if maskable else 0.68)
     gx = (HI - glyph_box) / 2
     gy = HI * (0.14 if maskable else 0.12)

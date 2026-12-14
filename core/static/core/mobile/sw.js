@@ -1,5 +1,5 @@
-/* YTNA mobile PWA — cache app shell only. Never cache stock POSTs. */
-const CACHE = "knovera-app-v16";
+/* Orflax mobile PWA — cache app shell only. Never cache stock POSTs. */
+const CACHE = "knovera-app-v17";
 const SHELL = [
   "/app/",
   "/app/manifest.json",
@@ -9,7 +9,7 @@ const SHELL = [
   "/static/core/inr.js",
   "/static/core/chart.umd.js",
   "/static/core/icons/icon-192.png",
-  "/static/core/icons/ytna.svg",
+  "/static/core/icons/orflax.svg",
 ];
 
 self.addEventListener("install", (event) => {
