@@ -42,6 +42,7 @@ def branding(request):
         "mobile_asset": _mobile_asset(),
         "script_prefix": getattr(settings, "SCRIPT_PREFIX", "") or "",
         "csrf_cookie_name": getattr(settings, "CSRF_COOKIE_NAME", "csrftoken"),
+        "production_in_erp": getattr(settings, "PRODUCTION_IN_ERP", False),
     }
 
 

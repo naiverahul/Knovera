@@ -27,6 +27,11 @@ _FORCE_SCRIPT_NAME = os.environ.get("STOCKFLOW_FORCE_SCRIPT_NAME", "").strip().r
 FORCE_SCRIPT_NAME = _FORCE_SCRIPT_NAME or None
 SCRIPT_PREFIX = _FORCE_SCRIPT_NAME  # "" or "/erp"
 
+# When this app runs as the Accounts tab of Orflax ERP: the ERP signs people in
+# through /sso/ with this shared key, and owns the Production menu.
+SSO_KEY = os.environ.get("STOCKFLOW_SSO_KEY", "")
+PRODUCTION_IN_ERP = os.environ.get("STOCKFLOW_PRODUCTION_IN_ERP", "0") == "1"
+
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/

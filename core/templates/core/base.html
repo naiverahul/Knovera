@@ -305,7 +305,7 @@ window.__CHAT_API_URL__ = "{% url 'chat-api' %}";
     </div>
     {% endif %}
 
-    {% if access_keys|has_any:"production,production_runs,production_masters,production_costing,report.loss,report.cost_margin" %}
+    {% if not production_in_erp and access_keys|has_any:"production,production_runs,production_masters,production_costing,report.loss,report.cost_margin" %}
     <div class="menu">
       <button type="button">Production ▾</button>
       <div class="menu-panel">

@@ -113,6 +113,46 @@ class StockflowLoginView(auth_views.LoginView):
         return redirect(self.get_success_url())
 
 
+SSO_MAX_AGE = 60  # seconds the ERP's hand-over link stays valid
+
+
+def sso_login(request):
+    """Sign in a person sent over from Orflax ERP with a signed token."""
+    from django.conf import settings
+    from django.core import signing
+    from django.http import Http404
+
+    key = getattr(settings, "SSO_KEY", "")
+    if not key:
+        raise Http404
+    try:
+        data = signing.loads(
+            request.GET.get("t", ""), key=key, salt="orflax-accounts-sso", max_age=SSO_MAX_AGE,
+        )
+    except signing.BadSignature:
+        messages.error(request, "That link from the ERP has expired. Open Accounts again.")
+        return redirect("login")
+
+    username = (data.get("u") or "").strip()
+    if not username:
+        return redirect("login")
+    user, created = User.objects.get_or_create(username=username)
+    if not user.is_active:
+        return redirect("login")
+    if created:
+        user.set_unusable_password()
+    user.first_name = data.get("fn") or user.first_name
+    user.last_name = data.get("ln") or user.last_name
+    user.email = data.get("em") or user.email
+    if data.get("su"):
+        user.is_superuser = user.is_staff = True
+    user.save()
+
+    auth_login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+    security.record_session(request, user)
+    return redirect("dashboard")
+
+
 @login_required
 def experience_choose(request):
     """After login: Mobile PWA or desktop ERP. Optional long-lived cookie."""

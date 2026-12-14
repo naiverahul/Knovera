@@ -100,7 +100,7 @@ OFFICE_KEYS = tuple(
 GATE_KEYS = ("gate", "notif.dispatch")
 
 OPEN_URLS = frozenset({
-    "login", "logout",
+    "login", "logout", "sso-login",
     "two-factor-verify", "two-factor-setup", "two-factor-disable", "recovery-codes",
     "security-home",
     "session-revoke", "session-revoke-others", "trusted-device-forget",
