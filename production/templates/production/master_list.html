@@ -1,0 +1,27 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}{{ title }}{% endblock %}
+{% block content %}
+<h1>{{ title }}</h1>
+{% include "production/_nav.html" %}
+<div class="actions">
+  <a class="btn" href="{% url names.new %}">+ New (F2)</a>
+  <form method="get" style="display:flex;gap:6px;margin:0">
+    <input class="filterbox" name="q" value="{{ q }}" placeholder="Search… ( / )">
+    <button class="btn secondary" type="submit">Search</button>
+  </form>
+</div>
+<table class="grid" id="masterGrid">
+<thead><tr>{% for h in headers %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+<tbody>
+{% for obj, cells in rows %}
+<tr>{% for c in cells %}<td>{% if forloop.first %}<a href="{% url names.edit obj.pk %}">{{ c }}</a>{% else %}{{ c }}{% endif %}</td>{% endfor %}</tr>
+{% empty %}<tr><td colspan="{{ headers|length }}">None yet — press F2.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endblock %}
+{% block scripts %}<script>
+document.addEventListener("keydown", e => {
+  if (e.key === "F2" && !e.target.closest("input,select,textarea")) { e.preventDefault(); location.href = "{% url names.new %}"; }
+});
+</script>{% endblock %}

@@ -1,0 +1,35 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Production Cost Sheet{% endblock %}
+{% block content %}
+<h1>Production Cost Sheet — {{ month }}</h1>
+{% include "production/_nav.html" with nav="cost" %}
+<form class="filters no-print" method="get">
+  <div><label>Month</label><input type="month" name="month" value="{{ month }}"></div>
+  <button class="btn small" type="submit">Ok</button>
+  <a class="btn small secondary" href="?month={{ month }}&format=pdf" target="_blank" rel="noopener">Print</a>
+</form>
+<p style="color:var(--muted);font-size:12.5px;margin:0 0 6px">
+  Actual = material really used in the month's runs + conversion on everything the machines processed, per good unit.
+  Standard = recipe (BOM) roll-up of purchase averages + conversion. Conversion rates:
+  {% for c in rates %}{{ c.get_stage_display }} Rs {{ c.conversion_per_kg }}/kg{% if not forloop.last %}; {% endif %}{% endfor %}
+  (<a href="{% url 'prod-cost-settings' %}">change</a>).
+</p>
+<table class="grid">
+<thead><tr><th>Code</th><th>Product</th><th>Basis</th><th class="num">Made</th><th class="num">Material</th><th class="num">Conversion</th>
+<th class="num">Total</th><th class="num">Cost / unit</th><th class="num">Standard / unit</th><th class="num">Sale rate</th></tr></thead>
+<tbody>
+{% for p, s in rows %}
+<tr><td>{{ p.code }}</td><td>{{ p.name }}</td><td>{{ s.source|title }}</td>
+<td class="num">{{ s.qty_made|floatformat:"-3" }} {{ p.unit.code }}</td>
+<td class="num">{{ s.material|floatformat:2 }}</td><td class="num">{{ s.conversion|floatformat:2 }}</td>
+<td class="num">{{ s.total|floatformat:2 }}</td><td class="num"><b>{{ s.unit_cost|floatformat:2 }}</b></td>
+<td class="num">{{ s.standard_unit_cost|floatformat:2 }}</td><td class="num">{% if p.sale_rate %}{{ p.sale_rate|floatformat:2 }}{% else %}—{% endif %}</td></tr>
+{% empty %}<tr><td colspan="10">No products with a recipe yet.</td></tr>{% endfor %}
+</tbody></table>
+{% if rows %}
+<form method="post" class="no-print" style="margin-top:10px">{% csrf_token %}<input type="hidden" name="month" value="{{ month }}">
+  <button class="btn" type="submit">Save cost sheet for {{ month }}</button>
+  {% if saved %}<span style="color:var(--muted);font-size:12.5px"> {{ saved }} saved already for this month (saving again replaces them).</span>{% endif %}
+</form>
+{% endif %}
+{% endblock %}

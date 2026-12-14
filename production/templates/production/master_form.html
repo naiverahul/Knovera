@@ -1,0 +1,43 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}{{ title }}{% endblock %}
+{% block head %}{% include "production/_win_css.html" %}{% endblock %}
+{% block content %}
+<div class="intac-win" style="max-width:720px">
+  <div class="intac-win-title">{{ title }}{% if obj %} — {{ obj }}{% endif %}</div>
+  <form method="post" id="masterForm" {% if readonly %}onsubmit="return false"{% endif %}>
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    <div class="intac-bar no-print">
+      <a class="ibar new" href="{% url names.new %}" title="F2 New"><span class="ii">NW</span>New</a>
+      {% if obj %}
+      <a class="ibar edit" href="{% url names.edit obj.pk %}?mode=edit" title="F3 Modify"><span class="ii">ED</span>Modify</a>
+      <button class="ibar del" type="submit" form="masterDeleteForm" title="F4 Delete"
+              onclick="return confirm('Delete {{ obj|escapejs }}?');"><span class="ii">✕</span>Delete</button>
+      {% else %}
+      <span class="ibar edit disabled"><span class="ii">ED</span>Modify</span>
+      <span class="ibar del disabled"><span class="ii">✕</span>Delete</span>
+      {% endif %}
+      <button class="ibar save" type="submit" title="F5 Save"{% if readonly %} disabled{% endif %}><span class="ii">SV</span>Save</button>
+      <a class="ibar exit" href="{% url names.list %}" title="Esc Exit"><span class="ii">EX</span>Exit</a>
+    </div>
+    <div class="intac-body">
+      {% for field in form %}
+      <div class="intac-row"><label>{{ field.label }}</label>{{ field }}</div>
+      {% if field.errors %}<div class="errlist">{{ field.label }}: {{ field.errors|striptags }}</div>{% endif %}
+      {% endfor %}
+    </div>
+  </form>
+  {% if obj %}<form method="post" action="{% url names.delete obj.pk %}" id="masterDeleteForm">{% csrf_token %}</form>{% endif %}
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+{% if readonly %}document.querySelectorAll("#masterForm input,#masterForm select,#masterForm textarea").forEach(el => { if (el.name !== "csrfmiddlewaretoken") el.disabled = true; });{% endif %}
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") location.href = "{% url names.list %}";
+  if (e.key === "F2") { e.preventDefault(); location.href = "{% url names.new %}"; }
+  {% if obj %}if (e.key === "F3") { e.preventDefault(); location.href = "{% url names.edit obj.pk %}?mode=edit"; }{% endif %}
+  if (e.key === "F5" && !{{ readonly|yesno:"true,false" }}) { e.preventDefault(); document.getElementById("masterForm").requestSubmit(); }
+});
+</script>
+{% endblock %}

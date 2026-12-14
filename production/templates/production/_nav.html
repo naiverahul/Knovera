@@ -1,0 +1,12 @@
+<div class="prod-nav no-print">
+  <a href="{% url 'prod-run-list' %}"{% if nav == 'runs' %} class="on"{% endif %}>Runs</a>
+  <a href="{% url 'prod-run-new' %}">New run</a>
+  <a href="{% url 'prod-plan' %}"{% if nav == 'plan' %} class="on"{% endif %}>Plan</a>
+  <a href="{% url 'prod-wip' %}"{% if nav == 'wip' %} class="on"{% endif %}>Stage stock</a>
+  <a href="{% url 'prod-downtime-list' %}"{% if nav == 'downtime' %} class="on"{% endif %}>Downtime</a>
+  <a href="{% url 'prod-cost-sheet' %}"{% if nav == 'cost' %} class="on"{% endif %}>Cost sheet</a>
+  <a href="{% url 'prod-cost-settings' %}">Conversion cost</a>
+  <a href="{% url 'prod-machine-list' %}">Machines</a>
+  <a href="{% url 'prod-worker-list' %}">Workers</a>
+  <a href="{% url 'prod-scrap-list' %}">Scrap reasons</a>
+</div>

@@ -1,0 +1,60 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Production Runs{% endblock %}
+{% block content %}
+<h1>Production Runs</h1>
+{% include "production/_nav.html" with nav="runs" %}
+<div class="actions" style="flex-wrap:wrap;gap:8px">
+  <a class="btn" id="runNew" href="{% url 'prod-run-new' %}">+ New run (F2)</a>
+  <form method="get" class="no-print" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0">
+    <label style="font-size:12.5px">From <input type="date" name="from" value="{{ date_from }}"></label>
+    <label style="font-size:12.5px">To <input type="date" name="to" value="{{ date_to }}"></label>
+    <label style="font-size:12.5px">Stage
+      <select name="stage"><option value="">All</option>
+        {% for k, label in stages %}<option value="{{ k }}"{% if stage == k %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select></label>
+    <label style="font-size:12.5px">Machine
+      <select name="machine"><option value="">All</option>
+        {% for m in machines %}<option value="{{ m.pk }}"{% if machine == m.pk|stringformat:"s" %} selected{% endif %}>{{ m.code }} {{ m.name }}</option>{% endfor %}
+      </select></label>
+    <input class="filterbox" name="q" value="{{ q }}" placeholder="Lot / product / operator… ( / )">
+    <button class="btn secondary" type="submit">Search</button>
+    {% if date_from or date_to or stage or machine or q %}<a class="btn secondary" href="{% url 'prod-run-list' %}">All</a>{% endif %}
+    <a class="btn secondary" href="?{{ request.GET.urlencode }}{% if request.GET %}&{% endif %}format=pdf" target="_blank" rel="noopener">Print</a>
+  </form>
+</div>
+<table class="grid" id="runGrid">
+<thead><tr><th>Lot no.</th><th>Date</th><th>Stage</th><th>Product</th><th>Machine</th><th>Shift</th><th>Operator</th>
+<th class="num">Output</th><th class="num">Scrap</th><th class="num">Yield %</th><th class="no-print"></th></tr></thead>
+<tbody>
+{% for r in runs %}
+<tr>
+  <td><a href="{% url 'prod-run-edit' r.pk %}">{{ r.lot_no }}</a></td>
+  <td>{{ r.work_date|date:"d/m/Y" }}</td>
+  <td>{{ r.stage_label }}</td>
+  <td>{{ r.product.name }}</td>
+  <td>{{ r.machine.code }}</td>
+  <td>{{ r.get_shift_display }}</td>
+  <td>{{ r.operator.name }}</td>
+  <td class="num">{{ r.qty_out|floatformat:"-3" }} {{ r.product.unit.code }}</td>
+  <td class="num">{{ r.scrap_qty|floatformat:"-3" }}</td>
+  <td class="num">{{ r.yield_pct|default_if_none:"—" }}</td>
+  <td class="no-print" style="white-space:nowrap">
+    <a href="{% url 'prod-run-edit' r.pk %}?mode=edit"><b>Modify</b></a> ·
+    <form method="post" action="{% url 'prod-run-delete' r.pk %}" style="display:inline"
+          onsubmit="return confirm('Delete lot {{ r.lot_no|escapejs }}? Stock will reverse.');">
+      {% csrf_token %}<button type="submit" class="btn small danger">Delete</button>
+    </form>
+  </td>
+</tr>
+{% empty %}<tr><td colspan="11">No runs found — press F2 to enter one.</td></tr>{% endfor %}
+</tbody>
+<tfoot><tr class="total"><td colspan="7">Total (good output in mixed units; scrap)</td>
+<td class="num">{{ total_out|floatformat:"-3" }}</td><td class="num">{{ total_scrap|floatformat:"-3" }}</td>
+<td class="num">{{ yield_pct|default_if_none:"—" }}</td><td class="no-print"></td></tr></tfoot>
+</table>
+{% endblock %}
+{% block scripts %}<script>
+document.addEventListener("keydown", e => {
+  if (e.key === "F2" && !e.target.closest("input,select,textarea")) { e.preventDefault(); location.href = "{% url 'prod-run-new' %}"; }
+});
+</script>{% endblock %}

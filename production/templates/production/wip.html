@@ -1,0 +1,25 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Stage Stock{% endblock %}
+{% block content %}
+<h1>Stage Stock (WIP) — {{ date_from }} to {{ date_to }}</h1>
+{% include "production/_nav.html" with nav="wip" %}
+<form class="filters no-print" method="get">
+  <div><label>From</label><input type="date" name="from" value="{{ date_from }}"></div>
+  <div><label>To</label><input type="date" name="to" value="{{ date_to }}"></div>
+  <div><label><input type="checkbox" name="all" value="1"{% if show_all %} checked{% endif %}> Show items with no stock</label></div>
+  <button class="btn small" type="submit">Ok</button>
+  <a class="btn small secondary" href="?from={{ date_from }}&to={{ date_to }}{% if show_all %}&all=1{% endif %}&format=pdf" target="_blank" rel="noopener">Print</a>
+</form>
+{% for s in sections %}
+<h3 style="margin:16px 0 4px">{{ s.label }} <small style="color:var(--muted);font-weight:400">— {{ s.total_kg|floatformat:"-3" }} kg on hand</small></h3>
+<table class="grid">
+<thead><tr><th>Code</th><th>Product</th><th class="num">On hand</th><th class="num">Made (period)</th><th class="num">Scrap (period)</th><th class="num">Runs</th></tr></thead>
+<tbody>
+{% for r in s.rows %}
+<tr><td>{{ r.p.code }}</td><td>{{ r.p.name }}</td>
+<td class="num"{% if r.stock < 0 %} style="color:var(--danger)"{% endif %}>{{ r.stock|floatformat:"-3" }} {{ r.unit }}</td>
+<td class="num">{{ r.out|floatformat:"-3" }}</td><td class="num">{{ r.scrap|floatformat:"-3" }}</td><td class="num">{{ r.n }}</td></tr>
+{% empty %}<tr><td colspan="6">Nothing in stock or made in this period.</td></tr>{% endfor %}
+</tbody></table>
+{% endfor %}
+{% endblock %}

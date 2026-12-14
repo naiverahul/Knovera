@@ -1,0 +1,38 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Production Plan{% endblock %}
+{% block content %}
+<h1>Production Plan — {{ day|date:"l j M Y" }}{% if p %} <small style="font-size:12px;color:var(--muted)">{{ p.get_status_display }}</small>{% endif %}</h1>
+{% include "production/_nav.html" with nav="plan" %}
+<p style="color:var(--muted);font-size:12.5px;margin:0 0 8px">Suggested from booking shortages and minimum stock. Each item goes to the first free machine of its stage. Change it, then publish.</p>
+<div class="actions no-print" style="flex-wrap:wrap;gap:8px">
+  <form method="get" style="display:flex;gap:6px;margin:0"><input type="date" name="day" value="{{ day|date:'Y-m-d' }}"><button class="btn secondary" type="submit">Show</button></form>
+  <form method="post" style="margin:0">{% csrf_token %}<input type="hidden" name="day" value="{{ day|date:'Y-m-d' }}"><button class="btn secondary" name="do" value="suggest">Suggest from shortages</button></form>
+  {% if p and p.status != "published" %}<form method="post" style="margin:0">{% csrf_token %}<input type="hidden" name="day" value="{{ day|date:'Y-m-d' }}"><button class="btn" name="do" value="publish">Publish plan</button></form>{% endif %}
+  <a class="btn secondary" href="?day={{ day|date:'Y-m-d' }}&format=pdf" target="_blank" rel="noopener">Print</a>
+</div>
+<form method="post">{% csrf_token %}<input type="hidden" name="day" value="{{ day|date:'Y-m-d' }}"><input type="hidden" name="line" value="">
+<table class="grid">
+<thead><tr><th>Machine</th><th>Shift</th><th>Item</th><th class="num">Plan</th><th class="num">Made</th><th>Why</th><th class="no-print"></th></tr></thead>
+<tbody>
+{% for l in lines %}
+<tr><td><b>{{ l.machine.code }}</b> {{ l.machine.name }}</td><td>{{ l.get_shift_display }}</td><td>{{ l.product.name }}</td>
+<td class="num"><input type="text" inputmode="decimal" name="q{{ l.pk }}" value="{{ l.qty|floatformat:'-3' }}" style="width:100px;text-align:right"> {{ l.product.unit.code }}</td>
+<td class="num">{{ l.done|floatformat:"-3" }}</td><td style="color:var(--muted)">{{ l.reason }}</td>
+<td class="no-print"><button class="btn small danger" name="do" value="remove" onclick="this.form.line.value={{ l.pk }}">Remove</button></td></tr>
+{% empty %}<tr><td colspan="7">No plan lines yet — press "Suggest from shortages" or add by hand.</td></tr>{% endfor %}
+</tbody></table>
+{% if lines %}<p class="no-print" style="margin-top:8px"><button class="btn secondary" name="do" value="qty">Save quantities</button></p>{% endif %}
+</form>
+<form method="post" class="filters no-print" style="margin-top:14px">{% csrf_token %}<input type="hidden" name="day" value="{{ day|date:'Y-m-d' }}"><input type="hidden" name="do" value="add">
+  <div><label>Machine</label><select name="machine">{% for m in machines %}<option value="{{ m.pk }}">{{ m.code }} {{ m.name }}</option>{% endfor %}</select></div>
+  <div><label>Shift</label><select name="shift"><option value="day">Day</option><option value="night">Night</option></select></div>
+  <div><label>Item</label><select name="product">{% for pr in products %}<option value="{{ pr.pk }}">{{ pr.name }}</option>{% endfor %}</select></div>
+  <div><label>Quantity</label><input type="text" name="qty" inputmode="decimal" style="width:110px"></div>
+  <button class="btn small" type="submit">+ Add line</button>
+</form>
+<h3 style="margin-top:20px">Shortages now</h3>
+<table class="grid"><thead><tr><th>Item</th><th class="num">Short by</th><th>Why</th></tr></thead><tbody>
+{% for pr, q, why in short %}<tr><td>{{ pr.name }}</td><td class="num"><b>{{ q }}</b> {{ pr.unit.code }}</td><td style="color:var(--muted)">{{ why }}</td></tr>
+{% empty %}<tr><td colspan="3">Nothing short.</td></tr>{% endfor %}
+</tbody></table>
+{% endblock %}

@@ -1,0 +1,34 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block topbar_title %}Conversion Cost{% endblock %}
+{% block head %}{% include "production/_win_css.html" %}{% endblock %}
+{% block content %}
+<div class="intac-win" style="max-width:720px">
+  <div class="intac-win-title">Conversion Cost per kg</div>
+  <form method="post" id="costForm">
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    <div class="intac-bar no-print">
+      <span class="ibar new disabled"><span class="ii">NW</span>New</span>
+      <span class="ibar edit disabled"><span class="ii">ED</span>Modify</span>
+      <span class="ibar del disabled"><span class="ii">✕</span>Delete</span>
+      <button class="ibar save" type="submit" title="F5 Save"><span class="ii">SV</span>Save</button>
+      <a class="ibar print" href="?format=pdf" title="F6 Print"><span class="ii">PR</span>Print</a>
+      <a class="ibar exit" href="{% url 'prod-cost-sheet' %}" title="Esc Exit"><span class="ii">EX</span>Exit</a>
+    </div>
+    <div class="intac-body">
+      {% for field in form %}
+      <div class="intac-row"><label style="min-width:230px">{{ field.label }}</label>{{ field }}</div>
+      {% if field.errors %}<div class="errlist">{{ field.errors|striptags }}</div>{% endif %}
+      {% endfor %}
+    </div>
+  </form>
+  <div class="hint-bar">Power, labour and overheads per kg made at each stage. Added at every in-house stage of a product's recipe in the cost sheet.</div>
+</div>
+{% endblock %}
+{% block scripts %}<script>
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") location.href = "{% url 'prod-cost-sheet' %}";
+  if (e.key === "F5") { e.preventDefault(); document.getElementById("costForm").requestSubmit(); }
+});
+</script>{% endblock %}

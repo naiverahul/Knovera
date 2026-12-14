@@ -1,0 +1,252 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block topbar_title %}Production Run{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'core/lookup.css' %}">
+<link rel="stylesheet" href="{% static 'core/entry.css' %}">
+{% include "production/_win_css.html" %}
+<style>
+.content{max-width:1180px}
+.intac-win{max-width:none}
+.intac-row .lk-field{flex:1;width:auto;min-width:0}
+.run-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 28px}
+.run-grid .intac-row select,.run-grid .intac-row input,.run-grid .intac-row .lk-field{min-width:0}
+.unit-tag{font-size:12px;font-weight:600;min-width:34px;color:var(--fg)}
+.lot-box{font-weight:700;letter-spacing:.04em;padding:4px 8px;background:var(--surface-warm);border:1px solid var(--border);border-radius:var(--radius-sm)}
+.lines-grid{width:100%;border-collapse:collapse;background:var(--bg);font-size:12.5px;border:1px solid var(--border);margin-top:6px}
+.lines-grid th{background:var(--table-head-bg);color:var(--table-head-text);padding:5px 8px;text-align:left;font-weight:400;border:1px solid var(--border)}
+.lines-grid td{border:1px solid var(--border);padding:3px 6px;vertical-align:middle}
+.lines-grid .num{text-align:right;font-variant-numeric:tabular-nums}
+.lines-grid input.q{width:96px;text-align:right}
+.lines-grid td.num{white-space:nowrap}
+.lines-grid .lk-field{width:100%}
+.btn-mini{padding:4px 10px;font-size:12px;border:1px solid var(--border);background:var(--table-hover);border-radius:var(--radius-sm);cursor:pointer;font-weight:600;color:var(--fg)}
+.btn-mini:hover{background:var(--border)}
+.neg{color:var(--danger);font-weight:600}
+@media (max-width:900px){.run-grid{grid-template-columns:1fr}}
+</style>
+{% endblock %}
+{% block content %}
+<div class="intac-win">
+  <div class="intac-win-title" id="winTitle">Production Run — {{ stage_label }}{% if run %} — Lot {{ run.lot_no }}{% endif %}</div>
+  <form method="post" id="runForm" {% if readonly %}onsubmit="return false"{% endif %}>
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    <div class="intac-bar no-print">
+      <a class="ibar new" href="{% url 'prod-run-new' %}?stage={{ stage }}" title="F2 New"><span class="ii">NW</span>New</a>
+      {% if run %}
+      <a class="ibar edit" href="{% url 'prod-run-edit' run.pk %}?mode=edit" title="F3 Modify"><span class="ii">ED</span>Modify</a>
+      <button class="ibar del" type="submit" form="runDeleteForm" title="F4 Delete"
+              onclick="return confirm('Delete lot {{ run.lot_no|escapejs }}? Its stock will reverse.');"><span class="ii">✕</span>Delete</button>
+      {% else %}
+      <a class="ibar edit" href="{% url 'prod-run-list' %}" title="F3 Modify — pick from list"><span class="ii">ED</span>Modify</a>
+      <span class="ibar del disabled"><span class="ii">✕</span>Delete</span>
+      {% endif %}
+      <button class="ibar save" type="submit" title="F5 Save"{% if readonly %} disabled{% endif %}><span class="ii">SV</span>Save</button>
+      {% if run %}
+      <a class="ibar print" href="{% url 'prod-run-print' run.pk %}" title="F6 Print"><span class="ii">PR</span>Print</a>
+      {% else %}
+      <span class="ibar print disabled"><span class="ii">PR</span>Print</span>
+      {% endif %}
+      <a class="ibar exit" href="{% url 'prod-run-list' %}" title="Esc Exit"><span class="ii">EX</span>Exit</a>
+    </div>
+
+    <div class="intac-body">
+      {% if form.errors %}
+      <ul class="errlist">{% for field, errs in form.errors.items %}{% for e in errs %}<li>{{ field }}: {{ e }}</li>{% endfor %}{% endfor %}</ul>
+      {% endif %}
+      {% if formset_errors %}<ul class="errlist">{% for e in formset_errors %}<li>Material: {{ e }}</li>{% endfor %}</ul>{% endif %}
+
+      <div class="run-grid">
+        <div class="intac-row"><label>Stage</label>{{ form.stage }}</div>
+        <div class="intac-row"><label>Lot no.</label><span class="lot-box" id="lotBox">{% if run %}{{ run.lot_no }}{% else %}Assigned on save{% endif %}</span></div>
+        <div class="intac-row"><label>Date</label>{{ form.work_date }}</div>
+        <div class="intac-row"><label>Shift</label>{{ form.shift }}</div>
+        <div class="intac-row"><label>Product</label>{{ form.product }}</div>
+        <div class="intac-row"><label>Machine</label>{{ form.machine }}</div>
+        <div class="intac-row"><label>Operator</label>{{ form.operator }}</div>
+        <div class="intac-row"><label>Helper</label>{{ form.helper }}</div>
+        <div class="intac-row"><label>Good output</label>{{ form.qty_out }}<span class="unit-tag" id="unitTag"></span></div>
+        <div class="intac-row"><label>Scrap / wastage</label>{{ form.scrap_qty }}<span class="unit-tag" id="unitTag2"></span></div>
+        <div class="intac-row"><label>Scrap reason</label>{{ form.scrap_reason }}</div>
+        <div class="intac-row"><label>Remarks</label>{{ form.remarks }}</div>
+      </div>
+
+      <h3 style="margin:14px 0 2px;font-size:13.5px">Material used</h3>
+      <p style="color:var(--muted);font-size:12px;margin:0 0 4px">Suggested from the recipe (BOM) × (good output + scrap). Change quantities or add lines if the floor used something else.</p>
+      <div style="overflow-x:auto"><table class="lines-grid">
+        <thead><tr><th>Material</th><th class="num" style="width:130px">Qty used</th><th class="num" style="width:110px">Stock now</th>{% if not readonly %}<th style="width:80px"></th>{% endif %}</tr></thead>
+        <tbody id="inBody"></tbody>
+      </table></div>
+      {% if not readonly %}
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button type="button" class="btn-mini" id="btnAddLine">Add material</button>
+        <button type="button" class="btn-mini" id="btnSuggest">Suggest from recipe</button>
+        <span id="bomNote" style="font-size:12px;color:var(--muted);align-self:center"></span>
+      </div>
+      {% endif %}
+      <p style="color:var(--muted);font-size:12px;margin:10px 0 0">Saving moves stock: output in, material out. Low stock never blocks a run; it shows under Negative Stock.</p>
+    </div>
+    <div id="hiddenInputs" aria-hidden="true" style="display:none"></div>
+  </form>
+  {% if run %}<form method="post" action="{% url 'prod-run-delete' run.pk %}" id="runDeleteForm">{% csrf_token %}</form>{% endif %}
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{% static 'core/lookup.js' %}"></script>
+<script>
+const READONLY = {{ readonly|yesno:"true,false" }};
+const IS_NEW = {{ run|yesno:"false,true" }};
+const PRODUCTS = {{ products_json|safe }};
+const MACHINES = {{ machines_json|safe }};
+const STAGE_PRODUCT = {{ stage_product_json|safe }};
+const STAGE_LABEL = {compound:"PVC Compound", drawing:"Copper Drawing", extrusion:"Extrusion", coiling:"Coiling / Packing"};
+const META = {};
+PRODUCTS.forEach(p => META[String(p.id)] = p);
+let lines = {{ inputs_json|safe }};
+let manual = !IS_NEW || lines.length > 0;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const qtyf = n => { const x = Number(n); return isFinite(x) ? String(Number(x.toFixed(3))) : ""; };
+
+function attachProduct(sel, rowsFn){
+  if(READONLY || !window.Lookup) return;
+  Lookup.attach(sel, {
+    title: "Product", placeholder: "— select product —", searchHint: "name / code",
+    columns: [{key:"code", label:"Code", width:"120px"}, {key:"name", label:"Product"}, {key:"unit", label:"Unit", width:"60px", cls:"muted"}],
+    rows: rowsFn,
+  });
+}
+function optionRows(sel){
+  return () => Array.from(sel.options).filter(o => o.value).map(o => {
+    const m = META[o.value] || {};
+    return {value: o.value, code: m.code || "", name: m.name || o.textContent.trim(), unit: m.unit || ""};
+  });
+}
+function setUnit(){
+  const m = META[$("id_product").value] || {};
+  $("unitTag").textContent = m.unit || "";
+  $("unitTag2").textContent = m.unit || "";
+}
+
+function renderLines(){
+  const body = $("inBody");
+  body.innerHTML = "";
+  if(!lines.length){
+    body.innerHTML = `<tr><td colspan="4" style="color:var(--muted)">${IS_NEW ? "Pick the product and output — the recipe fills this in." : "No material lines."}</td></tr>`;
+    return;
+  }
+  lines.forEach((ln, i) => {
+    const tr = document.createElement("tr");
+    const m = META[String(ln.product)] || {};
+    const stock = m.stock !== undefined && m.stock !== "" ? Number(m.stock) : null;
+    const need = Number(ln.qty) || 0;
+    if(READONLY){
+      tr.innerHTML = `<td>${esc(m.name || ln.product)} <span style="color:var(--meta);font-size:11px">${esc(m.code || "")}</span></td>
+        <td class="num">${esc(qtyf(ln.qty))} ${esc(m.unit || "")}</td>
+        <td class="num ${stock !== null && stock < 0 ? "neg" : ""}">${stock === null ? "" : esc(qtyf(stock))} ${esc(m.unit || "")}</td>`;
+    } else {
+      tr.innerHTML = `<td><select data-i="${i}" class="in-prod"></select></td>
+        <td class="num"><input class="q" type="number" step="0.001" min="0" inputmode="decimal" data-i="${i}" value="${esc(ln.qty)}"> <span class="unit-cell">${esc(m.unit || "")}</span></td>
+        <td class="num ${stock !== null && stock < need ? "neg" : ""}">${stock === null ? "" : esc(qtyf(stock))} ${esc(m.unit || "")}</td>
+        <td><button type="button" class="btn-mini" data-del="${i}">Remove</button></td>`;
+    }
+    body.appendChild(tr);
+  });
+  if(READONLY) return;
+  body.querySelectorAll("select.in-prod").forEach(sel => {
+    const i = Number(sel.dataset.i);
+    sel.innerHTML = `<option value="">— select material —</option>` + PRODUCTS.map(p => `<option value="${p.id}">${esc(p.name)} (${esc(p.code)})</option>`).join("");
+    sel.value = String(lines[i].product || "");
+    attachProduct(sel, optionRows(sel));
+    sel.addEventListener("change", () => { lines[i].product = sel.value; manual = true; renderLines(); });
+  });
+  body.querySelectorAll("input.q").forEach(inp => inp.addEventListener("input", () => { lines[Number(inp.dataset.i)].qty = inp.value; manual = true; }));
+  body.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", () => { lines.splice(Number(b.dataset.del), 1); manual = true; renderLines(); }));
+}
+
+let suggestSeq = 0;
+async function suggest(force){
+  const pid = $("id_product").value;
+  const note = $("bomNote");
+  if(!pid){ if(force && note) note.textContent = "Pick the product first."; return; }
+  if(manual && !force) return;
+  const q = $("id_qty_out").value || "0", s = $("id_scrap_qty").value || "0";
+  if(!(Number(q) > 0) && !force) return;
+  const mine = ++suggestSeq;
+  try {
+    const r = await fetch(`{% url 'prod-bom-api' %}?product=${encodeURIComponent(pid)}&qty=${encodeURIComponent(q)}&scrap=${encodeURIComponent(s)}`, {headers: {"X-Requested-With": "XMLHttpRequest"}});
+    const data = await r.json();
+    if(mine !== suggestSeq) return;  // a newer request is in flight
+    (data.lines || []).forEach(l => { META[String(l.product)] = Object.assign(META[String(l.product)] || {id: l.product}, {code: l.code, name: l.name, unit: l.unit, stock: l.stock}); });
+    lines = (data.lines || []).map(l => ({product: l.product, qty: l.qty}));
+    manual = false;
+    if(note) note.textContent = data.has_bom ? "" : "This product has no recipe yet. Add the material lines by hand.";
+    renderLines();
+  } catch (err) { if(note) note.textContent = "Could not load the recipe."; }
+}
+
+function fillMachines(stage){
+  const sel = $("id_machine");
+  const keep = sel.value;
+  sel.innerHTML = `<option value="">---------</option>` + (MACHINES[stage] || []).map(m => `<option value="${m.id}">${esc(m.label)}</option>`).join("");
+  if(keep && Array.from(sel.options).some(o => o.value === keep)) sel.value = keep;
+  else if((MACHINES[stage] || []).length === 1) sel.value = String(MACHINES[stage][0].id);
+}
+async function onStage(){
+  const stage = $("id_stage").value;
+  $("winTitle").textContent = "Production Run — " + (STAGE_LABEL[stage] || stage);
+  fillMachines(stage);
+  const sel = $("id_product");
+  try {
+    const r = await fetch(`/api/products/search/?stage=${STAGE_PRODUCT[stage]}&limit=200`, {headers: {"X-Requested-With": "XMLHttpRequest"}});
+    const data = await r.json();
+    sel.innerHTML = `<option value="">---------</option>` + (data.products || []).map(p => {
+      META[String(p.id)] = Object.assign(META[String(p.id)] || {}, {id: p.id, code: p.code, name: p.name, unit: p.unit});
+      return `<option value="${p.id}">${esc(p.name)} (${esc(p.code)})</option>`;
+    }).join("");
+  } catch (err) { /* keep the current list */ }
+  sel.value = "";
+  if(window.Lookup) Lookup.sync(sel);
+  lines = []; manual = false; setUnit(); renderLines();
+}
+
+function writeHidden(){
+  const alive = lines.filter(l => l.product && Number(l.qty) > 0);
+  let html = `<input type="hidden" name="inputs-TOTAL_FORMS" value="${alive.length}"><input type="hidden" name="inputs-INITIAL_FORMS" value="0"><input type="hidden" name="inputs-MIN_NUM_FORMS" value="0"><input type="hidden" name="inputs-MAX_NUM_FORMS" value="1000">`;
+  alive.forEach((l, i) => { html += `<input type="hidden" name="inputs-${i}-product" value="${esc(l.product)}"><input type="hidden" name="inputs-${i}-qty" value="${esc(l.qty)}">`; });
+  $("hiddenInputs").innerHTML = html;
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  attachProduct($("id_product"), optionRows($("id_product")));
+  setUnit();
+  renderLines();
+  if(READONLY){
+    document.querySelectorAll("#runForm .intac-body input, #runForm .intac-body select").forEach(el => { el.disabled = true; });
+    return;
+  }
+  $("id_product").addEventListener("change", () => { setUnit(); if(IS_NEW) { manual = false; } suggest(false); });
+  ["id_qty_out", "id_scrap_qty"].forEach(id => $(id).addEventListener("input", () => { clearTimeout(window._sg); window._sg = setTimeout(() => suggest(false), 350); }));
+  $("btnAddLine").addEventListener("click", () => { lines.push({product: "", qty: ""}); manual = true; renderLines(); });
+  $("btnSuggest").addEventListener("click", () => suggest(true));
+  if(IS_NEW) $("id_stage").addEventListener("change", onStage);
+  if(IS_NEW) fillMachines($("id_stage").value);
+  $("runForm").addEventListener("submit", e => {
+    if(!$("id_product").value || !$("id_qty_out").value){ e.preventDefault(); alert("Pick the product and enter the good output."); return; }
+    writeHidden();
+  });
+  document.addEventListener("keydown", e => {
+    if(e.key === "Escape"){ location.href = "{% url 'prod-run-list' %}"; return; }
+    if(e.key === "F2"){ e.preventDefault(); location.href = "{% url 'prod-run-new' %}?stage=" + $("id_stage").value; }
+    if(e.key === "F5"){ e.preventDefault(); $("runForm").requestSubmit(); }
+  });
+});
+{% if readonly and run %}
+document.addEventListener("keydown", e => {
+  if(e.key === "F3"){ e.preventDefault(); location.href = "{% url 'prod-run-edit' run.pk %}?mode=edit"; }
+  if(e.key === "F6"){ e.preventDefault(); location.href = "{% url 'prod-run-print' run.pk %}"; }
+});
+{% endif %}
+</script>
+{% endblock %}

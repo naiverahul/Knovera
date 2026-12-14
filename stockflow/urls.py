@@ -1,7 +1,7 @@
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib.auth import views as auth_views
-from django.urls import path
+from django.urls import include, path
 from django.views.generic import RedirectView
 
 from core import api, expense_views, mobile, mobile_ops, tutorial, views, views_auth
@@ -313,6 +313,8 @@ urlpatterns = [
     path("api/booking/<int:pk>/", api.booking_reserve, name="booking-api-detail"),
     path("api/booking/<int:pk>/reserve/", api.booking_reserve, name="booking-reserve"),
 ]
+
+urlpatterns += [path("production/", include("production.urls"))]
 
 # Dev always serves media; production may too (STOCKFLOW_SERVE_MEDIA, default on)
 # until nginx aliases /media/ to MEDIA_ROOT.

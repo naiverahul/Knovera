@@ -1,0 +1,45 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}Print Lot {{ run.lot_no }}{% endblock %}
+{% block head %}
+<style>
+@media print { .no-print, .menubar, .titlebar, .toolbar, .hint-bar { display:none !important; } body{background:#fff} .content{max-width:none;margin:0;padding:0} }
+.print-sheet{background:#fff;border:1px solid var(--border);padding:24px 28px;max-width:860px;margin:0 auto;font-size:13px}
+.print-sheet h1{margin:0 0 4px;font-size:18px;color:var(--cr)}
+.print-sheet .meta{color:var(--muted);margin-bottom:16px}
+.print-sheet h2{margin:16px 0 6px;font-size:14px;color:var(--cr)}
+.print-sheet table{width:100%;border-collapse:collapse;margin-top:8px}
+.print-sheet th,.print-sheet td{border-bottom:1px solid #e5e7eb;padding:6px 8px;text-align:left}
+.print-sheet th{background:var(--surface-warm);color:var(--cr)}
+.print-sheet .num{text-align:right;font-variant-numeric:tabular-nums}
+.kv td:first-child{width:170px;color:var(--muted)}
+</style>
+{% endblock %}
+{% block content %}
+<div class="actions no-print" style="margin-bottom:12px">
+  <button class="btn" type="button" onclick="window.print()">Print</button>
+  <a class="btn secondary" href="?format=pdf" target="_blank" rel="noopener">PDF</a>
+  <a class="btn secondary" href="{% url 'prod-run-edit' run.pk %}">Back</a>
+</div>
+<div class="print-sheet">
+  <h1>{{ company.name }}</h1>
+  <div class="meta">PRODUCTION RUN · {{ run.stage_label }} · Lot {{ run.lot_no }} · {{ run.work_date|date:"d/m/Y" }}</div>
+  <table class="kv">
+    <tr><td>Product</td><td>{{ run.product.name }} <span style="color:var(--muted)">{{ run.product.code }}</span></td></tr>
+    <tr><td>Machine</td><td>{{ run.machine }}</td></tr>
+    <tr><td>Shift</td><td>{{ run.get_shift_display }}</td></tr>
+    <tr><td>Operator / helper</td><td>{{ run.operator }}{% if run.helper %} / {{ run.helper }}{% endif %}</td></tr>
+    <tr><td>Good output</td><td><b>{{ run.qty_out|floatformat:"-3" }} {{ run.product.unit.code }}</b></td></tr>
+    <tr><td>Scrap</td><td>{{ run.scrap_qty|floatformat:"-3" }}{% if run.scrap_reason %} — {{ run.scrap_reason }}{% endif %}</td></tr>
+    <tr><td>Yield</td><td>{{ run.yield_pct|default_if_none:"—" }}{% if run.yield_pct %} %{% endif %}</td></tr>
+    {% if run.remarks %}<tr><td>Remarks</td><td>{{ run.remarks }}</td></tr>{% endif %}
+  </table>
+  <h2>Material used</h2>
+  <table>
+    <thead><tr><th>Material</th><th class="num">Qty used</th></tr></thead>
+    <tbody>
+    {% for i in inputs %}<tr><td>{{ i.product.name }} <span style="color:var(--muted)">{{ i.product.code }}</span></td><td class="num">{{ i.qty|floatformat:"-3" }} {{ i.product.unit.code }}</td></tr>
+    {% empty %}<tr><td colspan="2" style="color:var(--muted)">No material lines.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
