@@ -150,7 +150,22 @@ def sso_login(request):
 
     auth_login(request, user, backend="django.contrib.auth.backends.ModelBackend")
     security.record_session(request, user)
+    _sync_from_erp()
     return redirect("dashboard")
+
+
+def _sync_from_erp():
+    """Pick up ERP changes made since the last timed sync. Never blocks login."""
+    import logging
+
+    from . import erp_sync
+
+    if not erp_sync.configured():
+        return
+    try:
+        erp_sync.run()
+    except Exception:
+        logging.getLogger(__name__).exception("ERP sync on Accounts open failed")
 
 
 @login_required

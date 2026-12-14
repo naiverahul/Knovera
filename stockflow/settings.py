@@ -162,6 +162,21 @@ DATABASES = {
     }
 }
 
+# Orflax ERP database (same Postgres server). Only core/erp_sync.py uses it,
+# with plain SQL: it reads ERP masters and stock, and appends stock moves.
+if os.environ.get("STOCKFLOW_ERP_DB_NAME"):
+    DATABASES["erp"] = {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': os.environ["STOCKFLOW_ERP_DB_NAME"],
+        'USER': os.environ.get("STOCKFLOW_ERP_DB_USER", DATABASES["default"]["USER"]),
+        'PASSWORD': os.environ.get("STOCKFLOW_ERP_DB_PASSWORD", DATABASES["default"]["PASSWORD"]),
+        'HOST': os.environ.get("STOCKFLOW_ERP_DB_HOST", DATABASES["default"]["HOST"]),
+        'PORT': os.environ.get("STOCKFLOW_ERP_DB_PORT", DATABASES["default"]["PORT"]),
+        'CONN_MAX_AGE': 0,
+        'TEST': {'MIRROR': 'default'},
+    }
+DATABASE_ROUTERS = ["core.erp_sync.ErpRouter"]
+
 
 # Password validation
 # https://docs.djangoproject.com/en/6.1/ref/settings/#auth-password-validators

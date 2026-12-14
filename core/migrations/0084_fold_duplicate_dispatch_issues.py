@@ -4,6 +4,10 @@ from django.db import migrations
 
 
 def forwards(apps, schema_editor):
+    # Uses live models; on a fresh database there is nothing to fold, and the
+    # live Party may already carry columns added by later migrations.
+    if not apps.get_model("core", "Dispatch").objects.filter(gated_at__isnull=False).exists():
+        return
     from core.returnable import fold_duplicate_dispatch_issues
 
     fold_duplicate_dispatch_issues()

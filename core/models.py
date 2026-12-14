@@ -357,6 +357,10 @@ class Product(models.Model):
         help_text="Warn when stock falls below this many months of normal use.",
     )
     is_active = models.BooleanField(default=True)
+    erp_id = models.BigIntegerField(
+        null=True, blank=True, unique=True, editable=False,
+        help_text="Orflax ERP product this row mirrors. The ERP owns its master fields.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     cached_stock = models.DecimalField(
         max_digits=14, decimal_places=3, default=Decimal("0"), editable=False,
@@ -824,6 +828,10 @@ class Party(models.Model):
     contact_person = models.CharField(max_length=80, blank=True)
 
     is_active = models.BooleanField(default=True)
+    erp_id = models.BigIntegerField(
+        null=True, blank=True, unique=True, editable=False,
+        help_text="Orflax ERP party this row mirrors. The ERP owns its master fields.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -1312,6 +1320,10 @@ class StockLedger(models.Model):
         "Purchase", null=True, blank=True, on_delete=models.SET_NULL, related_name="stock_rows",
     )
     note = models.CharField(max_length=200, blank=True)
+    erp_reason = models.CharField(
+        max_length=10, blank=True, default="", db_index=True,
+        help_text="Set on rows mirrored from Orflax ERP stock (prod_in, prod_out, opening…).",
+    )
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -2949,13 +2961,16 @@ class Booking(models.Model):
                 for bom in boms:
                     _add(bom.raw_material_id, (qty * bom.qty_per_unit).quantize(Decimal("0.0001")))
                 continue
-            # No recipe: only bare wire draws the customer's copper-rod lots.
-            # Finished wire and compound are booked as themselves.
-            if getattr(product, "stage", "") != Product.Stage.BARE:
+            # No recipe: bare wire draws the customer's copper-rod lots, and a
+            # booked material sold as itself draws its own lots. Finished wire
+            # and compound are booked as themselves.
+            bare = getattr(product, "stage", "") == Product.Stage.BARE
+            mine = lots if bare or lots is None else [l for l in lots if l["product_id"] == product.pk]
+            if not bare and not mine:
                 continue
             left = qty
-            if lots:
-                for lot in lots:
+            if mine:
+                for lot in mine:
                     if left <= 0:
                         break
                     take = lot["remaining"] if lot["remaining"] < left else left
@@ -2965,7 +2980,7 @@ class Booking(models.Model):
                     _add(lot["product_id"], take)
                     left -= take
                 if left > 0:
-                    _add(lots[0]["product_id"], left)
+                    _add(mine[0]["product_id"], left)
             else:
                 _add(product.pk, qty)
         return need
@@ -5965,13 +5980,17 @@ class Bill(models.Model):
             qty = (line.units or Decimal("0")).quantize(Decimal("0.0001"))
             if qty <= 0:
                 continue
-            # No recipe: only bare wire consumes booked copper rod. A finished
-            # wire or compound line is drawn through its own booking_line.
-            if line.product.stage != Product.Stage.BARE:
-                continue
+            # No recipe: bare wire consumes booked copper rod, and a booked
+            # material sold as itself consumes its own lots. A finished wire or
+            # compound line is drawn through its own booking_line.
+            bare = line.product.stage == Product.Stage.BARE
             lots = Booking.remaining_material_lots(
                 self.party_id, exclude_bill_id=self.pk,
             )
+            if not bare:
+                lots = [lot for lot in lots if lot["product_id"] == line.product_id]
+                if not lots:
+                    continue
             left = qty
             for lot in lots:
                 if left <= 0:

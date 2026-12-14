@@ -1,0 +1,125 @@
+from decimal import Decimal as D
+
+from django.test import TestCase
+
+from core import erp_sync
+from core.models import EntryMode, Party, Product, StockLedger, Unit
+
+
+class FakeErp:
+    def __init__(self):
+        self.party_rows = [
+            {"id": 1, "code": "D-0001", "kind": "dealer", "name": "Sharma Electricals", "contact_person": "Ravi",
+             "phone": "9811111111", "whatsapp": "", "email": "s@example.com", "gstin": "09ABCDE1234F1Z5",
+             "pan": "ABCDE1234F", "address": "Plot 4, Noida", "city": "Noida", "state": "Uttar Pradesh",
+             "pincode": "201301", "credit_days": 30, "is_active": True},
+            {"id": 2, "code": "S-0001", "kind": "supplier", "name": "Hindalco", "contact_person": "",
+             "phone": "", "whatsapp": "", "email": "", "gstin": "", "pan": "", "address": "", "city": "",
+             "state": "", "pincode": "", "credit_days": 0, "is_active": True},
+        ]
+        self.product_rows = [
+            self._product(10, "RM-0003", "Copper Rod 8mm", "raw", "raw_cu", "KG", can_sell=False),
+            self._product(11, "FW-0007", "1.5 sqmm FR 90m", "finished", "finished", "COIL", can_sell=True),
+        ]
+        self.factory = {}
+        self.mirrored = {}
+        self.posted = []
+
+    @staticmethod
+    def _product(pid, code, name, stage, category, unit, can_sell):
+        return {"id": pid, "code": code, "name": name, "stage": stage, "category": category, "hsn": "8544",
+                "gst_rate": D("18.0"), "metal": "copper", "size_sqmm": None, "cores": None,
+                "coil_length_m": None, "cu_kg_per_km": None, "pack_qty": None, "std_cost": None,
+                "std_rate": D("1450.00"), "min_cover_months": None, "can_sell": can_sell, "is_active": True,
+                "unit_code": unit, "unit_name": unit.title()}
+
+    def parties(self):
+        return self.party_rows
+
+    def products(self):
+        return self.product_rows
+
+    def factory_totals(self):
+        return dict(self.factory)
+
+    def mirrored_totals(self):
+        return dict(self.mirrored)
+
+    def post_moves(self, moves):
+        self.posted.extend(moves)
+        for pid, qty, reason in moves:
+            self.mirrored[(pid, reason)] = self.mirrored.get((pid, reason), D(0)) + qty
+
+
+class ErpSyncTests(TestCase):
+    def setUp(self):
+        self.erp = FakeErp()
+
+    def test_masters_arrive_with_erp_codes_and_types(self):
+        r = erp_sync.run(self.erp)
+        self.assertEqual((r.parties_added, r.products_added), (2, 2))
+        dealer = Party.objects.get(erp_id=1)
+        self.assertEqual((dealer.code, dealer.party_type, dealer.state_code), ("D-0001", "customer", "09"))
+        self.assertEqual(dealer.mobile, "9811111111")
+        self.assertEqual(Party.objects.get(erp_id=2).party_type, "supplier")
+        rod = Product.objects.get(erp_id=10)
+        self.assertEqual((rod.code, rod.stage, rod.unit.code), ("RM-0003", "raw", "KG"))
+        self.assertTrue(rod.can_buy)
+        self.assertFalse(rod.can_sell)
+        wire = Product.objects.get(erp_id=11)
+        self.assertEqual((wire.code, wire.unit.code, wire.sale_rate), ("FW-0007", "COIL", D("1450.00")))
+
+    def test_rerun_changes_nothing_and_edits_flow_through(self):
+        erp_sync.run(self.erp)
+        r = erp_sync.run(self.erp)
+        self.assertEqual((r.parties_added, r.parties_updated, r.products_updated), (0, 0, 0))
+        self.erp.party_rows[0]["name"] = "Sharma Electricals Pvt Ltd"
+        self.erp.product_rows.pop()
+        r = erp_sync.run(self.erp)
+        self.assertEqual(Party.objects.get(erp_id=1).name, "Sharma Electricals Pvt Ltd")
+        self.assertFalse(Product.objects.get(erp_id=11).is_active)
+
+    def test_factory_stock_comes_in_by_difference(self):
+        self.erp.factory = {(10, "opening"): D("500"), (11, "prod_in"): D("40")}
+        erp_sync.run(self.erp)
+        rod, wire = Product.objects.get(erp_id=10), Product.objects.get(erp_id=11)
+        rod.refresh_from_db()
+        wire.refresh_from_db()
+        self.assertEqual((rod.cached_stock, wire.cached_stock), (D("500"), D("40")))
+        self.assertEqual(StockLedger.objects.get(product=wire).reason, "production")
+
+        self.erp.factory = {(10, "opening"): D("500"), (11, "prod_in"): D("30"), (10, "prod_out"): D("-25")}
+        erp_sync.run(self.erp)
+        erp_sync.run(self.erp)
+        rod.refresh_from_db()
+        wire.refresh_from_db()
+        self.assertEqual((rod.cached_stock, wire.cached_stock), (D("475"), D("30")))
+        self.assertEqual(StockLedger.objects.filter(product=wire).count(), 2)
+
+    def test_voucher_stock_goes_to_erp_once(self):
+        erp_sync.run(self.erp)
+        wire = Product.objects.get(erp_id=11)
+        StockLedger.objects.create(product=wire, delta_units=D("-6"), reason="dispatch", entry_mode=EntryMode.MANUAL)
+        StockLedger.objects.create(product=wire, delta_units=D("50"), reason="raw_purchase", entry_mode=EntryMode.MANUAL)
+        erp_sync.run(self.erp)
+        erp_sync.run(self.erp)
+        self.assertEqual(self.erp.posted, [(11, D("-6"), "dispatch")])
+        StockLedger.objects.filter(product=wire, reason="dispatch").delete()
+        erp_sync.run(self.erp)
+        self.assertEqual(self.erp.posted[-1], (11, D("6"), "dispatch"))
+        self.assertEqual(self.erp.mirrored[(11, "dispatch")], D("0"))
+
+    def test_mirrored_rows_never_echo_back(self):
+        self.erp.factory = {(11, "prod_in"): D("40")}
+        erp_sync.run(self.erp)
+        erp_sync.run(self.erp)
+        self.assertEqual(self.erp.posted, [])
+
+    def test_router_keeps_erp_db_unmigrated(self):
+        self.assertFalse(erp_sync.ErpRouter().allow_migrate("erp", "core"))
+        self.assertTrue(erp_sync.ErpRouter().allow_migrate("default", "core"))
+
+    def test_coil_unit_is_created_once(self):
+        erp_sync.run(self.erp)
+        erp_sync.run(self.erp)
+        self.assertEqual(Unit.objects.filter(code="COIL").count(), 1)

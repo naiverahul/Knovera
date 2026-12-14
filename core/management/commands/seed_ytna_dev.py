@@ -137,6 +137,10 @@ class Command(BaseCommand):
             "--skip-wipe", action="store_true",
             help="Seed on top of current rows (unsafe). Default wipes transactions.",
         )
+        parser.add_argument(
+            "--from-erp", action="store_true",
+            help="Take parties and products from Orflax ERP instead of demo masters.",
+        )
 
     def handle(self, *args, **options):
         self._assert_dev_db()
@@ -146,8 +150,15 @@ class Command(BaseCommand):
             self._wipe()
         user = self._superuser(username, password)
         self._seed_masters()
-        customers, suppliers, products = self._seed_masters_rows()
+        if options["from_erp"]:
+            customers, suppliers, products = self._erp_masters()
+        else:
+            customers, suppliers, products = self._seed_masters_rows()
         self._seed_vouchers(user, customers, suppliers, products)
+        if options["from_erp"]:
+            from core import erp_sync
+
+            self.stdout.write(f"ERP sync: {erp_sync.run()}")
         call_command("seed_demo_reels", verbosity=options["verbosity"])
         rebuild_all()
         self._report(username, password)
@@ -284,6 +295,24 @@ class Command(BaseCommand):
             raise CommandError(f"Want 100 products, got {len(products)}")
         return customers, suppliers, products
 
+    def _erp_masters(self):
+        from core import erp_sync
+
+        if not erp_sync.configured():
+            raise CommandError("--from-erp needs STOCKFLOW_ERP_DB_NAME.")
+        self.stdout.write(f"ERP masters: {erp_sync.run(stock=False)}")
+        linked = Party.objects.filter(erp_id__isnull=False, is_active=True)
+        customers = list(linked.exclude(party_type=Party.Type.SUPPLIER).order_by("erp_id")[:15])
+        suppliers = list(linked.exclude(party_type=Party.Type.CUSTOMER).order_by("erp_id")[:15])
+        buy = list(Product.objects.filter(erp_id__isnull=False, is_active=True, can_buy=True).order_by("erp_id"))
+        sell = list(Product.objects.filter(
+            erp_id__isnull=False, is_active=True, can_sell=True, stage=Product.Stage.FINISHED,
+        ).order_by("erp_id"))
+        if not (customers and suppliers and buy and sell):
+            raise CommandError("ERP has no dealers, suppliers, bought or sold products to seed with.")
+        self._sell = sell
+        return customers, suppliers, buy
+
     def _seed_vouchers(self, user, customers, suppliers, products):
         acct = (
             PurchaseAccount.objects.filter(is_active=True, gst_percent=Decimal("18")).first()
@@ -291,7 +320,7 @@ class Command(BaseCommand):
         )
         gst = acct.gst_percent if acct else Decimal("18")
         today = timezone.localdate()
-        simple = [p for p in products if p.name.startswith("Demo Cable")]
+        simple = getattr(self, "_sell", None) or [p for p in products if p.name.startswith("Demo Cable")]
         if len(simple) < 1:
             raise CommandError("No simple products to bill.")
 
