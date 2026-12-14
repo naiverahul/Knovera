@@ -308,6 +308,14 @@ class SaleBookingDrawTests(BookingColumnBase):
         self.assertEqual(restored, Decimal("500.000"))
         self.assertEqual(Decimal(self.options(self.customer, self.bare)[0]["remaining"]), Decimal("500.000"))
 
+    def test_finished_wire_does_not_draw_copper_rod(self):
+        self.rod_booking("500", "1441")
+        b = self.fg_booking(self.wire, "100", "210")
+        self.post_bill(self.wire, "40", "210", booking_line=b.lines.get().pk)
+        left = Booking.customer_material_balances(self.customer.pk, [self.rod.pk])[self.rod.pk]["remaining"]
+        self.assertEqual(left, Decimal("500.000"))
+        self.assertFalse(CustomerMaterialUsage.objects.filter(product=self.rod).exists())
+
     def test_line_labels_show_booking_for_linked_and_copper_lines(self):
         from .booking_options import line_labels
 

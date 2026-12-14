@@ -639,6 +639,7 @@ function localCopperUsedMap(){
       boms.forEach(raw => add(bomRawId(raw), qty * (Number(raw.qty_per_unit) || 0)));
       return;
     }
+    if(!p || p.stage !== "bare") return;
     let left = qty;
     for(let i = 0; i < lots.length && left > 0; i++){
       const lot = lots[i];

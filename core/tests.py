@@ -3079,8 +3079,9 @@ class CustomBookingWorkflowTests(TestCase):
           {source: "material", product_id: 1, remaining: 3662.09, booked_rate: 1500},
         ]}];
         let PRODUCTS = [
-          {id: 2, bom: []},
+          {id: 2, stage: "bare", bom: []},
           {id: 3, bom: [{product_id: 1, qty_per_unit: "1"}]},
+          {id: 4, stage: "finished", bom: []},
         ];
         let MATERIAL_BALANCES = {"1": {remaining: 4000, fifo_qty: 337.91, fifo_rate: 1481}};
         let lines = [{DELETE: false, product: 2, units: "337.910"}];
@@ -3094,7 +3095,9 @@ class CustomBookingWorkflowTests(TestCase):
         const bom = localCopperUsed(1);
         lines = [{DELETE: true, product: 2, units: "337.910"}];
         const deleted = localCopperUsed(1);
-        console.log(JSON.stringify({noBom, bom, deleted}));
+        lines = [{DELETE: false, product: 4, units: "80"}];
+        const finished = localCopperUsed(1);
+        console.log(JSON.stringify({noBom, bom, deleted, finished}));
         """ % src[start:end]
         proc = subprocess.run(
             ["node", "-e", script],
@@ -3107,6 +3110,7 @@ class CustomBookingWorkflowTests(TestCase):
         self.assertEqual(got["noBom"]["headRate"], 1500)
         self.assertAlmostEqual(got["bom"], 10, places=3)
         self.assertEqual(got["deleted"], 0)
+        self.assertEqual(got["finished"], 0)
 
     def test_copper_split_snapshot_keeps_slice_weights(self):
         """Each FIFO copper slice must store its own GW/NW, not a null calc."""
@@ -3386,6 +3390,9 @@ class CustomBookingWorkflowTests(TestCase):
             party=self.customer, mode=Booking.Mode.CUST_FULL, lines=[],
             materials=[{"product_id": self.raw.pk, "qty": "500", "rate": "1478"}],
         )
+        self.fg.stage = "bare"
+        self.fg.metal = "copper"
+        self.fg.save()
         self.client.force_login(self.user)
         data = {
             "party": str(self.customer.pk),

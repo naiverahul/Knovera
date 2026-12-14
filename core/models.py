@@ -2949,6 +2949,10 @@ class Booking(models.Model):
                 for bom in boms:
                     _add(bom.raw_material_id, (qty * bom.qty_per_unit).quantize(Decimal("0.0001")))
                 continue
+            # No recipe: only bare wire draws the customer's copper-rod lots.
+            # Finished wire and compound are booked as themselves.
+            if getattr(product, "stage", "") != Product.Stage.BARE:
+                continue
             left = qty
             if lots:
                 for lot in lots:
@@ -5960,6 +5964,10 @@ class Bill(models.Model):
                 continue
             qty = (line.units or Decimal("0")).quantize(Decimal("0.0001"))
             if qty <= 0:
+                continue
+            # No recipe: only bare wire consumes booked copper rod. A finished
+            # wire or compound line is drawn through its own booking_line.
+            if line.product.stage != Product.Stage.BARE:
                 continue
             lots = Booking.remaining_material_lots(
                 self.party_id, exclude_bill_id=self.pk,
