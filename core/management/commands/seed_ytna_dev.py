@@ -42,7 +42,7 @@ from core.models import (
 )
 from core.party_balance import rebuild_all
 
-ALLOWED_DB = "ytna_dev"
+ALLOWED_DBS = frozenset({"ytna_dev", "orflax_dev"})
 FORBIDDEN_DB = frozenset({"stockflow", "orflax", "postgres", "orflax-stockflow"})
 
 KEEP_TABLES = frozenset({
@@ -159,9 +159,9 @@ class Command(BaseCommand):
             live = cur.fetchone()[0]
         if name in FORBIDDEN_DB or live in FORBIDDEN_DB:
             raise CommandError(f"Refusing: connected to {name!r} / live {live!r}")
-        if name != ALLOWED_DB or live != ALLOWED_DB:
+        if name not in ALLOWED_DBS or live not in ALLOWED_DBS or name != live:
             raise CommandError(
-                f"Refusing: want {ALLOWED_DB}, settings={name!r} live={live!r}"
+                f"Refusing: want one of {sorted(ALLOWED_DBS)}, settings={name!r} live={live!r}"
             )
         self.stdout.write(f"DB ok: {live}")
 
