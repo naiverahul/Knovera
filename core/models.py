@@ -4502,17 +4502,20 @@ class Purchase(models.Model):
         super().delete(*args, **kwargs)
         Booking.refresh_status_ids(booking_ids)
 
-    def allocate_open_bookings(self):
+    def allocate_open_bookings(self, skip_line_ids=()):
         """Draw unlinked invoice lines from this supplier's open purchase bookings.
 
         Same rule as a sales invoice: oldest leftover first. The form stamps
         ``booking_line`` when the line is added; this still links a bill saved
         without that stamp. Qty past every open lot stays unlinked.
+        ``skip_line_ids`` = lines the user explicitly set to "no booking".
         """
         if self.doc_type != self.DocType.INVOICE:
             return []
         pending = list(
-            self.lines.filter(product__isnull=False, booking_line__isnull=True).order_by("id")
+            self.lines.filter(product__isnull=False, booking_line__isnull=True)
+            .exclude(pk__in=list(skip_line_ids or ()))
+            .order_by("id")
         )
         if not pending:
             return []

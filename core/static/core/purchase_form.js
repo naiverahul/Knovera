@@ -50,7 +50,7 @@ function openLots(){
     });
   });
   const need = {};
-  lines.filter(l => !l.DELETE && l.product && !l.booking_line).forEach(l => {
+  lines.filter(l => !l.DELETE && l.product && !l.booking_line && !l.no_booking).forEach(l => {
     const k = String(l.product);
     need[k] = (need[k] || 0) + (Number(l.qty) || 0);
   });
@@ -65,12 +65,18 @@ function openLots(){
   return lots.filter(lot => lot.remaining > 0.0000001);
 }
 
-function fifoStandingDraws(productId, qty){
+/* Oldest booking first. ``firstId`` = the line picked in the Booking column:
+   it is drawn first, then the rest in FIFO order. */
+function fifoStandingDraws(productId, qty, firstId){
   const draws = [];
   let left = Number(qty) || 0;
-  openLots().forEach(lot => {
+  const lots = openLots().filter(lot => String(lot.product_id) === String(productId));
+  if(firstId != null){
+    const at = lots.findIndex(lot => String(lot.id) === String(firstId));
+    if(at > 0) lots.unshift(lots.splice(at, 1)[0]);
+  }
+  lots.forEach(lot => {
     if(left <= 0) return;
-    if(String(lot.product_id) !== String(productId)) return;
     const take = lot.remaining < left ? lot.remaining : left;
     draws.push({id: lot.id, qty: take, rate: lot.booked_rate});
     left -= take;
@@ -171,6 +177,75 @@ async function loadStanding(){
     }
   } catch(e) { STANDING = []; TARGETS = []; }
   paintOrderedCopperHints();
+}
+
+/* ---- Booking column: entry picker + grid cell ----
+   Options (the supplier's open purchase bookings for the picked product) come
+   from the server: BOOKING_OPTIONS_URL. Oldest booking is picked by default. */
+let STANDING_READY = Promise.resolve();
+let bookingSeq = 0;
+
+function bookingSel(){ return document.getElementById("eBooking"); }
+
+function withoutEditLine(fn){
+  if(editIdx === null || !lines[editIdx]) return fn();
+  const ln = lines[editIdx], was = ln.DELETE;
+  ln.DELETE = true;
+  try { return fn(); } finally { ln.DELETE = was; }
+}
+
+/* Qty left per option once this form's unsaved lines are counted. */
+function bookingLeftMap(opts){
+  return withoutEditLine(() => {
+    const open = {};
+    openLots().forEach(l => { open[String(l.id)] = l.remaining; });
+    const out = {};
+    opts.forEach(o => { out[o.key] = open[String(o.id)] || 0; });
+    return out;
+  });
+}
+
+function applyBookingRate(o){
+  if(!o || !document.getElementById("eProduct")?.value) return;
+  document.getElementById("eRate").value = money(o.rate);
+  syncEntryAmount();
+  const hint = document.getElementById("lastRateHint");
+  if(hint) hint.textContent = `Booking ${o.booking_no}: ₹${money(o.rate)} — change the rate to override (it is logged).`;
+}
+
+async function refreshBookingColumn(opts){
+  opts = opts || {};
+  const sel = bookingSel();
+  if(!sel || !LINKS_BOOKINGS) return;
+  const seq = ++bookingSeq;
+  await STANDING_READY;
+  const pid = currentPartyId();
+  const prod = lineKind() === "product" ? document.getElementById("eProduct")?.value : "";
+  if(!pid || !prod){
+    BookingCol.fill(sel, [], () => 0);
+    return;
+  }
+  const options = await BookingCol.load({
+    url: BOOKING_OPTIONS_URL, kind: "purchase", partyId: pid, productId: prod,
+    excludeName: "exclude_purchase", excludeId: PURCHASE_ID,
+  });
+  if(seq !== bookingSeq) return;   // a newer pick superseded this one
+  const left = bookingLeftMap(options);
+  const first = BookingCol.fill(sel, options, o => left[o.key]);
+  if(opts.pick !== undefined && opts.pick !== null) sel.value = opts.pick;   // no such option -> ""
+  else sel.value = first ? first.key : "";
+  if(window.Lookup) Lookup.sync(sel);
+  const chosen = BookingCol.selected(sel);
+  if(chosen && opts.applyRate !== false) applyBookingRate(chosen);
+}
+
+function lineBookingLabel(ln){
+  if(ln.booking_label) return ln.booking_label;
+  if(ln.booking_line){
+    const ref = bookingRef(ln.booking_line);
+    if(ref) return ref.booking_no;
+  }
+  return (ln.id && BOOKING_LABELS[String(ln.id)]) || "";
 }
 
 function fifoOrderedRate(balance){
@@ -347,6 +422,8 @@ function setLineKind(kind, clear){
   const packWrap = document.getElementById("ePackingWrap");
   if(prodWrap) prodWrap.hidden = isPack;
   if(packWrap) packWrap.hidden = !isPack;
+  const bk = bookingSel();   // a packing line has no booking
+  if(bk){ bk.disabled = isPack; if(window.Lookup) Lookup.sync(bk); }
   if(!clear) return;
   const prodSel = document.getElementById("eProduct");
   const packSel = document.getElementById("ePacking");
@@ -531,7 +608,7 @@ function lineItemLabel(ln){
     return `${m.name || "Packing"} <span style="color:var(--meta);font-size:11px">${m.code||""} packing</span>`;
   }
   const p = PRODUCTS.find(x => String(x.id) === String(ln.product)) || {};
-  return `${p.name || ln.product} <span style="color:var(--meta);font-size:11px">${p.code||""}</span>${ln.booking_line ? ` <span style="color:var(--fg);font-size:11px">booking</span>` : ""}${rateCalcSubRows(ln)}`;
+  return `${p.name || ln.product} <span style="color:var(--meta);font-size:11px">${p.code||""}</span>${rateCalcSubRows(ln)}`;
 }
 
 function renderLines(){
@@ -550,6 +627,7 @@ function renderLines(){
     const wt = ln.packing_material ? Number(ln.actual_weight_kg || 0).toFixed(3) : "—";
     tr.innerHTML = `<td>${sn}</td>
       <td>${lineItemLabel(ln)}</td>
+      ${LINKS_BOOKINGS ? (() => { const b = lineBookingLabel(ln); return `<td class="bk${b ? "" : " none"}">${b ? esc(b) : "—"}</td>`; })() : ""}
       <td class="num">${Number(ln.qty).toFixed(2)}</td>
       <td class="num">${wt}</td>
       <td class="num">${rupee(ln.rate)}</td>
@@ -619,6 +697,7 @@ function editLine(i){
   } else {
     hideRatePanel();
   }
+  refreshBookingColumn({pick: ln.booking_line ? "line:" + ln.booking_line : "", applyRate: false});
   syncEntryAmount();
   updateAddBtn();
   renderLines();
@@ -897,6 +976,8 @@ function loadFromHidden(){
       gst_percent: div.querySelector("[name$='-gst_percent']")?.value || "0",
       rate_calc: rateCalc,
       booking_line: div.querySelector("[name$='-booking_line']")?.value || "",
+      // A saved product line without a booking stays that way on re-save.
+      no_booking: (product && !div.querySelector("[name$='-booking_line']")?.value) ? "1" : "",
       DELETE: false,
     });
   });
@@ -937,6 +1018,7 @@ function writeHidden(){
     html += `<input type="hidden" name="lines-${i}-gst_percent" value="${esc(ln.gst_percent||0)}">`;
     html += `<input type="hidden" name="lines-${i}-rate_calc" value="${esc(ln.rate_calc ? JSON.stringify(ln.rate_calc) : "")}">`;
     html += `<input type="hidden" name="lines-${i}-booking_line" value="${esc(ln.booking_line||"")}">`;
+    if(ln.no_booking && !ln.booking_line) html += `<input type="hidden" name="lines-${i}-no_booking" value="on">`;
     if(ln.DELETE) html += `<input type="hidden" name="lines-${i}-DELETE" value="on">`;
   });
   html += `<input type="hidden" name="charges-TOTAL_FORMS" value="${activeChgs.length}">`;
@@ -966,7 +1048,8 @@ document.addEventListener("DOMContentLoaded", () => {
   renderLines();
   renderCharges();
   recompute();
-  loadStanding();
+  BookingCol.attach(bookingSel());
+  STANDING_READY = loadStanding();
   loadMaterialBalances();
   document.getElementById("rpBody")?.addEventListener("mousedown", e => {
     const tr = e.target.closest("#rpBody tr");
@@ -984,14 +1067,16 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("eLineKind")?.addEventListener("change", () => {
     setLineKind(lineKind(), true);
     paintOrderedCopperHints();
+    refreshBookingColumn();
   });
-  document.getElementById("eProduct")?.addEventListener("change", e => {
+  document.getElementById("eProduct")?.addEventListener("change", async e => {
     const opt = e.target.selectedOptions[0];
     const hintEl = document.getElementById("lastRateHint");
     if(!opt || !opt.value){
       hideRatePanel();
       if(hintEl) hintEl.textContent = "";
       paintOrderedCopperHints();
+      refreshBookingColumn();
       return;
     }
     document.getElementById("eHsn").value = opt.dataset.hsn || "";
@@ -1008,8 +1093,13 @@ document.addEventListener("DOMContentLoaded", () => {
       ? `FIFO ordered leftover: ₹${money(booked)}`
       : "";
     syncEntryAmount();
-    loadRatePanel(opt.value);
+    await loadRatePanel(opt.value);
     paintOrderedCopperHints();
+    await refreshBookingColumn();   // default = oldest open PO; its rate lands last
+  });
+  bookingSel()?.addEventListener("change", () => {
+    const o = BookingCol.selected(bookingSel());
+    if(o) applyBookingRate(o);
   });
   document.getElementById("ePacking")?.addEventListener("change", () => {
     hideRatePanel();
@@ -1057,8 +1147,22 @@ document.addEventListener("DOMContentLoaded", () => {
       results: rp.rows.slice(),
     } : null;
     const unit = (PRODUCTS.find(p => String(p.id) === String(product)) || {}).unit__code || "";
-    const split = (LINKS_BOOKINGS && editIdx === null && product)
-      ? fifoStandingDraws(product, qty) : {draws: [], leftover: 0};
+    // Booking column: picked PO, or the explicit "— no booking —" while some are open.
+    const bsel = bookingSel();
+    const chosen = (LINKS_BOOKINGS && product) ? BookingCol.selected(bsel) : null;
+    const explicitNone = LINKS_BOOKINGS && !!product && BookingCol.hasOptions(bsel) && !chosen;
+    // Blank rate = take the booking's rate; a typed rate that differs is an override (logged on save).
+    const rateBlank = rate === "";
+    const bookedRate = chosen ? Number(chosen.rate) : null;
+    const rateOverride = bookedRate !== null && !rateBlank && Math.abs(Number(rate) - bookedRate) > 0.004;
+    const slotRate = d => money(rateBlank ? d.rate : (rateOverride ? rate : d.rate));
+    const lineRate = (rateBlank && chosen) ? money(chosen.rate) : rate;
+    let split = (LINKS_BOOKINGS && editIdx === null && product && !explicitNone)
+      ? fifoStandingDraws(product, qty, chosen ? chosen.id : null) : {draws: [], leftover: 0};
+    if(LINKS_BOOKINGS && editIdx === null && product && chosen && !split.draws.length){
+      const take = Math.min(Number(chosen.left) || 0, Number(qty) || 0);
+      split = {draws: take > 0 ? [{id: chosen.id, qty: take, rate: chosen.rate}] : [], leftover: (Number(qty) || 0) - take};
+    }
     if(LINKS_BOOKINGS && editIdx === null && product && split.leftover > 0.0005){
       const ref = extendRef(product, split.draws);
       if(ref && confirmExtend(ref, split.leftover, unit)){
@@ -1069,8 +1173,12 @@ document.addEventListener("DOMContentLoaded", () => {
         AGREED_EXTEND.add(String(ref.id));
       }
     }
-    const keepBooking = (editIdx !== null && String(lines[editIdx].product) === String(product))
-      ? (lines[editIdx].booking_line || "") : "";
+    let keepBooking = "";
+    if(editIdx !== null){
+      if(chosen) keepBooking = String(chosen.id);
+      else if(!explicitNone && String(lines[editIdx].product) === String(product)) keepBooking = lines[editIdx].booking_line || "";
+    }
+    const noBooking = explicitNone ? "1" : "";
     let editSplit = null;
     if(LINKS_BOOKINGS && keepBooking && product){
       const ref = bookingRef(keepBooking);
@@ -1094,12 +1202,12 @@ document.addEventListener("DOMContentLoaded", () => {
         rate_calc: calc, DELETE: false,
       };
       const spot = Object.assign({}, base, {
-        id: "", qty: editSplit.short.toFixed(3), rate,
-        actual_weight_kg: shareWeight(editSplit.short), booking_line: "",
+        id: "", qty: editSplit.short.toFixed(3), rate: lineRate,
+        actual_weight_kg: shareWeight(editSplit.short), booking_line: "", no_booking: "1",
       });
       if(editSplit.avail > 0.0005){
         lines[editIdx] = Object.assign({}, base, {
-          id: lines[editIdx].id || "", qty: editSplit.avail.toFixed(3), rate,
+          id: lines[editIdx].id || "", qty: editSplit.avail.toFixed(3), rate: lineRate,
           actual_weight_kg: shareWeight(editSplit.avail), booking_line: keepBooking,
         });
         lines.push(spot);
@@ -1112,7 +1220,7 @@ document.addEventListener("DOMContentLoaded", () => {
       split.draws.forEach(d => {
         lines.push({
           id: "", product, packing_material: "",
-          qty: Number(d.qty).toFixed(3), rate: money(d.rate),
+          qty: Number(d.qty).toFixed(3), rate: slotRate(d),
           actual_weight_kg: shareWeight(d.qty),
           discount_percent: disc, description, hsn_code: hsn, gst_percent: "0",
           rate_calc: null, booking_line: d.id, DELETE: false,
@@ -1122,10 +1230,10 @@ document.addEventListener("DOMContentLoaded", () => {
         lines.push({
           id: "", product, packing_material: "",
           qty: Number(split.leftover).toFixed(3),
-          rate: rate || money(split.draws[split.draws.length - 1].rate),
+          rate: rateBlank ? money(split.draws[split.draws.length - 1].rate) : rate,
           actual_weight_kg: shareWeight(split.leftover),
           discount_percent: disc, description, hsn_code: hsn, gst_percent: "0",
-          rate_calc: calc, booking_line: "", DELETE: false,
+          rate_calc: calc, booking_line: "", no_booking: "1", DELETE: false,
         });
       }
     } else {
@@ -1133,10 +1241,11 @@ document.addEventListener("DOMContentLoaded", () => {
         id: editIdx !== null ? (lines[editIdx].id || "") : "",
         product: packing_material ? "" : product,
         packing_material: packing_material || "",
-        qty, rate, actual_weight_kg,
+        qty, rate: lineRate, actual_weight_kg,
         discount_percent: disc, description, hsn_code: hsn, gst_percent: "0",
         rate_calc: calc,
         booking_line: keepBooking,
+        no_booking: keepBooking ? "" : noBooking,
         DELETE: false,
       };
       if(editIdx !== null){ lines[editIdx] = ln; editIdx = null; updateAddBtn(); }
@@ -1152,6 +1261,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if(hintEl) hintEl.textContent = "";
     hideRatePanel();
     renderLines(); recompute(); paintOrderedCopperHints();
+    refreshBookingColumn({applyRate: false});   // qty left + next FIFO pick after this line
     Lookup.focus(document.getElementById(kind === "packing" ? "ePacking" : "eProduct"));
   });
 
@@ -1228,7 +1338,8 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("id_party")?.addEventListener("change", e => {
     const s = SUPPLIERS.find(x => String(x.id) === String(e.target.value));
     const hint = document.getElementById("supplierHint");
-    loadStanding();
+    STANDING_READY = loadStanding();
+    refreshBookingColumn();
     loadMaterialBalances();
     if(!s){ hint.textContent = ""; return; }
     hint.textContent = [s.code, s.address_line1, s.city, s.gstin].filter(Boolean).join(" · ");

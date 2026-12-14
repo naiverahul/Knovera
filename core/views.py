@@ -95,7 +95,7 @@ from .models import (
     Unit,
 )
 from . import (
-    ar_reports, auto_adjust, booking_position, booking_reports, costing, detail_reports, factory_stock,
+    ar_reports, auto_adjust, booking_options, booking_position, booking_reports, costing, detail_reports, factory_stock,
     hot_cache, ledger_desk, purchase_reports, rate_engine, rate_eval_cache, returnable, sales_reports,
     stock_reports, supplier_reports, unified_ledger,
 )
@@ -175,6 +175,15 @@ def _agreed_extensions(request):
         if pk > 0 and qty > 0:
             out[pk] = qty
     return out
+
+
+def _posted_json_list(request, name):
+    """A JSON list posted by a voucher form; anything malformed reads as empty."""
+    try:
+        raw = json.loads(request.POST.get(name) or "[]")
+    except (TypeError, ValueError):
+        return []
+    return [x for x in raw if isinstance(x, dict)] if isinstance(raw, list) else []
 
 
 def _booking_draw_items(formset, qty_field):
@@ -1267,7 +1276,12 @@ def purchase_form(request, pk=None):
                             formset.instance = obj
                             charge_formset.instance = obj
                             formset.save()
-                            allocated = obj.allocate_open_bookings()
+                            allocated = obj.allocate_open_bookings(skip_line_ids={
+                                f.instance.pk for f in formset.forms
+                                if f.instance.pk and f.cleaned_data
+                                and f.cleaned_data.get("no_booking")
+                                and not f.cleaned_data.get("DELETE")
+                            })
                             if returns_booking:
                                 allocated += obj.link_return_bookings()
                             if not is_challan:
@@ -1293,6 +1307,8 @@ def purchase_form(request, pk=None):
                             stock_msg = "; stock returned."
                         elif obj.is_challan:
                             stock_msg = "; goods document only (no stock, no payable)."
+                        if not ignores_booking:
+                            booking_options.log_rate_overrides(obj, Booking.Kind.PURCHASE)
                         messages.success(
                             request,
                             f"{obj.voucher_title} {obj.purchase_no} saved{stock_msg}",
@@ -1308,7 +1324,7 @@ def purchase_form(request, pk=None):
             "id", "name", "code", "hsn_code", "gst_percent",
             "unit_weight_kg", "unit__code", "unit__is_weight",
             "category_id", "category__name",
-            "stage", "can_buy", "can_sell",
+            "stage", "metal", "can_buy", "can_sell",
         )
     )
     # Picker shows can_buy products; keep anything already on this document pickable.
@@ -1365,6 +1381,10 @@ def purchase_form(request, pk=None):
         "suppliers_json": json.dumps(suppliers, default=str),
         "originals_json": json.dumps(originals, default=str),
         "standing_url": reverse("booking-standing"),
+        "booking_options_url": reverse("booking-options"),
+        "booking_labels_json": json.dumps(
+            booking_options.line_labels(purchase, Booking.Kind.PURCHASE) if purchase else {}
+        ),
         "agreed_extend": json.dumps({str(k): str(v) for k, v in _agreed_extensions(request).items()}),
         "material_balances_url": reverse("booking-material-balances"),
         "kind": kind,
@@ -2331,6 +2351,11 @@ def bill_form(request, pk=None):
                         "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc),
                     )
                 else:
+                    if not ignores_booking:
+                        booking_options.log_rate_overrides(
+                            obj, Booking.Kind.SALE,
+                            copper_notes=_posted_json_list(request, "booking_rate_notes"),
+                        )
                     messages.success(
                         request,
                         f"{obj.voucher_title} {obj.bill_no} saved: ₹{obj.grand_total}.",
@@ -2354,7 +2379,7 @@ def bill_form(request, pk=None):
     products_payload = [
         {
             "id": p.id, "name": p.name, "code": p.code, "hsn_code": p.hsn_code,
-            "stage": p.stage, "can_sell": p.can_sell, "can_buy": p.can_buy,
+            "stage": p.stage, "metal": p.metal, "can_sell": p.can_sell, "can_buy": p.can_buy,
             "in_doc": p.pk in in_doc,
             "gst_percent": p.gst_percent, "sale_rate": p.sale_rate,
             "unit__code": p.unit.code if p.unit_id else "",
@@ -2490,6 +2515,10 @@ def bill_form(request, pk=None):
         ),
         "bill_first": bill.is_bill_first if bill else kind in ("invoice", "export"),
         "standing_url": reverse("booking-standing"),
+        "booking_options_url": reverse("booking-options"),
+        "booking_labels_json": json.dumps(
+            booking_options.line_labels(bill, Booking.Kind.SALE) if bill else {}
+        ),
         "agreed_extend": json.dumps({str(k): str(v) for k, v in _agreed_extensions(request).items()}),
         "links_bookings": kind not in ("credit", "credit_no_inv", "debit"),
         "blockers": bill.delete_blockers() if bill else [],

@@ -1012,7 +1012,7 @@ class RateEngineViewTests(TestCase):
         self.assertGreater(end, start)
         self.assertRegex(
             html[start:end],
-            r"renderMaterialBalances\(\);\s*\}\);",
+            r"renderMaterialBalances\(\);\s*await refreshBookingColumn\(\);[^}]*\}\);",
         )
 
     def test_purchase_form_has_no_rate_sheet(self):
@@ -1022,7 +1022,7 @@ class RateEngineViewTests(TestCase):
         self.assertNotContains(r, ">Formula</th>")
         self.assertNotContains(r, "This supplier's ordered copper")
         self.assertNotContains(r, "Standing bookings")
-        self.assertContains(r, 'id="bookedCopperHint"')
+        self.assertNotContains(r, 'id="bookedCopperHint"')
         self.assertContains(r, 'id="eLineKind"')
         self.assertContains(r, ">Packing material</option>")
         self.assertNotContains(r, "— all products —")
@@ -2966,13 +2966,11 @@ class CustomBookingWorkflowTests(TestCase):
         self.client.force_login(clerk)
         bill = self.client.get("/bills/new/?source=blank")
         self.assertEqual(bill.status_code, 200)
-        self.assertContains(bill, "This customer's booked copper")
-        self.assertContains(bill, "Next FIFO ₹")
-        self.assertContains(bill, "Next FIFO qty")
-        self.assertContains(bill, "Qty left")
-        self.assertContains(bill, "Average ₹")
-        self.assertNotContains(bill, "Value ₹")
-        self.assertContains(bill, 'id="bookedCopperHint"')
+        # The floating booked-copper panel is gone; the Booking column replaces it.
+        self.assertNotContains(bill, "This customer's booked copper")
+        self.assertNotContains(bill, 'id="bookedCopperHint"')
+        self.assertNotContains(bill, 'id="materialBalanceBox"')
+        self.assertContains(bill, 'id="eBooking"')
         self.assertContains(bill, 'id="rpBookedCopper"')
 
         bal = self.client.get(reverse("booking-material-balances"), {

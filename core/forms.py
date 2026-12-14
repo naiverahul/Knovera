@@ -419,6 +419,9 @@ class PurchaseForm(forms.ModelForm):
 
 
 class PurchaseLineForm(forms.ModelForm):
+    # Booking column set to "— no booking —": save must not auto-draw a PO for this line.
+    no_booking = forms.BooleanField(required=False, widget=forms.HiddenInput)
+
     class Meta:
         model = PurchaseLine
         fields = [

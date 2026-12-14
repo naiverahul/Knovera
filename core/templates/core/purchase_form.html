@@ -17,7 +17,9 @@ button.ibar{font-family:inherit}
 .pur-row input,.pur-row select{flex:1;min-width:0;padding:4px 6px;font-size:13px}
 .pur-flags{display:flex;flex-direction:column;gap:4px;font-size:12.5px;padding-top:2px}
 .pur-flags label{display:flex;align-items:center;gap:6px;min-width:0}
-.entry-strip{display:grid;grid-template-columns:148px 1.6fr 84px 88px 84px 84px 110px auto;gap:6px;align-items:end;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px;margin-bottom:8px}
+.entry-strip{display:grid;grid-template-columns:148px minmax(0,1.6fr) minmax(0,1.4fr) 84px 88px 84px 84px 110px auto;gap:6px;align-items:end;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px;margin-bottom:8px}
+.entry-strip>div{min-width:0}
+.entry-strip.no-bk{grid-template-columns:148px minmax(0,1.6fr) 84px 88px 84px 84px 110px auto}
 .entry-strip label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}
 .entry-strip input,.entry-strip select{width:100%;padding:4px 6px}
 .entry-meta{display:grid;grid-template-columns:1fr 120px;gap:8px;margin:0 0 8px;padding:0 2px}
@@ -88,6 +90,8 @@ button.ibar{font-family:inherit}
 .comp-list .crow{display:flex;gap:8px;align-items:center;padding:1px 0;flex-wrap:wrap}
 .comp-list .crow b{font-variant-numeric:tabular-nums}
 .lines-grid .sub{font-size:11px;color:var(--fg-2)}
+.lines-grid td.bk{white-space:nowrap;font-size:12px}
+.lines-grid td.bk.none{color:var(--muted)}
 .lines-grid .row-edit{color:var(--fg);cursor:pointer;border:0;background:transparent;font-weight:600}
 .rp-from{font-size:10.5px;color:var(--muted)}
 .rp-from.vendor{color:var(--fg);font-weight:600}
@@ -173,7 +177,7 @@ button.ibar{font-family:inherit}
 
       {% if show_lines %}
       {% if not readonly %}
-      <div class="entry-strip" id="entryStrip">
+      <div class="entry-strip{% if not links_bookings %} no-bk{% endif %}" id="entryStrip">
         <div>
           <label>Line</label>
           <select id="eLineKind">
@@ -189,6 +193,12 @@ button.ibar{font-family:inherit}
           <label>Packing material</label>
           <select id="ePacking"><option value="">— select packing —</option></select>
         </div>
+        {% if links_bookings %}
+        <div id="eBookingWrap" title="Open purchase booking this line draws. Oldest first; pick another or none.">
+          <label>Booking</label>
+          <select id="eBooking"><option value="">— no booking —</option></select>
+        </div>
+        {% endif %}
         <div><label>Qty</label><input type="number" id="eQty" step="0.001" min="0" value=""></div>
         <div><label>Weight kg</label><input type="number" id="eWeight" step="0.001" min="0" value=""></div>
         <div><label>Rate</label><input type="number" id="eRate" step="0.01" min="0" value=""></div>
@@ -203,7 +213,6 @@ button.ibar{font-family:inherit}
         <div><label>HSNCODE</label><input type="text" id="eHsn"></div>
       </div>
       <div id="lastRateHint" style="font-size:12px;font-weight:600;margin:3px 0 8px"></div>
-      <div id="bookedCopperHint" class="comp-box" style="display:none;margin:6px 0 8px;font-size:13px;font-weight:600;line-height:1.45"></div>
       <div class="comp-box" id="ratePanel" style="display:none" hidden>
         <h4>Rate calculation — <span id="rpCatName"></span></h4>
         <p id="rpBookedCopper" style="margin:6px 0 8px;font-size:13px;font-weight:600;line-height:1.45"></p>
@@ -223,7 +232,7 @@ button.ibar{font-family:inherit}
 
       <table class="lines-grid" id="linesTable">
         <thead>
-          <tr><th style="width:40px">S.No</th><th>Item</th><th class="num" style="width:80px">Qty</th>
+          <tr><th style="width:40px">S.No</th><th>Item</th>{% if links_bookings %}<th style="width:120px">Booking</th>{% endif %}<th class="num" style="width:80px">Qty</th>
               <th class="num" style="width:80px">Kg</th>
               <th class="num" style="width:80px">Rate</th>{% if not is_challan %}<th class="num" style="width:70px">Disc</th>{% endif %}
               <th class="num" style="width:100px">Amount</th>{% if not readonly %}<th style="width:52px"></th>{% endif %}</tr>
@@ -231,7 +240,7 @@ button.ibar{font-family:inherit}
         <tbody id="linesBody"></tbody>
         <tfoot>
           <tr>
-            <td></td>
+            <td></td>{% if links_bookings %}<td></td>{% endif %}
             <td class="num">T.QTY</td>
             <td class="num" id="tQty">0.00</td>
             <td></td><td></td>
@@ -369,6 +378,7 @@ button.ibar{font-family:inherit}
 
 {% block scripts %}
 <script src="{% static 'core/lookup.js' %}"></script>
+<script src="{% static 'core/booking_col.js' %}"></script>
 <script>
 const PRODUCTS = {{ products_json|safe }};
 const PACKING = {{ packing_json|safe }};
@@ -387,6 +397,8 @@ const AMOUNT_ONLY = {{ amount_only|yesno:"true,false" }};
 const IS_CHALLAN = {{ is_challan|yesno:"true,false" }};
 const SHOW_LINES = {{ show_lines|yesno:"true,false" }};
 const LINKS_BOOKINGS = {{ links_bookings|yesno:"true,false" }};
+const BOOKING_OPTIONS_URL = "{{ booking_options_url }}";
+const BOOKING_LABELS = {{ booking_labels_json|default:'{}'|safe }};   // saved line id -> booking no
 const NEW_HREF = "{{ new_href }}";
 let STANDING = [];
 let MATERIAL_BALANCES = {};

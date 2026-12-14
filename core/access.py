@@ -289,6 +289,7 @@ URL_FEATURES = {
     "booking-default-rate": "bookings",
     "booking-standing": "bookings",
     "booking-material-balances": "bookings",
+    "booking-options": "bookings",
     "booking-create": "bookings",
     "booking-api-detail": "bookings",
     "booking-reserve": "bookings",
@@ -482,7 +483,7 @@ def resolve_feature(request) -> str | None:
         return "notifications"
     if name == "rate-eval":
         return "__rate_eval__"
-    if name == "booking-material-balances":
+    if name in {"booking-material-balances", "booking-options"}:
         return "__booking_balances__"
     if name in {
         "party-list", "party-new", "party-edit", "party-delete",

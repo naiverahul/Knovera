@@ -787,3 +787,43 @@ def booking_standing(request):
         party_id, kind, exclude_bill_id, exclude_purchase_id, _build,
     ))
 
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def booking_options(request):
+    """Bookings one voucher line may draw (Booking column on sale / purchase vouchers).
+
+    ``party_id`` + ``product_id`` + ``kind`` (sale|purchase). Oldest first; see
+    ``core.booking_options`` for which stage lists which bookings.
+    """
+    from . import booking_options as rules
+
+    def _int(name):
+        raw = request.query_params.get(name) or ""
+        return int(raw) if raw.isdigit() else 0
+
+    party_id, product_id = _int("party_id"), _int("product_id")
+    if party_id <= 0 or product_id <= 0:
+        return Response(
+            {"ok": False, "error": "party_id and product_id required."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    kind = str(request.query_params.get("kind") or Booking.Kind.SALE).strip().lower()
+    if kind not in Booking.Kind.values:
+        return Response({"ok": False, "error": "kind must be sale or purchase."}, status=status.HTTP_400_BAD_REQUEST)
+    product = Product.objects.filter(pk=product_id).select_related("unit").first()
+    if product is None:
+        return Response({"ok": False, "error": "No such product."}, status=status.HTTP_404_NOT_FOUND)
+    options = rules.options_for(
+        party_id, kind, product,
+        exclude_bill_id=_int("exclude_bill") or None,
+        exclude_purchase_id=_int("exclude_purchase") or None,
+    )
+    for opt in options:
+        opt["date"] = opt["date"].isoformat()
+        for key in ("qty", "remaining", "rate"):
+            opt[key] = _dec(opt[key])
+    return Response({
+        "ok": True, "stage": product.stage, "unit": product.unit.code if product.unit_id else "",
+        "options": options,
+    })

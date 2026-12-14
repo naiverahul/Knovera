@@ -19,9 +19,13 @@ button.ibar{font-family:inherit}
 .sal-row input,.sal-row select{flex:1;min-width:0;padding:4px 6px;font-size:13px}
 .party-hint{font-size:11.5px;color:var(--muted);margin:-2px 0 6px 84px}
 .no-hint{font-size:11px;color:var(--muted);margin:-2px 0 6px 84px}
-.entry-strip{display:grid;grid-template-columns:1.8fr 80px 60px 90px 68px 110px auto;gap:6px;align-items:end;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px;margin-bottom:6px}
-.entry-strip.mill-mode{grid-template-columns:1fr auto}
-.entry-strip.mill-mode.qty-on-line{grid-template-columns:1fr 90px auto}
+.entry-strip{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(0,1.5fr) 80px 60px 90px 68px 110px auto;gap:6px;align-items:end;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px;margin-bottom:6px}
+.entry-strip>div{min-width:0}
+.entry-strip.no-bk{grid-template-columns:minmax(0,1.8fr) 80px 60px 90px 68px 110px auto}
+.entry-strip.mill-mode{grid-template-columns:minmax(0,1.2fr) minmax(0,1.2fr) auto}
+.entry-strip.mill-mode.qty-on-line{grid-template-columns:minmax(0,1.2fr) minmax(0,1.2fr) 90px auto}
+.entry-strip.no-bk.mill-mode{grid-template-columns:minmax(0,1fr) auto}
+.entry-strip.no-bk.mill-mode.qty-on-line{grid-template-columns:minmax(0,1fr) 90px auto}
 .entry-strip.mill-mode .strip-basic{display:none}
 .entry-strip.mill-mode.qty-on-line .strip-qty{display:block}
 .entry-strip label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}
@@ -36,10 +40,6 @@ button.ibar{font-family:inherit}
 .comp-list{margin-top:5px;font-size:11.5px;color:var(--fg-2)}
 .comp-list .crow{display:flex;gap:8px;align-items:center;padding:1px 0;flex-wrap:wrap}
 .comp-list .crow b{font-variant-numeric:tabular-nums}
-#materialBalanceBox{margin:0 0 10px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-warm)}
-#materialBalanceBox h2{margin:0 0 6px;font-size:14px}
-#materialBalanceBox .grid{margin:0}
-#materialBalanceBox .grid th,#materialBalanceBox .grid td.num{white-space:nowrap}
 .lines-grid,.chg-grid,#rpTable{width:100%;border-collapse:collapse;background:var(--bg);font-size:12.5px;border:1px solid var(--border)}
 .lines-grid th,.chg-grid th,#rpTable th{background:var(--table-head-bg);color:var(--table-head-text);padding:5px 8px;text-align:left;font-weight:400;border:1px solid var(--border)}
 .lines-grid td,.chg-grid td,#rpTable td{border:1px solid var(--border);padding:4px 8px;vertical-align:middle}
@@ -68,6 +68,8 @@ button.ibar{font-family:inherit}
 .lines-grid .row-del,.chg-grid .row-del{color:var(--danger);cursor:pointer;border:0;background:transparent;font-weight:600}
 .lines-grid .row-edit{color:var(--fg);cursor:pointer;border:0;background:transparent;font-weight:600}
 .lines-grid .sub{font-size:11px;color:var(--fg-2)}
+.lines-grid td.bk{white-space:nowrap;font-size:12px}
+.lines-grid td.bk.none{color:var(--muted)}
 .sal-lower{display:grid;grid-template-columns:1.35fr 340px;gap:12px;margin-top:10px}
 .chg-box{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px}
 .chg-box h3{margin:0 0 6px;font-size:12.5px;color:var(--fg)}
@@ -195,32 +197,19 @@ button.ibar{font-family:inherit}
         </div>
       </div>
 
-      {% if links_bookings %}
-      <div id="materialBalanceBox">
-        <h2>This customer's booked copper</h2>
-        <p id="materialBalanceEmpty" style="margin:0;color:var(--muted);font-size:13px">Pick a customer. Quantity left, FIFO booked rate and average load here.</p>
-        <table class="grid" id="materialBalanceTable" style="display:none;margin:0">
-          <thead>
-            <tr>
-              <th>Material</th>
-              <th class="num">Average ₹</th>
-              <th class="num" title="Total across every open booking lot">Qty left</th>
-              <th class="num" title="Rate of the oldest still-open lot — what Apply fills">Next FIFO ₹</th>
-              <th class="num" title="Qty left on that oldest lot">Next FIFO qty</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody id="materialBalanceBody"></tbody>
-        </table>
-      </div>
-      {% endif %}
 
       {% if not readonly and show_lines %}
-      <div class="entry-strip" id="entryStrip">
+      <div class="entry-strip{% if not links_bookings %} no-bk{% endif %}" id="entryStrip">
         <div>
           <label>{% if kind == "service" %}Service / Charge{% else %}Product{% endif %}</label>
           <select id="eProduct"><option value="">— select product —</option></select>
         </div>
+        {% if links_bookings %}
+        <div class="strip-booking" id="eBookingWrap" title="Open booking this line draws. Oldest first; pick another or none.">
+          <label>Booking</label>
+          <select id="eBooking"><option value="">— no booking —</option></select>
+        </div>
+        {% endif %}
         <div class="strip-basic strip-qty"><label>Qty</label><input type="number" id="eQty" step="0.001" min="0"></div>
         <div class="strip-basic"><label>Unit</label><input type="text" id="eUnit" placeholder="COIL"></div>
         <div class="strip-basic"><label>Rate</label><input type="number" id="eRate" step="0.01" min="0"></div>
@@ -234,7 +223,6 @@ button.ibar{font-family:inherit}
         <div><label>GST %</label><input type="number" id="eGst" step="0.01" value="0"></div>
       </div>
       <div id="lastRateHint" style="font-size:12px;font-weight:600;margin:3px 0 0"></div>
-      <div id="bookedCopperHint" class="comp-box" style="display:none;margin:6px 0 8px;font-size:13px;font-weight:600;line-height:1.45"></div>
       <div id="costMarginHint" style="font-size:12px;margin:2px 0 6px"></div>
 
       <div class="comp-box" id="compBox">
@@ -270,7 +258,7 @@ button.ibar{font-family:inherit}
 
       <table class="lines-grid" id="linesTable">
         <thead>
-          <tr><th style="width:38px">SN</th><th>Particulars</th>
+          <tr><th style="width:38px">SN</th><th>Particulars</th>{% if links_bookings %}<th style="width:120px">Booking</th>{% endif %}
               <th class="num" style="width:80px">Qty</th><th style="width:52px">Unit</th>
               <th class="num" style="width:80px">Rate</th><th class="num" style="width:56px">Dis%</th>
               <th class="num" style="width:56px">GST%</th>
@@ -280,7 +268,7 @@ button.ibar{font-family:inherit}
         <tbody id="linesBody"></tbody>
         <tfoot>
           <tr>
-            <td></td>
+            <td></td>{% if links_bookings %}<td></td>{% endif %}
             <td class="num">T.QTY</td>
             <td class="num" id="tQty">0.000</td>
             <td></td><td></td><td></td><td></td><td></td><td></td>
@@ -417,6 +405,7 @@ button.ibar{font-family:inherit}
 
 {% block scripts %}
 <script src="{% static 'core/lookup.js' %}"></script>
+<script src="{% static 'core/booking_col.js' %}"></script>
 <script>
 const PRODUCTS = {{ products_json|safe }};
 const CHARGES = {{ charges_json|safe }};
@@ -443,6 +432,8 @@ const STANDING_URL = "{{ standing_url }}";
 const AGREED_EXTEND_POSTED = {{ agreed_extend|safe }};
 const MATERIAL_BALANCES_URL = "{{ material_balances_url }}";
 const LINKS_BOOKINGS = {{ links_bookings|yesno:"true,false" }};
+const BOOKING_OPTIONS_URL = "{{ booking_options_url }}";
+const BOOKING_LABELS = {{ booking_labels_json|default:'{}'|safe }};   // saved line id -> booking no
 let PARTY_RATES = {};   // product_id -> {rate, bill_no, date} for the selected customer
 let STANDING = [];
 let MATERIAL_BALANCES = {};
@@ -537,20 +528,30 @@ function standingLineRem(ln){
   return Math.max(0, Number(ln.remaining) - localDrawn(ln.id));
 }
 
-function fifoStandingDraws(productId, qty){
+/* Oldest booking first. ``firstId`` = the line picked in the Booking column:
+   it is drawn first, then the rest in FIFO order. */
+function fifoStandingDraws(productId, qty, firstId){
   const draws = [];
   let left = Number(qty) || 0;
+  const lots = [];
   STANDING.forEach(b => {
     (b.lines || []).forEach(ln => {
-      if(left <= 0) return;
       if((ln.source || "line") === "material") return;
       if(String(ln.product_id) !== String(productId)) return;
-      const rem = standingLineRem(ln);
-      if(rem <= 0) return;
-      const take = rem < left ? rem : left;
-      draws.push({id: ln.id, qty: take, rate: ln.booked_rate});
-      left -= take;
+      lots.push(ln);
     });
+  });
+  if(firstId != null){
+    const at = lots.findIndex(ln => String(ln.id) === String(firstId));
+    if(at > 0) lots.unshift(lots.splice(at, 1)[0]);
+  }
+  lots.forEach(ln => {
+    if(left <= 0) return;
+    const rem = standingLineRem(ln);
+    if(rem <= 0) return;
+    const take = rem < left ? rem : left;
+    draws.push({id: ln.id, qty: take, rate: ln.booked_rate});
+    left -= take;
   });
   return {draws, leftover: left};
 }
@@ -785,27 +786,17 @@ function bookedCopperLine(row){
   return `${row.name}: qty left ${row.remaining.toFixed(3)} ${row.unit} · last booked ₹${money(row.fifo_rate)} × ${row.fifo_qty.toFixed(3)} · average ₹${money(row.average_rate)}`;
 }
 
+/* Rod leftover note inside the packing panel — only for a bare / raw line.
+   Finished wire and compound never show copper. */
 function paintBookedCopperHints(){
   const product = selectedProduct();
-  const rows = bookedCopperRows(product);
-  const html = materialBalanceError
-    ? materialBalanceError
-    : (!currentPartyId()
-      ? "Pick a customer to load qty left, FIFO booked rate and average."
-      : (rows.length
-        ? rows.map(bookedCopperLine).join("<br>")
-        : "No booked copper for this customer."));
-  const hint = document.getElementById("bookedCopperHint");
-  if(hint){
-    hint.style.display = currentPartyId() || materialBalanceError ? "block" : "none";
-    hint.innerHTML = html;
-  }
   const rpHint = document.getElementById("rpBookedCopper");
-  if(rpHint){
-    rpHint.innerHTML = (!currentPartyId() && !materialBalanceError)
-      ? ""
-      : html;
-  }
+  if(!rpHint) return;
+  const copperLine = !!product && (product.stage === "bare" || product.stage === "raw");
+  const rows = copperLine && currentPartyId() ? bookedCopperRows(product).filter(r => r.remaining > 0) : [];
+  rpHint.innerHTML = materialBalanceError && copperLine
+    ? materialBalanceError
+    : rows.map(bookedCopperLine).join("<br>");
 }
 
 function renderMaterialBalances(){
@@ -813,7 +804,7 @@ function renderMaterialBalances(){
   const empty = document.getElementById("materialBalanceEmpty");
   const table = document.getElementById("materialBalanceTable");
   const bodyEl = document.getElementById("materialBalanceBody");
-  if(!box || !empty || !table || !bodyEl) return;
+  if(!box || !empty || !table || !bodyEl){ paintBookedCopperHints(); return; }
   if(!currentPartyId() && !materialBalanceError){
     empty.style.display = "";
     table.style.display = "none";
@@ -990,7 +981,7 @@ function fifoCopperDraws(productId, qty){
     (b.lines || []).forEach(ln => {
       if((ln.source || "line") !== "material") return;
       if(String(ln.product_id) !== String(target.pid)) return;
-      lots.push({remaining: Number(ln.remaining) || 0, rate: Number(ln.booked_rate) || 0});
+      lots.push({remaining: Number(ln.remaining) || 0, rate: Number(ln.booked_rate) || 0, booking_no: b.booking_no});
     });
   });
   const draws = [];
@@ -1006,7 +997,7 @@ function fifoCopperDraws(productId, qty){
     const fgAvail = rawRem / per;
     if(fgAvail <= 0) continue;
     const take = Math.min(fgAvail, leftFg);
-    draws.push({qty: Math.round(take * 1000) / 1000, rate: lot.rate});
+    draws.push({qty: Math.round(take * 1000) / 1000, rate: lot.rate, booking_no: lot.booking_no});
     leftFg -= take;
   }
   return {draws, leftover: Math.max(0, Math.round(leftFg * 1000) / 1000)};
@@ -1083,6 +1074,100 @@ async function applyFifoRate(d){
       : "No leftover booked raw material. Book new raw material before making this bill.";
   }
 }
+/* ---- Booking column: entry picker + grid cell ----
+   Options (which open bookings apply to the picked product) come from the
+   server: BOOKING_OPTIONS_URL. Oldest booking is picked by default. */
+const RATE_NOTES = [];   // copper-rod rate overrides; posted so the save can log them
+let STANDING_READY = Promise.resolve();
+let bookingSeq = 0;
+
+function bookingSel(){ return document.getElementById("eBooking"); }
+
+function withoutEditLine(fn){
+  if(editIdx === null || !lines[editIdx]) return fn();
+  const ln = lines[editIdx], was = ln.DELETE;
+  ln.DELETE = true;
+  try { return fn(); } finally { ln.DELETE = was; }
+}
+
+/* Qty left per option once this form's unsaved lines are counted. */
+function bookingLeftMap(opts){
+  return withoutEditLine(() => {
+    const out = {}, used = {};
+    opts.forEach(o => {
+      const rem = Number(o.remaining) || 0;
+      if(o.source === "material"){
+        const pid = String(o.product_id);
+        if(!(pid in used)) used[pid] = localCopperUsed(pid);
+        const take = Math.min(rem, used[pid]);
+        used[pid] -= take;
+        out[o.key] = rem - take;
+      } else {
+        out[o.key] = Math.max(0, rem - localDrawn(o.id));
+      }
+    });
+    return out;
+  });
+}
+
+/* Booked rate lands in the rate sheet; the line rate stays editable. */
+async function applyBookingRate(o){
+  const prod = document.getElementById("eProduct")?.value;
+  if(!o || !prod || draftComps.length) return;
+  if(!rp || String(rp.productId) !== String(prod)) await loadRatePanel(prod);
+  const rate = Number(o.rate) || 0;
+  if(!rp || !rp.values){
+    document.getElementById("eRate").value = money(rate);
+    syncEntryAmount();
+  } else {
+    // Rod lot rate is the rod rate itself; a booked product rate is the whole line rate.
+    rp.values.rod_rate = o.source === "material" ? rate : rate - millAddonRate();
+    const rateInp = document.querySelector("#rpTable [data-mill='rate']");
+    if(rateInp) rateInp.value = money(rp.values.rod_rate);
+    applyMillTotalRate();
+  }
+  const hint = document.getElementById("lastRateHint");
+  if(hint) hint.textContent = `Booking ${o.booking_no}: ₹${money(rate)} — change the rate to override (it is logged).`;
+}
+
+async function refreshBookingColumn(opts){
+  opts = opts || {};
+  const sel = bookingSel();
+  if(!sel || !LINKS_BOOKINGS) return;
+  const seq = ++bookingSeq;
+  await STANDING_READY;
+  const pid = currentPartyId();
+  const prod = document.getElementById("eProduct")?.value;
+  if(!pid || !prod){
+    BookingCol.fill(sel, [], () => 0);
+    return;
+  }
+  const options = await BookingCol.load({
+    url: BOOKING_OPTIONS_URL, kind: "sale", partyId: pid, productId: prod,
+    excludeName: "exclude_bill", excludeId: BILL_ID,
+  });
+  if(seq !== bookingSeq) return;   // a newer pick superseded this one
+  const left = bookingLeftMap(options);
+  const first = BookingCol.fill(sel, options, o => left[o.key]);
+  if(opts.pick !== undefined && opts.pick !== null){
+    sel.value = opts.pick;   // no such option -> select reads "" (no booking)
+  } else {
+    sel.value = first ? first.key : "";
+  }
+  if(window.Lookup) Lookup.sync(sel);
+  const chosen = BookingCol.selected(sel);
+  if(chosen && opts.applyRate !== false) await applyBookingRate(chosen);
+}
+
+function lineBookingLabel(ln){
+  if(ln.booking_label) return ln.booking_label;
+  if(ln.booking_line){
+    const ref = bookingRef(ln.booking_line);
+    if(ref) return ref.booking_no;
+  }
+  return (ln.id && BOOKING_LABELS[String(ln.id)]) || "";
+}
+
 function fillChargeSelect(){
   const sel = document.getElementById("cAcct");
   if(!sel) return;
@@ -1338,12 +1423,12 @@ function renderLines(){
     tqty += Number(ln.units)||0;
     const comps = (ln.components || []).map(c =>
       `<div class="sub">${c.factor} * ${c.rate} = ${money(c.amount)}</div>`).join("") + rateCalcSubRows(ln)
-      + packingSub(ln)
-      + (ln.booking_line ? `<div class="sub">Booking remaining applied</div>` : "");
+      + packingSub(ln);
     const tr = document.createElement("tr");
     if(i === editIdx) tr.style.background = "color-mix(in srgb, var(--accent) 10%, var(--bg))";
     tr.innerHTML = `<td>${sn}</td>
       <td>${ln.description || ""}${comps}</td>
+      ${LINKS_BOOKINGS ? (() => { const b = lineBookingLabel(ln); return `<td class="bk${b ? "" : " none"}">${b ? esc(b) : "—"}</td>`; })() : ""}
       <td class="num">${Number(ln.units).toFixed(3)}</td>
       <td>${ln.unit_label || ""}</td>
       <td class="num">${rupee(ln.rate)}</td>
@@ -1403,6 +1488,7 @@ function editLine(i){
   } else {
     hideRatePanel();
   }
+  refreshBookingColumn({pick: ln.booking_line ? "line:" + ln.booking_line : "", applyRate: false});
 
   syncEntryAmount();
   updateAddBtn();
@@ -2032,6 +2118,8 @@ function bookedRodRate(product){
     const rate = fifoBookedRate(MATERIAL_BALANCES[bomRawId(raw)]);
     if(rate != null) return rate;
   }
+  // Any other rod lot only seeds a bare / raw line — never finished wire or compound.
+  if(!product || (product.stage !== "bare" && product.stage !== "raw")) return null;
   const leftover = Object.values(MATERIAL_BALANCES).find(b => fifoBookedRate(b) != null);
   return leftover ? fifoBookedRate(leftover) : null;
 }
@@ -2210,6 +2298,7 @@ function writeHidden(){
     if(c.DELETE) html += `<input type="hidden" name="charges-${i}-DELETE" value="on">`;
   });
   html += `<input type="hidden" name="booking_extend" value="${esc(JSON.stringify(bookingExtensions()))}">`;
+  html += `<input type="hidden" name="booking_rate_notes" value="${esc(JSON.stringify(RATE_NOTES))}">`;
   hf.innerHTML = html;
 }
 
@@ -2262,7 +2351,8 @@ document.addEventListener("DOMContentLoaded", () => {
   renderLines();
   renderCharges();
   recompute();
-  loadStanding();
+  BookingCol.attach(bookingSel());
+  STANDING_READY = loadStanding();
   const matsReady = loadMaterialBalances();
   syncProfile();
   if(!READONLY) matsReady.then(() => seedMissingRateCalcs());
@@ -2298,6 +2388,7 @@ document.addEventListener("DOMContentLoaded", () => {
       hideRatePanel();
       if(hintEl) hintEl.textContent = "";
       renderMaterialBalances();
+      refreshBookingColumn();
       return;
     }
     document.getElementById("eHsn").value = opt.dataset.hsn || "";
@@ -2328,8 +2419,13 @@ document.addEventListener("DOMContentLoaded", () => {
           ? `Last billed to this customer: ₹${money(last.rate)} on ${last.bill_no} (${last.date})`
           : ""));
     syncEntryAmount();
-    loadRatePanel(opt.value);
+    await loadRatePanel(opt.value);
     renderMaterialBalances();
+    await refreshBookingColumn();   // default = oldest open booking; its rate lands last
+  });
+  bookingSel()?.addEventListener("change", () => {
+    const o = BookingCol.selected(bookingSel());
+    if(o) applyBookingRate(o);
   });
 
   document.getElementById("btnAddComp")?.addEventListener("click", () => {
@@ -2351,8 +2447,15 @@ document.addEventListener("DOMContentLoaded", () => {
     if(!units || (!product && !description)){ alert("Pick a product (or type particulars) and enter qty."); return; }
     const usingEngine = rp && String(rp.productId) === String(product);
     const unit = document.getElementById("eUnit").value || "";
-    let keepBooking = editIdx !== null && String(lines[editIdx].product) === String(product)
-      ? (lines[editIdx].booking_line || "") : "";
+    // Booking column: picked option, or the explicit "— no booking —" while some apply.
+    const bsel = bookingSel();
+    const chosen = (LINKS_BOOKINGS && product) ? BookingCol.selected(bsel) : null;
+    const explicitNone = LINKS_BOOKINGS && !!product && BookingCol.hasOptions(bsel) && !chosen;
+    let keepBooking = "";
+    if(editIdx !== null){
+      if(chosen) keepBooking = chosen.source === "line" ? String(chosen.id) : "";
+      else if(!explicitNone && String(lines[editIdx].product) === String(product)) keepBooking = lines[editIdx].booking_line || "";
+    }
     let editSplit = null;
     if(LINKS_BOOKINGS && keepBooking && product){
       const ref = bookingRef(keepBooking);
@@ -2374,16 +2477,30 @@ document.addEventListener("DOMContentLoaded", () => {
       hsn_code: document.getElementById("eHsn").value || "",
       gst_percent: document.getElementById("eGst").value || "0",
     };
-    const typedRate = document.getElementById("eRate").value || "0";
+    // A blank rate field means "use the booking's rate"; a typed one that differs is an override.
+    const rateBlank = document.getElementById("eRate").value === "";
+    const typedRate = (rateBlank && chosen) ? money(chosen.rate) : (document.getElementById("eRate").value || "0");
+    const bookedLineRate = chosen && chosen.source === "line" ? Number(chosen.rate) : null;
+    const lineRateOverride = bookedLineRate !== null && !rateBlank
+      && Math.abs(Number(typedRate) - bookedLineRate) > 0.004;
+    const slotRate = d => money(rateBlank ? d.rate : (lineRateOverride ? typedRate : d.rate));
 
     // Split into one line per open booking lot (oldest required/booking
     // date first — tight FIFO averaging), plus a spot line for whatever is
     // left over. Only on a fresh add; editing one existing line stays single.
     // Finished-good BookingLine lots take priority; if none apply, fall back
     // to raw-material (copper) lots behind this product.
-    const fgSplit = (LINKS_BOOKINGS && editIdx === null && product)
-      ? fifoStandingDraws(product, units) : {draws: [], leftover: 0};
-    const copperFallback = !fgSplit.draws.length && usingEngine && hasBookedCopper();
+    const wantFg = LINKS_BOOKINGS && editIdx === null && product && !explicitNone
+      && !(chosen && chosen.source === "material");
+    let fgSplit = wantFg
+      ? fifoStandingDraws(product, units, chosen ? chosen.id : null) : {draws: [], leftover: 0};
+    if(wantFg && chosen && chosen.source === "line" && !fgSplit.draws.length){
+      const take = Math.min(Number(chosen.left) || 0, Number(units) || 0);
+      fgSplit = {draws: take > 0 ? [{id: chosen.id, qty: take, rate: chosen.rate}] : [], leftover: (Number(units) || 0) - take};
+    }
+    // Rod lots are drawn by weight, and only a bare-wire line lists them.
+    const copperFallback = !fgSplit.draws.length && usingEngine && !!chosen && chosen.source === "material"
+      && hasBookedCopper();
     if(LINKS_BOOKINGS && editIdx === null && product && fgSplit.leftover > 0.0005 && !copperFallback){
       const ref = extendRef(product, fgSplit.draws);
       if(ref && confirmExtend(ref, fgSplit.leftover, unit)){
@@ -2394,8 +2511,14 @@ document.addEventListener("DOMContentLoaded", () => {
         AGREED_EXTEND.add(String(ref.id));
       }
     }
-    const copperSplit = (LINKS_BOOKINGS && !fgSplit.draws.length && editIdx === null && product && usingEngine && hasBookedCopper())
+    const copperSplit = (LINKS_BOOKINGS && !fgSplit.draws.length && editIdx === null && product && copperFallback)
       ? fifoCopperDraws(product, units) : {draws: [], leftover: 0};
+    const copperBase = millBaseRate();
+    const copperOverride = copperFallback && !rateBlank && Math.abs(copperBase - Number(chosen.rate)) > 0.004;
+    if(copperOverride){
+      const pr = PRODUCTS.find(x => String(x.id) === String(product)) || {};
+      RATE_NOTES.push({product: pr.code || "", booking_no: chosen.booking_no, booked_rate: chosen.rate, rate: copperBase});
+    }
     const copperSplitNeeded = copperSplit.draws.length > 1
       || (copperSplit.draws.length === 1 && copperSplit.leftover > 0.0005);
 
@@ -2410,9 +2533,9 @@ document.addEventListener("DOMContentLoaded", () => {
       fgSplit.draws.forEach((d, i) => {
         const pack = PACK_EDIT ? packShares[i] : [];
         lines.push(Object.assign({}, baseFields, {
-          id: "", product, units: Number(d.qty).toFixed(3), rate: money(d.rate),
+          id: "", product, units: Number(d.qty).toFixed(3), rate: slotRate(d),
           components: [],
-          rate_calc: usingEngine ? sliceMillCalc(d.qty, pack, Number(d.rate) - drawVal - bunchVal) : null,
+          rate_calc: usingEngine ? sliceMillCalc(d.qty, pack, Number(slotRate(d)) - drawVal - bunchVal) : null,
           booking_line: d.id, packing: pack, DELETE: false,
         }));
       });
@@ -2433,9 +2556,10 @@ document.addEventListener("DOMContentLoaded", () => {
       copperSplit.draws.forEach((d, i) => {
         const pack = PACK_EDIT ? packShares[i] : [];
         lines.push(Object.assign({}, baseFields, {
-          id: "", product, units: Number(d.qty).toFixed(3), rate: money(d.rate + drawVal + bunchVal),
-          components: [], rate_calc: sliceMillCalc(d.qty, pack, d.rate),
-          booking_line: "", packing: pack, DELETE: false,
+          id: "", product, units: Number(d.qty).toFixed(3),
+          rate: money((copperOverride ? copperBase : d.rate) + drawVal + bunchVal),
+          components: [], rate_calc: sliceMillCalc(d.qty, pack, copperOverride ? copperBase : d.rate),
+          booking_line: "", booking_label: d.booking_no || "", packing: pack, DELETE: false,
         }));
       });
       if(copperSplit.leftover > 0){
@@ -2469,6 +2593,7 @@ document.addEventListener("DOMContentLoaded", () => {
           results: rp.rows.slice(),
         } : null,
         booking_line: keepBooking,
+        booking_label: (copperFallback && copperSplit.draws.length === 1) ? (copperSplit.draws[0].booking_no || "") : "",
         packing: PACK_EDIT
           ? draftPackingRows()
           : (editIdx !== null ? (lines[editIdx].packing || []) : []),
@@ -2483,6 +2608,7 @@ document.addEventListener("DOMContentLoaded", () => {
     ["eQty","eRate","eAmt","eDesc"].forEach(id => document.getElementById(id).value = "");
     document.getElementById("eDisc").value = "0";
     renderLines(); recompute(); renderStanding(); renderMaterialBalances();
+    refreshBookingColumn({applyRate: false});   // qty left + next FIFO pick after this line
     Lookup.focus(document.getElementById("eProduct"));
   });
 
@@ -2527,7 +2653,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const hint = document.getElementById("partyHint");
     syncProductGate();
     loadPartyRates();
-    loadStanding();
+    STANDING_READY = loadStanding();
+    refreshBookingColumn();
     loadMaterialBalances();
     syncProfile();
     const against = document.getElementById("id_against_bill");

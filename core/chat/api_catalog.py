@@ -441,6 +441,13 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         "Standing / open bookings summary.",
     ),
     Endpoint(
+        "api_booking_options",
+        "/api/booking/options/",
+        ("GET",),
+        "Open bookings a voucher line may draw (per-line Booking column).",
+        query={"party_id": "Party id", "product_id": "Product id", "kind": "sale or purchase"},
+    ),
+    Endpoint(
         "api_booking_create",
         "/api/booking/",
         ("POST",),
