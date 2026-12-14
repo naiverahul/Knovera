@@ -501,9 +501,15 @@ def product_list(request):
     type_filter = request.GET.get("type", "")
     if type_filter in ("standard", "customised"):
         products = products.filter(product_type=type_filter)
+    stage_filter = request.GET.get("stage", "")
+    if stage_filter in Product.Stage.values:
+        products = products.filter(stage=stage_filter)
+    else:
+        stage_filter = ""
     products = products[:REPORT_ROW_CAP]
     return render(request, "core/product_list.html", {
         "products": products, "type_filter": type_filter,
+        "stage_filter": stage_filter, "stage_choices": Product.Stage.choices,
     })
 
 
@@ -564,10 +570,11 @@ def product_form(request, pk=None):
         elif any(f.errors.get("qty_per_unit") for f in formset.forms):
             messages.error(request, "Add qty.")
 
+    next_codes = {st: Product.next_code(st) for st in Product.Stage.values}
     if product:
         display_code = product.code
     else:
-        display_code = Product.next_code(Product.ProductType.STANDARD)
+        display_code = ""
 
     # Map product id → unit code for composition UI; JSON feeds the search pane.
     raw_products = list(
@@ -583,8 +590,15 @@ def product_form(request, pk=None):
     return render(request, "core/product_form.html", {
         "form": form, "formset": formset, "product": product,
         "display_code": display_code,
-        "next_spro": Product.next_code(Product.ProductType.STANDARD),
-        "next_cpro": Product.next_code(Product.ProductType.CUSTOMISED),
+        "next_codes_json": json.dumps(next_codes),
+        "stage_flags_json": json.dumps({
+            st: Product.stage_defaults(st) for st in Product.Stage.values
+        }),
+        "wire_stages_json": json.dumps(list(Product.WIRE_STAGES)),
+        "makes_from": (
+            list(Product.objects.filter(pk__in=product.makes_from()).order_by("code"))
+            if product else []
+        ),
         "mode": mode, "readonly": readonly,
         "blockers": product.delete_blockers() if product else [],
         "window_title": "Products",
@@ -737,6 +751,9 @@ def product_print_list(request):
     type_filter = request.GET.get("type", "")
     if type_filter in ("standard", "customised"):
         products = products.filter(product_type=type_filter)
+    stage_filter = request.GET.get("stage", "")
+    if stage_filter in Product.Stage.values:
+        products = products.filter(stage=stage_filter)
     products = products[:REPORT_ROW_CAP]
     return render(request, "core/product_print_list.html", {
         "products": products, "type_filter": type_filter,
@@ -1291,8 +1308,16 @@ def purchase_form(request, pk=None):
             "id", "name", "code", "hsn_code", "gst_percent",
             "unit_weight_kg", "unit__code", "unit__is_weight",
             "category_id", "category__name",
+            "stage", "can_buy", "can_sell",
         )
     )
+    # Picker shows can_buy products; keep anything already on this document pickable.
+    in_doc = (
+        set(purchase.lines.exclude(product_id=None).values_list("product_id", flat=True))
+        if purchase else set()
+    )
+    for row in products:
+        row["in_doc"] = row["id"] in in_doc
     packing_materials = list(
         PackingMaterial.choosable().values("id", "name", "code")
     )
@@ -2320,9 +2345,17 @@ def bill_form(request, pk=None):
         .prefetch_related("bom_lines__raw_material__price_history", "price_history")
     )
     costs = costing.unit_costs_for(products)
+    # Picker shows can_sell products; keep anything already on this bill / slip pickable.
+    in_doc = set()
+    if bill:
+        in_doc.update(bill.lines.exclude(product_id=None).values_list("product_id", flat=True))
+        if bill.dispatch_id:
+            in_doc.update(bill.dispatch.lines.values_list("product_id", flat=True))
     products_payload = [
         {
             "id": p.id, "name": p.name, "code": p.code, "hsn_code": p.hsn_code,
+            "stage": p.stage, "can_sell": p.can_sell, "can_buy": p.can_buy,
+            "in_doc": p.pk in in_doc,
             "gst_percent": p.gst_percent, "sale_rate": p.sale_rate,
             "unit__code": p.unit.code if p.unit_id else "",
             "category_id": p.category_id, "party_id": p.party_id,

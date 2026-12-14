@@ -932,9 +932,9 @@ class RateEngineViewTests(TestCase):
 
     def test_product_and_bill_forms_drop_rate_sheet(self):
         r = self.client.get("/products/new/")
-        self.assertContains(r, "Goods Type")
-        self.assertContains(r, "Raw Material")
-        self.assertContains(r, "Finished Goods")
+        self.assertContains(r, "Stage")
+        self.assertContains(r, "Raw material (copper rod, aluminium)")
+        self.assertContains(r, "Finished wire / cable")
         self.assertNotContains(r, ">Formula</th>")
         self.assertNotContains(r, "Masters → Product Categories")
         r = self.client.get("/bills/new/?source=blank")
@@ -1172,9 +1172,9 @@ class RateEngineViewTests(TestCase):
         )
         self.assertEqual(finished.goods_type_label(), "Finished Goods")
         r = self.client.get("/products/new/")
-        self.assertContains(r, "Goods Type")
-        self.assertContains(r, "Raw Material")
-        self.assertContains(r, "Finished Goods")
+        self.assertContains(r, "Stage")
+        self.assertContains(r, "Raw material (copper rod, aluminium)")
+        self.assertContains(r, "Finished wire / cable")
 
     def test_eval_payload_exposes_goods_type_without_changing_rate(self):
         self.cat.goods_type = ProductCategory.GoodsType.RAW_MATERIAL

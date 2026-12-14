@@ -316,7 +316,7 @@ function applyPurAccount(fromUser){
 function fillProductSelect(){
   const sel = document.getElementById("eProduct");
   if(!sel) return;
-  PRODUCTS.forEach(p => {
+  PRODUCTS.filter(p => p.can_buy || p.in_doc).forEach(p => {  // purchase picker: can_buy only
     const o = document.createElement("option");
     o.value = p.id;
     o.textContent = `${p.name} (${p.code})`;

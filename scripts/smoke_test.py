@@ -22,16 +22,16 @@ company = CompanyProfile.objects.create(
     address="Plot 12, MIDC, Pune", bank_details="HDFC Bank A/c 12345 IFSC HDFC0000123",
 )
 
-# Masters — SPRO for standard, CPRO for customised (linked to party)
-resin = Product.objects.create(name="Resin", product_type="standard", unit=kg)
-fiber = Product.objects.create(name="Fiber", product_type="standard", unit=kg)
+# Masters — stage-prefixed codes (RM-0001 …); customised products link to a party
+resin = Product.objects.create(name="Resin", product_type="standard", stage="raw", unit=kg)
+fiber = Product.objects.create(name="Fiber", product_type="standard", stage="raw", unit=kg)
 sheet = Product.objects.create(
-    name="Sheet 4x8", product_type="standard", unit=nos,
+    name="Sheet 4x8", product_type="standard", stage="finished", unit=nos,
     unit_weight_kg=Decimal("4.0"), gst_percent=Decimal("18"),
 )
-assert resin.code == "SPRO00000001", resin.code
-assert fiber.code == "SPRO00000002", fiber.code
-assert sheet.code == "SPRO00000003", sheet.code
+assert resin.code == "RM-0001", resin.code
+assert fiber.code == "RM-0002", fiber.code
+assert sheet.code == "FW-0001", sheet.code
 BomLine.objects.create(finished_product=sheet, raw_material=resin, qty_per_unit=Decimal("2.5"))
 BomLine.objects.create(finished_product=sheet, raw_material=fiber, qty_per_unit=Decimal("1.2"))
 # Delete blocked while used as raw material
@@ -50,15 +50,15 @@ interstate_party = Party.objects.create(
 )
 # Customised product linked to customer
 custom_sheet = Product.objects.create(
-    name="Sheet 4x8 Special", product_type="customised", party=party,
+    name="Sheet 4x8 Special", product_type="customised", stage="finished", party=party,
     unit_weight_kg=Decimal("4.2"), gst_percent=Decimal("18"),
 )
-assert custom_sheet.code == "CPRO00000001", custom_sheet.code
+assert custom_sheet.code == "FW-0002", custom_sheet.code
 # Customised product linked to supplier
 custom_resin = Product.objects.create(
-    name="Resin Grade-X", product_type="customised", party=supplier,
+    name="Resin Grade-X", product_type="customised", stage="raw", party=supplier,
 )
-assert custom_resin.code == "CPRO00000002", custom_resin.code
+assert custom_resin.code == "RM-0003", custom_resin.code
 print("PRODUCT TYPES OK:", resin.code, custom_sheet.code, "→", party.name, ";", custom_resin.code, "→", supplier.name)
 
 # Purchase entry: stock in + supplier ledger credit (INTAC-style lines + discount)

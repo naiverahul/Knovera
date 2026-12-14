@@ -200,12 +200,47 @@ class Unit(models.Model):
         return cls.objects.get(code="NOS")
 
 
+class ProductQuerySet(models.QuerySet):
+    """Picker / search filters shared by every product dropdown and the search API."""
+
+    def for_picker(self, stage=None, can_sell=None, can_buy=None, can_make=None):
+        """Restrict to stages (comma string or list) and/or capability flags.
+
+        Every argument is optional; ``None`` / blank means "do not filter".
+        """
+        qs = self
+        stages = Product.parse_stages(stage)
+        if stages:
+            qs = qs.filter(stage__in=stages)
+        for name, val in (("can_sell", can_sell), ("can_buy", can_buy), ("can_make", can_make)):
+            if val is not None:
+                qs = qs.filter(**{name: bool(val)})
+        return qs
+
+    def from_params(self, params):
+        """Apply ``stage=a,b`` / ``can_sell=1`` / ``can_buy=1`` / ``can_make=1`` from a QueryDict."""
+        def flag(key):
+            raw = (params.get(key) or "").strip().lower()
+            if raw in ("1", "true", "yes", "on"):
+                return True
+            if raw in ("0", "false", "no", "off"):
+                return False
+            return None
+
+        return self.for_picker(
+            stage=params.get("stage"), can_sell=flag("can_sell"),
+            can_buy=flag("can_buy"), can_make=flag("can_make"),
+        )
+
+
 class Product(models.Model):
     """SKU master. Standard (catalog) or customised (linked to one customer/supplier).
 
-    Any product can be produced and/or purchased. Raw vs finished is
-    ``Product.goods_type`` (set on the SKU).
-    Unique business key is ``code``: SPRO######## or CPRO######## (immutable, up to 1 crore each).
+    Every product has a ``stage`` (chemical → raw → compound → bare wire → finished,
+    plus packing) and can be bought / made / sold per the ``can_*`` flags.
+    ``goods_type`` (raw vs finished) is derived from the stage on every save.
+    Unique business key is ``code``: stage prefix + 4 digits, e.g. RM-0001
+    (immutable; sequence is per prefix and shared by standard / customised SKUs).
     """
 
     class ProductType(models.TextChoices):
@@ -216,17 +251,51 @@ class Product(models.Model):
         RAW_MATERIAL = "raw_material", "Raw Material"
         FINISHED_GOODS = "finished_goods", "Finished Goods"
 
-    CODE_DIGITS = 8  # SPRO/CPRO + 8 digits → up to 1 crore each
-    CODE_PREFIX = {
-        ProductType.STANDARD: "SPRO",
-        ProductType.CUSTOMISED: "CPRO",
+    class Stage(models.TextChoices):
+        CHEMICAL = "chemical", "Chemical (for PVC compound)"
+        RAW = "raw", "Raw material (copper rod, aluminium)"
+        COMPOUND = "compound", "PVC compound"
+        BARE = "bare", "Bare wire (drawn)"
+        FINISHED = "finished", "Finished wire / cable"
+        PACKING = "packing", "Packing material"
+
+    class Metal(models.TextChoices):
+        COPPER = "copper", "Copper"
+        ALUMINIUM = "aluminium", "Aluminium"
+
+    CODE_DIGITS = 4
+    STAGE_PREFIX = {
+        "chemical": "CH", "raw": "RM", "compound": "PC",
+        "bare": "BW", "finished": "FW", "packing": "PK",
     }
+    # (can_buy, can_make, can_sell) given to a new product of each stage.
+    STAGE_FLAGS = {
+        "chemical": (True, False, False),
+        "raw": (True, False, False),
+        "compound": (True, True, True),
+        "bare": (True, True, True),
+        "finished": (False, True, True),
+        "packing": (True, False, False),
+    }
+    STAGE_GOODS_TYPE = {
+        "chemical": "raw_material", "raw": "raw_material", "packing": "raw_material",
+        "compound": "finished_goods", "bare": "finished_goods", "finished": "finished_goods",
+    }
+    # Stages that carry copper / size / cores in the spec block.
+    WIRE_STAGES = ("bare", "finished")
 
     name = models.CharField(max_length=120)
     code = models.CharField(
         max_length=16, unique=True,
-        help_text="Unique immutable code. Auto SPRO00000001 / CPRO00000001 — never changed after create.",
+        help_text="Unique immutable code: stage prefix + 4 digits (RM-0001). Never changed after create.",
     )
+    stage = models.CharField(
+        max_length=10, choices=Stage.choices, blank=True, default="", db_index=True,
+        help_text="Where this product sits in the copper-wire chain. Sets the code prefix and defaults.",
+    )
+    can_buy = models.BooleanField(default=False, help_text="Bought from suppliers.")
+    can_make = models.BooleanField(default=False, help_text="Made in our factory.")
+    can_sell = models.BooleanField(default=False, help_text="Sold to customers.")
     product_type = models.CharField(
         max_length=12, choices=ProductType.choices, default=ProductType.STANDARD,
     )
@@ -246,7 +315,7 @@ class Product(models.Model):
         blank=True,
         default="",
         db_index=True,
-        help_text="Raw Material or Finished Goods. Set on the product, not a category.",
+        help_text="Derived from stage on save: chemical / raw / packing = Raw Material, the rest Finished Goods.",
     )
     unit_weight_kg = models.DecimalField(
         max_digits=10, decimal_places=3, null=True, blank=True,
@@ -263,6 +332,30 @@ class Product(models.Model):
     )
     hsn_code = models.CharField(max_length=10, blank=True)
     gst_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0"))
+    # ERP spec block — all optional.
+    metal = models.CharField(max_length=10, choices=Metal.choices, blank=True, default="")
+    size_sqmm = models.DecimalField(
+        "Size (sq.mm)", max_digits=6, decimal_places=2, null=True, blank=True,
+    )
+    cores = models.PositiveSmallIntegerField(null=True, blank=True)
+    coil_length_m = models.PositiveSmallIntegerField("Coil length (m)", null=True, blank=True)
+    cu_kg_per_km = models.DecimalField(
+        "Copper kg per km", max_digits=8, decimal_places=3, null=True, blank=True,
+        help_text="Standard conductor weight, used for the overweight check and costing.",
+    )
+    pack_qty = models.DecimalField(
+        "Pack size", max_digits=10, decimal_places=3, null=True, blank=True,
+        help_text="How much goes in one pack, in this product's unit (e.g. 90 m per coil).",
+    )
+    std_cost = models.DecimalField(
+        "Standard cost", max_digits=12, decimal_places=2, null=True, blank=True,
+        help_text="Cost per unit used for stock value and count variance.",
+    )
+    min_cover_months = models.DecimalField(
+        "Minimum stock (months of use)", max_digits=4, decimal_places=1, null=True, blank=True,
+        validators=[MinValueValidator(Decimal("0"))],
+        help_text="Warn when stock falls below this many months of normal use.",
+    )
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     cached_stock = models.DecimalField(
@@ -270,6 +363,8 @@ class Product(models.Model):
         help_text="Write-time projection of on-hand qty in the product's unit. "
                   "StockLedger stays the source of truth; maintained transactionally.",
     )
+
+    objects = ProductQuerySet.as_manager()
 
     class Meta:
         ordering = ["product_type", "name"]
@@ -298,34 +393,45 @@ class Product(models.Model):
         )
 
     @classmethod
-    def code_prefix(cls, product_type: str) -> str:
-        return cls.CODE_PREFIX.get(product_type, cls.CODE_PREFIX[cls.ProductType.STANDARD])
+    def parse_stages(cls, raw) -> list[str]:
+        """``"raw,bare"`` / list → valid stage keys (unknown values dropped)."""
+        if not raw:
+            return []
+        parts = raw.split(",") if isinstance(raw, str) else list(raw)
+        valid = set(cls.Stage.values)
+        return [p.strip() for p in parts if p and p.strip() in valid]
 
     @classmethod
-    def next_code(cls, product_type: str = "standard") -> str:
-        """Next unique code: SPRO00000001 / CPRO00000001. Always incremental per type."""
-        prefix = cls.code_prefix(product_type)
-        digits = cls.CODE_DIGITS
+    def stage_for_goods_type(cls, goods_type: str) -> str:
+        """Legacy goods_type → stage (raw_material → raw, otherwise finished)."""
+        return "raw" if goods_type == cls.GoodsType.RAW_MATERIAL else "finished"
+
+    @classmethod
+    def stage_defaults(cls, stage: str) -> dict:
+        buy, make, sell = cls.STAGE_FLAGS.get(stage, cls.STAGE_FLAGS["finished"])
+        return {"can_buy": buy, "can_make": make, "can_sell": sell}
+
+    @classmethod
+    def code_prefix(cls, stage: str = "") -> str:
+        return cls.STAGE_PREFIX.get(stage or "", cls.STAGE_PREFIX["finished"])
+
+    @classmethod
+    def next_code(cls, stage: str = "finished", *, lock: bool = False) -> str:
+        """Next free code for the stage prefix: RM-0001, RM-0002 … Always incremental.
+
+        ``lock=True`` (used by save) row-locks the prefix's existing rows so two
+        concurrent creates serialise instead of both taking the same number.
+        """
+        prefix = f"{cls.code_prefix(stage)}-"
+        qs = cls.objects.filter(code__startswith=prefix)
+        if lock:
+            qs = qs.select_for_update()
         max_seq = 0
-        for code in cls.objects.filter(code__istartswith=prefix).values_list("code", flat=True):
-            code = (code or "").strip().upper()
-            suffix = code[len(prefix):] if code.startswith(prefix) else ""
+        for code in qs.values_list("code", flat=True):
+            suffix = (code or "")[len(prefix):]
             if suffix.isdigit():
                 max_seq = max(max_seq, int(suffix))
-        seq = max_seq + 1
-        if seq > 10**digits:
-            raise ValidationError(
-                f"Product code sequence exceeded {10**digits:,} (1 crore) for {prefix}. Contact support."
-            )
-        while True:
-            candidate = f"{prefix}{seq:0{digits}d}"
-            if not cls.objects.filter(code__iexact=candidate).exists():
-                return candidate
-            seq += 1
-            if seq > 10**digits:
-                raise ValidationError(
-                    f"Product code sequence exceeded {10**digits:,} (1 crore) for {prefix}. Contact support."
-                )
+        return f"{prefix}{max_seq + 1:0{cls.CODE_DIGITS}d}"
 
     def ensure_code(self):
         """Assign code only once. Never change an existing code (or product_type)."""
@@ -338,7 +444,7 @@ class Product(models.Model):
                 self.code = row[0]
                 self.product_type = row[1]
                 return
-        self.code = self.next_code(self.product_type or self.ProductType.STANDARD)
+        self.code = self.next_code(self.stage, lock=True)
 
     def clean(self):
         if self.product_type == self.ProductType.CUSTOMISED:
@@ -347,13 +453,38 @@ class Product(models.Model):
         else:
             self.party = None
 
+    def resolve_stage(self) -> str:
+        """Stage to store: explicit, else inferred from legacy goods_type (blank → finished)."""
+        if self.stage:
+            return self.stage
+        return self.stage_for_goods_type(self.effective_goods_type())
+
+    @transaction.atomic
     def save(self, *args, **kwargs):
         if self.product_type != self.ProductType.CUSTOMISED:
             self.party = None
         if not self.unit_id:
             self.unit = Unit.get_nos()
+        adding = self._state.adding
+        self.stage = self.resolve_stage()
+        self.goods_type = self.STAGE_GOODS_TYPE[self.stage]
+        if adding and not (self.can_buy or self.can_make or self.can_sell):
+            for k, v in self.stage_defaults(self.stage).items():
+                setattr(self, k, v)
         self.ensure_code()
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None:
+            kwargs["update_fields"] = {*update_fields, "stage", "goods_type", "code"}
         super().save(*args, **kwargs)
+
+    def makes_from(self, seen=None) -> set:
+        """Ids of every product that goes into this one, at any depth (BOM walk)."""
+        seen = seen if seen is not None else set()
+        for line in self.bom_lines.select_related("raw_material"):
+            if line.raw_material_id not in seen:
+                seen.add(line.raw_material_id)
+                line.raw_material.makes_from(seen)
+        return seen
 
     @property
     def is_customised(self) -> bool:

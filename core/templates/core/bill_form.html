@@ -468,7 +468,7 @@ function lineAmount(qty, rate, disc){ return (Number(qty)||0) * netRate(rate, di
 function fillProductSelect(){
   const sel = document.getElementById("eProduct");
   if(!sel) return;
-  PRODUCTS.forEach(p => {
+  PRODUCTS.filter(p => p.can_sell || p.in_doc).forEach(p => {  // sale picker: can_sell only
     const o = document.createElement("option");
     o.value = p.id;
     o.textContent = p.name;

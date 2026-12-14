@@ -9,10 +9,7 @@ from decimal import Decimal
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from core.models import BomLine, Product, ProductCategory, RawMaterialPrice, Unit
-
-RAW = ProductCategory.GoodsType.RAW_MATERIAL
-FIN = ProductCategory.GoodsType.FINISHED_GOODS
+from core.models import BomLine, Product, RawMaterialPrice, Unit
 
 # name, rate Rs/kg, kg per 1 kg of PVC compound
 CHEMICALS = [
@@ -34,10 +31,10 @@ class Command(BaseCommand):
     def handle(self, *args, **opts):
         kg = Unit.objects.get(code="KG")
 
-        def prod(name, goods):
+        def prod(name, stage):
             p, _ = Product.objects.get_or_create(
                 name=name,
-                defaults={"product_type": Product.ProductType.STANDARD, "unit": kg, "goods_type": goods},
+                defaults={"product_type": Product.ProductType.STANDARD, "unit": kg, "stage": stage},
             )
             return p
 
@@ -53,18 +50,18 @@ class Command(BaseCommand):
                 finished_product=parent, raw_material=child, defaults={"qty_per_unit": Decimal(qty)},
             )
 
-        compound = prod("PVC Compound (demo recipe)", FIN)
+        compound = prod("PVC Compound (demo recipe)", Product.Stage.COMPOUND)
         for name, rate, qty in CHEMICALS:
-            chem = prod(name, RAW)
+            chem = prod(name, Product.Stage.CHEMICAL)
             price(chem, rate)
             bom(compound, chem, qty)
 
-        rod = prod("Copper rod 8mm", RAW)
+        rod = prod("Copper rod 8mm", Product.Stage.RAW)
         price(rod, "845")
-        bare = prod("Bare copper wire (drawn)", FIN)
+        bare = prod("Bare copper wire (drawn)", Product.Stage.BARE)
         bom(bare, rod, "1.0200")  # 2% drawing loss
 
-        wire = prod("PVC copper wire 1.5 sq.mm (per kg)", FIN)
+        wire = prod("PVC copper wire 1.5 sq.mm (per kg)", Product.Stage.FINISHED)
         bom(wire, bare, "0.7200")
         bom(wire, compound, "0.2800")
         self.stdout.write(self.style.SUCCESS("Chain ready: compound, bare wire, PVC wire."))

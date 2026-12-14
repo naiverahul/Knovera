@@ -311,6 +311,41 @@ def backup_report(request):
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
+def product_search(request):
+    """Product picker search.
+
+    Query params (all optional): ``q`` name/code/HSN text, ``stage`` comma list
+    (``raw,bare``), ``can_sell=1`` / ``can_buy=1`` / ``can_make=1``,
+    ``active=0`` to include inactive, ``limit`` (default 50, max 200).
+    """
+    from django.db.models import Q
+
+    params = request.query_params
+    qs = Product.objects.select_related("unit")
+    if params.get("active") != "0":
+        qs = qs.filter(is_active=True)
+    qs = qs.from_params(params)
+    q = (params.get("q") or "").strip()
+    if q:
+        qs = qs.filter(Q(name__icontains=q) | Q(code__icontains=q) | Q(hsn_code__icontains=q))
+    try:
+        limit = max(1, min(int(params.get("limit") or 50), 200))
+    except ValueError:
+        limit = 50
+    rows = [
+        {
+            "id": p.pk, "code": p.code, "name": p.name, "stage": p.stage,
+            "unit": p.unit.code if p.unit_id else "",
+            "hsn": p.hsn_code or "",
+            "can_buy": p.can_buy, "can_make": p.can_make, "can_sell": p.can_sell,
+        }
+        for p in qs.order_by("name")[:limit]
+    ]
+    return Response({"ok": True, "products": rows})
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
 def raw_material_price_history(request, product_code: str):
     """Price timeline + weighted average for one product code."""
     product = Product.objects.filter(code__iexact=product_code.strip()).first()

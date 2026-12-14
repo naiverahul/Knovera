@@ -452,6 +452,7 @@ def mobile_products(request):
         qs = qs.filter(Product.goods_type_q(ProductCategory.GoodsType.RAW_MATERIAL))
     elif goods == "finished":
         qs = qs.filter(Product.goods_type_q(ProductCategory.GoodsType.FINISHED_GOODS))
+    qs = qs.from_params(request.query_params)
     if request.query_params.get("active") == "1":
         qs = qs.filter(is_active=True)
     page_obj, meta = _pager(request, qs)
@@ -541,6 +542,8 @@ def _product_save(request, pk):
         return _fail(_ve(exc), 422)
     if product is None:
         product = Product(name=name[:120], unit=unit, category=cat, gst_percent=gst, sale_rate=sale)
+        if data.get("stage") in Product.Stage.values:
+            product.stage = data.get("stage")
         if data.get("hsn"):
             product.hsn_code = str(data.get("hsn"))[:10]
         try:
@@ -555,6 +558,8 @@ def _product_save(request, pk):
             product.category = cat
         product.gst_percent = gst
         product.sale_rate = sale
+        if data.get("stage") in Product.Stage.values:
+            product.stage = data.get("stage")
         if "hsn" in data:
             product.hsn_code = str(data.get("hsn") or "")[:10]
         if "is_active" in data:

@@ -89,39 +89,62 @@ class ProductForm(forms.ModelForm):
     class Meta:
         model = Product
         fields = [
-            "product_type", "party", "category", "goods_type", "name", "unit", "unit_weight_kg",
+            "stage", "can_buy", "can_make", "can_sell",
+            "product_type", "party", "category", "name", "unit", "unit_weight_kg",
+            "metal", "size_sqmm", "cores", "coil_length_m", "cu_kg_per_km",
+            "pack_qty", "std_cost", "min_cover_months",
             "hsn_code", "gst_percent", "is_active",
         ]
         labels = {
+            "stage": "Stage",
+            "can_buy": "Buy",
+            "can_make": "Make",
+            "can_sell": "Sell",
             "product_type": "Type",
             "party": "Linked party",
             "category": "Category",
-            "goods_type": "Goods Type",
             "unit_weight_kg": "Weight (kg)",
             "unit": "Unit",
             "hsn_code": "HSN",
             "gst_percent": "GST %",
+            "min_cover_months": "Min stock (months)",
         }
         help_texts = {
             "party": "Required for customised products.",
             "unit_weight_kg": "Optional.",
+            "can_buy": "", "can_make": "", "can_sell": "",
         }
         widgets = {
             "unit_weight_kg": forms.NumberInput(attrs={"step": "0.001", "placeholder": "Optional"}),
             "gst_percent": forms.NumberInput(attrs={"step": "0.01"}),
+            "size_sqmm": forms.NumberInput(attrs={"step": "0.01", "min": "0"}),
+            "cores": forms.NumberInput(attrs={"step": "1", "min": "1"}),
+            "coil_length_m": forms.NumberInput(attrs={"step": "1", "min": "1"}),
+            "cu_kg_per_km": forms.NumberInput(attrs={"step": "0.001", "min": "0"}),
+            "pack_qty": forms.NumberInput(attrs={"step": "0.001", "min": "0"}),
+            "std_cost": forms.NumberInput(attrs={"step": "0.01", "min": "0"}),
+            "min_cover_months": forms.NumberInput(attrs={"step": "0.1", "min": "0"}),
         }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         Unit.ensure_standards()
+        self.fields["stage"].required = True
+        self.fields["stage"].choices = [("", "— select stage —")] + list(Product.Stage.choices)
+        if not self.instance.pk and not self.is_bound:
+            # Flag defaults are re-applied client-side when the stage changes.
+            self.fields["stage"].initial = ""
+        if self.instance.pk and not self.instance.stage:
+            self.initial["stage"] = self.instance.resolve_stage()
+        for flag in ("can_buy", "can_make", "can_sell"):
+            self.fields[flag].required = False
+        self.fields["metal"].required = False
         self.fields["party"].queryset = Party.objects.filter(is_active=True).order_by("name")
         self.fields["party"].required = False
         self.fields["party"].empty_label = "— Select customer or supplier —"
         self.fields["category"].queryset = ProductCategory.objects.filter(is_active=True)
         self.fields["category"].required = False
         self.fields["category"].widget = forms.HiddenInput()
-        self.fields["goods_type"].required = False
-        self.fields["goods_type"].choices = [("", "— select —")] + list(Product.GoodsType.choices)
         self.fields["unit"].queryset = Unit.objects.filter(is_active=True).order_by("code")
         self.fields["unit"].required = True
         self.fields["unit_weight_kg"].required = False
@@ -147,6 +170,9 @@ class ProductForm(forms.ModelForm):
                 self.add_error("party", "Select a customer or supplier for this customised product.")
         else:
             cleaned["party"] = None
+        if cleaned.get("stage") and cleaned["stage"] not in Product.WIRE_STAGES:
+            for name in ("size_sqmm", "cores", "coil_length_m", "cu_kg_per_km"):
+                cleaned[name] = None
         return cleaned
 
 

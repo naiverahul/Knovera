@@ -6,15 +6,21 @@
 <div class="actions no-print">
   <a class="btn" id="productNew" href="{% url 'product-new' %}">+ New product (F2)</a>
   {% if "bookings" in access_keys %}<a class="btn secondary" href="{% url 'booking-new' %}">+ Book order</a>{% endif %}
-  <a class="btn secondary" href="{% url 'product-print' %}?format=pdf{% if type_filter %}&amp;type={{ type_filter }}{% endif %}" target="_blank">Print list</a>
-  <a class="btn {% if type_filter == '' %}{% else %}secondary{% endif %}" href="{% url 'product-list' %}">All</a>
-  <a class="btn {% if type_filter == 'standard' %}{% else %}secondary{% endif %}" href="{% url 'product-list' %}?type=standard">Standard</a>
-  <a class="btn {% if type_filter == 'customised' %}{% else %}secondary{% endif %}" href="{% url 'product-list' %}?type=customised">Customised</a>
+  <a class="btn secondary" href="{% url 'product-print' %}?format=pdf{% if type_filter %}&amp;type={{ type_filter }}{% endif %}{% if stage_filter %}&amp;stage={{ stage_filter }}{% endif %}" target="_blank">Print list</a>
+  <a class="btn {% if type_filter == '' %}{% else %}secondary{% endif %}" href="{% url 'product-list' %}{% if stage_filter %}?stage={{ stage_filter }}{% endif %}">All</a>
+  <a class="btn {% if type_filter == 'standard' %}{% else %}secondary{% endif %}" href="{% url 'product-list' %}?type=standard{% if stage_filter %}&amp;stage={{ stage_filter }}{% endif %}">Standard</a>
+  <a class="btn {% if type_filter == 'customised' %}{% else %}secondary{% endif %}" href="{% url 'product-list' %}?type=customised{% if stage_filter %}&amp;stage={{ stage_filter }}{% endif %}">Customised</a>
+  <select id="stageFilter" aria-label="Stage filter" onchange="location.href=this.value">
+    <option value="{% url 'product-list' %}{% if type_filter %}?type={{ type_filter }}{% endif %}">All stages</option>
+    {% for value, label in stage_choices %}
+    <option value="{% url 'product-list' %}?stage={{ value }}{% if type_filter %}&amp;type={{ type_filter }}{% endif %}"{% if stage_filter == value %} selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
   <input class="filterbox" data-filter="#prodGrid" placeholder="Search name / code / party… ( / )">
 </div>
 <table class="grid" id="prodGrid">
 <thead><tr>
-  <th>Code</th><th>Type</th><th>Name</th><th>Unit</th><th>Linked party</th>
+  <th>Code</th><th>Stage</th><th>Type</th><th>Name</th><th>Unit</th><th>Linked party</th>
   <th>HSN</th><th class="num">GST %</th>
   <th class="num">Stock</th><th class="no-print"></th>
 </tr></thead>
@@ -22,6 +28,7 @@
 {% for p in products %}
 <tr>
   <td><a href="{% url 'product-edit' p.pk %}?mode=view">{{ p.code }}</a></td>
+  <td data-stage="{{ p.stage }}">{{ p.get_stage_display }}</td>
   <td>{{ p.get_product_type_display }}</td>
   <td><a href="{% url 'product-edit' p.pk %}?mode=view">{{ p.name }}</a></td>
   <td>{% if p.unit %}{{ p.unit.code }}{% else %}—{% endif %}</td>
@@ -30,7 +37,7 @@
   <td class="num">{{ p.stock_qty|floatformat:3 }} {{ p.unit.code }}</td>
   <td class="no-print">{% if "bookings" in access_keys %}<a href="{% url 'booking-new' %}?product={{ p.pk }}">Book</a>{% endif %}</td>
 </tr>
-{% empty %}<tr><td colspan="9">No products yet.</td></tr>{% endfor %}
+{% empty %}<tr><td colspan="10">No products yet.</td></tr>{% endfor %}
 </tbody>
 </table>
 <div id="tutorialPhase" hidden data-phase="3" data-page="list" data-role="product"
