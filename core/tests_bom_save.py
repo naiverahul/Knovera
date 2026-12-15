@@ -13,7 +13,7 @@ def _post(client, url, *, name, unit, raw="", qty="", pk_fields=None):
         "product_type": "standard",
         "party": "",
         "category": "",
-        "stage": "finished",
+        "goods_type": "finished_goods",
         "name": name,
         "unit": str(unit),
         "unit_weight_kg": "",
