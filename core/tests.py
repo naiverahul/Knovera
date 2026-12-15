@@ -3924,7 +3924,7 @@ class UserAccessGrantTests(TestCase):
         self.assertContains(r, "Masters ▾")
         self.assertContains(r, "Report ▾")
         self.assertNotContains(r, "Voucher ▾")
-        self.assertContains(r, "Stock ▾")
+        self.assertNotContains(r, "Stock ▾")
         self.assertNotContains(r, "Vouchers ▾")
         self.assertNotContains(r, "Transactions ▾")
         self.assertNotContains(r, "Reports ▾")
@@ -3934,7 +3934,7 @@ class UserAccessGrantTests(TestCase):
         self.assertNotContains(r, 'href="/products/"')
         self.assertNotContains(r, "User Manager")
         self.assertNotContains(r, "Gate Scan")
-        self.assertContains(r, "Stock Reports")
+        self.assertNotContains(r, "Stock Reports")
 
     def test_dashboard_hides_ungranted_actions(self):
         from django.contrib.auth.models import User
@@ -6189,8 +6189,8 @@ class UserAccessGrantTests(TestCase):
         self.assertNotContains(r, "Masters ▾")
         self.assertNotContains(r, "Accounts ▾")
         self.assertNotContains(r, "Production ▾")
-        self.assertContains(r, "Stock ▾")
-        self.assertNotContains(r, "Gate Scan")
+        self.assertNotContains(r, "Stock ▾")
+        self.assertContains(r, 'lbl">Gate')
         self.assertContains(r, "Utility ▾")
 
     def test_report_grant_is_separate(self):
@@ -6253,10 +6253,11 @@ class UserAccessGrantTests(TestCase):
             "/vouchers/receipt/",
             "/vouchers/payment/",
             "/dispatch/",
-            "/production/",
+            "/booking/",
         ):
             self.assertContains(r, f'data-morph-src href="{href}"')
-        self.assertNotContains(r, 'data-morph-src href="/booking/"')
+        for href in ("/production/", "/reports/factory-stock/", "/expenses/"):
+            self.assertNotContains(r, f'data-morph-src href="{href}"')
         for href in (
             "/purchases/new/",
             "/bills/new/",
@@ -8070,19 +8071,13 @@ class StockReportsTests(TestCase):
         self.assertContains(r, "10.000")
         self.assertContains(r, "4.000")
 
-    def test_menu_nests_negative_stock_under_stock_reports(self):
+    def test_menu_has_no_stock_reports(self):
         r = self.client.get("/")
         self.assertEqual(r.status_code, 200)
         html = r.content.decode()
-        self.assertIn("Stock Reports", html)
-        self.assertIn("menu-flyout", html)
-        self.assertIn("Stock Ledger", html)
-        self.assertIn("Value Analysis", html)
-        self.assertIn("Aging Report", html)
-        self.assertIn("Negative Stock", html)
-        self.assertNotIn(">Stock Report<", html)
-        flyout = html.split("Stock Reports", 1)[1]
-        self.assertIn("Negative Stock", flyout)
+        self.assertNotIn("Stock ▾", html)
+        self.assertNotIn("Stock Reports", html)
+        self.assertNotIn("Negative Stock", html)
         self.assertIn("Sales Voucher", html)
         self.assertIn("Service Charges Invoice", html)
         self.assertIn("Credit Note Without Inventory", html)

@@ -370,41 +370,6 @@ window.__CHAT_API_URL__ = "{% url 'chat-api' %}";
     </div>
     {% endif %}
 
-    {% if access_keys|has_any:"report.stock,report.stock_ledger,report.negative_stock,dispatch,gate,report.pending_slips" %}
-    <div class="menu">
-      <button type="button">Stock ▾</button>
-      <div class="menu-panel">
-        {% if "report.stock" in access_keys %}<a href="{% url 'factory-stock' %}">Factory Stock Control</a>{% endif %}
-        {% if "report.stock" in access_keys or "report.stock_ledger" in access_keys or "report.negative_stock" in access_keys %}
-        <div class="has-sub">
-          <button type="button">Stock Reports <span class="caret">▸</span></button>
-          <div class="menu-flyout">
-            {% if "report.stock_ledger" in access_keys %}<a href="{% url 'report-stock-ledger' %}">Stock Ledger</a>{% endif %}
-            {% if "report.stock" in access_keys %}
-            <a href="{% url 'report-stock-summary' %}">Stock Summary</a>
-            <a href="{% url 'report-stock' %}">Stock on Hand</a>
-            <a href="{% url 'report-reels' %}">Packing with customers</a>
-            <a href="{% url 'report-reel-ledger' %}">Packing Material Ledger</a>
-            <a href="{% url 'report-stock-day-book' %}">Stock Day Book</a>
-            <a href="{% url 'report-stock-value' %}">Value Analysis</a>
-            <a href="{% url 'report-stock-under' %}">Under Stock</a>
-            <a href="{% url 'report-stock-over' %}">Over Stock</a>
-            {% endif %}
-            {% if "report.negative_stock" in access_keys %}<a href="{% url 'report-negative-stock' %}">Negative Stock</a>{% endif %}
-            {% if "report.stock" in access_keys %}<a href="{% url 'report-stock-aging' %}">Aging Report</a>{% endif %}
-          </div>
-        </div>
-        {% endif %}
-        {% if access_keys|has_any:"dispatch,gate,report.pending_slips" %}
-        {% if access_keys|has_any:"report.stock,report.stock_ledger,report.negative_stock" %}<div class="sep"></div>{% endif %}
-        <div class="hint">Gate</div>
-        {% if "report.pending_slips" in access_keys %}<a href="{% url 'report-pending-slips' %}">Pending Gate Slips</a>{% endif %}
-        {% if "dispatch" in access_keys %}<a href="{% url 'empty-return-list' %}">Empty returns</a>{% endif %}
-        {% endif %}
-      </div>
-    </div>
-    {% endif %}
-
     <div class="menu">
       <button type="button">Utility ▾</button>
       <div class="menu-panel">
@@ -444,9 +409,6 @@ window.__CHAT_API_URL__ = "{% url 'chat-api' %}";
     {% if "dispatch" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'dispatch-list' %}"><span class="ico">CH</span><span class="lbl">Challan</span></a>{% endif %}
     {% if "payments" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'voucher-list' 'payment' %}"><span class="ico">PY</span><span class="lbl">Payment</span></a>{% endif %}
     {% if "receipts" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'voucher-list' 'receipt' %}"><span class="ico">RC</span><span class="lbl">Receipt</span></a>{% endif %}
-    {% if "production" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'production-list' %}"><span class="ico">EN</span><span class="lbl">Entry</span></a>{% endif %}
-    {% if "report.stock" in access_keys %}<a class="tbtn{% if request.resolver_match.url_name == 'factory-stock' %} active{% endif %}" data-morph-src href="{% url 'factory-stock' %}"><span class="ico">ST</span><span class="lbl">Stock</span></a>{% endif %}
-    {% if "expenses" in access_keys or "report.expenses" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'expense-dashboard' %}"><span class="ico">EP</span><span class="lbl">Expense</span></a>{% endif %}
     {% if "report.sales" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'report-sales' %}"><span class="ico">RP</span><span class="lbl">Report</span></a>{% endif %}
     <a class="tbtn" data-morph-src href="{% url 'chat' %}"><span class="ico">AI</span><span class="lbl">Chat</span></a>
     {% if user.is_authenticated %}

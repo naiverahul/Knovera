@@ -211,12 +211,12 @@ class FactoryStockDashboardTests(TestCase):
         self.assertIn("material", r.content.decode())
         self.assertIn("Copper 16 No.", r.content.decode())
 
-    def test_menu_and_toolbar_link(self):
+    def test_menu_and_toolbar_link_removed(self):
         r = self.client.get("/")
         html = r.content.decode()
-        self.assertIn("/reports/factory-stock/", html)
-        self.assertIn("Factory Stock Control", html)
-        self.assertIn(">ST<", html)
+        self.assertNotIn("Factory Stock Control", html)
+        self.assertNotIn(">ST<", html)
+        self.assertEqual(self.client.get(reverse("factory-stock")).status_code, 200)
 
     def test_stock_grant_required(self):
         from .models import UserAccess
