@@ -114,6 +114,9 @@ class StockflowLoginView(auth_views.LoginView):
 
 
 SSO_MAX_AGE = 60  # seconds the ERP's hand-over link stays valid
+# Pages the ERP may open directly ("to" in the token). Access ticks still apply there.
+SSO_LANDING = {"gate": "gate-scan-page", "booking-sale": "booking-list", "booking-purchase": "booking-list"}
+SSO_LANDING_QUERY = {"booking-sale": "?kind=sale", "booking-purchase": "?kind=purchase"}
 
 
 def sso_login(request):
@@ -157,7 +160,9 @@ def sso_login(request):
     auth_login(request, user, backend="django.contrib.auth.backends.ModelBackend")
     security.record_session(request, user)
     _sync_from_erp()
-    return redirect("dashboard")
+    to = data.get("to") or ""
+    name = SSO_LANDING.get(to, "dashboard")
+    return redirect(reverse(name) + SSO_LANDING_QUERY.get(to, ""))
 
 
 def _sync_from_erp():

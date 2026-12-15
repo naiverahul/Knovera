@@ -1492,9 +1492,9 @@ class BookingReserveTests(TestCase):
         self.client.force_login(self.user)
         form = self.client.get(reverse("booking-new"))
         self.assertEqual(form.status_code, 200)
-        self.assertContains(form, "Booking Order")
+        self.assertContains(form, "Copper Booking")
         self.assertContains(form, "Add processing cost")
-        self.assertContains(form, "Raw material")
+        self.assertContains(form, "Raw copper rod")
         self.assertContains(form, "This customer's booked copper")
         self.assertContains(form, "Last booked")
         self.assertContains(form, "Qty left")
@@ -1507,7 +1507,7 @@ class BookingReserveTests(TestCase):
         po_form = self.client.get(reverse("booking-new"), {"kind": "purchase"})
         self.assertContains(po_form, "Purchase Order")
         self.assertContains(po_form, "Add processing cost")
-        self.assertContains(po_form, "This supplier's ordered copper")
+        self.assertContains(po_form, "This supplier's open orders")
         self.assertContains(po_form, "Last ordered")
         self.assertContains(po_form, "Qty left")
         self.assertContains(po_form, "Pick a supplier")
@@ -6180,15 +6180,15 @@ class UserAccessGrantTests(TestCase):
         from .models import UserAccess
 
         gate = User.objects.create_user("gate-ui", password="x")
-        UserAccess.objects.create(user=gate, keys=["gate", "notif.dispatch"])
+        UserAccess.objects.create(user=gate, keys=["dashboard", "report.stock", "notif.dispatch"])
         self.client.force_login(gate)
-        r = self.client.get("/gate/")
+        r = self.client.get("/")
         self.assertEqual(r.status_code, 200)
         self.assertNotContains(r, "Masters ▾")
         self.assertNotContains(r, "Accounts ▾")
         self.assertNotContains(r, "Production ▾")
         self.assertContains(r, "Stock ▾")
-        self.assertContains(r, "Gate Scan")
+        self.assertNotContains(r, "Gate Scan")
         self.assertContains(r, "Utility ▾")
 
     def test_report_grant_is_separate(self):
@@ -6251,10 +6251,10 @@ class UserAccessGrantTests(TestCase):
             "/vouchers/receipt/",
             "/vouchers/payment/",
             "/dispatch/",
-            "/booking/",
             "/production/",
         ):
             self.assertContains(r, f'data-morph-src href="{href}"')
+        self.assertNotContains(r, 'data-morph-src href="/booking/"')
         for href in (
             "/purchases/new/",
             "/bills/new/",
@@ -8797,7 +8797,7 @@ class SalesVoucherKindsTests(TestCase):
         self.assertContains(r, "Credit Note Without Inventory")
         self.assertContains(r, "Journal Debit Note")
         self.assertContains(r, "Delivery Note")
-        self.assertContains(r, "Export Invoice")
+        self.assertNotContains(r, "Export Invoice")
 
     def test_sales_invoice_debits_customer_and_reduces_stock(self):
         before = self.product.on_hand

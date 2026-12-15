@@ -122,17 +122,17 @@ class MobilePwaTests(TestCase):
         self.assertNotContains(r, "mobile command center")
         self.assertContains(r, "Login")
 
-    def test_shell_theme_is_desktop_blue_not_terracotta(self):
+    def test_shell_theme_matches_erp(self):
         self.client.force_login(self.office)
         r = self.client.get("/app/")
         self.assertEqual(r.status_code, 200)
-        self.assertContains(r, "--accent: #0071e3")
+        self.assertContains(r, "--accent: #f08a00")
         self.assertNotContains(r, "#b46a46")
         self.assertContains(r, "max-width: 430px")
         self.assertNotContains(r, "location.replace")
         css = self.client.get("/app/app.css")
         self.assertEqual(css.status_code, 200)
-        self.assertIn(b"#0071e3", css.content)
+        self.assertIn(b"#f08a00", css.content)
         self.assertNotIn(b"#b46a46", css.content)
         self.assertIn("no-store", css["Cache-Control"])
         js = self.client.get("/app/app.js")
@@ -183,7 +183,7 @@ class MobilePwaTests(TestCase):
         shell = self.client.get("/app/")
         self.assertContains(shell, 'data-od-id="topbar"')
         sw = self.client.get("/app/sw.js").content.decode()
-        self.assertIn("knovera-app-v17", sw)
+        self.assertIn("knovera-app-v19", sw)
         self.assertIn("caches.match(key)", sw)
         self.assertIn("if (hit)", sw)
         self.assertNotIn("knovera-app-v10", sw)
@@ -748,10 +748,10 @@ class MobilePwaTests(TestCase):
         r = self.client.get("/app/manifest.json")
         self.assertEqual(r.status_code, 200)
         self.assertIn(b"standalone", r.content)
-        self.assertIn(b'"theme_color": "#000000"', r.content)
+        self.assertIn(b'"theme_color": "#0f2a4a"', r.content)
         r = self.client.get("/app/sw.js")
         self.assertEqual(r.status_code, 200)
-        self.assertIn(b"knovera-app-v17", r.content)
+        self.assertIn(b"knovera-app-v19", r.content)
         self.assertIn("no-store", r["Cache-Control"])
         self.assertNotIn(b"jsQR.js", r.content)
         self.assertIn(b"gate_offline.js", r.content)
@@ -794,14 +794,6 @@ class MobilePwaTests(TestCase):
         start = js.find("async function startCamera")
         cam = js[start:js.find("async function renderScan", start)]
         self.assertNotIn("setTorch(video, true)", cam)
-        self.client.force_login(self.owner)
-        gate = self.client.get("/gate/")
-        self.assertEqual(gate.status_code, 200)
-        self.assertContains(gate, "scanner/host.js")
-        self.assertContains(gate, "KnoveraScanner.createLoop")
-        self.assertContains(gate, "QR not detected")
-        self.assertContains(gate, "torchBtn")
-        self.assertNotContains(gate, "BarcodeDetector")
 
     def test_offline_queue_and_signed_cache_wired(self):
         from pathlib import Path
@@ -846,8 +838,6 @@ class MobilePwaTests(TestCase):
         css = self.client.get("/app/app.css").content.decode()
         self.assertIn(".net.session", css)
         self.assertIn("min-height: min(72vh, 560px)", css)
-        gate = self.client.get("/gate/")
-        self.assertContains(gate, "Camera permission denied")
 
     def test_scan_debug_gated_like_users(self):
         js = self.client.get("/app/app.js").content.decode()

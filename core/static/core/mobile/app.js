@@ -902,7 +902,7 @@
   function scanBody(raw) {
     const value = (raw || "").trim();
     if (!value) return null;
-    return looksUuid(value) ? { qr_token: value } : { slip_no: value.toUpperCase() };
+    return looksUuid(value) || /\/c\/[\w-]+/.test(value) ? { qr_token: value } : { slip_no: value.toUpperCase() };
   }
   function slipCard(d, extra, opts) {
     opts = opts || {};
@@ -979,6 +979,9 @@
     const pending = { body: body, slip: d, decoder: decoder || "", offline: !!d._offline };
     if (!d.ok) {
       state.scan.mode = "error"; state.scan.error = d.error || "Unknown slip"; state.scan.pending = null;
+    } else if (d.source === "erp" && !d.gated && !d.can_dispatch) {
+      state.scan.mode = "error"; state.scan.error = d.slip_no + ": cannot dispatch — " + d.status_display;
+      state.scan.pending = null;
     } else if (d.gated || !d.can_dispatch) {
       state.scan.mode = "already"; state.scan.pending = pending;
     } else {
@@ -1174,7 +1177,7 @@
           <div class="kv"><span class="k">Processed at</span><span class="v">${esc((d.gated_at || "").replace("T", " ").slice(0, 16))}</span></div>
           <div class="kv"><span class="k">Processed by</span><span class="v">${esc(d.gated_by || "—")}</span></div>
         </div>
-        <a class="btn secondary" href="#/dispatch/${d.id}" style="margin-top:8px;display:flex">View dispatch</a>
+        ${d.source === "erp" ? "" : `<a class="btn secondary" href="#/dispatch/${d.id}" style="margin-top:8px;display:flex">View dispatch</a>`}
         <button class="btn" id="nextBtn">SCAN NEXT</button>`;
     } else if (mode === "success" && p) {
       body = `<div class="ok-banner"><div class="giant-ok">OK</div>STOCK UPDATED</div>
@@ -1891,7 +1894,7 @@
         root.innerHTML = `${top("Sales", { fallback: "/more", right: can("bills") ? iconPlus("/sales/new/choice") : "" })}
         <main class="page">
           ${searchBarHtml({ id: "billQ", placeholder: "Search invoices", value: qval })}
-          ${filters([["all","All"],["invoice","Invoice"],["credit","Credit"],["export","Export"]], f)}
+          ${filters([["all","All"],["invoice","Invoice"],["credit","Credit"]], f)}
           ${rows.map((b) => `<a class="card" href="#/sales/${b.id}" style="display:block">
             <div style="display:flex;justify-content:space-between"><div class="num">${esc(b.no)}</div>${chipStatus(b.kind)}</div>
             <div class="h3" style="margin-top:6px">${esc(b.party)}</div>

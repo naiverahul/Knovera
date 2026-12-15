@@ -225,6 +225,9 @@ def gate_scan(request):
 
     dispatch, confirm_method = _resolve_dispatch(request)
     if dispatch is None:
+        if write_blocked(request):
+            return Response({"ok": False, "error": "Practice mode — nothing is saved."},
+                            status=status.HTTP_409_CONFLICT)
         return Response(
             {"ok": False, "error": "Unknown slip — scan the QR on the printout."},
             status=status.HTTP_404_NOT_FOUND,

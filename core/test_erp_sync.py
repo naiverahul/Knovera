@@ -1,6 +1,6 @@
 from decimal import Decimal as D
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from core import erp_sync
 from core.models import EntryMode, Party, Product, StockLedger, Unit
@@ -155,3 +155,33 @@ class ErpSyncTests(TestCase):
         erp_sync.run(self.erp)
         erp_sync.run(self.erp)
         self.assertEqual(Unit.objects.filter(code="COIL").count(), 1)
+
+
+class SharedDatabaseTests(TestCase):
+    """Both apps in one database: ERP tables are read from their schema on this connection."""
+
+    def setUp(self):
+        from django.db import connection
+
+        with connection.cursor() as cur:
+            cur.execute("CREATE SCHEMA erp_t")
+            cur.execute(
+                "CREATE TABLE erp_t.masters_party (id bigint PRIMARY KEY, code text, kind text, name text,"
+                " contact_person text, phone text, whatsapp text, email text, gstin text, pan text,"
+                " address text, city text, state text, pincode text, credit_days int, is_active bool)"
+            )
+            cur.execute(
+                "INSERT INTO erp_t.masters_party VALUES (7, 'D-0007', 'dealer', 'Bansal Cables', '', '', '', '',"
+                " '', '', '', 'Agra', '', '', 15, true)"
+            )
+
+    def test_source_reads_erp_schema_on_default_connection(self):
+        from django.test import override_settings
+
+        with override_settings(ERP_SCHEMA="erp_t"):
+            self.assertTrue(erp_sync.configured())
+            source = erp_sync.ErpSource()
+            self.assertEqual(source.conn.alias, "default")
+            self.assertEqual([r["name"] for r in source.parties()], ["Bansal Cables"])
+            erp_sync.sync_parties(source, erp_sync.Result())
+        self.assertEqual(Party.objects.get(erp_id=7).code, "D-0007")

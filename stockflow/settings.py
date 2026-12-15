@@ -165,10 +165,16 @@ DATABASES = {
         'CONN_HEALTH_CHECKS': True,
     }
 }
+# One Postgres database shared with Orflax ERP: this app keeps its tables in
+# STOCKFLOW_DB_SCHEMA, the ERP in ERP_SCHEMA. core/erp_sync.py then reads and
+# writes ERP tables on the same connection, in the same transaction.
+if os.environ.get("STOCKFLOW_DB_SCHEMA"):
+    DATABASES["default"]["OPTIONS"] = {"options": f"-c search_path={os.environ['STOCKFLOW_DB_SCHEMA']},public"}
+ERP_SCHEMA = os.environ.get("STOCKFLOW_ERP_DB_SCHEMA", "")
 
-# Orflax ERP database (same Postgres server). Only core/erp_sync.py uses it,
-# with plain SQL: it reads ERP masters and stock, and appends stock moves.
-if os.environ.get("STOCKFLOW_ERP_DB_NAME"):
+# Orflax ERP in a separate database (older setup). Only core/erp_sync.py uses
+# it, with plain SQL: it reads ERP masters and stock, and appends stock moves.
+if os.environ.get("STOCKFLOW_ERP_DB_NAME") and not ERP_SCHEMA:
     DATABASES["erp"] = {
         'ENGINE': 'django.db.backends.postgresql',
         'NAME': os.environ["STOCKFLOW_ERP_DB_NAME"],

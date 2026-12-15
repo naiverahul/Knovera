@@ -1,5 +1,5 @@
 /* Orflax mobile PWA — cache app shell only. Never cache stock POSTs. */
-const CACHE = "knovera-app-v17";
+const CACHE = "knovera-app-v19";
 const SHELL = [
   "/app/",
   "/app/manifest.json",

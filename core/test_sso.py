@@ -41,6 +41,14 @@ class SsoLoginTests(TestCase):
         self.assertTrue(User.objects.get(username="back").is_active)
         self.assertIn("_auth_user_id", self.client.session)
 
+    def test_erp_gate_button_lands_on_gate_scan(self):
+        from django.urls import reverse
+
+        r = self.client.get("/sso/", {"t": token(u="guard", su=False, k=["gate"], to="gate")})
+        self.assertRedirects(r, reverse("gate-scan-page"), fetch_redirect_response=False)
+        r = self.client.get("/sso/", {"t": token(u="guard", su=False, k=["gate"], to="/evil/")})
+        self.assertRedirects(r, "/", fetch_redirect_response=False)
+
     @override_settings(SSO_KEY="")
     def test_off_without_key(self):
         self.assertEqual(self.client.get("/sso/", {"t": token(u="x")}).status_code, 404)

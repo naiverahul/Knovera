@@ -43,6 +43,7 @@ def branding(request):
         "script_prefix": getattr(settings, "SCRIPT_PREFIX", "") or "",
         "csrf_cookie_name": getattr(settings, "CSRF_COOKIE_NAME", "csrftoken"),
         "production_in_erp": getattr(settings, "PRODUCTION_IN_ERP", False),
+        "erp_url": getattr(settings, "ERP_URL", "/") or "/",
     }
 
 

@@ -4,7 +4,7 @@ from django.contrib.auth import views as auth_views
 from django.urls import include, path
 from django.views.generic import RedirectView
 
-from core import api, expense_views, mobile, mobile_ops, tutorial, views, views_auth
+from core import api, expense_views, gate_api, mobile, mobile_ops, tutorial, views, views_auth
 from core.chat import views as chat_views
 
 urlpatterns = [
@@ -125,6 +125,7 @@ urlpatterns = [
     path("bills/<int:pk>/print/", views.bill_print, name="bill-print"),
 
     path("gate/", views.gate_scan_page, name="gate-scan-page"),
+    path("api/gate/erp/", gate_api.erp_gate_api, name="erp-gate-api"),
 
     path("app/", mobile.mobile_app, name="mobile-app"),
     path("app/manifest.json", mobile.mobile_manifest, name="mobile-manifest"),
@@ -215,6 +216,7 @@ urlpatterns = [
     path("reports/dispatch/", views.report_dispatch, name="report-dispatch"),
     path("reports/booking-pnl/", views.report_booking_pnl, name="report-booking-pnl"),
     path("reports/booking-ledger/", views.report_booking_ledger, name="report-booking-ledger"),
+    path("reports/booking-ledger/<slug:slug>/", views.booking_account_ledger, name="booking-account-ledger"),
     path("reports/booking-product/", views.report_booking_product, name="report-booking-product"),
     path("reports/booking-age/", views.report_booking_age, name="report-booking-age"),
     path("reports/customer-ledger/", views.report_customer_ledger, name="report-customer-ledger"),

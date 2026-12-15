@@ -20,7 +20,7 @@ from django.db import IntegrityError, models, transaction
 from django.db.models.deletion import ProtectedError
 from django.db.models import Case, Count, DateField, DecimalField, F, Q, Sum, Value, When
 from django.db.models.functions import Coalesce, TruncDate, TruncMonth
-from django.http import HttpResponse, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -95,8 +95,8 @@ from .models import (
     Unit,
 )
 from . import (
-    ar_reports, auto_adjust, booking_options, booking_position, booking_reports, costing, detail_reports, factory_stock,
-    hot_cache, ledger_desk, purchase_reports, rate_engine, rate_eval_cache, returnable, sales_reports,
+    ar_reports, auto_adjust, booking_options, booking_position, booking_reports, booking_types, costing,
+    detail_reports, factory_stock, hot_cache, ledger_desk, purchase_reports, rate_engine, rate_eval_cache, returnable, sales_reports,
     stock_reports, supplier_reports, unified_ledger,
 )
 from .party_balance import ar_ap_totals, balances_as_of
@@ -3133,6 +3133,7 @@ def booking_list(request):
     date_from, date_to = _date_range(request, default_days=365)
     status_filter = (request.GET.get("status") or "").strip()
     kind_filter = (request.GET.get("kind") or "").strip()
+    mode_filter = (request.GET.get("mode") or "").strip()
     party_id = (request.GET.get("party") or "").strip()
     category_id = (request.GET.get("category") or "").strip()
     goods_type = (request.GET.get("goods_type") or "").strip()
@@ -3151,6 +3152,8 @@ def booking_list(request):
         qs = qs.filter(status=status_filter)
     if kind_filter in Booking.Kind.values:
         qs = qs.filter(kind=kind_filter)
+    if mode_filter in Booking.Mode.values:
+        qs = qs.filter(mode=mode_filter)
     if party_id.isdigit():
         qs = qs.filter(party_id=int(party_id))
     if category_id.isdigit():
@@ -3184,6 +3187,8 @@ def booking_list(request):
         "date_to": date_to,
         "status_filter": status_filter,
         "kind_filter": kind_filter,
+        "mode_filter": mode_filter,
+        "modes": [(mode, label) for _slug, mode, label in booking_types.TYPES],
         "party_id": party_id,
         "category_id": category_id,
         "goods_type": goods_type,
@@ -3254,27 +3259,37 @@ def booking_form(request, pk=None):
     else:
         raw_kind = (request.GET.get("kind") or "").strip().lower()
         raw_mode = (request.GET.get("mode") or "").strip().lower()
-        if raw_mode == Booking.Mode.SUPPLIER or raw_kind == Booking.Kind.PURCHASE:
-            kind = Booking.Kind.PURCHASE
-            mode = Booking.Mode.SUPPLIER
-        elif raw_mode == Booking.Mode.CUST_FG:
-            kind = Booking.Kind.SALE
-            mode = Booking.Mode.CUST_FG
-        else:
-            kind = Booking.Kind.SALE
-            mode = Booking.Mode.CUST_FULL
+        if raw_mode not in Booking.Mode.values:
+            raw_mode = ""
+        pre = (request.GET.get("product") or "").strip()
+        if not raw_mode and raw_kind == Booking.Kind.PURCHASE:
+            raw_mode = Booking.Mode.SUPPLIER
+        if not raw_mode and pre.isdigit():
+            hit = Product.objects.filter(pk=int(pre)).first()
+            if hit is not None:
+                raw_mode = booking_types.mode_for_product(hit)
+        mode = raw_mode or Booking.Mode.CUST_FULL
+        kind = Booking.kind_for_mode(mode)
     preselect = request.GET.get("product") or ""
     parties = list(
         Party.objects.filter(is_active=True).values(
             "id", "name", "code", "city", "gstin", "party_type",
         )
     )
-    products = list(
-        Product.objects.filter(is_active=True).select_related("unit", "category").values(
-            "id", "name", "code", "unit__code", "hsn_code",
-            "category_id", "category__name", "category__goods_type", "goods_type",
-        )
-    )
+    products = []
+    for p in Product.objects.filter(is_active=True).select_related("unit", "category"):
+        products.append({
+            "id": p.pk, "name": p.name, "code": p.code,
+            "unit__code": p.unit.code if p.unit_id else "",
+            "hsn_code": p.hsn_code,
+            "category_id": p.category_id,
+            "category__name": p.category.name if p.category_id else "",
+            "category__goods_type": p.category.goods_type if p.category_id else "",
+            "goods_type": p.goods_type,
+            "book_group": booking_types.category_label(p),
+            "fits_line": booking_types.line_fits(mode, p),
+            "fits_material": booking_types.material_fits(mode, p),
+        })
     readonly = bool(booking) and not booking.can_edit()
     blockers = booking.delete_blockers() if booking else ["Save the booking first."]
     return render(request, "core/booking_form.html", {
@@ -3285,6 +3300,8 @@ def booking_form(request, pk=None):
         "preselect": preselect,
         "mode": mode,
         "kind": kind,
+        "type_label": booking_types.LABEL_FOR_MODE[mode],
+        "booking_types": booking_types.TYPES,
         "is_supplier": kind == Booking.Kind.PURCHASE,
         "is_full": mode == Booking.Mode.CUST_FULL,
         "readonly": readonly,
@@ -3542,6 +3559,57 @@ def report_booking_ledger(request):
         "date_from": date_from, "date_to": date_to,
         "prev_url": prev_url, "next_url": next_url,
     })
+
+
+@office
+def booking_account_ledger(request, slug):
+    """Dr/Cr ledger for supplier PO and customer bookings. Copper keeps its FIFO lot ledger."""
+    if slug == "copper":
+        return redirect(f"{reverse('report-booking-ledger')}?{request.GET.urlencode()}")
+    mode = booking_types.MODE_FOR_SLUG.get(slug)
+    if mode is None:
+        raise Http404("Unknown booking type.")
+    date_from, date_to = _booking_report_period(request)
+    accounts = booking_reports.account_parties(mode)
+    raw = (request.GET.get("party") or "").strip()
+    party = next((p for p in accounts if raw.isdigit() and p.pk == int(raw)), None)
+    prev_url = next_url = ""
+    if party is not None:
+        i = accounts.index(party)
+        base = f"from={date_from:%Y-%m-%d}&to={date_to:%Y-%m-%d}&party="
+        if i > 0:
+            prev_url = f"?{base}{accounts[i - 1].pk}"
+        if i < len(accounts) - 1:
+            next_url = f"?{base}{accounts[i + 1].pk}"
+    ctx = {
+        "slug": slug, "mode": mode, "type_label": booking_types.LABEL_FOR_MODE[mode],
+        "is_supplier": mode == Booking.Mode.SUPPLIER,
+        "party": party, "accounts": accounts,
+        "date_from": date_from, "date_to": date_to,
+        "prev_url": prev_url, "next_url": next_url,
+    }
+    if party is not None:
+        ctx["ledger"] = booking_reports.account_ledger(mode, party.pk, date_from, date_to)
+    else:
+        ctx["summary"] = booking_reports.account_summary(mode, date_to)
+    if request.GET.get("csv") == "1":
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        if party is not None:
+            led = ctx["ledger"]
+            w.writerow(["Date", "Particulars", "Product", "Rate", "Qty Cr", "Qty Dr", "Credit", "Debit", "Balance"])
+            w.writerow(["", "Opening balance", "", "", "", "", "", "", led["opening"]])
+            for r in led["rows"]:
+                w.writerow([r["date"], r["doc"], r["product"].name, r["rate"], r["qty_cr"], r["qty_dr"],
+                            r["amt_cr"], r["amt_dr"], r["balance"]])
+        else:
+            w.writerow(["Party", "Booked (Cr)", "Drawn (Dr)", "Balance"])
+            for r in ctx["summary"]:
+                w.writerow([r["party"].name, r["amt_cr"], r["amt_dr"], r["balance"]])
+        resp = HttpResponse(buf.getvalue(), content_type="text/csv")
+        resp["Content-Disposition"] = f'attachment; filename="booking-{slug}-{date_from}-to-{date_to}.csv"'
+        return resp
+    return render(request, "core/report_booking_account.html", ctx)
 
 
 @office
@@ -4553,7 +4621,8 @@ def bill_format_upload(request, pk):
 
 @login_required
 def gate_scan_page(request):
-    return render(request, "core/gate_scan.html")
+    """Gate scanning lives in the ERP now. Old bookmarks and alerts land there."""
+    return redirect("/dispatch/gate/")
 
 
 # ---------------------------------------------------------------- reports

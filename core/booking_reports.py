@@ -9,7 +9,7 @@ from decimal import Decimal
 
 from . import booking_fifo
 from .ar_reports import aging_labels, bucket_index
-from .models import Booking, BookingLine, BookingMaterial, Product, Purchase, prefetch_booking_draws
+from .models import Bill, Booking, BookingLine, BookingMaterial, Product, Purchase, prefetch_booking_draws
 
 ZERO = Decimal("0")
 QTY = Decimal("0.001")
@@ -268,3 +268,136 @@ def supplier_party_groups(date_from, date_to, *, party_id=None, product_id=None)
             },
         })
     return out
+
+
+def _line_moves(line):
+    """[(date, sort, doc_label, link, qty_cr, qty_dr)] for one booking line.
+
+    Booked qty is credit. A purchase (supplier PO) or sale bill (customer
+    booking) drawing the line is debit. A debit note against a purchase, or a
+    full credit note on a sale, gives qty back as credit. Other notes skip.
+    """
+    b = line.booking
+    out = [(b.booking_date, 0, f"Booking {b.booking_no}", ("booking", b.pk), line.qty, ZERO)]
+    if b.kind == Booking.Kind.PURCHASE:
+        for d in line.purchase_draws.all():
+            p = d.purchase
+            doc = (p.supplier_bill_no or "").strip() or p.purchase_no
+            qty = d.qty or ZERO
+            if p.doc_type == Purchase.DocType.DEBIT_NOTE and p.against_purchase_id:
+                out.append((p.purchase_date, 1, f"Debit Note {doc}", ("purchase", p.pk), qty, ZERO))
+            elif p.doc_type not in Purchase.BOOKING_FREE_TYPES:
+                out.append((p.purchase_date, 1, f"Purchase {doc}", ("purchase", p.pk), ZERO, qty))
+    else:
+        for d in line.bill_draws.all():
+            bill = d.bill
+            units = d.units or ZERO
+            if bill.doc_type == Bill.DocType.CREDIT_NOTE and (bill.reel_return or "") == "full":
+                out.append((bill.bill_date, 1, f"Credit Note {bill.bill_no}", ("bill", bill.pk), units, ZERO))
+            elif bill.doc_type not in Bill.NOTE_TYPES:
+                out.append((bill.bill_date, 1, f"Bill {bill.bill_no}", ("bill", bill.pk), ZERO, units))
+    return out
+
+
+def _account_lines(mode, party_id=None):
+    qs = (
+        BookingLine.objects.filter(booking__mode=mode)
+        .exclude(booking__status__in=[Booking.Status.DRAFT, Booking.Status.CANCELLED])
+        .select_related("booking__party", "product__unit")
+        .prefetch_related(*prefetch_booking_draws("purchase_draws", "bill_draws"))
+    )
+    if party_id:
+        qs = qs.filter(booking__party_id=party_id)
+    return qs
+
+
+def account_parties(mode):
+    """Parties with a live booking of this type, for the account picker."""
+    from .models import Party
+
+    ids = (
+        Booking.objects.filter(mode=mode)
+        .exclude(status__in=[Booking.Status.DRAFT, Booking.Status.CANCELLED])
+        .values_list("party_id", flat=True).distinct()
+    )
+    return list(Party.objects.filter(pk__in=ids).order_by("name"))
+
+
+def account_ledger(mode, party_id, date_from, date_to):
+    """Account-style Dr/Cr booking ledger for one party.
+
+    Credit = booked. Debit = drawn by purchase / sale bill. Amount is qty at
+    the booked rate of that line, so the running balance is the value still
+    open on this party's bookings. Rows before ``date_from`` fold into opening.
+    """
+    moves = []
+    for line in _account_lines(mode, party_id):
+        for day, sort, doc, link, cr, dr in _line_moves(line):
+            if date_to is not None and day > date_to:
+                continue
+            moves.append({
+                "date": day, "sort": sort, "doc": doc, "link": link,
+                "product": line.product, "rate": line.booked_rate,
+                "qty_cr": _q(cr, QTY), "qty_dr": _q(dr, QTY),
+                "amt_cr": _q(cr * line.booked_rate, Decimal("0.01")),
+                "amt_dr": _q(dr * line.booked_rate, Decimal("0.01")),
+            })
+    moves.sort(key=lambda m: (m["date"], m["sort"], m["doc"]))
+
+    opening = ZERO
+    open_qty = defaultdict(lambda: ZERO)
+    rows = []
+    balance = ZERO
+    qty_bal = defaultdict(lambda: ZERO)
+    tot = {"qty_cr": ZERO, "qty_dr": ZERO, "amt_cr": ZERO, "amt_dr": ZERO}
+    for m in moves:
+        delta = m["amt_cr"] - m["amt_dr"]
+        qty_bal[m["product"].pk] += m["qty_cr"] - m["qty_dr"]
+        if date_from is not None and m["date"] < date_from:
+            opening += delta
+            open_qty[m["product"].pk] += m["qty_cr"] - m["qty_dr"]
+            continue
+        if not rows:
+            balance = opening
+        balance += delta
+        for k in tot:
+            tot[k] += m[k]
+        rows.append({**m, "balance": balance})
+    if not rows:
+        balance = opening
+
+    products = {m["product"].pk: m["product"] for m in moves}
+    by_product = [
+        {"product": products[pid], "opening": _q(open_qty[pid], QTY), "closing": _q(qty, QTY)}
+        for pid, qty in qty_bal.items()
+    ]
+    by_product.sort(key=lambda r: r["product"].name.lower())
+    return {
+        "opening": opening,
+        "rows": rows,
+        "totals": tot,
+        "closing": balance,
+        "by_product": by_product,
+    }
+
+
+def account_summary(mode, date_to):
+    """One row per party: booked, drawn and open value up to ``date_to``."""
+    acc = {}
+    for line in _account_lines(mode):
+        rec = acc.setdefault(line.booking.party_id, {
+            "party": line.booking.party, "amt_cr": ZERO, "amt_dr": ZERO,
+        })
+        for day, _sort, _doc, _link, cr, dr in _line_moves(line):
+            if date_to is not None and day > date_to:
+                continue
+            rec["amt_cr"] += cr * line.booked_rate
+            rec["amt_dr"] += dr * line.booked_rate
+    rows = []
+    for rec in acc.values():
+        rec["amt_cr"] = _q(rec["amt_cr"], Decimal("0.01"))
+        rec["amt_dr"] = _q(rec["amt_dr"], Decimal("0.01"))
+        rec["balance"] = rec["amt_cr"] - rec["amt_dr"]
+        rows.append(rec)
+    rows.sort(key=lambda r: r["party"].name.lower())
+    return rows

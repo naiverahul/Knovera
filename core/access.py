@@ -100,7 +100,7 @@ OFFICE_KEYS = tuple(
 GATE_KEYS = ("gate", "notif.dispatch")
 
 OPEN_URLS = frozenset({
-    "login", "logout", "sso-login",
+    "login", "logout", "sso-login", "erp-gate-api",
     "two-factor-verify", "two-factor-setup", "two-factor-disable", "recovery-codes",
     "security-home",
     "session-revoke", "session-revoke-others", "trusted-device-forget",
@@ -205,6 +205,7 @@ URL_FEATURES = {
     "report-booking-ledger": "bookings",
     "report-booking-product": "bookings",
     "report-booking-age": "bookings",
+    "booking-account-ledger": "bookings",
     "bill-list": "bills",
     "bill-new": "bills",
     "bill-edit": "bills",

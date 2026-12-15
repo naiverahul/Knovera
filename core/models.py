@@ -334,6 +334,10 @@ class Product(models.Model):
     gst_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("0"))
     # ERP spec block — all optional.
     metal = models.CharField(max_length=10, choices=Metal.choices, blank=True, default="")
+    erp_category = models.CharField(
+        max_length=14, blank=True, default="",
+        help_text="ERP product category (raw_cu, raw_al, consumable, …). Decides which booking types take it.",
+    )
     size_sqmm = models.DecimalField(
         "Size (sq.mm)", max_digits=6, decimal_places=2, null=True, blank=True,
     )
@@ -2286,9 +2290,9 @@ class Booking(models.Model):
         (customer) or SUPPLIER (purchase) and render as a plain booking.
         """
 
-        CUST_FG = "cust_fg", "Customer — finished good only"
-        CUST_FULL = "cust_full", "Customer — raw material + processing"
-        SUPPLIER = "supplier", "Supplier — raw material"
+        CUST_FG = "cust_fg", "Customer Booking"
+        CUST_FULL = "cust_full", "Copper Booking"
+        SUPPLIER = "supplier", "Supplier Booking / PO"
 
     COMMITTED_STATUSES = (Status.CONFIRMED, Status.PARTIAL)
 
@@ -3265,6 +3269,7 @@ class Booking(models.Model):
             if product is None or not product.is_active:
                 raise ValidationError(f"Unknown or inactive product id {pid}.")
             quotes[pid] = booking_quote(product, reserved_override=already.get(pid, Decimal("0")))
+        cls._check_types(mode, locked.values(), materials)
 
         now = timezone.now()
         booking = cls(
@@ -3330,6 +3335,16 @@ class Booking(models.Model):
 
         cls._write_processing(booking, processing)
         return booking
+
+    @classmethod
+    def _check_types(cls, mode, line_products, materials):
+        from . import booking_types
+
+        material_products = []
+        if mode == cls.Mode.CUST_FULL and materials:
+            ids = [i for i in (_row_pid(m) for m in materials) if i > 0]
+            material_products = list(Product.objects.filter(pk__in=ids))
+        booking_types.check(mode, list(line_products), material_products)
 
     @classmethod
     def _write_processing(cls, booking, processing):
@@ -3417,6 +3432,13 @@ class Booking(models.Model):
             if product is None or not product.is_active:
                 raise ValidationError(f"Unknown or inactive product id {pid}.")
             quotes[pid] = booking_quote(product, reserved_override=already.get(pid, Decimal("0")))
+        had_lines = {ln.product_id for ln in existing}
+        had_materials = set(self.materials.values_list("product_id", flat=True))
+        type(self)._check_types(
+            self.mode,
+            [p for p in locked.values() if p.pk not in had_lines],
+            [m for m in materials or [] if _row_pid(m) not in had_materials],
+        )
 
         self.party = party
         if booking_date:
@@ -3560,6 +3582,13 @@ class Booking(models.Model):
         self.dispatch = dispatch
         self.save(update_fields=["dispatch"])
         return dispatch
+
+
+def _row_pid(raw) -> int:
+    try:
+        return int(raw.get("product_id") or raw.get("product") or 0)
+    except (TypeError, ValueError, AttributeError):
+        return 0
 
 
 def prefetch_booking_draws(*lookups):
