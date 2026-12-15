@@ -1,6 +1,8 @@
 <div class="actions no-print" style="flex-wrap:wrap">
-  <a class="btn small secondary" href="{% url 'report-booking-ledger' %}">Customer Party Wise</a>
+  <a class="btn small secondary" href="{% url 'booking-account-ledger' 'supplier' %}">Supplier Ledger (Dr / Cr)</a>
   <a class="btn small secondary" href="{% url 'report-booking-ledger' %}?side=supplier">Supplier Party Wise</a>
-  <a class="btn small secondary" href="{% url 'report-booking-product' %}">Product Wise</a>
-  <a class="btn small secondary" href="{% url 'report-booking-age' %}">Age Analysis</a>
+  <a class="btn small secondary" href="{% url 'report-booking-ledger' %}">Copper Ledger</a>
+  <a class="btn small secondary" href="{% url 'report-booking-product' %}">Copper Product Wise</a>
+  <a class="btn small secondary" href="{% url 'report-booking-age' %}">Copper Age Analysis</a>
+  <a class="btn small secondary" href="{% url 'booking-account-ledger' 'customer' %}">Customer Ledger (Dr / Cr)</a>
 </div>

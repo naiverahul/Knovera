@@ -1,6 +1,6 @@
 {% extends "core/base.html" %}
 {% load static %}
-{% block topbar_title %}{% if booking %}{{ booking.document_title }} {{ booking.booking_no }}{% elif is_supplier %}Purchase order{% else %}Booking{% endif %}{% endblock %}
+{% block topbar_title %}{{ type_label }}{% if booking %} {{ booking.booking_no }}{% endif %}{% endblock %}
 {% block head %}
 <link rel="stylesheet" href="{% static 'core/lookup.css' %}">
 <style>
@@ -49,14 +49,14 @@ button.ibar{font-family:inherit}
 {% block content %}
 <div class="intac-win">
   <div class="intac-win-title">
-    <span>{% if is_supplier %}Purchase Order{% else %}Booking Order{% endif %}{% if booking %} — {{ booking.booking_no }}{% endif %}</span>
+    <span>{{ type_label }}{% if booking %} — {{ booking.booking_no }}{% endif %}</span>
     {% if booking %}<small>{{ booking.get_status_display }}</small>{% endif %}
   </div>
 
   <form id="bookingForm" {% if readonly %}onsubmit="return false"{% endif %}>
     {% csrf_token %}
     <div class="intac-bar no-print">
-      <a class="ibar new" href="{% url 'booking-new' %}" title="F2 New"><span class="ii">NW</span>New</a>
+      <a class="ibar new" href="{% url 'booking-new' %}?mode={{ mode }}" title="F2 New"><span class="ii">NW</span>New</a>
       {% if booking %}
       <a class="ibar edit" href="{% url 'booking-edit' booking.pk %}" title="F3 Modify"><span class="ii">ED</span>Modify</a>
       {% if blockers %}
@@ -75,7 +75,7 @@ button.ibar{font-family:inherit}
       {% else %}
       <button class="ibar print" type="button" id="btnSavePrint" title="F6 Save &amp; print"{% if readonly %} disabled{% endif %}><span class="ii">PR</span>Save+Print</button>
       {% endif %}
-      <a class="ibar exit" href="{% url 'booking-list' %}" title="Esc Exit"><span class="ii">EX</span>Exit</a>
+      <a class="ibar exit" href="{% url 'booking-list' %}?mode={{ mode }}" title="Esc Exit"><span class="ii">EX</span>Exit</a>
     </div>
 
     <div class="bk-body">
@@ -84,9 +84,10 @@ button.ibar{font-family:inherit}
         <div>
           {% if not booking %}
           <div class="bk-row kind-row">
-            <label>Kind</label>
-            <label><input type="radio" name="kindPick" value="sale" {% if not is_supplier %}checked{% endif %}> Customer</label>
-            <label><input type="radio" name="kindPick" value="purchase" {% if is_supplier %}checked{% endif %}> Supplier</label>
+            <label>Type</label>
+            {% for slug, type_mode, label in booking_types %}
+            <label><input type="radio" name="kindPick" value="{% if type_mode == 'supplier' %}purchase{% else %}sale{% endif %}" data-mode="{{ type_mode }}" {% if type_mode == mode %}checked{% endif %}> {{ label }}</label>
+            {% endfor %}
           </div>
           {% endif %}
           <div class="bk-row"><label id="partyLabel">{% if is_supplier %}Supplier{% else %}Customer{% endif %}</label>
@@ -106,7 +107,7 @@ button.ibar{font-family:inherit}
 
       {% if is_full or is_supplier %}
       <div id="customerBook" class="panel">
-        <h2 style="margin:0 0 6px;font-size:14px" id="customerBookTitle">{% if is_supplier %}This supplier's ordered copper{% else %}This customer's booked copper{% endif %}</h2>
+        <h2 style="margin:0 0 6px;font-size:14px" id="customerBookTitle">{% if is_supplier %}This supplier's open orders{% else %}This customer's booked copper{% endif %}</h2>
         <p id="customerBookEmpty" style="margin:0;color:var(--muted);font-size:13px">{% if is_supplier %}Pick a supplier. Quantity left, last ordered rate and average load here.{% else %}Pick a customer. Quantity left, last booked rate and average load here.{% endif %}</p>
         <table class="grid" id="customerBookTable" style="display:none;margin:0">
           <thead>
@@ -123,11 +124,12 @@ button.ibar{font-family:inherit}
       </div>
       {% endif %}
       {% if is_full %}
-      <h2 style="margin:8px 0 6px;font-size:15px">Raw material</h2>
+      <h2 style="margin:8px 0 6px;font-size:15px">Raw copper rod</h2>
+      <p style="color:var(--muted);font-size:12px;margin:-2px 0 8px">Bare wire sales draw this by weight (raw to finished).</p>
       <table class="grid" id="materialGrid">
         <thead>
           <tr>
-            <th>Raw material</th><th class="num">Qty</th><th class="num">Rate ₹</th><th class="num">Amount ₹</th><th></th>
+            <th>Raw copper rod</th><th class="num">Qty</th><th class="num">Rate ₹</th><th class="num">Amount ₹</th><th></th>
           </tr>
         </thead>
         <tbody id="materialBody"></tbody>
@@ -136,9 +138,10 @@ button.ibar{font-family:inherit}
         <button type="button" class="btn secondary" id="btnAddMaterial"{% if readonly %} disabled{% endif %}>+ Add raw material</button>
       </div>
 
-      <div class="opt-head"><h2>Finished product <span style="font-weight:400;color:var(--muted)">(optional information)</span></h2></div>
+      <div class="opt-head"><h2>Bare wire <span style="font-weight:400;color:var(--muted)">(optional information)</span></h2></div>
       {% else %}
-      <h2 style="margin:8px 0 6px;font-size:15px">{% if is_supplier %}Raw material{% else %}Finished product{% endif %}</h2>
+      <h2 style="margin:8px 0 6px;font-size:15px">{% if is_supplier %}Material{% else %}PVC compound / finished wire{% endif %}</h2>
+      <p style="color:var(--muted);font-size:12px;margin:-2px 0 8px">{% if is_supplier %}Raw copper rod, raw metal (except copper), chemicals, packing, consumables. A purchase of the same item draws it.{% else %}A sale of the same product draws it.{% endif %}</p>
       {% endif %}
       <table class="grid" id="lineGrid">
         <thead>
@@ -234,7 +237,7 @@ const MODE_SALE = "cust_fg";
 const MODE_FULL = "cust_full";
 const MODE_PO = "supplier";
 const NEW_URL = "{% url 'booking-new' %}";
-const LIST_URL = "{% url 'booking-list' %}";
+const LIST_URL = "{% url 'booking-list' %}?mode={{ mode|escapejs }}";
 const HAS_BOOKING = {{ booking|yesno:"true,false" }};
 const BOOKING_DELETABLE = {% if booking and not blockers %}true{% else %}false{% endif %};
 const F3_HREF = "{% if booking %}{% url 'booking-edit' booking.pk %}{% else %}{% url 'booking-list' %}{% endif %}";

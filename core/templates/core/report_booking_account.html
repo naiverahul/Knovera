@@ -1,0 +1,105 @@
+{% extends "core/base.html" %}
+{% block topbar_title %}{{ type_label }} — Booking Ledger{% endblock %}
+{% block content %}
+<h1>{{ type_label }} — Booking Ledger {{ date_from|date:"d/m/Y" }} To {{ date_to|date:"d/m/Y" }}</h1>
+<p style="color:var(--muted);margin:-6px 0 14px">
+  <b>Credit</b> = booked. <b>Debit</b> = {% if is_supplier %}received on a purchase{% else %}billed on a sale{% endif %} against that booking.
+  {% if is_supplier %}A debit note against a purchase gives qty back (credit).{% else %}A full credit note gives qty back (credit).{% endif %}
+  Amount is qty at the booked rate. Balance is value still open.
+</p>
+
+<form class="filters no-print" method="get">
+  <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
+  <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
+  <div><label>Account</label>
+    <select name="party" onchange="this.form.submit()">
+      <option value="">— All —</option>
+      {% for p in accounts %}
+      <option value="{{ p.id }}" {% if party and party.id == p.id %}selected{% endif %}>{{ p.name }} ({{ p.code }})</option>
+      {% endfor %}
+    </select>
+  </div>
+  <button class="btn small" type="submit">Show</button>
+  <a class="btn small secondary" href="?all=1{% if party %}&amp;party={{ party.pk }}{% endif %}">All</a>
+  {% if prev_url %}<a class="btn small secondary" href="{{ prev_url }}">Previous</a>{% else %}<button class="btn small secondary" type="button" disabled>Previous</button>{% endif %}
+  {% if next_url %}<a class="btn small secondary" href="{{ next_url }}">Next</a>{% else %}<button class="btn small secondary" type="button" disabled>Next</button>{% endif %}
+  <button class="btn small secondary" type="button" onclick="print()">Print</button>
+  <a class="btn small secondary" href="?from={{ date_from|date:'Y-m-d' }}&amp;to={{ date_to|date:'Y-m-d' }}{% if party %}&amp;party={{ party.pk }}{% endif %}&amp;csv=1">CSV</a>
+  <a class="btn small secondary" href="{% url 'booking-new' %}?mode={{ mode }}">+ New</a>
+</form>
+
+{% if party %}
+<p><b>{{ party.name }}</b>{% if party.code %} · {{ party.code }}{% endif %}</p>
+<table class="grid">
+<thead>
+<tr>
+  <th>Date</th><th>Particulars</th><th>Product</th>
+  <th class="num">Qty Cr</th><th class="num">Qty Dr</th><th class="num">Rate ₹</th>
+  <th class="num">Credit ₹</th><th class="num">Debit ₹</th><th class="num">Balance ₹</th>
+</tr>
+</thead>
+<tbody>
+<tr class="total">
+  <td>{{ date_from|date:"d/m/Y" }}</td><td colspan="7">Opening balance</td>
+  <td class="num">{{ ledger.opening|floatformat:2 }} {% if ledger.opening < 0 %}Dr{% else %}Cr{% endif %}</td>
+</tr>
+{% for r in ledger.rows %}
+<tr>
+  <td>{{ r.date|date:"d/m/Y" }}</td>
+  <td>
+    {% if r.link.0 == "booking" %}<a href="{% url 'booking-edit' r.link.1 %}"><b>{{ r.doc }}</b></a>
+    {% elif r.link.0 == "purchase" %}<a href="{% url 'purchase-edit' r.link.1 %}">{{ r.doc }}</a>
+    {% else %}<a href="{% url 'bill-edit' r.link.1 %}">{{ r.doc }}</a>{% endif %}
+  </td>
+  <td>{{ r.product.name }}</td>
+  <td class="num">{% if r.qty_cr %}{{ r.qty_cr }}{% endif %}</td>
+  <td class="num">{% if r.qty_dr %}{{ r.qty_dr }}{% endif %}</td>
+  <td class="num">{{ r.rate|floatformat:2 }}</td>
+  <td class="num">{% if r.amt_cr %}{{ r.amt_cr|floatformat:2 }}{% endif %}</td>
+  <td class="num">{% if r.amt_dr %}{{ r.amt_dr|floatformat:2 }}{% endif %}</td>
+  <td class="num">{{ r.balance|floatformat:2 }} {% if r.balance < 0 %}Dr{% else %}Cr{% endif %}</td>
+</tr>
+{% empty %}
+<tr><td colspan="9">No booking movement in this range.</td></tr>
+{% endfor %}
+<tr class="total">
+  <td colspan="3">Total</td>
+  <td class="num">{{ ledger.totals.qty_cr }}</td><td class="num">{{ ledger.totals.qty_dr }}</td><td></td>
+  <td class="num">{{ ledger.totals.amt_cr|floatformat:2 }}</td><td class="num">{{ ledger.totals.amt_dr|floatformat:2 }}</td>
+  <td class="num">{{ ledger.closing|floatformat:2 }} {% if ledger.closing < 0 %}Dr{% else %}Cr{% endif %}</td>
+</tr>
+</tbody>
+</table>
+
+<h2 style="margin-top:18px">Qty open by product</h2>
+<table class="grid" style="max-width:640px">
+<thead><tr><th>Product</th><th class="num">Opening</th><th class="num">Closing</th><th>Unit</th></tr></thead>
+<tbody>
+{% for p in ledger.by_product %}
+<tr><td>{{ p.product.name }}</td><td class="num">{{ p.opening }}</td><td class="num">{{ p.closing }}</td><td>{{ p.product.unit.code }}</td></tr>
+{% empty %}
+<tr><td colspan="4">—</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% else %}
+<table class="grid">
+<thead>
+<tr><th>Party</th><th class="num">Booked (Cr) ₹</th><th class="num">Drawn (Dr) ₹</th><th class="num">Balance ₹</th><th class="no-print"></th></tr>
+</thead>
+<tbody>
+{% for r in summary %}
+<tr>
+  <td>{{ r.party.name }}</td>
+  <td class="num">{{ r.amt_cr|floatformat:2 }}</td>
+  <td class="num">{{ r.amt_dr|floatformat:2 }}</td>
+  <td class="num">{{ r.balance|floatformat:2 }} {% if r.balance < 0 %}Dr{% else %}Cr{% endif %}</td>
+  <td class="no-print"><a href="?party={{ r.party.pk }}&amp;from={{ date_from|date:'Y-m-d' }}&amp;to={{ date_to|date:'Y-m-d' }}">Ledger</a></td>
+</tr>
+{% empty %}
+<tr><td colspan="5">No {{ type_label|lower }} entries yet.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+{% endblock %}

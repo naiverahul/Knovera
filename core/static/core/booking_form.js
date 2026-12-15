@@ -51,7 +51,7 @@ if (window.Lookup) {
 }
 document.querySelectorAll("input[name=kindPick]").forEach(el => {
   el.addEventListener("change", () => {
-    location.href = NEW_URL + "?mode=" + (el.value === "purchase" ? MODE_PO : MODE_FULL);
+    location.href = NEW_URL + "?mode=" + (el.dataset.mode || (el.value === "purchase" ? MODE_PO : MODE_FULL));
   });
 });
 
@@ -61,8 +61,9 @@ const quotes = {};
 let materialBalances = {};
 let materialBalanceError = "";
 
-function productOptionHtml(selected, rawOnly){
-  return PRODUCTS.filter(p => !rawOnly || (p.goods_type || p.category__goods_type) !== "finished_goods").map(p =>
+function productOptionHtml(selected, material){
+  const fits = p => (material ? p.fits_material : p.fits_line) || String(p.id) === String(selected);
+  return PRODUCTS.filter(fits).map(p =>
     `<option value="${p.id}" ${String(p.id)===String(selected)?"selected":""}>${p.name} (${p.code})</option>`
   ).join("");
 }
@@ -85,7 +86,7 @@ function attachProductLookup(sel){
         value: o.value,
         code: p.code || "",
         name: p.name || o.textContent.trim(),
-        cat: p.category__name || "",
+        cat: p.book_group || p.category__name || "",
         unit: p.unit__code || "",
       };
     }),
@@ -638,7 +639,7 @@ document.addEventListener("keydown", e => {
     location.href = LIST_URL;
     return;
   }
-  if (e.key === "F2") { e.preventDefault(); location.href = NEW_URL; }
+  if (e.key === "F2") { e.preventDefault(); location.href = NEW_URL + "?mode=" + MODE; }
   if (e.key === "F3") {
     e.preventDefault();
     location.href = F3_HREF;

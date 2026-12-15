@@ -1492,9 +1492,9 @@ class BookingReserveTests(TestCase):
         self.client.force_login(self.user)
         form = self.client.get(reverse("booking-new"))
         self.assertEqual(form.status_code, 200)
-        self.assertContains(form, "Booking Order")
+        self.assertContains(form, "Copper Booking")
         self.assertContains(form, "Add processing cost")
-        self.assertContains(form, "Raw material")
+        self.assertContains(form, "Raw copper rod")
         self.assertContains(form, "This customer's booked copper")
         self.assertContains(form, "Last booked")
         self.assertContains(form, "Qty left")
@@ -1507,7 +1507,7 @@ class BookingReserveTests(TestCase):
         po_form = self.client.get(reverse("booking-new"), {"kind": "purchase"})
         self.assertContains(po_form, "Purchase Order")
         self.assertContains(po_form, "Add processing cost")
-        self.assertContains(po_form, "This supplier's ordered copper")
+        self.assertContains(po_form, "This supplier's open orders")
         self.assertContains(po_form, "Last ordered")
         self.assertContains(po_form, "Qty left")
         self.assertContains(po_form, "Pick a supplier")
@@ -6242,10 +6242,10 @@ class UserAccessGrantTests(TestCase):
             "/vouchers/receipt/",
             "/vouchers/payment/",
             "/dispatch/",
-            "/booking/",
             "/production/",
         ):
             self.assertContains(r, f'data-morph-src href="{href}"')
+        self.assertNotContains(r, 'data-morph-src href="/booking/"')
         for href in (
             "/purchases/new/",
             "/bills/new/",

@@ -14,9 +14,10 @@
   Confirmed orders commit finished goods first; leftover qty is a make / material need.
 </p>
 <div class="actions no-print">
-  <a class="btn" id="bookingNew" href="{% url 'booking-new' %}">+ Book order (F2)</a>
-  <a class="btn secondary" href="{% url 'report-booking-ledger' %}">Customer ledger</a>
-  <a class="btn secondary" href="{% url 'report-booking-ledger' %}?side=supplier">Supplier ledger</a>
+  <a class="btn" id="bookingNew" href="{% url 'booking-new' %}{% if mode_filter %}?mode={{ mode_filter }}{% endif %}">+ Book order (F2)</a>
+  <a class="btn secondary" href="{% url 'booking-account-ledger' 'supplier' %}">Supplier ledger</a>
+  <a class="btn secondary" href="{% url 'report-booking-ledger' %}">Copper ledger</a>
+  <a class="btn secondary" href="{% url 'booking-account-ledger' 'customer' %}">Customer ledger</a>
   <a class="btn secondary" href="{% url 'material-dashboard' %}">Material</a>
   <a class="btn secondary" href="{% url 'report-booking-pnl' %}">Profit / loss</a>
   <input class="filterbox" data-filter="#bkGrid" placeholder="Search id / party / product… ( / )">
@@ -30,11 +31,12 @@
     <input type="date" name="due_from" value="{{ due_from }}"></div>
   <div class="frow" style="margin:0"><label>Delivery to</label>
     <input type="date" name="due_to" value="{{ due_to }}"></div>
-  <div class="frow" style="margin:0"><label>Kind</label>
-    <select name="kind">
+  {% if kind_filter %}<input type="hidden" name="kind" value="{{ kind_filter }}">{% endif %}
+  <div class="frow" style="margin:0"><label>Type</label>
+    <select name="mode">
       <option value="">All</option>
-      {% for val, label in kinds %}
-      <option value="{{ val }}" {% if kind_filter == val %}selected{% endif %}>{{ label }}</option>
+      {% for val, label in modes %}
+      <option value="{{ val }}" {% if mode_filter == val %}selected{% endif %}>{{ label }}</option>
       {% endfor %}
     </select></div>
   <div class="frow" style="margin:0"><label>Status</label>
@@ -75,7 +77,7 @@
 <tr>
   <th>Booking</th><th>Party</th><th>Date</th>
   <th class="num">Qty (kg)</th><th class="num">Rate ₹</th><th class="num">Amount ₹</th>
-  <th>Kind</th><th>Product</th><th>Delivery</th><th>Status</th>
+  <th>Type</th><th>Product</th><th>Delivery</th><th>Status</th>
   <th class="no-print"></th>
 </tr>
 </thead>
@@ -88,7 +90,7 @@
   <td class="num">{% if b.print_qty %}{{ b.print_qty }}{% else %}—{% endif %}</td>
   <td class="num">{% if b.print_rate != None %}{{ b.print_rate|floatformat:2 }}{% else %}—{% endif %}</td>
   <td class="num">{{ b.print_total }}</td>
-  <td>{% if b.kind == 'purchase' %}Order{% else %}Booking{% endif %}</td>
+  <td>{{ b.get_mode_display }}</td>
   <td>
     {% if b.product_label %}{{ b.product_label }}{% else %}—{% endif %}
   </td>
@@ -114,7 +116,7 @@
 <script src="{% static 'core/lookup.js' %}"></script>
 <script src="{% static 'core/tutorial.js' %}"></script>
 <script>
-document.addEventListener("keydown", e => { if (e.key === "F2") location.href = "{% url 'booking-new' %}"; });
+document.addEventListener("keydown", e => { if (e.key === "F2") location.href = document.getElementById("bookingNew").href; });
 (function () {
   const PARTIES = {{ parties_json|safe }};
   const MAP = Object.fromEntries(PARTIES.map(p => [String(p.id), p]));

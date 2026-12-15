@@ -1,7 +1,7 @@
 {% extends "core/base.html" %}
-{% block topbar_title %}Booking Report — {% if side == "supplier" %}Supplier{% else %}Customer{% endif %} Party Wise{% endblock %}
+{% block topbar_title %}{% if side == "supplier" %}Booking Report — Supplier Party Wise{% else %}Copper Booking Ledger{% endif %}{% endblock %}
 {% block content %}
-<h1>Booking Report — {% if side == "supplier" %}Supplier{% else %}Customer{% endif %} Party Wise {{ date_from|date:"d/m/Y" }} To {{ date_to|date:"d/m/Y" }}</h1>
+<h1>{% if side == "supplier" %}Booking Report — Supplier Party Wise{% else %}Copper Booking Ledger{% endif %} {{ date_from|date:"d/m/Y" }} To {{ date_to|date:"d/m/Y" }}</h1>
 <p style="color:var(--muted);margin:-6px 0 14px">
   Each lot is <b>qty @ rate</b>.
   {% if side == "supplier" %}Purchase invoices under that order draw it. Debit notes against a purchase give qty back (minus). Left is what remains on that purchase order.

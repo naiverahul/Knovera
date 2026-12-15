@@ -214,6 +214,7 @@ urlpatterns = [
     path("reports/dispatch/", views.report_dispatch, name="report-dispatch"),
     path("reports/booking-pnl/", views.report_booking_pnl, name="report-booking-pnl"),
     path("reports/booking-ledger/", views.report_booking_ledger, name="report-booking-ledger"),
+    path("reports/booking-ledger/<slug:slug>/", views.booking_account_ledger, name="booking-account-ledger"),
     path("reports/booking-product/", views.report_booking_product, name="report-booking-product"),
     path("reports/booking-age/", views.report_booking_age, name="report-booking-age"),
     path("reports/customer-ledger/", views.report_customer_ledger, name="report-customer-ledger"),

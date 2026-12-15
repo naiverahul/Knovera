@@ -176,6 +176,7 @@ URL_FEATURES = {
     "report-booking-ledger": "bookings",
     "report-booking-product": "bookings",
     "report-booking-age": "bookings",
+    "booking-account-ledger": "bookings",
     "bill-list": "bills",
     "bill-new": "bills",
     "bill-edit": "bills",
