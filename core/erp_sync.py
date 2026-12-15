@@ -118,6 +118,13 @@ class ErpSource:
             " FROM {erp}masters_product p JOIN {erp}masters_unit u ON u.id = p.unit_id ORDER BY p.id"
         )
 
+    def bookings(self):
+        """ERP supplier bookings: one product per booking."""
+        return self._rows(
+            "SELECT id, supplier_id, product_id, qty, rate, booked_on, note, status"
+            " FROM {erp}purchasing_booking ORDER BY id"
+        )
+
     def people(self):
         """{username: {"active", "owner", "keys"}} with Accounts ticks (acc/<key>)."""
         users = self._rows("SELECT id, username, is_active, is_owner, is_superuser FROM {erp}accounts_user")
@@ -180,18 +187,22 @@ class Result:
     stock_in: int = 0
     stock_out: int = 0
     people_updated: int = 0
+    bookings_added: int = 0
+    bookings_updated: int = 0
     notes: list = field(default_factory=list)
 
     @property
     def changed(self) -> bool:
         return any((self.parties_added, self.parties_updated, self.products_added, self.products_updated,
-                    self.stock_in, self.stock_out, self.people_updated))
+                    self.stock_in, self.stock_out, self.people_updated,
+                    self.bookings_added, self.bookings_updated))
 
     def __str__(self):
         return (
             f"parties +{self.parties_added} ~{self.parties_updated}, "
             f"products +{self.products_added} ~{self.products_updated}, "
             f"people ~{self.people_updated}, "
+            f"bookings +{self.bookings_added} ~{self.bookings_updated}, "
             f"stock rows from ERP {self.stock_in}, to ERP {self.stock_out}"
         )
 
@@ -386,6 +397,84 @@ def sync_people(source, result):
             security.end_all_sessions(user)
 
 
+def sync_bookings(source, result):
+    """ERP supplier bookings -> Accounts purchase orders (kind purchase, mode supplier).
+
+    The ERP owns the order (party, product, qty, rate, date, open/closed).
+    Accounts owns what is drawn against it: purchase vouchers pick the PO line,
+    so qty and rate stop following the ERP once a voucher has drawn it, and a
+    PO the ERP closes is fulfilled here. Nothing is deleted: a booking the ERP
+    removed is cancelled unless a voucher already drew it.
+    """
+    from .models import Booking, BookingLine, Party, Product, PurchaseLine
+
+    reader = getattr(source, "bookings", None)
+    if reader is None:
+        return
+    parties = {p.erp_id: p for p in Party.objects.filter(erp_id__isnull=False)}
+    products = {p.erp_id: p for p in Product.objects.filter(erp_id__isnull=False)}
+    have = {b.erp_id: b for b in Booking.objects.filter(erp_id__isnull=False).prefetch_related("lines")}
+    seen, reopened = set(), []
+    for r in reader():
+        seen.add(r["id"])
+        party, product = parties.get(r["supplier_id"]), products.get(r["product_id"])
+        if party is None or product is None:
+            result.notes.append(f"ERP booking {r['id']} skipped: supplier or product not synced yet")
+            continue
+        closed = r["status"] == "closed"
+        booking = have.get(r["id"])
+        if booking is None:
+            booking = Booking.objects.create(
+                party=party, kind=Booking.Kind.PURCHASE, mode=Booking.Mode.SUPPLIER,
+                booking_date=r["booked_on"], notes=(r["note"] or "")[:200], erp_id=r["id"],
+                status=Booking.Status.FULFILLED if closed else Booking.Status.CONFIRMED,
+                reserved_at=timezone.now(),
+            )
+            BookingLine.objects.create(
+                booking=booking, product=product, qty=r["qty"], booked_rate=r["rate"],
+                default_rate=r["rate"],
+            )
+            result.bookings_added += 1
+            continue
+        line = booking.lines.first()
+        drawn = line is not None and PurchaseLine.objects.filter(booking_line=line).exists()
+        dirty = False
+        if not drawn and line is not None:
+            lv = {"product": product, "qty": r["qty"], "booked_rate": r["rate"], "default_rate": r["rate"]}
+            if _changed(line, lv):
+                line.save()
+                dirty = True
+        if not drawn and _changed(booking, {"party": party, "booking_date": r["booked_on"],
+                                            "notes": (r["note"] or "")[:200]}):
+            booking.save()
+            dirty = True
+        if booking.status != Booking.Status.CANCELLED:
+            if closed and booking.status != Booking.Status.FULFILLED:
+                booking.status = Booking.Status.FULFILLED
+                booking.fulfilled_at = timezone.now()
+                booking.save(update_fields=["status", "fulfilled_at"])
+                dirty = True
+            elif not closed and booking.status == Booking.Status.FULFILLED:
+                booking.status = Booking.Status.CONFIRMED
+                booking.fulfilled_at = None
+                booking.save(update_fields=["status", "fulfilled_at"])
+                reopened.append(booking.pk)
+                dirty = True
+        if dirty:
+            result.bookings_updated += 1
+    for erp_id, booking in have.items():
+        if erp_id in seen or booking.status == Booking.Status.CANCELLED:
+            continue
+        line = booking.lines.first()
+        if line is not None and PurchaseLine.objects.filter(booking_line=line).exists():
+            result.notes.append(f"{booking.booking_no}: removed in the ERP but already drawn here, kept")
+            continue
+        booking.status = Booking.Status.CANCELLED
+        booking.save(update_fields=["status"])
+        result.bookings_updated += 1
+    Booking.refresh_status_ids(reopened)
+
+
 def run(source=None, *, stock=True) -> Result:
     source = source or ErpSource()
     result = Result()
@@ -393,6 +482,7 @@ def run(source=None, *, stock=True) -> Result:
         sync_parties(source, result)
         sync_products(source, result)
         sync_people(source, result)
+        sync_bookings(source, result)
         if stock:
             sync_stock(source, result)
     return result

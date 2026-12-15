@@ -2319,6 +2319,10 @@ class Booking(models.Model):
     fulfilled_at = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
     created_at = models.DateTimeField(auto_now_add=True)
+    erp_id = models.BigIntegerField(
+        null=True, blank=True, unique=True, editable=False,
+        help_text="Orflax ERP supplier booking this PO mirrors. The ERP owns qty, rate and date.",
+    )
 
     class Meta:
         ordering = ["-created_at"]

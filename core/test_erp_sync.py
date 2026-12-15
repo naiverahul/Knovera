@@ -3,7 +3,7 @@ from decimal import Decimal as D
 from django.test import TestCase, override_settings
 
 from core import erp_sync
-from core.models import EntryMode, Party, Product, StockLedger, Unit
+from core.models import Booking, EntryMode, Party, Product, StockLedger, Unit
 
 
 class FakeErp:
@@ -25,6 +25,10 @@ class FakeErp:
         self.mirrored = {}
         self.posted = []
         self.people_rows = {}
+        self.booking_rows = []
+
+    def bookings(self):
+        return self.booking_rows
 
     def people(self):
         return self.people_rows
@@ -185,3 +189,49 @@ class SharedDatabaseTests(TestCase):
             self.assertEqual([r["name"] for r in source.parties()], ["Bansal Cables"])
             erp_sync.sync_parties(source, erp_sync.Result())
         self.assertEqual(Party.objects.get(erp_id=7).code, "D-0007")
+
+
+class ErpBookingSyncTests(TestCase):
+    def setUp(self):
+        self.erp = FakeErp()
+        erp_sync.run(self.erp)   # parties 1, 2 and products 10, 11 arrive
+        self.row = {"id": 5, "supplier_id": 2, "product_id": 10, "qty": D("1000.000"), "rate": D("1495.00"),
+                    "booked_on": __import__("datetime").date(2026, 12, 1), "note": "spot", "status": "open"}
+        self.erp.booking_rows = [self.row]
+
+    def test_erp_booking_becomes_open_purchase_order(self):
+        r = erp_sync.run(self.erp)
+        self.assertEqual(r.bookings_added, 1)
+        b = Booking.objects.get(erp_id=5)
+        self.assertEqual((b.kind, b.mode, b.status), ("purchase", "supplier", "confirmed"))
+        self.assertEqual(b.party.erp_id, 2)
+        ln = b.lines.get()
+        self.assertEqual((ln.product.erp_id, ln.qty, ln.booked_rate), (10, D("1000"), D("1495")))
+        self.assertTrue(b.booking_no.startswith("PO"))
+
+    def test_second_run_changes_nothing(self):
+        erp_sync.run(self.erp)
+        r = erp_sync.run(self.erp)
+        self.assertEqual((r.bookings_added, r.bookings_updated), (0, 0))
+        self.assertEqual(Booking.objects.count(), 1)
+
+    def test_erp_edit_flows_until_a_voucher_draws_it(self):
+        erp_sync.run(self.erp)
+        self.row.update(qty=D("1200.000"), rate=D("1500.00"))
+        erp_sync.run(self.erp)
+        ln = Booking.objects.get(erp_id=5).lines.get()
+        self.assertEqual((ln.qty, ln.booked_rate), (D("1200"), D("1500")))
+
+    def test_closed_in_erp_is_fulfilled_and_reopen_comes_back(self):
+        self.row["status"] = "closed"
+        erp_sync.run(self.erp)
+        self.assertEqual(Booking.objects.get(erp_id=5).status, "fulfilled")
+        self.row["status"] = "open"
+        erp_sync.run(self.erp)
+        self.assertEqual(Booking.objects.get(erp_id=5).status, "confirmed")
+
+    def test_removed_in_erp_is_cancelled(self):
+        erp_sync.run(self.erp)
+        self.erp.booking_rows = []
+        erp_sync.run(self.erp)
+        self.assertEqual(Booking.objects.get(erp_id=5).status, "cancelled")
