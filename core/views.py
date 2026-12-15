@@ -2244,14 +2244,17 @@ def bill_form(request, pk=None):
         if blocked:
             return blocked
 
-    if bill is None and request.method == "GET" and kind in ("invoice", "export") and not simple:
+    if bill is None and request.method == "GET" and kind in ("invoice", "export"):
         source = (request.GET.get("source") or "").strip()
         slip_raw = (request.GET.get("slip") or "").strip()
         if source not in ("blank", "link") and not slip_raw:
-            return render(request, "core/bill_new_choice.html", {"kind": kind})
+            return render(request, "core/bill_new_choice.html", {
+                "kind": kind, "sale": sale,
+            })
         if source == "link" and not slip_raw:
             return render(request, "core/bill_link_slip.html", {
                 "kind": kind,
+                "sale": sale,
                 "slips_json": json.dumps(_slip_link_rows()),
             })
 
@@ -2551,7 +2554,7 @@ def bill_form(request, pk=None):
     if kind in ("invoice", "credit"):
         title = f"{dict(Bill.SALE_TYPES)[sale].split()[0]} {title}"
     if kind == "invoice":
-        new_qs = f"?sale={sale}" + ("&source=blank" if simple else "")
+        new_qs = f"?sale={sale}"
     elif kind == "credit":
         new_qs = f"{new_qs}&sale={sale}"
     extra = {}

@@ -16,6 +16,7 @@
   </p>
   <form method="get" action="{% url 'bill-new' %}" id="linkSlipForm">
     <input type="hidden" name="source" value="blank">
+    {% if sale %}<input type="hidden" name="sale" value="{{ sale }}">{% endif %}
     {% if kind and kind != 'invoice' %}<input type="hidden" name="kind" value="{{ kind }}">{% endif %}
     <div class="frow">
       <label for="id_slip">Dispatch slip</label>
@@ -27,7 +28,7 @@
     </div>
     <div class="frow"><label></label><div>
       <button class="btn" type="submit">Continue</button>
-      <a class="btn secondary" href="{% url 'bill-new' %}{% if kind and kind != 'invoice' %}?kind={{ kind }}{% endif %}">Back</a>
+      <a class="btn secondary" href="{% url 'bill-new' %}?{% if sale %}sale={{ sale }}&amp;{% endif %}{% if kind and kind != 'invoice' %}kind={{ kind }}{% endif %}">Back</a>
     </div></div>
   </form>
 </div>

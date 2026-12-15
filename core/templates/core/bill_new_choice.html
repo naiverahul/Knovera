@@ -26,21 +26,21 @@
     <div class="choice-title">Sales Voucher — New</div>
     <div class="choice-body">
       <h1>How do you want to make this bill?</h1>
-      <p>Link an existing challan, or bill with no slip.</p>
+      <p>Link an existing challan, or bill with no slip.{% if sale %} · {{ sale|title }} sale{% endif %}</p>
       <div class="choice-grid">
-        <a class="choice-card" href="{% url 'bill-new' %}?source=link{% if kind and kind != 'invoice' %}&amp;kind={{ kind }}{% endif %}">
+        <a class="choice-card" href="{% url 'bill-new' %}?source=link{% if sale %}&amp;sale={{ sale }}{% endif %}{% if kind and kind != 'invoice' %}&amp;kind={{ kind }}{% endif %}">
           <div class="ico">DS</div>
           <h2>Link to a dispatch slip</h2>
           <p>Search a challan, then continue this bill. The slip stores the bill number only. Lines and rates are entered here.</p>
         </a>
-        <a class="choice-card" href="{% url 'bill-new' %}?source=blank{% if kind and kind != 'invoice' %}&amp;kind={{ kind }}{% endif %}">
+        <a class="choice-card" href="{% url 'bill-new' %}?source=blank{% if sale %}&amp;sale={{ sale }}{% endif %}{% if kind and kind != 'invoice' %}&amp;kind={{ kind }}{% endif %}">
           <div class="ico">NB</div>
           <h2>Bill directly</h2>
           <p>Blank sales voucher. No challan is linked. On save, a stub slip is created for stock.</p>
         </a>
       </div>
       <div class="choice-foot">
-        <a class="btn secondary" href="{% url 'bill-list' %}">Cancel</a>
+        <a class="btn secondary" href="{% url 'bill-list' %}{% if sale %}?sale={{ sale }}{% endif %}">Cancel</a>
       </div>
     </div>
   </div>
@@ -48,8 +48,9 @@
 {% endblock %}
 {% block scripts %}<script>
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape") location.href = "{% url 'bill-list' %}";
-  if (e.key === "1") location.href = "{% url 'bill-new' %}?source=link";
-  if (e.key === "2") location.href = "{% url 'bill-new' %}?source=blank";
+  const sale = "{% if sale %}&sale={{ sale }}{% endif %}";
+  if (e.key === "Escape") location.href = "{% url 'bill-list' %}{% if sale %}?sale={{ sale }}{% endif %}";
+  if (e.key === "1") location.href = "{% url 'bill-new' %}?source=link" + sale;
+  if (e.key === "2") location.href = "{% url 'bill-new' %}?source=blank" + sale;
 });
 </script>{% endblock %}

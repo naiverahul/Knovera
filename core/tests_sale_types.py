@@ -23,8 +23,16 @@ class SaleTypeTests(BookingColumnBase):
 
     def test_screens(self):
         r = self.client.get(reverse("bill-new") + "?sale=finished")
+        self.assertTemplateUsed(r, "core/bill_new_choice.html")
+        self.assertContains(r, "Link to a dispatch slip")
+        self.assertContains(r, "sale=finished")
+        r = self.client.get(reverse("bill-new") + "?sale=finished&source=blank")
         self.assertTemplateUsed(r, "core/bill_form_simple.html")
         self.assertContains(r, "Finished Sales Invoice")
+        self.assertContains(r, "tickChallans")
+        r = self.client.get(reverse("bill-new") + "?sale=finished&source=link")
+        self.assertTemplateUsed(r, "core/bill_link_slip.html")
+        self.assertContains(r, 'name="sale"')
         r = self.client.get(reverse("bill-new") + "?sale=finished&kind=credit&source=blank")
         self.assertTemplateUsed(r, "core/bill_form_simple.html")
         self.assertContains(r, "Finished Credit Note")
@@ -121,7 +129,7 @@ class SaleTypeTests(BookingColumnBase):
         node = shutil.which("node")
         if node is None:
             self.skipTest("node not installed")
-        for url in ("?sale=finished", "?sale=finished&kind=credit&source=blank"):
+        for url in ("?sale=finished&source=blank", "?sale=finished&kind=credit&source=blank"):
             html = self.client.get(reverse("bill-new") + url).content.decode()
             for block in (b for b in SCRIPT.findall(html) if b.strip()):
                 with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as fh:
