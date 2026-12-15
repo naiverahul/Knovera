@@ -1974,7 +1974,7 @@ def remove_auto_slips_beside_linked_challans():
     bills = (
         Bill.objects.exclude(dispatch_id=None)
         .select_related("dispatch")
-        .defer("reel_return")
+        .defer("reel_return", "sale_type")
     )
     for bill in bills:
         auto = bill.dispatch
@@ -2017,6 +2017,7 @@ def _slip_link_rows():
         when = timezone.localtime(slip.created_at) if slip.created_at else None
         rows.append({
             "id": slip.pk,
+            "party_id": slip.party_id,
             "code": slip.slip_no or "",
             "name": slip.party.name,
             "date": when.strftime("%d/%m/%Y") if when else "",
@@ -2137,10 +2138,55 @@ def _sales_kind(request, bill=None) -> str:
     return raw
 
 
+def _sale_filter(request) -> str:
+    raw = (request.GET.get("sale") or "").strip()
+    return raw if raw in dict(Bill.SALE_TYPES) else ""
+
+
+def _sale_type(request, bill=None) -> str:
+    """Copper (rate sheet, packing) or Finished (simple qty x rate). Saved bills keep theirs."""
+    if bill is not None:
+        return bill.sale_type
+    raw = (request.POST.get("sale") or request.GET.get("sale") or "").strip()
+    return raw if raw in dict(Bill.SALE_TYPES) else Bill.SALE_COPPER
+
+
+def _check_sale_bookings(sale, formset, *, new_bill):
+    """Finished bills draw Customer Bookings only; new Copper bills never draw them."""
+    for f in formset.forms:
+        data = getattr(f, "cleaned_data", None) or {}
+        line = data.get("booking_line")
+        if not line or data.get("DELETE"):
+            continue
+        mode = line.booking.mode
+        if sale == Bill.SALE_FINISHED and mode != Booking.Mode.CUST_FG:
+            raise ValidationError(
+                f"Finished Sale draws Customer Bookings only; {line.booking.booking_no} is a "
+                f"{line.booking.get_mode_display()}. Use Copper Sale for it."
+            )
+        if sale == Bill.SALE_COPPER and new_bill and mode == Booking.Mode.CUST_FG:
+            raise ValidationError(
+                f"{line.booking.booking_no} is a Customer Booking. Bill it as a Finished Sale."
+            )
+
+
+def _simple_rows(formset, names):
+    """Current values of a formset (bound or not) for the simple voucher's script."""
+    rows = []
+    for f in formset.forms:
+        row = {name: f[name].value() for name in names}
+        row["DELETE"] = bool(f["DELETE"].value()) if f.is_bound else False
+        rows.append(row)
+    return rows
+
+
 @office
 def bill_list(request):
     kind = (request.GET.get("kind") or "").strip()
     bills = Bill.objects.select_related("party", "dispatch")
+    sale = _sale_filter(request)
+    if sale:
+        bills = bills.filter(sale_type=sale)
     if kind in {"invoice", "service", "credit", "credit_no_inv", "export", "debit"}:
         doc = Bill.kind_to_doc_type(kind)
         bills = bills.filter(doc_type=doc)
@@ -2159,10 +2205,13 @@ def bill_list(request):
     for b in bills:
         b.qty_parts = qty_by_bill.get(b.pk, [])
         b.sign = -1 if b.doc_type in credit else 1
+    sale_label = dict(Bill.SALE_TYPES).get(sale, "")
     return render(request, "core/bill_list.html", {
         "bills": bills,
         "kind": kind,
-        "title": {
+        "sale": sale,
+        "sale_label": sale_label,
+        "title": (f"{sale_label}s" if sale and not kind else "") or {
             "invoice": "Sales Invoice",
             "service": "Service Charges Invoice",
             "credit": "Credit Note",
@@ -2187,13 +2236,15 @@ def bill_form(request, pk=None):
         pk=pk,
     ) if pk else None
     kind = _sales_kind(request, bill)
+    sale = _sale_type(request, bill)
+    simple = sale == Bill.SALE_FINISHED
 
     if request.method == "POST":
         blocked = write_blocked(request)
         if blocked:
             return blocked
 
-    if bill is None and request.method == "GET" and kind in ("invoice", "export"):
+    if bill is None and request.method == "GET" and kind in ("invoice", "export") and not simple:
         source = (request.GET.get("source") or "").strip()
         slip_raw = (request.GET.get("slip") or "").strip()
         if source not in ("blank", "link") and not slip_raw:
@@ -2218,6 +2269,8 @@ def bill_form(request, pk=None):
         }
         if kind == "export":
             initial["supply_type"] = Bill.SupplyType.EXPWP
+        if simple and kind == "credit":
+            initial["reel_return"] = "full"
     form = BillForm(request.POST or None, instance=bill, initial=initial)
     formset = BillLineFormSet(request.POST or None, instance=bill, prefix="lines")
     charge_formset = BillChargeFormSet(request.POST or None, instance=bill, prefix="charges")
@@ -2243,6 +2296,7 @@ def bill_form(request, pk=None):
                         items=draw_items, agreed=_agreed_extensions(request),
                         exclude_bill_id=bill.pk if bill else None,
                     )
+                    _check_sale_bookings(sale, formset, new_bill=bill is None)
                     touched = Booking.validate_draws(
                         party=form.cleaned_data["party"], kind=Booking.Kind.SALE,
                         items=draw_items,
@@ -2271,6 +2325,9 @@ def bill_form(request, pk=None):
                         claimed = None
                         if bill is None:
                             obj.created_by = request.user
+                            obj.sale_type = sale
+                            if simple and kind == "credit":
+                                obj.reel_return = "full"
                             obj.doc_type = Bill.kind_to_doc_type(kind)
                             if kind == "export" and obj.supply_type == Bill.SupplyType.B2B:
                                 obj.supply_type = Bill.SupplyType.EXPWP
@@ -2450,10 +2507,11 @@ def bill_form(request, pk=None):
     show_against = kind in ("credit", "credit_no_inv", "debit") or (bill and bill.is_note)
     invoices_payload = []
     if show_against:
+        against_qs = Bill.objects.filter(doc_type__in=(Bill.DocType.INVOICE, Bill.DocType.SERVICE))
+        if kind == "credit":
+            against_qs = against_qs.filter(sale_type=sale)
         invoice_rows = list(
-            Bill.objects.filter(
-                doc_type__in=(Bill.DocType.INVOICE, Bill.DocType.SERVICE),
-            ).order_by("-bill_date", "-id").values(
+            against_qs.order_by("-bill_date", "-id").values(
                 "id", "bill_no", "bill_date", "party_id", "party__name", "grand_total",
             )
         )
@@ -2490,7 +2548,28 @@ def bill_form(request, pk=None):
             }
             for row in invoice_rows
         ]
-    return render(request, "core/bill_form.html", {
+    if kind in ("invoice", "credit"):
+        title = f"{dict(Bill.SALE_TYPES)[sale].split()[0]} {title}"
+    if kind == "invoice":
+        new_qs = f"?sale={sale}" + ("&source=blank" if simple else "")
+    elif kind == "credit":
+        new_qs = f"{new_qs}&sale={sale}"
+    extra = {}
+    if simple:
+        extra = {
+            "lines_json": json.dumps(_simple_rows(formset, (
+                "id", "product", "description", "units", "unit_label", "rate",
+                "discount_percent", "hsn_code", "gst_percent", "sort_order", "booking_line",
+            )), default=str),
+            "charge_rows_json": json.dumps(_simple_rows(charge_formset, (
+                "id", "charge_account", "percent", "before_after", "add_less", "amount",
+            )), default=str),
+            "slips_json": json.dumps(_slip_link_rows() if bill is None and kind == "invoice" else []),
+        }
+    return render(request, "core/bill_form_simple.html" if simple else "core/bill_form.html", {
+        **extra,
+        "sale": sale,
+        "sale_label": dict(Bill.SALE_TYPES)[sale],
         "form": form,
         "formset": formset,
         "charge_formset": charge_formset,
@@ -4657,7 +4736,10 @@ def _sales_book_response(request, *, title, note, doc_types=None, filename):
         ctx["date_from"], ctx["date_to"],
         doc_types=doc_types, party=ctx["party"], sp=ctx["sp"],
         q=ctx["q"], note=ctx["note"], group=ctx["group"],
+        sale_type=_sale_filter(request),
     )
+    if sale_label := dict(Bill.SALE_TYPES).get(_sale_filter(request)):
+        title = f"{title}: {sale_label}"
     if request.GET.get("csv"):
         resp = HttpResponse(content_type="text/csv")
         resp["Content-Disposition"] = f"attachment; filename={filename}"

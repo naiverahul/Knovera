@@ -2795,6 +2795,7 @@ class Booking(models.Model):
                     "id": booking.pk,
                     "booking_no": booking.booking_no,
                     "booking_date": booking.booking_date,
+                    "mode": booking.mode,
                     "notes": booking.notes,
                     "lines": lines,
                 }
@@ -2821,6 +2822,7 @@ class Booking(models.Model):
                         "id": lot["booking_id"],
                         "booking_no": lot["booking_no"],
                         "booking_date": lot["booking_date"],
+                        "mode": cls.Mode.CUST_FULL,
                         "notes": lot["notes"],
                         "lines": [item],
                     }
@@ -5188,6 +5190,13 @@ class Bill(models.Model):
     doc_type = models.CharField(
         max_length=3, choices=DocType.choices, default=DocType.INVOICE, verbose_name="Document",
     )
+    SALE_COPPER = "copper"
+    SALE_FINISHED = "finished"
+    SALE_TYPES = ((SALE_COPPER, "Copper Sale"), (SALE_FINISHED, "Finished Sale"))
+    sale_type = models.CharField(
+        max_length=8, choices=SALE_TYPES, default=SALE_COPPER, db_index=True,
+        help_text="Copper Sale: packing / weight / rate sheet. Finished Sale: simple qty x rate bill.",
+    )
     supply_type = models.CharField(
         max_length=6, choices=SupplyType.choices, default=SupplyType.B2B, verbose_name="Supply type",
     )
@@ -5856,7 +5865,7 @@ class Bill(models.Model):
             cls.objects.exclude(dispatch_id=None)
             .exclude(dispatch__status=Dispatch.Status.CANCELLED)
             .select_related("dispatch")
-            .defer("reel_return")
+            .defer("reel_return", "sale_type")
         )
         for bill in bills:
             if not bill.needs_dispatch:

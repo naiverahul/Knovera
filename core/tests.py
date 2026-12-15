@@ -1941,6 +1941,7 @@ class BookingReserveTests(TestCase):
                 r = self._note_post(
                     f"{root}new/?kind=invoice", party, self.sheet, "100", "10", bl.pk,
                     kind="invoice", side=side,
+                    extra={"sale": Bill.SALE_FINISHED} if side == "sale" else None,
                 )
                 self.assertEqual(r.status_code, 302, r.content[:800])
                 voucher = model.objects.filter(party=party).get()
@@ -3921,7 +3922,8 @@ class UserAccessGrantTests(TestCase):
         r = self.client.get("/parties/?type=customer")
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "Masters ▾")
-        self.assertContains(r, "Accounts ▾")
+        self.assertContains(r, "Report ▾")
+        self.assertNotContains(r, "Voucher ▾")
         self.assertContains(r, "Stock ▾")
         self.assertNotContains(r, "Vouchers ▾")
         self.assertNotContains(r, "Transactions ▾")

@@ -278,6 +278,21 @@ body.ai-animating .ai-launch{
 .tbtn.active .ico{border-color:var(--accent);color:var(--accent)}
 .tbtn .lbl{font-size:11px;font-weight:400;line-height:1.15;text-align:center;color:var(--fg-2)}
 .tbtn.exit .ico{border-color:var(--danger);color:var(--danger)}
+/* The toolbar scrolls sideways, so the picker panel is fixed and placed by script. */
+.tb-pick{flex-shrink:0}
+.tb-pick > summary{list-style:none}
+.tb-pick > summary::-webkit-details-marker{display:none}
+.tb-pick[open] > summary{background:var(--surface)}
+.tb-pick[open] > summary .ico{border-color:var(--accent);color:var(--accent)}
+.tb-pick-panel{
+  position:fixed;min-width:220px;z-index:60;padding:6px 0;
+  background:var(--bg);border:1px solid var(--border);
+  border-radius:var(--radius-md);box-shadow:var(--elev-card);
+}
+.tb-pick-panel a{display:block;padding:8px 16px;color:var(--fg);font-size:var(--text-sm);text-decoration:none;white-space:nowrap}
+.tb-pick-panel a:hover{background:#fff4e5;box-shadow:inset 3px 0 0 var(--accent);text-decoration:none}
+.tb-pick-panel a b{display:inline-block;width:18px;font:600 11px var(--font-mono);color:var(--accent)}
+.tb-pick-panel .sep{height:1px;background:var(--border-soft);margin:6px 0}
 .page-title{
   padding:16px var(--space-5) 0;
   font:500 11px var(--font-mono);

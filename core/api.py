@@ -821,6 +821,8 @@ def booking_options(request):
         party_id, kind, product,
         exclude_bill_id=_int("exclude_bill") or None,
         exclude_purchase_id=_int("exclude_purchase") or None,
+        mode=str(request.query_params.get("mode") or "").strip(),
+        exclude_mode=str(request.query_params.get("exclude_mode") or "").strip(),
     )
     for opt in options:
         opt["date"] = opt["date"].isoformat()

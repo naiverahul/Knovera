@@ -117,21 +117,26 @@ window.__CHAT_API_URL__ = "{% url 'chat-api' %}";
     </div>
     {% endif %}
 
-    {% if access_keys|has_any:"bills,purchases,receipts,payments,dispatch,expenses,electricity,employees,sales_persons,report.expenses,report.customer_ledger,customers,report.supplier_ledger,suppliers,report.sales,report.purchase,report.dispatch,report.gst" %}
-    <div class="menu">
-      <button type="button">Accounts ▾</button>
+    {% if access_keys|has_any:"bills,purchases,receipts,payments,dispatch,expenses,electricity,employees,sales_persons,report.expenses" %}
+    <div class="menu" id="voucherMenu">
+      <button type="button">Voucher ▾</button>
       <div class="menu-panel">
-        {% if access_keys|has_any:"bills,purchases,receipts,payments,dispatch,expenses,electricity,employees,sales_persons" %}
-        <div class="hint">Vouchers</div>
         {% if "bills" in access_keys %}
         <div class="has-sub">
           <button type="button">Sales Voucher <span class="caret">▸</span></button>
           <div class="menu-flyout">
-            <a href="{% url 'bill-list' %}">Sales / Bill List</a>
+            <div class="hint">Copper</div>
+            <a href="{% url 'bill-new' %}?sale=copper">Copper Sale</a>
+            <a href="{% url 'bill-new' %}?kind=credit&amp;source=blank&amp;sale=copper">Copper Credit Note</a>
+            <a href="{% url 'bill-list' %}?sale=copper">Copper Sales List</a>
             <div class="sep"></div>
-            <a href="{% url 'bill-new' %}">Sales Invoice</a>
+            <div class="hint">Finished (PVC / wire)</div>
+            <a href="{% url 'bill-new' %}?sale=finished&amp;source=blank">Finished Sale</a>
+            <a href="{% url 'bill-new' %}?kind=credit&amp;source=blank&amp;sale=finished">Finished Credit Note</a>
+            <a href="{% url 'bill-list' %}?sale=finished">Finished Sales List</a>
+            <div class="sep"></div>
+            <a href="{% url 'bill-list' %}">All Sales / Bill List</a>
             <a href="{% url 'bill-new' %}?kind=service&amp;source=blank">Service Charges Invoice</a>
-            <a href="{% url 'bill-new' %}?kind=credit&amp;source=blank">Credit Note</a>
             <a href="{% url 'bill-new' %}?kind=credit_no_inv&amp;source=blank">Credit Note Without Inventory</a>
             {% if "dispatch" in access_keys %}<a href="{% url 'dispatch-new' %}">Delivery Note</a>{% endif %}
             <a href="{% url 'bill-new' %}?kind=debit&amp;source=blank">Journal Debit Note</a>
@@ -199,11 +204,14 @@ window.__CHAT_API_URL__ = "{% url 'chat-api' %}";
           </div>
         </div>
         {% endif %}
-        {% endif %}
+      </div>
+    </div>
+    {% endif %}
 
-        {% if access_keys|has_any:"report.customer_ledger,customers,report.supplier_ledger,suppliers,report.sales,report.purchase,report.dispatch,dispatch,report.gst,report.expenses,expenses" %}
-        {% if access_keys|has_any:"bills,purchases,receipts,payments,dispatch,expenses,electricity,employees,sales_persons" %}<div class="sep"></div>{% endif %}
-        <div class="hint">Reports</div>
+    {% if access_keys|has_any:"report.customer_ledger,customers,report.supplier_ledger,suppliers,report.sales,report.purchase,report.dispatch,dispatch,report.gst,report.expenses,expenses" %}
+    <div class="menu" id="reportMenu">
+      <button type="button">Report ▾</button>
+      <div class="menu-panel">
         {% if access_keys|has_any:"report.customer_ledger,customers,report.supplier_ledger,suppliers" %}
         {% if "report.customer_ledger" in access_keys or "customers" in access_keys %}
         <div class="has-sub">
@@ -243,6 +251,8 @@ window.__CHAT_API_URL__ = "{% url 'chat-api' %}";
           <button type="button">Sales Analysis <span class="caret">▸</span></button>
           <div class="menu-flyout">
             <a href="{% url 'report-sales' %}">Sales Book</a>
+            <a href="{% url 'report-sales' %}?sale=copper">Sales Book: Copper</a>
+            <a href="{% url 'report-sales' %}?sale=finished">Sales Book: Finished</a>
             <a href="{% url 'report-sales-invoice-register' %}">Invoice Register</a>
             <a href="{% url 'report-sales-product' %}">Product Wise <span class="sc">Ctrl+F1</span></a>
             <a href="{% url 'report-sales-party' %}">Party Wise</a>
@@ -276,7 +286,6 @@ window.__CHAT_API_URL__ = "{% url 'chat-api' %}";
         {% if "report.gst" in access_keys %}<a href="{% url 'report-gst' %}">GST Summary</a>{% endif %}
         {% if "report.expenses" in access_keys or "expenses" in access_keys %}<a href="{% url 'expense-report' %}">Expense Report</a>{% endif %}
         {% if "report.expenses" in access_keys or "expenses" in access_keys %}<a href="{% url 'expense-category-summary' %}">Category Summary</a>{% endif %}
-        {% endif %}
         {% endif %}
       </div>
     </div>
@@ -417,7 +426,20 @@ window.__CHAT_API_URL__ = "{% url 'chat-api' %}";
     {% if "customers" in access_keys or "report.customer_ledger" in access_keys %}<a class="tbtn" id="toolbarCustomer" data-morph-src href="{% url 'party-list' %}?type=customer"><span class="ico">CU</span><span class="lbl">Customer</span></a>{% endif %}
     {% if "suppliers" in access_keys or "report.supplier_ledger" in access_keys %}<a class="tbtn" id="toolbarSupplier" data-morph-src href="{% url 'party-list' %}?type=supplier"><span class="ico">SU</span><span class="lbl">Supplier</span></a>{% endif %}
     {% if "products" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'product-list' %}"><span class="ico">PR</span><span class="lbl">Product</span></a>{% endif %}
-    {% if "bills" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'bill-list' %}"><span class="ico">SA</span><span class="lbl">Sales</span></a>{% endif %}
+    {% if "bills" in access_keys %}
+    <details class="tb-pick" id="toolbarSales">
+      <summary class="tbtn" title="Sales: C = Copper, F = Finished"><span class="ico">SA</span><span class="lbl">Sales ▾</span></summary>
+      <div class="tb-pick-panel">
+        <a href="{% url 'bill-new' %}?sale=copper" data-key="c"><b>C</b> Copper Sale</a>
+        <a href="{% url 'bill-new' %}?sale=finished&amp;source=blank" data-key="f"><b>F</b> Finished Sale</a>
+        <div class="sep"></div>
+        <a href="{% url 'bill-new' %}?kind=credit&amp;source=blank&amp;sale=copper">Copper Credit Note</a>
+        <a href="{% url 'bill-new' %}?kind=credit&amp;source=blank&amp;sale=finished">Finished Credit Note</a>
+        <div class="sep"></div>
+        <a data-morph-src href="{% url 'bill-list' %}">All Sales / Bill List</a>
+      </div>
+    </details>
+    {% endif %}
     {% if "purchases" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'purchase-list' %}"><span class="ico">PU</span><span class="lbl">Purchase</span></a>{% endif %}
     {% if "dispatch" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'dispatch-list' %}"><span class="ico">CH</span><span class="lbl">Challan</span></a>{% endif %}
     {% if "payments" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'voucher-list' 'payment' %}"><span class="ico">PY</span><span class="lbl">Payment</span></a>{% endif %}
@@ -475,6 +497,25 @@ document.addEventListener("click", () => {
   document.querySelectorAll(".menu.open").forEach(m => m.classList.remove("open"));
   document.querySelectorAll(".has-sub.open-sub").forEach(m => m.classList.remove("open-sub"));
 });
+// Toolbar pickers (Sales: Copper / Finished)
+document.querySelectorAll(".tb-pick").forEach(pick => {
+  const panel = pick.querySelector(".tb-pick-panel");
+  pick.addEventListener("toggle", () => {
+    if (!pick.open) return;
+    document.querySelectorAll(".tb-pick[open]").forEach(o => { if (o !== pick) o.open = false; });
+    const r = pick.querySelector("summary").getBoundingClientRect();
+    panel.style.top = `${r.bottom + 4}px`;
+    panel.style.left = `${Math.min(r.left, window.innerWidth - panel.offsetWidth - 8)}px`;
+    panel.querySelector("a")?.focus();
+  });
+  pick.addEventListener("click", e => e.stopPropagation());
+  pick.addEventListener("keydown", e => {
+    if (e.key === "Escape") { pick.open = false; return; }
+    const hit = panel.querySelector(`a[data-key="${e.key.toLowerCase()}"]`);
+    if (hit && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); location.href = hit.href; }
+  });
+});
+document.addEventListener("click", () => document.querySelectorAll(".tb-pick[open]").forEach(o => { o.open = false; }));
 document.addEventListener("keydown", e => {
   if ((e.ctrlKey || e.metaKey) && e.key === "F1") {
     e.preventDefault();

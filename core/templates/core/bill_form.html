@@ -1146,6 +1146,8 @@ async function refreshBookingColumn(opts){
   const options = await BookingCol.load({
     url: BOOKING_OPTIONS_URL, kind: "sale", partyId: pid, productId: prod,
     excludeName: "exclude_bill", excludeId: BILL_ID,
+    // A new Copper Sale never draws Customer Bookings; those are Finished Sales.
+    params: BILL_ID || KIND !== "invoice" ? {} : {exclude_mode: "cust_fg"},
   });
   if(seq !== bookingSeq) return;   // a newer pick superseded this one
   const left = bookingLeftMap(options);

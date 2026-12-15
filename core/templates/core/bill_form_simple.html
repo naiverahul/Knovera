@@ -1,0 +1,717 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block topbar_title %}{{ voucher_title }}{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{% static 'core/lookup.css' %}">
+<style>
+.content{max-width:1180px}
+.sv-win{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-lg);overflow:hidden}
+.sv-title{background:var(--graphite);color:var(--accent-on);padding:9px 14px;font:600 var(--text-sm)/1.2 var(--font-display);display:flex;justify-content:space-between}
+.sv-title small{font-weight:500;opacity:.85}
+.sv-bar{display:flex;align-items:center;gap:4px;padding:7px 10px;background:var(--surface-warm);border-bottom:1px solid var(--border);flex-wrap:wrap}
+.sv-bar .ibar:disabled,.sv-bar .ibar.disabled{opacity:.45;pointer-events:none}
+.sv-bar button.ibar{font-family:inherit}
+.sv-bar .sv-type{display:flex;align-items:center;gap:6px;font-size:12.5px;margin-right:10px}
+.sv-body{display:grid;grid-template-columns:minmax(0,1fr) 190px;gap:12px;padding:10px 12px 12px}
+.sv-head{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:4px 18px;margin-bottom:8px}
+.sv-row{display:flex;align-items:center;gap:8px;margin-bottom:5px}
+.sv-row > label{min-width:84px;font-size:13px;color:var(--fg-2)}
+.sv-row input:not([type=checkbox]),.sv-row select{flex:1;min-width:0;padding:4px 6px;font-size:13px}
+.sv-ticks{display:flex;gap:18px;font-size:13px;margin:2px 0 6px 92px}
+.sv-ticks label{display:flex;align-items:center;gap:5px;cursor:pointer}
+.sv-pull{display:none;gap:8px;align-items:center;margin:0 0 6px 92px}
+.sv-pull.on{display:flex}
+.sv-pull select{flex:1;padding:4px 6px;font-size:13px}
+.sv-entry{display:grid;grid-template-columns:minmax(0,1fr) 90px 100px 80px 110px auto;gap:6px;align-items:end;border:1px solid var(--border);border-radius:var(--radius-sm);padding:7px 8px;background:var(--bg)}
+.sv-entry.with-order{grid-template-columns:minmax(0,1fr) minmax(0,.8fr) 90px 100px 80px 110px auto}
+.sv-entry label{display:block;font-size:12px;color:var(--fg-2);margin-bottom:2px}
+.sv-entry input,.sv-entry select{width:100%;padding:4px 6px;font-size:13px;box-sizing:border-box}
+.sv-entry input[type=number]{text-align:right}
+.sv-entry .sv-btns{display:flex;gap:4px}
+.sv-desc{display:flex;align-items:center;gap:8px;margin:6px 0 4px}
+.sv-desc label{font-size:13px;color:var(--fg-2);min-width:60px}
+.sv-desc input{flex:0 1 420px;padding:4px 6px;font-size:13px}
+.sv-desc .sv-hint{font-size:12px;color:var(--muted)}
+.sv-grid-wrap{border:1px solid var(--border);border-radius:var(--radius-sm);height:230px;overflow:auto;background:var(--bg)}
+.sv-grid{width:100%;border-collapse:collapse;font-size:13px}
+.sv-grid th{position:sticky;top:0;background:var(--surface-warm);font-weight:600;font-size:12px;text-align:left;padding:5px 8px;border-bottom:1px solid var(--border)}
+.sv-grid td{padding:5px 8px;border-bottom:1px solid var(--border-soft)}
+.sv-grid .num{text-align:right;font-variant-numeric:tabular-nums}
+.sv-grid tbody tr{cursor:pointer}
+.sv-grid tbody tr:hover{background:var(--table-hover)}
+.sv-grid tbody tr.editing{background:#fff4e5}
+.sv-grid .sv-sub{font-size:11.5px;color:var(--muted)}
+.sv-grid .sv-x{border:0;background:none;color:var(--danger);cursor:pointer;font-size:14px}
+.sv-empty{padding:16px;color:var(--muted);font-size:13px}
+.sv-chg-head{display:flex;justify-content:space-between;align-items:end;margin:10px 0 3px;font-size:13px;color:var(--fg-2)}
+.sv-chg-head b{color:var(--fg)}
+.sv-chg{display:grid;grid-template-columns:minmax(0,1fr) 70px 90px 80px 110px auto;gap:6px;align-items:center}
+.sv-chg select,.sv-chg input{width:100%;padding:4px 6px;font-size:13px;box-sizing:border-box}
+.sv-chg input[type=number]{text-align:right}
+.sv-chg-grid{margin-top:5px;max-height:120px}
+.sv-side{border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px;background:var(--surface-warm);align-self:start}
+.sv-side .btn-det{width:100%;margin-bottom:10px}
+.sv-side label{display:block;font-size:12.5px;color:var(--fg-2);margin-top:8px}
+.sv-side output,.sv-side .sv-out{display:block;border:1px solid var(--border);background:var(--bg);border-radius:var(--radius-sm);padding:4px 8px;min-height:18px;text-align:right;font-variant-numeric:tabular-nums;font-size:13px}
+.sv-side .sv-total{font-weight:700;font-size:15px}
+.sv-side .sv-ro{display:flex;align-items:center;gap:6px;margin-top:10px;font-size:13px}
+.sv-side .btn-tcs{width:100%;margin-top:10px;opacity:.5;cursor:not-allowed}
+.btn-mini{padding:4px 10px;font-size:12px;border:1px solid var(--border);background:var(--table-hover);border-radius:var(--radius-sm);cursor:pointer;font-weight:600;color:var(--fg)}
+.btn-mini:hover{background:var(--border)}
+.errlist{color:var(--danger);font-size:12.5px;margin:0 0 8px}
+.sv-note{margin:0 0 8px;padding:7px 10px;background:var(--cr-bg);border:1px solid var(--border);border-radius:var(--radius-sm);font-size:12.5px}
+.hint-bar{font-size:12px;color:var(--muted);padding:7px 12px 9px;border-top:1px solid var(--border);background:var(--surface-warm)}
+.details-overlay{position:fixed;inset:0;background:rgba(15,23,42,.35);display:none;align-items:flex-start;justify-content:center;padding:60px 16px;z-index:70}
+.details-overlay.open{display:flex}
+.details-panel{background:var(--bg);border-radius:var(--radius-lg);box-shadow:var(--elev-card);width:min(860px,100%);max-height:calc(100vh - 120px);overflow:auto}
+.details-title{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:var(--graphite);color:var(--accent-on);font-weight:600}
+.details-title button{background:transparent;border:1px solid rgba(255,255,255,.4);color:inherit;border-radius:var(--radius-sm);padding:3px 10px;cursor:pointer}
+.details-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px 22px;padding:14px}
+.drow{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.drow label{min-width:110px;font-size:12.5px;color:var(--fg-2)}
+.drow input,.drow select,.drow textarea{flex:1;min-width:0;padding:4px 6px;font-size:13px}
+.drow .pair{display:flex;gap:6px;flex:1}
+@media (max-width:900px){.sv-body,.sv-head,.details-grid{grid-template-columns:1fr}.sv-entry,.sv-entry.with-order,.sv-chg{grid-template-columns:1fr 1fr}}
+</style>
+<link rel="stylesheet" href="{% static 'core/entry.css' %}">
+{% endblock %}
+{% block content %}
+<div class="sv-win">
+  <div class="sv-title">
+    <span>{{ voucher_title }}{% if bill %} — {{ bill.bill_no }}{% endif %}</span>
+    {% if bill %}<small>Ref id {{ bill.bill_uid }} (fixed)</small>{% endif %}
+  </div>
+
+  <form method="post" id="salesForm" {% if readonly %}onsubmit="return false"{% endif %}>
+    {% csrf_token %}
+    <input type="hidden" name="after_save" id="afterSave" value="">
+    <input type="hidden" name="kind" value="{{ kind }}">
+    <input type="hidden" name="sale" value="{{ sale }}">
+    <input type="hidden" name="link_slip" id="linkSlip" value="{{ link_slip.pk|default_if_none:'' }}">
+    {{ form.doc_type }}{{ form.reel_return }}
+    {{ formset.management_form }}
+    {{ charge_formset.management_form }}
+    <div id="lineInputs" hidden></div>
+    <div id="chargeInputs" hidden></div>
+
+    <div class="sv-bar no-print">
+      <a class="ibar new" href="{{ new_href }}" title="F2 New"><span class="ii">NW</span>New</a>
+      {% if bill %}
+      <a class="ibar edit" href="{% url 'bill-edit' bill.pk %}?mode=edit" title="F3 Modify"><span class="ii">ED</span>Modify</a>
+      {% if blockers %}
+      <span class="ibar del disabled" title="{{ blockers|join:' ' }}"><span class="ii">✕</span>Delete</span>
+      {% else %}
+      <button class="ibar del" type="submit" form="billDeleteForm" title="F4 Delete"
+              onclick="return confirm('Delete {{ voucher_title }} {{ bill.bill_no|escapejs }}?');"><span class="ii">✕</span>Delete</button>
+      {% endif %}
+      {% else %}
+      <span class="ibar edit disabled"><span class="ii">ED</span>Modify</span>
+      <span class="ibar del disabled"><span class="ii">✕</span>Delete</span>
+      {% endif %}
+      <a class="ibar" href="{% if bill %}{% url 'bill-edit' bill.pk %}{% else %}{{ new_href }}{% endif %}" title="Cancel changes"><span class="ii">CN</span>Cancel</a>
+      <button class="ibar save" type="submit" title="F5 Save"{% if readonly %} disabled{% endif %}><span class="ii">SV</span>Save</button>
+      {% if bill %}
+      <a class="ibar print" href="{% url 'bill-print' bill.pk %}" title="F6 Print"><span class="ii">PR</span>Print</a>
+      {% else %}
+      <button class="ibar print" type="submit" id="btnSavePrint" title="F6 Save &amp; print"{% if readonly %} disabled{% endif %}><span class="ii">PR</span>Save+Print</button>
+      {% endif %}
+      <a class="ibar exit" href="{% url 'bill-list' %}?sale={{ sale }}" title="Esc Exit"><span class="ii">EX</span>Exit</a>
+      <span style="flex:1"></span>
+      <span class="sv-type">Type <b>{% if kind == "credit" %}Credit (goods back){% else %}Tax{% endif %}</b></span>
+      <label class="ibar" style="gap:6px;font-size:12px">{{ form.is_cash }} Cash Sales</label>
+      <a class="ibar" id="btnProfile" href="{{ party_edit_url|default:'#' }}" title="Customer Profile"><span class="ii">CU</span>Customer</a>
+    </div>
+
+    <div class="sv-body">
+      <div>
+        {% if form.errors %}
+        <ul class="errlist">{% for field, errs in form.errors.items %}{% for e in errs %}<li>{% if field != "__all__" %}{{ field }}: {% endif %}{{ e }}</li>{% endfor %}{% endfor %}</ul>
+        {% endif %}
+        {% if formset.total_error_count %}
+        <ul class="errlist">{% for row in formset.errors %}{% for field, errs in row.items %}{% for e in errs %}<li>Line {{ field }}: {{ e }}</li>{% endfor %}{% endfor %}{% endfor %}{% for e in formset.non_form_errors %}<li>{{ e }}</li>{% endfor %}</ul>
+        {% endif %}
+        {% if charge_formset.total_error_count %}
+        <ul class="errlist">{% for row in charge_formset.errors %}{% for field, errs in row.items %}{% for e in errs %}<li>Charge {{ field }}: {{ e }}</li>{% endfor %}{% endfor %}{% endfor %}</ul>
+        {% endif %}
+        {% if kind == "credit" %}
+        <p class="sv-note"><b>Finished credit note</b> — goods come back into stock and the bill's Customer Booking gets its qty back. Pick the original Finished invoice.</p>
+        {% endif %}
+
+        <div class="sv-head">
+          <div>
+            <div class="sv-row"><label>Customer</label>{{ form.party }}</div>
+            <div class="sv-row"><label>Sales</label>{{ form.sales_account }}</div>
+            {% if kind == "credit" %}
+            <div class="sv-row"><label>Against</label>{{ form.against_bill }}</div>
+            {% endif %}
+          </div>
+          <div>
+            <div class="sv-row"><label>{{ number_label }}</label>{{ form.bill_no }}</div>
+            <div class="sv-row"><label>Date</label>{{ form.bill_date }}</div>
+          </div>
+        </div>
+
+        {% if not readonly %}
+        {% if kind == "invoice" %}
+        <div class="sv-ticks">
+          <label title="Pick lines from the customer's open Customer Bookings"><input type="checkbox" id="tickOrders"> Orders</label>
+          {% if not bill %}<label title="Link an unbilled dispatch slip (challan) to this bill"><input type="checkbox" id="tickChallans"{% if link_slip %} checked{% endif %}> Challans</label>{% endif %}
+        </div>
+        <div class="sv-pull" id="slipPull">
+          <select id="slipSel"><option value="">— pick unbilled challan —</option></select>
+          <span class="sv-hint" style="font-size:12px;color:var(--muted)">Stores this bill no. on the slip; type the lines below.</span>
+        </div>
+        {% endif %}
+
+        <div class="sv-entry" id="entry">
+          <div><label>Product</label><select id="eProduct"><option value="">— select product —</option></select></div>
+          <div id="eOrderWrap" hidden><label>Order</label><select id="eOrder"><option value="">— no order —</option></select></div>
+          <div><label>Qty</label><input type="number" id="eQty" step="0.001" min="0"></div>
+          <div><label>Rate</label><input type="number" id="eRate" step="0.01" min="0"></div>
+          <div><label>Disc %</label><input type="number" id="eDisc" step="0.01" min="0" value="0"></div>
+          <div><label>Amount</label><input type="number" id="eAmt" step="0.01" readonly tabindex="-1"></div>
+          <div class="sv-btns">
+            <button type="button" class="btn-mini" id="btnAdd" title="Add / update line (Enter)">▼</button>
+            <button type="button" class="btn-mini" id="btnClear" title="Clear entry">▯</button>
+          </div>
+        </div>
+        <div class="sv-desc">
+          <label>Descrip</label><input type="text" id="eDesc" maxlength="200" placeholder="printed on the bill (defaults to product name)">
+          <span class="sv-hint" id="eHint"></span>
+        </div>
+        {% endif %}
+
+        <div class="sv-grid-wrap">
+          <table class="sv-grid" id="linesTable">
+            <thead><tr><th style="width:44px">Serial</th><th>Product</th><th class="num" style="width:90px">Qty</th><th class="num" style="width:90px">Rate</th><th class="num" style="width:80px">Discount</th><th class="num" style="width:110px">Amount</th>{% if not readonly %}<th style="width:28px"></th>{% endif %}</tr></thead>
+            <tbody id="linesBody"></tbody>
+          </table>
+          <div class="sv-empty" id="linesEmpty">No lines yet — pick a product, type Qty and Rate, press Enter.</div>
+        </div>
+
+        <div class="sv-chg-head"><span>Other Charges</span><span>T.QTY <b id="tQty">0</b></span></div>
+        {% if not readonly %}
+        <div class="sv-chg">
+          <select id="cAcct"><option value="">— charges A/c —</option></select>
+          <input type="number" id="cPct" step="0.01" min="0" placeholder="%">
+          <select id="cBA"><option value="before">Before</option><option value="after">After</option></select>
+          <select id="cAL"><option value="add">Add</option><option value="less">Less</option></select>
+          <input type="number" id="cAmt" step="0.01" min="0" placeholder="Amount">
+          <button type="button" class="btn-mini" id="btnChg">Add</button>
+        </div>
+        {% endif %}
+        <div class="sv-grid-wrap sv-chg-grid">
+          <table class="sv-grid">
+            <thead><tr><th>Charges A/c</th><th class="num" style="width:110px">Amount</th><th style="width:110px">Before / After Tax</th><th style="width:80px">Add/Less</th>{% if not readonly %}<th style="width:28px"></th>{% endif %}</tr></thead>
+            <tbody id="chgBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <aside class="sv-side">
+        <button type="button" class="btn-mini btn-det" id="btnDetails" title="GR / Order / Challan / Transport / Salesman / Banker / Packet / Weight">Details</button>
+        <label>Net Sales</label><output id="tNet">0.00</output>
+        <label>Discount</label><output id="tDisc">0.00</output>
+        <label>Taxable</label><output id="tTaxable">0.00</output>
+        <label>Gst</label><output id="tGst">0.00</output>
+        <button type="button" class="btn-mini btn-tcs" disabled title="TCS is not set up yet">Add TCS</button>
+        <label>After Gst</label><output id="tAfter">0.00</output>
+        <label>Bill Amount</label><output id="tBill" class="sv-total">0.00</output>
+        <div class="sv-ro">{{ form.apply_round_off }} Round Off</div>
+        <label>R/Off Amt.</label><output id="tRound">0.00</output>
+      </aside>
+    </div>
+
+    <div class="details-overlay" id="detailsOverlay" aria-hidden="true">
+      <div class="details-panel" role="dialog" aria-labelledby="detailsTitle">
+        <div class="details-title"><span id="detailsTitle">Sale Details</span><button type="button" id="btnDetailsBack">Done</button></div>
+        <div class="details-grid">
+          <div>
+            <div class="drow"><label>G.R # / Date</label><span class="pair">{{ form.gr_no }}{{ form.gr_date }}</span></div>
+            <div class="drow"><label>Order # / Date</label><span class="pair">{{ form.order_no }}{{ form.order_date }}</span></div>
+            <div class="drow"><label>Challan # / Date</label><span class="pair">{{ form.challan_no }}{{ form.challan_date }}</span></div>
+            <div class="drow"><label>Transport</label>{{ form.transporter }}</div>
+            <div class="drow"><label>Sales Man</label>{{ form.salesman }}</div>
+            <div class="drow"><label>Commission</label>{{ form.commission }}</div>
+            <div class="drow"><label>Due Date</label>{{ form.due_date }}</div>
+            <div class="drow"><label>PDF format</label>{{ form.bill_format }}</div>
+            {% if kind == "credit" %}
+            <div class="drow"><label>Orig. Inv # / Date</label><span class="pair">{{ form.against_bill_no }}{{ form.against_bill_date }}</span></div>
+            {% endif %}
+          </div>
+          <div>
+            <div class="drow"><label>Banker</label>{{ form.banker }}</div>
+            <div class="drow"><label>Packet</label>{{ form.packet }}</div>
+            <div class="drow"><label>Weight</label>{{ form.weight }}</div>
+            <div class="drow"><label>No. of Bag.</label>{{ form.bags }}</div>
+            <div class="drow"><label>CD %</label>{{ form.cd_percent }}</div>
+            <div class="drow"><label>Shipped to</label>{{ form.consignee_name }}</div>
+            <div class="drow"><label>Address</label>{{ form.consignee_address }}</div>
+            <div class="drow"><label>GSTIN</label>{{ form.consignee_gstin }}</div>
+            <div class="drow" style="align-items:flex-start"><label>Description</label>{{ form.detail_notes }}</div>
+            <div class="drow"><label>Notes</label>{{ form.notes }}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="hint-bar">
+      F2 New · F3 Modify · F5 Save · F6 Print · Esc Exit
+      · Enter in Product → Qty → Rate → Disc adds the line · click a row to edit it
+      · Invoice No. is FY based ({{ next_bill_no }}) and editable
+      {% if blockers %}<br><span style="color:var(--danger)">Cannot delete yet: {{ blockers|join:" " }}</span>{% endif %}
+    </div>
+  </form>
+  {% if bill and not blockers %}
+  <form method="post" action="{% url 'bill-delete' bill.pk %}" id="billDeleteForm">{% csrf_token %}</form>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{% static 'core/lookup.js' %}"></script>
+<script>
+const PRODUCTS = {{ products_json|safe }};
+const CHARGES = {{ charges_json|safe }};
+const CUSTOMERS = {{ customers_json|safe }};
+const INVOICES = {{ invoices_json|default:'[]'|safe }};
+const SLIPS = {{ slips_json|default:'[]'|safe }};
+const START_LINES = {{ lines_json|safe }};
+const START_CHARGES = {{ charge_rows_json|safe }};
+const READONLY = {{ readonly|yesno:"true,false" }};
+const KIND = "{{ kind }}";
+const BILL_ID = "{{ bill.pk|default_if_none:'' }}";
+const NEW_HREF = "{{ new_href|escapejs }}";
+const BOOKING_OPTIONS_URL = "{{ booking_options_url }}";
+const BOOKING_LABELS = {{ booking_labels_json|safe }};
+const PARTY_EDIT_TPL = "{% url 'party-edit' 0 %}";
+const PARTY_RATES_URL = "{% url 'bill-party-rates' 0 %}";
+
+const $ = id => document.getElementById(id);
+const num = v => { const n = parseFloat(v); return Number.isFinite(n) ? n : 0; };
+const money = n => (Math.round(num(n) * 100) / 100).toFixed(2);
+const qtyFmt = n => { const v = num(n); return Number.isInteger(v) ? String(v) : v.toFixed(3).replace(/0+$/, ""); };
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const PMAP = Object.fromEntries(PRODUCTS.map(p => [String(p.id), p]));
+const CMAP = Object.fromEntries(CHARGES.map(c => [String(c.id), c]));
+
+let lines = START_LINES.map(l => ({...l, product: l.product ? String(l.product) : "", booking_line: l.booking_line ? String(l.booking_line) : "",
+  booking_label: (l.id && BOOKING_LABELS[String(l.id)]) || ""}));
+let charges = START_CHARGES.map(c => ({...c, charge_account: c.charge_account ? String(c.charge_account) : ""}));
+let editIdx = null;
+let lastRates = {};
+
+const party = $("id_party");
+const partyId = () => party?.value || "";
+
+/* ---- products: finished goods this customer may buy ---- */
+function productAllowed(p){
+  if(p.in_doc) return true;
+  if(p.goods_type === "raw_material" || ["raw", "chemical", "bare", "packing"].includes(p.stage)) return false;
+  if(p.can_sell === false) return false;
+  return !p.party_id || String(p.party_id) === partyId();
+}
+function fillProducts(){
+  const sel = $("eProduct");
+  if(!sel) return;
+  const keep = sel.value;
+  sel.length = 1;
+  PRODUCTS.filter(productAllowed).forEach(p => {
+    const o = document.createElement("option");
+    o.value = p.id; o.textContent = `${p.name} (${p.code})`;
+    sel.appendChild(o);
+  });
+  sel.value = keep;
+  if(window.Lookup) Lookup.sync(sel);
+}
+
+/* ---- totals: mirrors Bill.recompute_totals ---- */
+function lineAmount(l){ return num(l.units) * num(l.rate) * (1 - num(l.discount_percent) / 100); }
+function recalc(){
+  const live = lines.filter(l => !l.DELETE);
+  let gross = 0, disc = 0, tax = 0, qty = 0;
+  live.forEach(l => {
+    const g = num(l.units) * num(l.rate), amt = Math.round(lineAmount(l) * 100) / 100;
+    gross += g; disc += g - amt; qty += num(l.units);
+    tax += Math.round(amt * num(l.gst_percent)) / 100;
+  });
+  const sub = gross - disc;
+  let bt = 0, at = 0, chgTax = 0;
+  const base = sub + charges.filter(c => !c.DELETE && c.before_after === "before" && !CMAP[c.charge_account]?.is_tax)
+    .reduce((s, c) => s + (c.add_less === "less" ? -1 : 1) * num(c.amount), 0);
+  charges.filter(c => !c.DELETE).forEach(c => {
+    const sign = c.add_less === "less" ? -1 : 1;
+    if(CMAP[c.charge_account]?.is_tax){
+      const amt = num(c.amount) || (num(c.percent) ? base * num(c.percent) / 100 : 0);
+      chgTax += sign * amt;
+    } else if(c.before_after === "before") bt += sign * num(c.amount);
+    else at += sign * num(c.amount);
+  });
+  const taxable = sub + bt, gst = tax + chgTax, after = taxable + gst;
+  let bill = after + at, round = 0;
+  if($("id_apply_round_off")?.checked){ const r = Math.round(bill); round = r - bill; bill = r; }
+  $("tNet").textContent = money(gross);
+  $("tDisc").textContent = money(disc);
+  $("tTaxable").textContent = money(taxable);
+  $("tGst").textContent = money(gst);
+  $("tAfter").textContent = money(after);
+  $("tBill").textContent = money(bill);
+  $("tRound").textContent = money(round);
+  $("tQty").textContent = qtyFmt(qty);
+}
+
+/* ---- lines grid ---- */
+function paintLines(){
+  const body = $("linesBody");
+  body.innerHTML = "";
+  let n = 0;
+  lines.forEach((l, i) => {
+    if(l.DELETE) return;
+    n += 1;
+    const p = PMAP[l.product] || {};
+    const tr = document.createElement("tr");
+    if(i === editIdx) tr.className = "editing";
+    const sub = [l.booking_label && `Order ${l.booking_label}`, l.hsn_code && `HSN ${l.hsn_code}`, num(l.gst_percent) && `GST ${num(l.gst_percent)}%`].filter(Boolean).join(" · ");
+    tr.innerHTML = `<td>${n}</td><td>${esc(l.description || p.name || "")}${sub ? `<div class="sv-sub">${esc(sub)}</div>` : ""}</td>
+      <td class="num">${qtyFmt(l.units)} ${esc(l.unit_label || "")}</td><td class="num">${money(l.rate)}</td>
+      <td class="num">${num(l.discount_percent) ? money(l.discount_percent) + "%" : ""}</td><td class="num">${money(lineAmount(l))}</td>
+      ${READONLY ? "" : `<td><button type="button" class="sv-x" title="Remove line">✕</button></td>`}`;
+    if(!READONLY){
+      tr.addEventListener("click", e => {
+        if(e.target.closest(".sv-x")){ removeLine(i); return; }
+        loadLine(i);
+      });
+    }
+    body.appendChild(tr);
+  });
+  $("linesEmpty").style.display = n ? "none" : "";
+  recalc();
+}
+function removeLine(i){
+  if(lines[i].id) lines[i].DELETE = true; else lines.splice(i, 1);
+  if(editIdx === i) clearEntry();
+  editIdx = null;
+  paintLines();
+}
+
+/* ---- entry strip ---- */
+function syncAmount(){
+  $("eAmt").value = money(num($("eQty").value) * num($("eRate").value) * (1 - num($("eDisc").value) / 100));
+}
+function clearEntry(){
+  editIdx = null;
+  ["eQty", "eRate", "eAmt", "eDesc"].forEach(id => { if($(id)) $(id).value = ""; });
+  if($("eDisc")) $("eDisc").value = "0";
+  if($("eProduct")){ $("eProduct").value = ""; if(window.Lookup) Lookup.sync($("eProduct")); }
+  fillOrders([]);
+  if($("eHint")) $("eHint").textContent = "";
+  paintLines();
+}
+function loadLine(i){
+  const l = lines[i];
+  editIdx = i;
+  $("eProduct").value = l.product; if(window.Lookup) Lookup.sync($("eProduct"));
+  $("eQty").value = l.units; $("eRate").value = l.rate; $("eDisc").value = l.discount_percent || 0;
+  $("eDesc").value = l.description || "";
+  syncAmount();
+  refreshOrders(l.booking_line);
+  paintLines();
+  $("eQty").focus();
+}
+function addLine(){
+  const pid = $("eProduct").value;
+  const p = PMAP[pid];
+  const units = num($("eQty").value), rate = num($("eRate").value);
+  if(!p){ $("eProduct").focus(); return; }
+  if(units <= 0){ $("eQty").focus(); return; }
+  const orderSel = $("eOrder"), opt = orderSel?.selectedOptions[0];
+  const row = {
+    product: pid,
+    description: ($("eDesc").value || p.name).slice(0, 200),
+    units: String(units), rate: String(rate),
+    discount_percent: String(num($("eDisc").value)),
+    unit_label: p.unit__code || "",
+    hsn_code: p.hsn_code || "",
+    gst_percent: String(num(p.gst_percent)),
+    booking_line: opt && opt.value ? opt.value : "",
+    booking_label: opt && opt.value ? opt.dataset.no : "",
+  };
+  if(editIdx !== null){
+    const old = lines[editIdx];
+    lines[editIdx] = {...old, ...row, hsn_code: old.product === pid ? (old.hsn_code || row.hsn_code) : row.hsn_code,
+      gst_percent: old.product === pid ? old.gst_percent : row.gst_percent};
+  } else {
+    row.sort_order = lines.length;
+    lines.push(row);
+  }
+  clearEntry();
+  $("eProduct").focus();
+}
+
+/* ---- Orders tick: open Customer Bookings for the picked product ---- */
+function ordersOn(){ return $("tickOrders")?.checked || false; }
+function fillOrders(opts, pick){
+  const sel = $("eOrder");
+  if(!sel) return;
+  sel.length = 1;
+  opts.forEach(o => {
+    const el = document.createElement("option");
+    el.value = o.id; el.dataset.no = o.booking_no; el.dataset.rate = o.rate;
+    el.textContent = `${o.booking_no} · left ${qtyFmt(o.remaining)} ${o.unit || ""} @ ${money(o.rate)}`;
+    sel.appendChild(el);
+  });
+  sel.value = pick && opts.some(o => String(o.id) === String(pick)) ? pick : (ordersOn() && opts[0] ? opts[0].id : "");
+}
+async function refreshOrders(pick){
+  const wrap = $("eOrderWrap");
+  const show = ordersOn() || !!pick;
+  if(wrap){ wrap.hidden = !show; $("entry").classList.toggle("with-order", show); }
+  const pid = $("eProduct")?.value;
+  if(!show || !pid || !partyId()){ fillOrders([]); return; }
+  const qs = new URLSearchParams({kind: "sale", mode: "cust_fg", party_id: partyId(), product_id: pid});
+  if(BILL_ID) qs.set("exclude_bill", BILL_ID);
+  try {
+    const res = await fetch(`${BOOKING_OPTIONS_URL}?${qs}`, {credentials: "same-origin"});
+    const data = await res.json();
+    const opts = (data.options || []).filter(o => o.source !== "material");
+    fillOrders(opts, pick);
+    if(!pick && $("eOrder").value && !num($("eRate").value)) applyOrderRate();
+  } catch(_e){ fillOrders([]); }
+}
+function applyOrderRate(){
+  const opt = $("eOrder")?.selectedOptions[0];
+  if(opt && opt.value){ $("eRate").value = money(opt.dataset.rate); syncAmount(); $("eHint").textContent = `Order ${opt.dataset.no}: booked ₹${money(opt.dataset.rate)}`; }
+}
+
+/* ---- last billed rate for this customer ---- */
+async function loadPartyRates(){
+  lastRates = {};
+  if(!partyId()) return;
+  try {
+    const qs = BILL_ID ? `?exclude_bill=${BILL_ID}` : "";
+    const res = await fetch(PARTY_RATES_URL.replace("/0/", `/${partyId()}/`) + qs, {credentials: "same-origin"});
+    const data = await res.json();
+    lastRates = data.rates || {};
+  } catch(_e){ lastRates = {}; }
+}
+function onProduct(){
+  const p = PMAP[$("eProduct").value];
+  if(!p) return;
+  if(!$("eDesc").value || editIdx === null) $("eDesc").value = p.name;
+  const last = lastRates[String(p.id)];
+  if(editIdx === null){
+    $("eRate").value = last ? money(last.rate) : (num(p.sale_rate) ? money(p.sale_rate) : "");
+    $("eHint").textContent = last ? `Last billed ₹${money(last.rate)} on ${last.bill_no} (${last.date})` : "";
+  }
+  syncAmount();
+  refreshOrders();
+}
+
+/* ---- other charges ---- */
+function paintCharges(){
+  const body = $("chgBody");
+  body.innerHTML = "";
+  charges.forEach((c, i) => {
+    if(c.DELETE) return;
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${esc(CMAP[c.charge_account]?.name || "")}${num(c.percent) ? ` <span class="sv-sub">${money(c.percent)}%</span>` : ""}</td>
+      <td class="num">${money(c.amount)}</td><td>${c.before_after === "before" ? "Before" : "After"}</td><td>${c.add_less === "less" ? "Less" : "Add"}</td>
+      ${READONLY ? "" : `<td><button type="button" class="sv-x" title="Remove">✕</button></td>`}`;
+    tr.querySelector(".sv-x")?.addEventListener("click", () => {
+      if(c.id) c.DELETE = true; else charges.splice(i, 1);
+      paintCharges();
+    });
+    body.appendChild(tr);
+  });
+  recalc();
+}
+function chargeBase(){
+  return lines.filter(l => !l.DELETE).reduce((s, l) => s + lineAmount(l), 0);
+}
+function addCharge(){
+  const acct = $("cAcct").value;
+  if(!acct){ $("cAcct").focus(); return; }
+  let amount = num($("cAmt").value);
+  const pct = num($("cPct").value);
+  if(!amount && pct && !CMAP[acct]?.is_tax) amount = chargeBase() * pct / 100;
+  charges.push({charge_account: acct, percent: String(pct), before_after: $("cBA").value, add_less: $("cAL").value, amount: money(amount)});
+  ["cAmt", "cPct"].forEach(id => { $(id).value = ""; });
+  $("cAcct").value = ""; if(window.Lookup) Lookup.sync($("cAcct"));
+  paintCharges();
+}
+
+/* ---- submit: write the Django formsets ---- */
+function hidden(box, name, value){
+  const el = document.createElement("input");
+  el.type = "hidden"; el.name = name; el.value = value ?? "";
+  box.appendChild(el);
+}
+function writeFormset(boxId, prefix, rows, fields){
+  const box = $(boxId);
+  box.innerHTML = "";
+  const kept = rows.filter(r => r.id).concat(rows.filter(r => !r.id && !r.DELETE));
+  kept.forEach((r, i) => {
+    hidden(box, `${prefix}-${i}-id`, r.id || "");
+    fields.forEach(f => hidden(box, `${prefix}-${i}-${f}`, r[f]));
+    if(r.DELETE) hidden(box, `${prefix}-${i}-DELETE`, "on");
+  });
+  document.querySelector(`[name="${prefix}-TOTAL_FORMS"]`).value = kept.length;
+  document.querySelector(`[name="${prefix}-INITIAL_FORMS"]`).value = rows.filter(r => r.id).length;
+}
+$("salesForm").addEventListener("submit", e => {
+  if(READONLY){ e.preventDefault(); return; }
+  if(!lines.some(l => !l.DELETE)){
+    e.preventDefault();
+    alert("Add at least one line.");
+    return;
+  }
+  lines.forEach((l, i) => { if(!l.DELETE) l.sort_order = i; });
+  writeFormset("lineInputs", "lines", lines,
+    ["product", "description", "units", "unit_label", "rate", "discount_percent", "hsn_code", "gst_percent", "sort_order", "booking_line"]);
+  writeFormset("chargeInputs", "charges", charges, ["charge_account", "percent", "before_after", "add_less", "amount"]);
+  $("afterSave").value = e.submitter && e.submitter.id === "btnSavePrint" ? "print" : "";
+});
+
+/* ---- Challans tick ---- */
+function fillSlips(){
+  const sel = $("slipSel");
+  if(!sel) return;
+  const keep = $("linkSlip").value;
+  sel.length = 1;
+  SLIPS.filter(s => !partyId() || String(s.party_id) === partyId()).forEach(s => {
+    const o = document.createElement("option");
+    o.value = s.id; o.textContent = `${s.code} · ${s.name} · ${s.date}${s.vehicle ? " · " + s.vehicle : ""}`;
+    sel.appendChild(o);
+  });
+  sel.value = keep;
+}
+
+/* ---- credit note: lines from the original invoice ---- */
+function onAgainst(){
+  const sel = $("id_against_bill");
+  if(!sel || READONLY) return;
+  const inv = INVOICES.find(x => String(x.id) === sel.value);
+  if(!inv) return;
+  if(party && !party.value){ party.value = inv.party_id; if(window.Lookup) Lookup.sync(party); onParty(); }
+  const no = document.querySelector("[name=against_bill_no]"), dt = document.querySelector("[name=against_bill_date]");
+  if(no) no.value = inv.bill_no;
+  if(dt) dt.value = inv.date;
+  if(lines.some(l => !l.DELETE)) return;
+  inv.lines.forEach(src => {
+    const p = PMAP[String(src.product_id)];
+    if(!p) return;
+    lines.push({product: String(p.id), description: p.name, units: src.units, rate: src.rate, discount_percent: "0",
+      unit_label: p.unit__code || "", hsn_code: p.hsn_code || "", gst_percent: String(num(p.gst_percent)), booking_line: "", sort_order: lines.length});
+  });
+  paintLines();
+}
+
+function onParty(){
+  const p = CUSTOMERS.find(c => String(c.id) === partyId());
+  const prof = $("btnProfile");
+  if(prof) prof.href = p ? PARTY_EDIT_TPL.replace("/0/", `/${p.id}/`) : "#";
+  fillProducts();
+  fillSlips();
+  loadPartyRates();
+}
+
+/* ---- wire up ---- */
+CHARGES.forEach(c => {
+  const sel = $("cAcct");
+  if(!sel) return;
+  const o = document.createElement("option");
+  o.value = c.id; o.textContent = c.name;
+  sel.appendChild(o);
+});
+$("cAcct")?.addEventListener("change", () => {
+  const c = CMAP[$("cAcct").value];
+  if(!c) return;
+  $("cPct").value = num(c.percent) ? c.percent : "";
+  $("cBA").value = c.before_after || "after";
+  $("cAL").value = c.add_less || "add";
+});
+$("btnChg")?.addEventListener("click", addCharge);
+$("btnAdd")?.addEventListener("click", addLine);
+$("btnClear")?.addEventListener("click", clearEntry);
+$("eProduct")?.addEventListener("change", onProduct);
+$("eOrder")?.addEventListener("change", applyOrderRate);
+["eQty", "eRate", "eDisc"].forEach(id => $(id)?.addEventListener("input", syncAmount));
+const order = ["eProduct", "eOrder", "eQty", "eRate", "eDisc"];
+order.forEach(id => $(id)?.addEventListener("keydown", e => {
+  if(e.key !== "Enter") return;
+  e.preventDefault();
+  if(id === "eDisc"){ addLine(); return; }
+  for(let k = order.indexOf(id) + 1; k < order.length; k++){
+    const nxt = $(order[k]);
+    if(nxt && !nxt.closest("[hidden]")){ nxt.focus(); nxt.select?.(); return; }
+  }
+}));
+$("eDesc")?.addEventListener("keydown", e => { if(e.key === "Enter"){ e.preventDefault(); addLine(); } });
+$("tickOrders")?.addEventListener("change", () => refreshOrders());
+$("tickChallans")?.addEventListener("change", () => {
+  $("slipPull").classList.toggle("on", $("tickChallans").checked);
+  if(!$("tickChallans").checked){ $("linkSlip").value = ""; $("slipSel").value = ""; }
+});
+$("slipSel")?.addEventListener("change", () => {
+  $("linkSlip").value = $("slipSel").value;
+  const s = SLIPS.find(x => String(x.id) === $("slipSel").value);
+  if(s && party && !party.value){ party.value = s.party_id; if(window.Lookup) Lookup.sync(party); onParty(); }
+});
+party?.addEventListener("change", onParty);
+$("id_against_bill")?.addEventListener("change", onAgainst);
+$("id_apply_round_off")?.addEventListener("change", recalc);
+
+const overlay = $("detailsOverlay");
+const openDetails = on => { overlay.classList.toggle("open", on); overlay.setAttribute("aria-hidden", on ? "false" : "true"); };
+$("btnDetails").addEventListener("click", () => openDetails(true));
+$("btnDetailsBack").addEventListener("click", () => openDetails(false));
+overlay.addEventListener("mousedown", e => { if(e.target === overlay) openDetails(false); });
+
+if(READONLY){
+  document.querySelectorAll("#salesForm input, #salesForm select, #salesForm textarea").forEach(el => {
+    if(el.type !== "hidden") el.disabled = true;
+  });
+}
+
+document.addEventListener("keydown", e => {
+  if(document.querySelector(".lk-overlay.open")) return;
+  if(e.key === "Escape" && overlay.classList.contains("open")){ openDetails(false); return; }
+  if(e.key === "F2"){ e.preventDefault(); location.href = NEW_HREF; }
+  else if(e.key === "F3" && BILL_ID){ e.preventDefault(); location.href = `${location.pathname}?mode=edit`; }
+  else if(e.key === "F5" && !READONLY){ e.preventDefault(); $("salesForm").requestSubmit(); }
+  else if(e.key === "F6"){ e.preventDefault(); const pr = document.querySelector(".ibar.print"); if(pr) pr.click(); }
+  else if((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && !READONLY){ e.preventDefault(); $("salesForm").requestSubmit(); }
+});
+
+if(window.Lookup){
+  if(party) Lookup.attach(party, {
+    title: "Customer", placeholder: "— select customer —", searchHint: "name / code / city / GSTIN",
+    columns: [{key:"code", label:"Code", width:"130px"}, {key:"name", label:"Name"},
+              {key:"city", label:"City", width:"130px", cls:"muted"}, {key:"gstin", label:"GSTIN", width:"165px", cls:"muted"}],
+    rows: () => Array.from(party.options).filter(o => o.value).map(o => {
+      const c = CUSTOMERS.find(x => String(x.id) === o.value) || {};
+      return {value: o.value, code: c.code || "", name: c.name || o.textContent.trim(), city: c.city || "", gstin: c.gstin || "", search: c.address || ""};
+    }),
+  });
+  const prod = $("eProduct");
+  if(prod) Lookup.attach(prod, {
+    title: "Product", placeholder: "— select product —", searchHint: "name / code / HSN",
+    hint: "Finished goods: PVC compound and finished wire",
+    columns: [{key:"code", label:"Code", width:"145px"}, {key:"name", label:"Product"},
+              {key:"unit", label:"Unit", width:"70px", cls:"muted"}, {key:"gst", label:"GST %", width:"70px", cls:"muted"}],
+    rows: () => Array.from(prod.options).filter(o => o.value).map(o => {
+      const p = PMAP[o.value] || {};
+      return {value: o.value, code: p.code || "", name: p.name || "", unit: p.unit__code || "", gst: num(p.gst_percent), search: p.hsn_code || ""};
+    }),
+  });
+  if($("cAcct")) Lookup.attach($("cAcct"), {title: "Other charges", placeholder: "— charges A/c —"});
+}
+
+fillProducts();
+fillSlips();
+if($("tickChallans")?.checked) $("slipPull").classList.add("on");
+if(partyId()) loadPartyRates();
+paintLines();
+paintCharges();
+</script>
+{% endblock %}

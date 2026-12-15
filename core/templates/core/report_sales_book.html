@@ -11,6 +11,7 @@
 <h1>{{ title }} {{ date_from|date:"d/m/Y" }} To {{ date_to|date:"d/m/Y" }}</h1>
 {% include "core/_sales_analysis_nav.html" %}
 <form class="filters no-print" method="get">
+  {% if request.GET.sale %}<input type="hidden" name="sale" value="{{ request.GET.sale }}">{% endif %}
   <div><label>From</label><input type="date" name="from" value="{{ date_from|date:'Y-m-d' }}"></div>
   <div><label>To</label><input type="date" name="to" value="{{ date_to|date:'Y-m-d' }}"></div>
   <div><label>Party</label>

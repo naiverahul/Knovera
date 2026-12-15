@@ -5,7 +5,7 @@
    bookings apply to the picked product (see core/booking_options.py). This
    file only loads, labels and fills them; it never decides applicability.
 
-     BookingCol.load({url, kind, partyId, productId, excludeName, excludeId}) -> Promise<option[]>
+     BookingCol.load({url, kind, partyId, productId, excludeName, excludeId, params}) -> Promise<option[]>
      BookingCol.fill(select, options, leftOf)   -> first option with qty left (the FIFO default) | null
      BookingCol.attach(select)                  -> Lookup search pane
      BookingCol.selected(select)                -> chosen option | null
@@ -30,10 +30,12 @@
   }
 
   function load(cfg) {
-    var key = [cfg.kind, cfg.partyId, cfg.productId, cfg.excludeId || ""].join("|");
+    var extra = new URLSearchParams(cfg.params || {}).toString();
+    var key = [cfg.kind, cfg.partyId, cfg.productId, cfg.excludeId || "", extra].join("|");
     if (!cache.has(key)) {
       var qs = new URLSearchParams({party_id: cfg.partyId, product_id: cfg.productId, kind: cfg.kind});
       if (cfg.excludeName && cfg.excludeId) qs.set(cfg.excludeName, cfg.excludeId);
+      Object.keys(cfg.params || {}).forEach(function (k) { qs.set(k, cfg.params[k]); });
       cache.set(key, fetch(cfg.url + "?" + qs, {credentials: "same-origin"})
         .then(function (r) { return r.ok ? r.json() : {options: []}; })
         .then(function (d) { return d.options || []; })

@@ -332,10 +332,12 @@ def _kind_totals(qs, qty_field, others_expr):
     return _finish_totals(totals)
 
 
-def book(date_from, date_to, *, doc_types=None, party=None, sp=None, q="", note="sales", group="daily"):
+def book(date_from, date_to, *, doc_types=None, party=None, sp=None, q="", note="sales", group="daily", sale_type=""):
     qs = _bills(
         date_from, date_to, doc_types=doc_types, party=party, sp=sp, q=q, note=note,
     )
+    if sale_type:
+        qs = qs.filter(sale_type=sale_type)
     others_expr = _others_expr()
     if group == "monthly":
         rows = list(

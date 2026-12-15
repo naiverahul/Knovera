@@ -4,7 +4,16 @@
 {% block content %}
 <h1>{{ title }}</h1>
 <div class="actions">
+  {% if sale %}
+  <a class="btn" id="billNew" href="{% url 'bill-new' %}?sale={{ sale }}{% if sale == 'finished' %}&amp;source=blank{% endif %}">+ New {{ sale_label }} (F2)</a>
+  {% else %}
   <a class="btn" id="billNew" href="{% url 'bill-new' %}{% if kind %}?kind={{ kind }}{% if kind != 'invoice' and kind != 'export' %}&amp;source=blank{% endif %}{% endif %}">+ New (F2)</a>
+  {% endif %}
+  <span class="seg" style="display:inline-flex;gap:4px">
+    <a class="btn {% if sale %}secondary{% endif %}" href="{% url 'bill-list' %}{% if kind %}?kind={{ kind }}{% endif %}">All</a>
+    <a class="btn {% if sale != 'copper' %}secondary{% endif %}" href="{% url 'bill-list' %}?sale=copper{% if kind %}&amp;kind={{ kind }}{% endif %}">Copper</a>
+    <a class="btn {% if sale != 'finished' %}secondary{% endif %}" href="{% url 'bill-list' %}?sale=finished{% if kind %}&amp;kind={{ kind }}{% endif %}">Finished</a>
+  </span>
   <a class="btn secondary" href="{% url 'bill-format-list' %}">PDF formats</a>
   <input class="filterbox" data-filter="#bGrid" placeholder="Search invoice / party… ( / )">
 </div>
@@ -24,7 +33,7 @@
 {% for b in bills %}
 <tr data-sign="{{ b.sign }}" data-taxable="{{ b.taxable|unlocalize }}" data-tax="{{ b.tax_amount|unlocalize }}" data-total="{{ b.grand_total|unlocalize }}">
     <td><a href="{% url 'bill-edit' b.pk %}">{{ b.bill_no }}</a></td>
-    <td>{{ b.voucher_title }}</td>
+    <td>{{ b.voucher_title }} <span style="color:var(--muted);font-size:12px">· {{ b.get_sale_type_display|cut:" Sale" }}</span></td>
     <td style="color:var(--muted);font-size:12px">{{ b.bill_uid }}</td>
     <td>{{ b.bill_date|date:"d/m/Y" }}</td>
     <td><a href="{% url 'party-ledger' b.party.pk %}">{{ b.party.name }}</a></td>
@@ -77,7 +86,7 @@
 {% endblock %}
 {% block scripts %}<script>
 document.addEventListener("keydown", e => {
-  if (e.key === "F2") location.href = "{% url 'bill-new' %}{% if kind %}?kind={{ kind }}{% if kind != 'invoice' and kind != 'export' %}&source=blank{% endif %}{% endif %}";
+  if (e.key === "F2") location.href = document.getElementById("billNew").href;
 });
 (() => {
   const totalRow = document.getElementById("bTotal");

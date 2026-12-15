@@ -45,7 +45,7 @@ def lot_applies(product: Product, kind: str, source: str, lot_product: Product) 
 
 
 def options_for(
-    party_id, kind, product, *, exclude_bill_id=None, exclude_purchase_id=None,
+    party_id, kind, product, *, exclude_bill_id=None, exclude_purchase_id=None, mode="", exclude_mode="",
 ) -> list[dict]:
     """Open, applicable bookings for one party + product, oldest first."""
     if not party_id or product is None:
@@ -60,6 +60,8 @@ def options_for(
     }
     out = []
     for row in rows:
+        if (mode and row.get("mode") != mode) or (exclude_mode and row.get("mode") == exclude_mode):
+            continue
         for ln in row["lines"]:
             lot_product = products.get(ln["product_id"])
             source = ln.get("source") or "line"
@@ -73,6 +75,7 @@ def options_for(
                 "id": ln["id"],
                 "booking_id": row["id"],
                 "booking_no": row["booking_no"],
+                "mode": row.get("mode", ""),
                 "date": row["booking_date"],
                 "product_id": ln["product_id"],
                 "product_code": lot_product.code,

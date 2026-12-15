@@ -129,6 +129,11 @@ class BookingColumnBase(TestCase):
             "lines-0-rate_calc": "",
             "lines-0-booking_line": str(booking_line),
         }
+        if booking_line and not line_id:
+            from .models import BookingLine
+            mode = BookingLine.objects.filter(pk=booking_line).values_list("booking__mode", flat=True).first()
+            if mode == Booking.Mode.CUST_FG:
+                data["sale"] = Bill.SALE_FINISHED
         data.update(extra or {})
         return data
 
