@@ -131,7 +131,7 @@ window.__CHAT_API_URL__ = "{% url 'chat-api' %}";
             <a href="{% url 'bill-list' %}?sale=copper">Copper Sales List</a>
             <div class="sep"></div>
             <div class="hint">Finished (PVC / wire)</div>
-            <a href="{% url 'bill-new' %}?sale=finished&amp;source=blank">Finished Sale</a>
+            <a href="{% url 'bill-new' %}?sale=finished">Finished Sale</a>
             <a href="{% url 'bill-new' %}?kind=credit&amp;source=blank&amp;sale=finished">Finished Credit Note</a>
             <a href="{% url 'bill-list' %}?sale=finished">Finished Sales List</a>
             <div class="sep"></div>
@@ -396,7 +396,7 @@ window.__CHAT_API_URL__ = "{% url 'chat-api' %}";
       <summary class="tbtn" title="Sales: C = Copper, F = Finished"><span class="ico">SA</span><span class="lbl">Sales ▾</span></summary>
       <div class="tb-pick-panel">
         <a href="{% url 'bill-new' %}?sale=copper" data-key="c"><b>C</b> Copper Sale</a>
-        <a href="{% url 'bill-new' %}?sale=finished&amp;source=blank" data-key="f"><b>F</b> Finished Sale</a>
+        <a href="{% url 'bill-new' %}?sale=finished" data-key="f"><b>F</b> Finished Sale</a>
         <div class="sep"></div>
         <a href="{% url 'bill-new' %}?kind=credit&amp;source=blank&amp;sale=copper">Copper Credit Note</a>
         <a href="{% url 'bill-new' %}?kind=credit&amp;source=blank&amp;sale=finished">Finished Credit Note</a>
@@ -410,6 +410,7 @@ window.__CHAT_API_URL__ = "{% url 'chat-api' %}";
     {% if "payments" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'voucher-list' 'payment' %}"><span class="ico">PY</span><span class="lbl">Payment</span></a>{% endif %}
     {% if "receipts" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'voucher-list' 'receipt' %}"><span class="ico">RC</span><span class="lbl">Receipt</span></a>{% endif %}
     {% if "report.sales" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'report-sales' %}"><span class="ico">RP</span><span class="lbl">Report</span></a>{% endif %}
+    {% if "gate" in access_keys %}<a class="tbtn" data-morph-src href="{% url 'gate-scan-page' %}"><span class="ico">GT</span><span class="lbl">Gate</span></a>{% endif %}
     <a class="tbtn" data-morph-src href="{% url 'chat' %}"><span class="ico">AI</span><span class="lbl">Chat</span></a>
     {% if user.is_authenticated %}
     <form method="post" action="{% url 'logout' %}" style="margin:0">{% csrf_token %}

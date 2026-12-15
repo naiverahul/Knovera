@@ -6182,7 +6182,7 @@ class UserAccessGrantTests(TestCase):
         from .models import UserAccess
 
         gate = User.objects.create_user("gate-ui", password="x")
-        UserAccess.objects.create(user=gate, keys=["dashboard", "report.stock", "notif.dispatch"])
+        UserAccess.objects.create(user=gate, keys=["dashboard", "gate", "notif.dispatch"])
         self.client.force_login(gate)
         r = self.client.get("/")
         self.assertEqual(r.status_code, 200)
@@ -6253,9 +6253,9 @@ class UserAccessGrantTests(TestCase):
             "/vouchers/receipt/",
             "/vouchers/payment/",
             "/dispatch/",
-            "/booking/",
         ):
             self.assertContains(r, f'data-morph-src href="{href}"')
+        self.assertContains(r, "Book ▾")
         for href in ("/production/", "/reports/factory-stock/", "/expenses/"):
             self.assertNotContains(r, f'data-morph-src href="{href}"')
         for href in (

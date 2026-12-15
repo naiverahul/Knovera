@@ -33,6 +33,16 @@ button.ibar{font-family:inherit}
 .unit-modal.open{display:flex}
 .unit-modal .box{background:var(--bg);padding:16px;border-radius:var(--radius-sm);width:min(360px,92vw);box-shadow:var(--elev-card)}
 .btn.small{padding:6px 12px;font-size:12.5px}
+.flag-set{display:flex;gap:14px;flex:none}
+.intac-row label.flag{width:auto;display:inline-flex;align-items:center;gap:4px;color:var(--fg)}
+.intac-row label.flag input{flex:none;min-width:0}
+.spec-box{border:1px solid var(--border);border-radius:var(--radius-sm);margin:0 0 10px;padding:6px 10px 10px}
+.spec-box legend{font-size:12px;color:var(--muted);padding:0 4px}
+.spec-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px 12px}
+.spec-cell label{display:block;font-size:11.5px;color:var(--muted);margin-bottom:2px}
+.spec-cell input,.spec-cell select{width:100%;padding:4px 6px;font-size:13px}
+.spec-cell.hide{display:none}
+@media(max-width:700px){.spec-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .rate-formula{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--muted);white-space:nowrap}</style>
 <link rel="stylesheet" href="{% static 'core/entry.css' %}">
 {% endblock %}
@@ -68,6 +78,18 @@ button.ibar{font-family:inherit}
     </div>
 
     <div class="ptab-panel{% if not formset.total_error_count %} active{% endif %}" id="tab-desc">
+      <div class="intac-row"><label>Stage</label>
+        {{ form.stage }}{{ form.stage.errors }}
+      </div>
+      <div class="intac-row" id="flagRow"><label>Can</label>
+        <span class="flag-set">
+          <label class="flag"><input type="checkbox" name="can_buy" id="id_can_buy"{% if form.can_buy.value %} checked{% endif %}{% if readonly %} disabled{% endif %}> Buy</label>
+          <label class="flag"><input type="checkbox" name="can_make" id="id_can_make"{% if form.can_make.value %} checked{% endif %}{% if readonly %} disabled{% endif %}> Make</label>
+          <label class="flag"><input type="checkbox" name="can_sell" id="id_can_sell"{% if form.can_sell.value %} checked{% endif %}{% if readonly %} disabled{% endif %}> Sell</label>
+        </span>
+        <span class="hint" style="margin:0">Pre-filled from stage; adjust if this item is also bought / made / sold.</span>
+      </div>
+
       <div class="intac-row"><label>Type</label>
         {% if product %}
           <input type="text" value="{{ product.get_product_type_display }}" readonly class="code-locked">
@@ -82,9 +104,9 @@ button.ibar{font-family:inherit}
       </div>
 
       <div class="intac-row"><label>Code</label>
-        <input type="text" id="displayCode" value="{{ display_code }}" readonly class="code-locked">
+        <input type="text" id="displayCode" value="{{ display_code }}" placeholder="Pick a stage" readonly class="code-locked">
       </div>
-      <p class="hint">Unique key — <b>SPRO########</b> standard / <b>CPRO########</b> customised, up to 1 crore each, cannot be changed.</p>
+      <p class="hint">Unique key — stage prefix + 4 digits (<b>CH-</b> chemical, <b>RM-</b> raw, <b>PC-</b> compound, <b>BW-</b> bare wire, <b>FW-</b> finished, <b>PK-</b> packing). Cannot be changed.</p>
 
       <div class="intac-row"><label>Product</label>{{ form.name }}{{ form.name.errors }}</div>
 
@@ -102,8 +124,20 @@ button.ibar{font-family:inherit}
       </div>
 
       {{ form.category }}
-      <div class="intac-row"><label>Goods Type</label>{{ form.goods_type }}{{ form.goods_type.errors }}</div>
-      <p class="hint">Raw Material or Finished Goods — used for booking and factory stock. Not a rate sheet.</p>
+
+      <fieldset class="spec-box">
+        <legend>Specification (optional)</legend>
+        <div class="spec-grid">
+          <div class="spec-cell"><label>Metal</label>{{ form.metal }}{{ form.metal.errors }}</div>
+          <div class="spec-cell wire-only"><label>Size (sq.mm)</label>{{ form.size_sqmm }}{{ form.size_sqmm.errors }}</div>
+          <div class="spec-cell wire-only"><label>Cores</label>{{ form.cores }}{{ form.cores.errors }}</div>
+          <div class="spec-cell wire-only"><label>Coil (m)</label>{{ form.coil_length_m }}{{ form.coil_length_m.errors }}</div>
+          <div class="spec-cell wire-only"><label>Copper kg/km</label>{{ form.cu_kg_per_km }}{{ form.cu_kg_per_km.errors }}</div>
+          <div class="spec-cell"><label>Pack size</label>{{ form.pack_qty }}{{ form.pack_qty.errors }}</div>
+          <div class="spec-cell"><label>Std cost</label>{{ form.std_cost }}{{ form.std_cost.errors }}</div>
+          <div class="spec-cell"><label>Min stock (months)</label>{{ form.min_cover_months }}{{ form.min_cover_months.errors }}</div>
+        </div>
+      </fieldset>
 
       <div class="intac-row"><label>Active</label>{{ form.is_active }}</div>
     </div>
@@ -116,6 +150,13 @@ button.ibar{font-family:inherit}
         contains 2.5 KG copper → pick copper, qty 2.5. Production, and bill /
         dispatch of units never produced, deduct qty × finished units from raw stock.
       </p>
+      {% if unit_cost %}
+      <p class="hint" data-testid="bom-cost"><b>Cost per unit: &#8377;{{ unit_cost|floatformat:2 }}</b>
+        &mdash; rolled up through every in-house stage (chemicals &rarr; compound &rarr; bare wire &rarr; wire) using purchase averages.</p>
+      {% endif %}
+      {% if makes_from %}
+      <p class="hint" data-testid="makes-from">Whole chain (every level): {% for c in makes_from %}{{ c.code }} {{ c.name }}{% if not forloop.last %}, {% endif %}{% endfor %}.</p>
+      {% endif %}
       {{ formset.management_form }}
       <table class="grid comp-grid" id="bomTable">
         <thead><tr><th>Raw material</th><th>Unit</th><th class="num">Qty / unit</th><th></th></tr></thead>
@@ -196,8 +237,10 @@ button.ibar{font-family:inherit}
   const partyRow = document.getElementById("partyRow");
   const partySel = document.getElementById("id_party");
   const codeEl = document.getElementById("displayCode");
-  const nextSpro = "{{ next_spro }}";
-  const nextCpro = "{{ next_cpro }}";
+  const nextCodes = {{ next_codes_json|safe }};
+  const stageFlags = {{ stage_flags_json|safe }};
+  const wireStages = {{ wire_stages_json|safe }};
+  const stageSel = document.getElementById("id_stage");
   const locked = {% if product %}true{% else %}false{% endif %};
   const unitMap = {{ unit_map_json|safe }};
   const PRODUCTS = {{ products_json|safe }};
@@ -244,10 +287,27 @@ button.ibar{font-family:inherit}
       partySel.value = "";
       if (window.Lookup) Lookup.sync(partySel);
     }
-    if (!locked && codeEl) codeEl.value = custom ? nextCpro : nextSpro;
   }
   if (typeSel) typeSel.addEventListener("change", syncType);
   syncType();
+
+  // Stage drives: code preview, buy/make/sell defaults (new products only),
+  // and which spec fields show (copper / size / cores / coil: bare + finished).
+  function syncStage(fromUser) {
+    const st = stageSel ? stageSel.value : "";
+    if (!locked && codeEl) codeEl.value = nextCodes[st] || "";
+    if (fromUser && !locked && stageFlags[st]) {
+      document.getElementById("id_can_buy").checked = !!stageFlags[st].can_buy;
+      document.getElementById("id_can_make").checked = !!stageFlags[st].can_make;
+      document.getElementById("id_can_sell").checked = !!stageFlags[st].can_sell;
+    }
+    const wire = wireStages.indexOf(st) >= 0;
+    document.querySelectorAll(".spec-cell.wire-only").forEach(el => el.classList.toggle("hide", !wire));
+  }
+  if (stageSel) {
+    stageSel.addEventListener("change", () => syncStage(true));
+    syncStage(false);
+  }
 
   function syncBomUnits() {
     document.querySelectorAll(".bom-row").forEach(row => {

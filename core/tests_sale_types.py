@@ -8,7 +8,7 @@ from decimal import Decimal
 
 from django.urls import reverse
 
-from .models import Bill, Booking, PurchaseChargeAccount
+from .models import Bill, Booking, Dispatch, DispatchLine, PurchaseChargeAccount
 from .tests_booking_column import BookingColumnBase
 
 SCRIPT = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", re.S)
@@ -104,6 +104,25 @@ class SaleTypeTests(BookingColumnBase):
         self.assertEqual(note.sale_type, Bill.SALE_FINISHED)
         self.assertEqual(note.reel_return, "full")
         self.assertEqual(note.doc_type, Bill.DocType.CREDIT_NOTE)
+
+    def test_menu_links_open_choice_screen(self):
+        html = self.client.get(reverse("bill-list")).content.decode()
+        self.assertIn("?sale=finished\"", html)
+        self.assertNotIn("sale=finished&amp;source=blank", html)
+
+    def test_finished_sale_links_challan_without_second_slip(self):
+        slip = Dispatch.objects.create(party=self.customer, transport_name="Om", vehicle_number="MH12AB1234")
+        DispatchLine.objects.create(dispatch=slip, product=self.wire, units=Decimal("3"), rate=Decimal("200"))
+        r = self.client.get(reverse("bill-new") + "?sale=finished&source=link")
+        self.assertContains(r, slip.slip_no)
+        data = self.bill_data(self.wire, "3", "200")
+        data.update({"sale": "finished", "kind": "invoice", "link_slip": str(slip.pk)})
+        r = self.client.post("/bills/new/?kind=invoice&source=blank&sale=finished", data)
+        self.assertEqual(r.status_code, 302, r.content[:800])
+        bill = Bill.objects.latest("pk")
+        self.assertEqual(bill.sale_type, Bill.SALE_FINISHED)
+        self.assertEqual(bill.dispatch_id, slip.pk)
+        self.assertEqual(Dispatch.objects.count(), 1)
 
     def test_lists_filter_by_type(self):
         self.post("finished", self.wire, "1", "200")

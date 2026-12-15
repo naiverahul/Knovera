@@ -212,8 +212,8 @@ button.ibar{font-family:inherit}
         {% endif %}
         <div class="strip-basic strip-qty"><label>Qty</label><input type="number" id="eQty" step="0.001" min="0"></div>
         <div class="strip-basic"><label>Unit</label><input type="text" id="eUnit" placeholder="COIL"></div>
-        <div class="strip-basic"><label>Rate</label><input type="number" id="eRate" step="0.01" min="0"></div>
-        <div class="strip-basic"><label>Dis%</label><input type="number" id="eDisc" step="0.01" min="0" value="0"></div>
+        <div class="strip-basic"><label>Rate</label><input type="number" id="eRate" step="any" min="0"></div>
+        <div class="strip-basic"><label>Dis%</label><input type="number" id="eDisc" step="any" min="0" value="0"></div>
         <div class="strip-basic"><label>Amount</label><input type="number" id="eAmt" step="0.01" readonly tabindex="-1"></div>
         <div><button type="button" class="btn-mini" id="btnAddLine">Add ▾</button></div>
       </div>
@@ -1045,7 +1045,8 @@ function applyMillTotalRate(){
   const eRate = document.getElementById("eRate");
   if(eRate) eRate.value = money(total);
   const rateInp = document.querySelector("#rpTable [data-mill='rate']");
-  if(rateInp && rp && rp.values && rp.values.rod_rate !== undefined){
+  // Never rewrite the box being typed in; it formats to 2 dp on blur.
+  if(rateInp && rateInp !== document.activeElement && rp && rp.values && rp.values.rod_rate !== undefined){
     rateInp.value = money(Number(rp.values.rod_rate) || 0);
   }
   syncEntryAmount();
@@ -1944,6 +1945,11 @@ function millScheduleEval(){
 function bindMillInputs(root){
   if(!root) return;
   root.querySelectorAll(".rp-val").forEach(inp => {
+    if(inp.dataset.mill){
+      inp.addEventListener("blur", () => {
+        if(inp.value !== "") inp.value = Number(inp.value) === Number(money(inp.value)) ? money(inp.value) : inp.value;
+      });
+    }
     inp.addEventListener("input", () => {
       if(inp.dataset.mill === "disc"){
         const disc = document.getElementById("eDisc");
@@ -2096,10 +2102,10 @@ function renderRatePanel(){
     packCells +
     `<td class="num">${millCell(gw && gw.code)}</td>` +
     `<td class="num">${millCell(nw && nw.code)}</td>` +
-    `<td class="num"><input type="number" step="0.01" class="rp-val" data-mill="rate" value="${esc(rateVal)}"></td>` +
-    `<td class="num"><input type="number" step="0.01" class="rp-val" data-mill="drawing" value="${esc(money(Number(drawVal) || 0))}"></td>` +
-    `<td class="num"><input type="number" step="0.01" class="rp-val" data-mill="bunching" value="${esc(money(Number(bunchVal) || 0))}"></td>` +
-    `<td class="num"><input type="number" step="0.01" class="rp-val" data-mill="disc" value="${esc(discVal)}"></td>` +
+    `<td class="num"><input type="number" step="any" class="rp-val" data-mill="rate" value="${esc(rateVal)}"></td>` +
+    `<td class="num"><input type="number" step="any" class="rp-val" data-mill="drawing" value="${esc(money(Number(drawVal) || 0))}"></td>` +
+    `<td class="num"><input type="number" step="any" class="rp-val" data-mill="bunching" value="${esc(money(Number(bunchVal) || 0))}"></td>` +
+    `<td class="num"><input type="number" step="any" class="rp-val" data-mill="disc" value="${esc(discVal)}"></td>` +
     `<td class="num rp-amount" data-res="_amount">${amtVal}</td>`;
   body.appendChild(tr);
 
